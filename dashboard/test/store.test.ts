@@ -67,7 +67,7 @@ describe('applyServerMessage', () => {
   });
 
   it('flags a 0.2 server (protocol 1) as a mismatch: the versions must match exactly', () => {
-    expect(PROTOCOL_VERSION).toBe(14);
+    expect(PROTOCOL_VERSION).toBe(15);
     const next = apply(createInitialState(), {
       type: 'hello',
       protocolVersion: 1,
@@ -838,5 +838,132 @@ describe('stalls and StrictMode', () => {
     expect(() => at(before, { type: 'stall', sample: stall(T0 + 500, 300) })).not.toThrow();
     expect(() => at(before, { type: 'strictmode', sample: violation(T0 + 500) })).not.toThrow();
     expect(before.stalls).toHaveLength(1);
+  });
+
+  it('caps appStartups atomically on snapshots so an associated AM/Displayed pair is never split (Round 8 Blocking)', () => {
+    const makePair = (amFirst: boolean) => {
+      const displayed = {
+        id: amFirst ? 2 : 1,
+        ts: T0,
+        displayedTs: T0 + 100,
+        fullyDrawnTs: null,
+        pid: 1001,
+        processStartTicks: null,
+        type: 'unknown' as const,
+        classificationSource: 'unknown' as const,
+        activity: 'com.example.MainActivity',
+        ttidMs: 100,
+        ttfdMs: null,
+        amStart: null,
+        amWindow: null,
+        displayedMs: 100,
+        displayedTotalMs: null,
+        fullyDrawnLogMs: null,
+        source: 'adb' as const,
+        phases: [],
+        milestones: [],
+      };
+      const am = {
+        id: amFirst ? 1 : 2,
+        ts: T0 + 20,
+        displayedTs: T0 + 120,
+        fullyDrawnTs: null,
+        pid: null,
+        processStartTicks: null,
+        type: 'hot' as const,
+        classificationSource: 'am_start' as const,
+        activity: 'com.example.MainActivity',
+        ttidMs: 100,
+        ttfdMs: null,
+        amStart: { launchState: 'hot' as const, thisTimeMs: 100, totalTimeMs: 100, waitTimeMs: 108 },
+        amWindow: { before: T0, after: T0 + 120 },
+        displayedMs: null,
+        displayedTotalMs: null,
+        fullyDrawnLogMs: null,
+        source: 'adb' as const,
+        phases: [],
+        milestones: [],
+      };
+      const fillers = Array.from({ length: 49 }, (_, i) => ({
+        id: 3 + i,
+        ts: T0 + (i + 1) * 1000,
+        displayedTs: T0 + (i + 1) * 1000 + 200,
+        fullyDrawnTs: null,
+        pid: 2000 + i,
+        processStartTicks: 1000 + i,
+        type: 'cold' as const,
+        classificationSource: 'sdk_lifecycle' as const,
+        activity: 'com.example.MainActivity',
+        ttidMs: 200,
+        ttfdMs: null,
+        amStart: null,
+        amWindow: null,
+        displayedMs: null,
+        displayedTotalMs: null,
+        fullyDrawnLogMs: null,
+        source: 'sdk' as const,
+        phases: [],
+        milestones: [],
+      }));
+      return amFirst ? [am, displayed, ...fillers] : [displayed, am, ...fillers];
+    };
+
+    for (const amFirst of [false, true]) {
+      const next = apply(createInitialState(), {
+        type: 'snapshot',
+        snapshot: {
+          cpu: [],
+          memory: [],
+          frames: [],
+          logs: [],
+          events: [],
+          appStartups: makePair(amFirst),
+        },
+      });
+      expect(next.appStartups.filter((r) => r.source === 'adb')).toHaveLength(0);
+      expect(next.appStartups).toHaveLength(49);
+    }
+
+    // Round 10: authoritative appStartupRemoved handles evicted row IDs without emitting the evicted incoming row.
+    const amRow1 = makePair(true)[0]!;
+    const displayedRow2Cold = {
+      ...makePair(true)[1]!,
+      id: 2,
+      ts: T0 + 200,
+      displayedTs: T0 + 300,
+      type: 'cold' as const,
+    };
+    const displayedRow2Unknown = { ...displayedRow2Cold, type: 'unknown' as const };
+    const fillers48 = makePair(true).slice(2, 50); // ids 3..50
+    const preRows = [amRow1, displayedRow2Cold, ...fillers48];
+    const finalServerRows = [displayedRow2Unknown, ...fillers48];
+    const finalServerIds = finalServerRows.map((r) => r.id);
+    const messages = [
+      { type: 'appStartupRemoved' as const, ids: [1, 51] },
+      { type: 'appStartup' as const, run: displayedRow2Unknown },
+      { type: 'eventRemoved' as const, kind: 'startup_ttid' as const, startupRunId: 1 },
+    ];
+
+    // Live client starts with preRows (or with row 1 already absent) and applies all messages.
+    for (const initialRows of [preRows, preRows.filter((r) => r.id !== 1)]) {
+      let live = apply(createInitialState(), {
+        type: 'snapshot',
+        snapshot: { cpu: [], memory: [], frames: [], logs: [], events: [], appStartups: initialRows },
+      });
+      for (const msg of messages) live = apply(live, msg);
+      expect(live.appStartups.map((r) => r.id)).toEqual(finalServerIds);
+      expect(live.appStartups[0]?.type).toBe('unknown');
+    }
+
+    // Resync at every callback index k receives finalServerRows snapshot and applies messages[k+1..].
+    for (let k = 0; k < messages.length; k += 1) {
+      let resynced = apply(createInitialState(), {
+        type: 'snapshot',
+        snapshot: { cpu: [], memory: [], frames: [], logs: [], events: [], appStartups: finalServerRows },
+      });
+      for (let j = k + 1; j < messages.length; j += 1) resynced = apply(resynced, messages[j]!);
+      expect(resynced.appStartups.map((r) => r.id)).toEqual(finalServerIds);
+      expect(resynced.appStartups[0]?.type).toBe('unknown');
+    }
   });
 });

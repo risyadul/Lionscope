@@ -1,7 +1,7 @@
 import { Activity, memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SdkOptions } from '@lionscope/protocol/wire';
 import { DEFAULT_SDK_OPTIONS, isValidSerial, STALL_THRESHOLDS_MS } from '@lionscope/protocol/wire';
-import { exchangesInWindow } from '@lionscope/protocol/insights';
+import { exchangesInWindow, summarizeAppStartups } from '@lionscope/protocol/insights';
 import { useDashboardState, useServices } from './app/services.ts';
 import { AgentPanel } from './components/device/AgentPanel.tsx';
 import { DeviceColumn, DeviceToggle } from './components/device/DeviceColumn.tsx';
@@ -10,6 +10,7 @@ import { LogcatDrawer } from './components/layout/LogcatDrawer.tsx';
 import { LogcatPanel } from './components/logcat/LogcatPanel.tsx';
 import { ScreenPanel } from './components/screens/ScreenPanel.tsx';
 import { SavedStatePanel } from './components/savedState/SavedStatePanel.tsx';
+import { StartupPanel } from './components/startup/StartupPanel.tsx';
 import { StoragePanel } from './components/storage/StoragePanel.tsx';
 import { storageSessionKey } from './lib/storage.ts';
 import { SidePanel, type SideTab } from './components/side/SidePanel.tsx';
@@ -62,6 +63,7 @@ import {
   isRxCapable,
   isSessionActive,
   isStallCapable,
+  isStartupCapable,
   layoutsEmptyState,
   networkEmptyState,
   networkLinkState,
@@ -296,6 +298,10 @@ export function App() {
         latestViewTrees(series.viewTrees, endTs),
       ),
     [series.breakdown, series.stalls, series.inflates, series.viewTrees, startTs, endTs],
+  );
+  const startupTabCount = useMemo(
+    () => summarizeAppStartups(state.appStartups).runs.length,
+    [state.appStartups],
   );
   const hasStallData = series.stalls.length > 0 || series.strictMode.length > 0;
   const isStallDetailOpen =
@@ -570,6 +576,7 @@ export function App() {
                     screenCount={screenRows.length}
                     stallCount={stallTabCount}
                     layoutCount={layoutTabCount}
+                    startupCount={startupTabCount}
                     networkCount={networkTabCount}
                     stateCount={stateTabCount}
                     inspectorCount={inspector.snapshot?.nodes.length ?? 0}
@@ -662,6 +669,14 @@ export function App() {
                             ? () => changeOptions({ inflateTracking: true })
                             : undefined
                         }
+                      />
+                    }
+                    startup={
+                      <StartupPanel
+                        runs={state.appStartups}
+                        stalls={series.stalls}
+                        inflates={series.inflates}
+                        isSdkCapable={isActive && isStartupCapable(sdk)}
                       />
                     }
                   />

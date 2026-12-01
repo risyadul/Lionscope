@@ -5,6 +5,7 @@ import type { Permissions } from '@lionscope/protocol/wire';
  */
 import type {
   AppInfo,
+  AppStartupRun,
   CpuSample,
   DeviceInfo,
   DeviceLocation,
@@ -35,8 +36,8 @@ import type {
   ViewEditError,
   ViewTreeSample,
 } from '@lionscope/protocol/wire';
-import { PROTOCOL_VERSION } from '@lionscope/protocol/wire';
-import { pruneSavedStateInstances } from '@lionscope/protocol/insights';
+import { MAX_STARTUP_RUNS, PROTOCOL_VERSION } from '@lionscope/protocol/wire';
+import { capAppStartupRuns, pruneSavedStateInstances } from '@lionscope/protocol/insights';
 
 export const DEFAULT_BUFFER_WINDOW_MS = 10 * 60_000;
 export const MAX_LOGS = 5000;
@@ -115,6 +116,8 @@ export interface DashboardState {
   savedStates: SavedStateSample[];
   /** The session's TransactionTooLarge failures (0.12.0), by id (a later report of an id replaces it); kept all session. */
   transactionFailures: TransactionFailure[];
+  /** App startup runs recorded during the session (upserted by id, oldest first, capped at MAX_STARTUP_RUNS). */
+  appStartups: AppStartupRun[];
   /**
    * The SDK's Activity instances (0.12.0), upserted by `pid` and `id`; closed ones leave like the server's (by
    * `closedAt` against the window, then the cap).
@@ -246,6 +249,7 @@ export function createInitialState(): DashboardState {
     viewTrees: [],
     savedStates: [],
     transactionFailures: [],
+    appStartups: [],
     savedStateInstances: [],
     inspection: null,
     inspectorSelection: null,
@@ -547,6 +551,10 @@ function applySnapshot(state: DashboardState, snapshot: Snapshot, now: number): 
     MAX_SAVED_STATES,
   );
   const transactionFailures = [...(snapshot.transactionFailures ?? [])].sort((a, b) => a.id - b.id);
+  const appStartups = capAppStartupRuns(
+    [...(snapshot.appStartups ?? [])].sort((a, b) => a.id - b.id),
+    MAX_STARTUP_RUNS,
+  ).kept;
   const savedStateInstances = [...(snapshot.savedStateInstances ?? [])];
   // Older servers omit the 0.7.0 stream. A detail answer for an exchange the new list doesn't hold is dropped.
   const http = normalizeExchanges((snapshot.http ?? []).filter((e) => e.ts <= horizon));
@@ -567,6 +575,7 @@ function applySnapshot(state: DashboardState, snapshot: Snapshot, now: number): 
     viewTrees,
     savedStates,
     transactionFailures,
+    appStartups,
     savedStateInstances,
     http,
     httpDetail,
@@ -700,6 +709,14 @@ function applyTransactionFailure(state: DashboardState, failure: TransactionFail
   return { ...state, transactionFailures };
 }
 
+/** A startup run is new or replaces the one with its id; server `appStartupRemoved` is authoritative, cap is a memory bound only. */
+function applyAppStartup(state: DashboardState, run: AppStartupRun): DashboardState {
+  const others = state.appStartups.filter((known) => known.id !== run.id);
+  const sorted = [...others, run].sort((a, b) => a.id - b.id);
+  const appStartups = capAppStartupRuns(sorted, MAX_STARTUP_RUNS).kept;
+  return { ...state, appStartups };
+}
+
 /** An instance is new or replaces the one with its process and number. */
 function applySavedStateInstance(state: DashboardState, instance: SavedStateInstance): DashboardState {
   const index = state.savedStateInstances.findIndex(
@@ -783,12 +800,26 @@ export function applyServerMessageAt(state: DashboardState, msg: ServerMessage, 
         nextLogSeq: state.nextLogSeq + incoming.length,
       });
     }
-    case 'event':
+    case 'event': {
+      const incoming = msg.event;
+      const existing =
+        incoming.startupRunId === undefined
+          ? state.events
+          : state.events.filter(
+              (ev) => !(ev.kind === incoming.kind && ev.startupRunId === incoming.startupRunId),
+            );
       return pruneAll({
         ...state,
-        events: byTs([...state.events, msg.event]),
-        latestTs: advance(state, msg.event.ts),
+        events: byTs([...existing, incoming]),
+        latestTs: advance(state, incoming.ts),
       });
+    }
+    case 'eventRemoved': {
+      const events = state.events.filter(
+        (ev) => !(ev.kind === msg.kind && ev.startupRunId === msg.startupRunId),
+      );
+      return events.length === state.events.length ? state : { ...state, events };
+    }
     case 'screen':
       return applyScreen(state, msg.span, now);
     case 'breakdown':
@@ -805,6 +836,14 @@ export function applyServerMessageAt(state: DashboardState, msg: ServerMessage, 
       return applySavedState(state, msg.sample, now);
     case 'transactionFailure':
       return applyTransactionFailure(state, msg.failure);
+    case 'appStartup':
+      return applyAppStartup(state, msg.run);
+    case 'appStartupRemoved': {
+      if (!Array.isArray(msg.ids) || msg.ids.length === 0) return state;
+      const removed = new Set(msg.ids);
+      const appStartups = state.appStartups.filter((known) => !removed.has(known.id));
+      return appStartups.length === state.appStartups.length ? state : { ...state, appStartups };
+    }
     case 'savedStateInstance':
       return applySavedStateInstance(state, msg.instance);
     case 'inspection': {

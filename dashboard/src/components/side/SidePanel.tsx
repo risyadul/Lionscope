@@ -2,19 +2,23 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { formatInteger } from '../../lib/format.ts';
 import './side.css';
 
-export type SideTab = 'screens' | 'stalls' | 'layouts' | 'network' | 'state' | 'storage' | 'inspector';
+export type SideTab =
+  'screens' | 'stalls' | 'layouts' | 'startup' | 'network' | 'state' | 'storage' | 'inspector';
 
 const TABS: readonly { id: SideTab; label: string }[] = [
   { id: 'screens', label: 'Screens' },
   { id: 'stalls', label: 'Stalls' },
   { id: 'layouts', label: 'Layouts' },
+  { id: 'startup', label: 'Startup' },
   { id: 'network', label: 'Network' },
   { id: 'state', label: 'Saved State' },
   { id: 'storage', label: 'Storage' },
   { id: 'inspector', label: 'Layout Inspector' },
 ];
 
-const PROFILER_TABS = TABS.filter((tab) => ['screens', 'stalls', 'layouts', 'state'].includes(tab.id));
+const PROFILER_TABS = TABS.filter((tab) =>
+  ['screens', 'stalls', 'layouts', 'startup', 'state'].includes(tab.id),
+);
 
 type Props = {
   tab: SideTab;
@@ -25,6 +29,8 @@ type Props = {
   stallCount: number;
   /** Layouts in the visible window, shown on its tab. */
   layoutCount: number;
+  /** App startup runs in the session, shown on its tab. */
+  startupCount?: number;
   /** HTTP exchanges in the visible window, shown on its tab. */
   networkCount: number;
   /** Saved-state reports in the window plus TransactionTooLarge failures, shown on its tab. */
@@ -34,6 +40,7 @@ type Props = {
   screens: ReactNode;
   stalls: ReactNode;
   layouts: ReactNode;
+  startup?: ReactNode;
   network: ReactNode;
   state: ReactNode;
   /** The storage inspector (0.13.0); no count on its tab. */
@@ -51,12 +58,14 @@ export function SidePanel({
   screenCount,
   stallCount,
   layoutCount,
+  startupCount = 0,
   networkCount,
   stateCount,
   inspectorCount,
   screens,
   stalls,
   layouts,
+  startup,
   network,
   state,
   storage,
@@ -68,12 +77,22 @@ export function SidePanel({
     screens: screenCount,
     stalls: stallCount,
     layouts: layoutCount,
+    startup: startupCount,
     network: networkCount,
     state: stateCount,
     storage: 0,
     inspector: inspectorCount,
   };
-  const panels: Record<SideTab, ReactNode> = { screens, stalls, layouts, network, state, storage, inspector };
+  const panels: Record<SideTab, ReactNode> = {
+    screens,
+    stalls,
+    layouts,
+    startup,
+    network,
+    state,
+    storage,
+    inspector,
+  };
   // The strip scrolls when the column is narrow: the selected tab is kept in view (its label never ends up cut off).
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
