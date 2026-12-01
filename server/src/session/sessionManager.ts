@@ -1,6 +1,7 @@
 import { DEVICE_LINK_PORT, DEVICE_PROTOCOL_V7, isValidPackageName, isValidSerial } from '@lionscope/protocol';
 import type {
   AppInfo,
+  AppStartupRun,
   DeviceInfo,
   HttpExchangeDetail,
   NetworkMockRule,
@@ -25,6 +26,7 @@ import { parseDevices } from '../parsers/devices.ts';
 import { buildAppList, parsePackageList } from '../parsers/packages.ts';
 import { parsePs } from '../parsers/ps.ts';
 import type { AppCrash } from '../store/crashLog.ts';
+import type { AmStartLaunchInput } from '../store/appStartups.ts';
 import { emptySnapshot } from '../store/sessionStore.ts';
 import { AppPidResolver, PS_COMMAND, PS_NAMES_COMMAND } from './appPids.ts';
 import { EMPTY_MOCKS, NO_SESSION_MOCKS_MESSAGE } from './mockRules.ts';
@@ -291,6 +293,19 @@ export class SessionManager implements SdkLinkTarget {
   /** TransactionTooLarge failures of the current (or last) session, oldest first. */
   getTransactionFailures(): TransactionFailure[] {
     return this.session?.transactionFailures() ?? [];
+  }
+
+  /** App startup runs of the current (or last) session, oldest first. */
+  getAppStartups(): AppStartupRun[] {
+    return this.session?.appStartups() ?? [];
+  }
+
+  /** Record an `am start -W` launch when it targets the currently running profiling session. */
+  recordAmStartLaunch(serial: string, packageName: string, input: AmStartLaunchInput): AppStartupRun | null {
+    const session = this.session;
+    if (!session || session.isStopped) return null;
+    if (session.serial !== serial || session.packageName !== packageName) return null;
+    return session.recordAmStartLaunch(input);
   }
 
   /** HTTP exchanges kept by the current (or last) session. */

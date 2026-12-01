@@ -3,6 +3,7 @@ import {
   DEVICE_PROTOCOL_V7,
   HTTP_EXCHANGES_PER_SECOND,
   LARGE_SAVED_STATE_BYTES,
+  MAX_STARTUP_DURATION_MS,
 } from '@lionscope/protocol';
 import { redactFreeText } from '@lionscope/protocol/insights';
 import type {
@@ -483,6 +484,29 @@ export class SdkBridge {
         });
         return;
       }
+      case 'appStartup': {
+        const pid = this.active?.hello.pid;
+        if (pid === undefined) return;
+        const durationMs = message.ttfdMs ?? message.ttidMs ?? 0;
+        const ts = this.startupTime(message.ts, durationMs);
+        if (ts === null) return;
+        this.options.store.startups.addSdkStartup({
+          pid,
+          processStartTicks: message.processStartTicks ?? null,
+          processInstanceId: message.processInstanceId ?? null,
+          revision: message.revision ?? null,
+          runId: message.runId,
+          ts,
+          launchType: message.launchType,
+          classificationSource: message.classificationSource,
+          activity: message.activity,
+          ttidMs: message.ttidMs,
+          ttfdMs: message.ttfdMs,
+          phases: message.phases,
+          milestones: message.milestones,
+        });
+        return;
+      }
       case 'storageWriteResult':
         this.options.onStorageWriteResult?.(message);
         return;
@@ -511,6 +535,32 @@ export class SdkBridge {
       const skew = lead > 0 ? `${Math.round(lead)} ms ahead of` : `${Math.round(-age)} ms behind`;
       log.warn(
         `${this.options.logPrefix} dropped an SDK ${type} event ${skew} the accepted window ` +
+          `(clock offset ${this.options.clockOffsetMs()} ms)`,
+      );
+    }
+    this.options.notify('sdk:event-clock', SDK_EVENT_CLOCK_MESSAGE);
+    return null;
+  }
+
+  /**
+   * Laptop time of an SDK `appStartup` origin (`ts`). Kept unclamped relative to `startedAt` so `ttidMs` / `ttfdMs`
+   * align with `displayedTs` / `fullyDrawnTs`, while still guarding against broken device clocks and stale launches
+   * that completed well before this profiling session started.
+   */
+  private startupTime(deviceTs: number, durationMs: number): number | null {
+    const now = this.options.now();
+    const ts = this.toLaptop(deviceTs);
+    const lead = ts - (now + MAX_EVENT_LEAD_MS);
+    const completed = ts + Math.max(0, durationMs);
+    const age = completed - (now - MAX_STARTUP_DURATION_MS);
+    if (lead <= 0 && age >= 0) {
+      if (completed < this.options.startedAt - 5000) return null;
+      return Math.min(ts, now);
+    }
+    if (this.refusals.shouldReport('event-clock')) {
+      const skew = lead > 0 ? `${Math.round(lead)} ms ahead of` : `${Math.round(-age)} ms behind`;
+      log.warn(
+        `${this.options.logPrefix} dropped an SDK appStartup event ${skew} the accepted window ` +
           `(clock offset ${this.options.clockOffsetMs()} ms)`,
       );
     }
