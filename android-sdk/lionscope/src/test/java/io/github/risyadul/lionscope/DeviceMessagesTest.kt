@@ -33,7 +33,7 @@ class DeviceMessagesTest {
             setOf(
                 "hello", "screen", "frames", "heartbeat", "stall", "strictmode", "inflate", "viewtree",
                 "inspectBegin", "inspectNodes", "inspectError", "httpRequest", "httpResponse", "mocksApplied", "viewPropertyResult",
-                "savedState", "liveActivities",
+                "savedState", "liveActivities", "appStartup",
             ),
             types,
         )
@@ -63,9 +63,9 @@ class DeviceMessagesTest {
     }
 
     @Test
-    fun helloAnnouncesProtocolVersionFourteen() {
-        assertEquals(14, DEVICE_PROTOCOL_VERSION)
-        assertEquals(DEVICE_PROTOCOL_V14, DEVICE_PROTOCOL_VERSION)
+    fun helloAnnouncesProtocolVersionFifteen() {
+        assertEquals(15, DEVICE_PROTOCOL_VERSION)
+        assertEquals(DEVICE_PROTOCOL_V15, DEVICE_PROTOCOL_VERSION)
     }
 
     @Test
@@ -703,6 +703,32 @@ class DeviceMessagesTest {
                 LiveActivity(entry.num("id").toInt(), entry.str("activity"), (entry["prevId"] as Double?)?.toInt())
             },
             truncated = message["truncated"] as Boolean,
+        )
+        "appStartup" -> DeviceMessages.appStartup(
+            runId = message.num("runId").toInt(),
+            ts = message.num("ts").toLong(),
+            launchType = AppStartupType.values().single { it.wire == message.str("launchType") },
+            classificationSource = AppStartupClassificationSource.values()
+                .single { it.wire == message.str("classificationSource") },
+            activity = message.str("activity"),
+            ttidMs = message["ttidMs"] as Double?,
+            ttfdMs = message["ttfdMs"] as Double?,
+            phases = (message["phases"] as List<*>).map { it as Map<*, *> }.map { p ->
+                AppStartupPhase(
+                    kind = AppStartupPhaseKind.values().single { it.wire == p.str("kind") },
+                    startMs = p.num("startMs"),
+                    durationMs = p.num("durationMs"),
+                )
+            },
+            milestones = (message["milestones"] as List<*>).map { it as Map<*, *> }.map { m ->
+                AppStartupMilestone(
+                    name = m.str("name"),
+                    offsetMs = m.num("offsetMs"),
+                )
+            },
+            processStartTicks = (message["processStartTicks"] as Double?)?.toLong(),
+            processInstanceId = message["processInstanceId"] as String?,
+            revision = (message["revision"] as Double?)?.toInt(),
         )
         else -> error("Unknown type in golden line: $message")
     }

@@ -62,7 +62,10 @@ class LinkProofGateTest {
     @Test
     fun theAllowListHoldsExactlyTheClassifiedTypes() {
         // Adding a type here lets it out on links without the proof: it must carry no app data (see UnprovenType).
-        assertEquals(setOf("viewPropertyResult", "savedState", "liveActivities"), UnprovenType.values().map { it.wire }.toSet())
+        assertEquals(
+            setOf("viewPropertyResult", "savedState", "liveActivities", "appStartup"),
+            UnprovenType.values().map { it.wire }.toSet(),
+        )
         for (network in listOf("httpRequest", "httpResponse", "mocksApplied")) {
             assertFalse(network, UnprovenType.allows("{\"type\":\"$network\"}"))
         }

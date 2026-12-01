@@ -12,6 +12,16 @@
     public android.view.View createView(android.view.View, java.lang.String, android.content.Context, android.util.AttributeSet);
 }
 
+# Startup TTFD tracking hooks androidx.activity's FullyDrawnReporter reflectively when present.
+-dontwarn androidx.activity.**
+-keepclassmembers class androidx.activity.ComponentActivity {
+    public androidx.activity.FullyDrawnReporter getFullyDrawnReporter();
+}
+-keepclassmembers class androidx.activity.FullyDrawnReporter {
+    public boolean isFullyDrawnReported();
+    public void addOnReportDrawnListener(kotlin.jvm.functions.Function0);
+}
+
 # OkHttp is compileOnly: only Lionscope.okHttpInterceptor() and its classes use it, so apps without OkHttp (which never
 # call it) must still shrink without missing-class errors.
 -dontwarn okhttp3.**
