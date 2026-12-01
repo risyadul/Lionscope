@@ -47,11 +47,12 @@ screens by jank.</sub>
 
 ## What the dashboard shows
 
-Five workspaces: Profiler (charts on one time axis, logcat, Screens, Stalls, Layouts and Saved State), Layout
+Five workspaces: Profiler (charts on one time axis, logcat, Screens, Stalls, Layouts, Startup and Saved State), Layout
 Inspector, Network, Storage and Device. See [What the dashboard shows](docs/dashboard.md), and each part in detail:
 
 - [Finding the line that blocks the main thread](docs/features/stalls.md)
 - [Layouts: what inflating XML costs](docs/features/layouts.md)
+- [App startup: cold, warm and hot TTID and TTFD](docs/features/startup.md)
 - [Layout Inspector: pick a view, see where it came from](docs/features/layout-inspector.md), and editing views live
 - [Network: requests and mocks](docs/features/network.md)
 - [Saved state: what makes it too large](docs/features/saved-state.md)

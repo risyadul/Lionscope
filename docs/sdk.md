@@ -61,6 +61,12 @@ Lionscope uses that app-owned connection; Room remains an optional host dependen
 Storage read permission and, for edits or SQL mutations, write permission. See [Storage](features/storage.md)
 for setup, Query console behavior and the API/Room versions verified so far.
 
+**Startup (automatic + optional hooks).** Cold, warm and hot launch milestones (process start, providers/app bind,
+first `Activity.onCreate`, first rendered frame / TTID, and `ComponentActivity` `FullyDrawnReporter` / TTFD) are
+captured automatically and replayed once the SDK connects. Call `Lionscope.reportFullyDrawn()` if your app reports
+readiness without `FullyDrawnReporter`, or `Lionscope.markStartupMilestone("di_ready")` to add custom milestones
+to the active startup run. Both exist in `lionscope-noop`. See [App startup](features/startup.md).
+
 ## Keeping it out of release builds
 
 `debugImplementation` means release builds contain nothing from Lionscope: no classes, no
@@ -68,7 +74,8 @@ for setup, Query console behavior and the API/Room versions verified so far.
 nothing unless the app is debuggable (`FLAG_DEBUGGABLE`).
 
 Apps that call the API explicitly (`Lionscope.install()`, `Lionscope.isActive()`, `Lionscope.trackNavigation()`,
-`Lionscope.okHttpInterceptor()`, `Lionscope.trackDatabase()`) also need it to compile in release; for them there
+`Lionscope.okHttpInterceptor()`, `Lionscope.trackDatabase()`, `Lionscope.reportFullyDrawn()`,
+`Lionscope.markStartupMilestone()`) also need it to compile in release; for them there
 is a no-op artifact with the same API (its interceptor only passes requests on):
 
 ```groovy
