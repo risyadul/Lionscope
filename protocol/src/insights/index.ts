@@ -11,3 +11,4 @@ export * from './origins.ts';
 export * from './savedstates.ts';
 export * from './screens.ts';
 export * from './stalls.ts';
+export * from './startup.ts';
