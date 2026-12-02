@@ -116,7 +116,7 @@ export const enableWirelessAdbTool = defineTool({
       .default(DEFAULT_ADB_TCP_PORT)
       .describe('TCP/IP port for adbd (default 5555).'),
   }),
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   async run({ serial: requested, port }, ctx) {
     const serial = targetSerial(ctx, requested);
     const result = await requireWireless(ctx).enableTcpipHandoff(serial, 'agent', { port });
