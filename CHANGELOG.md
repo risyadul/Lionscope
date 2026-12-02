@@ -17,8 +17,15 @@ All notable changes to Lionscope are documented here. The format is based on
   - Gestures and verification: `long_press_element`, `drag`, `pinch` (two-finger zoom over active scrcpy or emulator
     mirroring), `diff_ui_tree`, `diff_screenshot`, and `get_notifications` (session target package only, redacted like
     logcat).
-- Sample app hooks for E2E verification (`lionscope://detail/<id>` deep link, long-press context action, and test
-  notification trigger).
+- Sample app hooks for E2E verification (`lionscope://detail/<id>` deep link and a test notification button).
+
+### Changed
+
+- `stop_session` and `shutdown_emulator` restore orientation, dark mode and font scale changed by the agent before
+  they finish. `shutdown_emulator` refuses to shut down when that restore fails unless `force: true` is passed; the
+  dashboard's **Shutdown** button restores on a best-effort basis and shuts down anyway.
+- `screenshot` keeps a baseline for `diff_screenshot`, and agent tool calls are cancelled when the MCP or HTTP client
+  disconnects.
 
 ## [0.13.0] - 2026-11-17
 
