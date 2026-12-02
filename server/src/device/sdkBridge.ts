@@ -553,9 +553,12 @@ export class SdkBridge {
     const lead = ts - (now + MAX_EVENT_LEAD_MS);
     const completed = ts + Math.max(0, durationMs);
     const age = completed - (now - MAX_STARTUP_DURATION_MS);
-    if (lead <= 0 && age >= 0) {
+    if (lead <= 0) {
+      // The SDK replays its retained runs on every (re)link: a launch that finished before this session started
+      // is expected and dropped quietly. It must be checked before the window, or a replayed run of a process
+      // started minutes ago would be reported as a device clock mismatch.
       if (completed < this.options.startedAt - 5000) return null;
-      return Math.min(ts, now);
+      if (age >= 0) return Math.min(ts, now);
     }
     if (this.refusals.shouldReport('event-clock')) {
       const skew = lead > 0 ? `${Math.round(lead)} ms ahead of` : `${Math.round(-age)} ms behind`;

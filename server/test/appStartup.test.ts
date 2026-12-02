@@ -1674,6 +1674,48 @@ describe('ProfilingSession startup collection & SDK v15', () => {
     session.stop();
   });
 
+  it('quietly drops replayed SDK runs that finished minutes before the session, without a clock error', async () => {
+    const device = new FakeDevice();
+    const adb = new FakeAdb(
+      () => '',
+      (command) => device.handle(command),
+    );
+    const emitted: { type: string }[] = [];
+    const session = new ProfilingSession({
+      adb,
+      serial: 'emulator-5554',
+      packageName: PKG,
+      emit: (message) => emitted.push(message),
+    });
+    await session.start();
+    await vi.advanceTimersByTimeAsync(300);
+
+    const handler = session.attachSdk(
+      { ...HELLO, packageName: PKG, processName: PKG, pid: 1105, protocolVersion: DEVICE_PROTOCOL_V15 },
+      new FakeLink(DEVICE_PROTOCOL_V15),
+      true,
+      true,
+    );
+    // Run 1 of a process that started 10 minutes before the session, replayed on link (device clock = laptop - 5 s).
+    handler.onMessage({
+      type: 'appStartup',
+      runId: 1,
+      ts: START - 5000 - 600_000,
+      launchType: 'cold',
+      classificationSource: 'sdk_lifecycle',
+      activity: `${PKG}.MainActivity`,
+      ttidMs: 420,
+      ttfdMs: null,
+      phases: [],
+      milestones: [],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(session.appStartups().filter((run) => run.source === 'sdk')).toEqual([]);
+    expect(emitted.filter((message) => message.type === 'error')).toEqual([]);
+    session.stop();
+  });
+
   it('does NOT copy cached ADB /proc startTime onto SDK reports and keeps warm runs separate per source', async () => {
     const device = new FakeDevice();
     const adb = new FakeAdb(
