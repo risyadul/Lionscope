@@ -414,8 +414,10 @@ class DeviceLinkTest {
             }
             server.soTimeout = 10_000
             link.setForeground(true)
-            server.accept().use { client -> assertEquals(hello, client.reader().readLine()) }
-            assertTrue(link.isConnected)
+            server.accept().use { client ->
+                assertEquals(hello, client.reader().readLine())
+                assertTrue(link.isConnected) // While the socket is open: closing it lets the link disconnect.
+            }
         }
     }
 
