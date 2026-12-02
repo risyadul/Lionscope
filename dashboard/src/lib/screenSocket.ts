@@ -1,10 +1,11 @@
 /**
- * Screen mirror WebSocket (`SCREEN_WS_PATH`): binary PNG frames (emulators) or H.264 access units (physical
- * devices) in, JSON input out, reconnect with backoff.
+ * Screen mirror WebSocket (`SCREEN_WS_PATH`): binary PNG frames or H.264 access units in, JSON input out,
+ * reconnect with backoff.
  */
 import type {
   DeviceStreamPreset,
   ScreenClientMessage,
+  ScreenCodecMode,
   ScreenErrorCode,
   ScreenFpsCap,
   ScreenServerMessage,
@@ -27,11 +28,13 @@ export function screenUrl(
   size: ScreenSize,
   fpsCap?: ScreenFpsCap,
   preset?: DeviceStreamPreset,
+  codec?: ScreenCodecMode,
 ): string {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   const query = new URLSearchParams({ serial, size: String(size) });
   if (fpsCap !== undefined) query.set('fps', String(fpsCap));
   if (preset !== undefined && preset !== 'standard') query.set('preset', preset);
+  if (codec !== undefined && codec !== 'auto') query.set('codec', codec);
   return `${scheme}://${location.host}${SCREEN_WS_PATH}?${query.toString()}`;
 }
 
