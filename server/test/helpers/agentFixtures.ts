@@ -260,6 +260,8 @@ export function fakeAgent(
       getSdkEverLinked: () => agent.sdkEverLinked || agent.session.sdk?.connected === true,
       getCrashes: () => agent.crashes,
       getTransactionFailures: () => agent.transactionFailures,
+      getAppStartups: () => agent.snapshot.appStartups,
+      recordAmStartLaunch: () => null,
       getNetworkMocks: () => agent.mocks.state,
       setNetworkMock: (input, origin) => {
         if (!running()) throw new PublicError(NO_SESSION_MOCKS_MESSAGE);

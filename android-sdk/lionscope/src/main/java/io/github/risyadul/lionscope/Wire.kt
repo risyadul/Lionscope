@@ -3,7 +3,7 @@ package io.github.risyadul.lionscope
 // Mirrors protocol/src/wire.ts, section "In-app SDK ↔ server (device gateway)".
 
 /** Highest device protocol version this SDK speaks, sent in `hello`; the server answers min(sdk, server). */
-internal const val DEVICE_PROTOCOL_VERSION = 14
+internal const val DEVICE_PROTOCOL_VERSION = 15
 internal const val MIN_DEVICE_PROTOCOL_VERSION = 1
 /** First version with `stall` / `strictmode` (SDK → server) and `config` (server → SDK). */
 internal const val DEVICE_PROTOCOL_V2 = 2
@@ -53,6 +53,8 @@ internal const val DEVICE_PROTOCOL_V12 = 12
 internal const val DEVICE_PROTOCOL_V13 = 13
 /** Original Network values and lossless request capture metadata. */
 internal const val DEVICE_PROTOCOL_V14 = 14
+/** App startup milestones and phase breakdown (`appStartup`, session links only). */
+internal const val DEVICE_PROTOCOL_V15 = 15
 /** Failure messages were capped at 160 chars after redaction on legacy Network links. */
 internal const val MAX_HTTP_LEGACY_FAILURE_CHARS = 160
 /** Which lifecycle point saw the complete bundle: `onActivityPostSaveInstanceState` (API 29+), or a main-thread post. */
@@ -477,3 +479,44 @@ internal const val STORAGE_WRITE_BURST = 10
 internal const val STORAGE_WRITES_PER_SECOND = 5.0
 /** Requests waiting for the storage worker at most; one more is answered `busy`. */
 internal const val MAX_STORAGE_QUEUED = 8
+
+// App Startup profiling (v15), mirrors protocol/src/wire.ts.
+
+internal const val MAX_STARTUP_PHASES = 16
+internal const val MAX_STARTUP_MILESTONES = 32
+internal const val MAX_STARTUP_NAME_CHARS = 128
+internal const val MAX_STARTUP_DURATION_MS = 120_000.0
+
+internal enum class AppStartupType(val wire: String) {
+    COLD("cold"),
+    WARM("warm"),
+    HOT("hot"),
+    UNKNOWN("unknown"),
+}
+
+internal enum class AppStartupClassificationSource(val wire: String) {
+    APPLICATION_START_INFO("application_start_info"),
+    SDK_LIFECYCLE("sdk_lifecycle"),
+}
+
+internal enum class AppStartupPhaseKind(val wire: String) {
+    PROCESS_INIT("process_init"),
+    CONTENT_PROVIDERS("content_providers"),
+    APPLICATION_ON_CREATE("application_on_create"),
+    PROVIDERS_AND_APP("providers_and_app"),
+    ACTIVITY_LAUNCH("activity_launch"),
+    ACTIVITY_ON_CREATE("activity_on_create"),
+    FIRST_FRAME("first_frame"),
+    TO_FULLY_DRAWN("to_fully_drawn"),
+}
+
+internal data class AppStartupPhase(
+    val kind: AppStartupPhaseKind,
+    val startMs: Double,
+    val durationMs: Double,
+)
+
+internal data class AppStartupMilestone(
+    val name: String,
+    val offsetMs: Double,
+)

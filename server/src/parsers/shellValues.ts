@@ -45,16 +45,30 @@ export function parsePositiveInt(text: string): number | null {
   return value > 0 ? value : null;
 }
 
+/** Precision of the device wall-clock probe (`date +%s%3N`): millisecond vs whole-second fallback. */
+export type DeviceClockPrecision = 'ms' | 'sec';
+
+export interface DeviceEpochReading {
+  epochMs: number;
+  precision: DeviceClockPrecision;
+}
+
 /**
- * Device wall clock from `date +%s%3N` in epoch ms. Toybox prints milliseconds; shells without
- * `%N` support print the 10 digits of whole seconds followed by what they made of `%3N` (nothing, a
- * literal `%3N`, `3N` or `N`), in which case the middle of that second is assumed.
+ * Device wall clock from `date +%s%3N` in epoch ms together with its precision. Toybox prints milliseconds
+ * (`precision: 'ms'`); shells without `%N` support print the 10 digits of whole seconds followed by what they
+ * made of `%3N` (nothing, a literal `%3N`, `3N` or `N`), in which case the middle of that second is assumed
+ * (`precision: 'sec'`, ±500 ms uncertainty).
  */
-export function parseDeviceEpochMs(text: string): number | null {
+export function parseDeviceEpochReading(text: string): DeviceEpochReading | null {
   const trimmed = text.trim();
-  if (/^\d{13,}$/.test(trimmed)) return Number(trimmed);
+  if (/^\d{13,}$/.test(trimmed)) return { epochMs: Number(trimmed), precision: 'ms' };
   const seconds = /^(\d{10})(?:%?3?N)?$/.exec(trimmed);
-  return seconds?.[1] ? Number(seconds[1]) * 1000 + 500 : null;
+  return seconds?.[1] ? { epochMs: Number(seconds[1]) * 1000 + 500, precision: 'sec' } : null;
+}
+
+/** Device wall clock from `date +%s%3N` in epoch ms, or null. */
+export function parseDeviceEpochMs(text: string): number | null {
+  return parseDeviceEpochReading(text)?.epochMs ?? null;
 }
 
 /**

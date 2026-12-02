@@ -1,5 +1,6 @@
 import { isValidPackageName, isValidSerial } from '@lionscope/protocol';
 import type {
+  AppStartupRun,
   StorageConsent,
   CpuSample,
   HttpExchange,
@@ -33,6 +34,7 @@ import { parseProcStat } from '../parsers/procStat.ts';
 import { parseUptime } from '../parsers/shellValues.ts';
 import { CrashLog } from '../store/crashLog.ts';
 import type { AppCrash } from '../store/crashLog.ts';
+import type { AmStartLaunchInput } from '../store/appStartups.ts';
 import { SessionStore } from '../store/sessionStore.ts';
 import { CollectorErrorReporter } from './collectorErrors.ts';
 import { AppPidResolver } from './appPids.ts';
@@ -124,6 +126,9 @@ export class ProfilingSession {
   private crashLogcat: LogcatStream | null = null;
   private readonly crashLines: LogBatcher;
   private readonly crashLog: CrashLog;
+  /** Filtered system logcat (`ActivityTaskManager:I ActivityManager:I *:S`) for ADB-only startup timings. */
+  private startupLogcat: LogcatStream | null = null;
+  private readonly startupLines: LogBatcher;
   private readonly errors: CollectorErrorReporter;
   private readonly store: SessionStore;
   private readonly sdk: SdkBridge;
@@ -164,7 +169,12 @@ export class ProfilingSession {
       this.packageName,
     );
     const windowMs = options.bufferWindowMs ?? BUFFER_WINDOW_MS;
-    this.store = new SessionStore({ windowMs, emit: this.emit, now: this.now });
+    this.store = new SessionStore({
+      windowMs,
+      emit: this.emit,
+      now: this.now,
+      packageName: this.packageName,
+    });
     this.logs = new LogBatcher({
       maxPending: 5000,
       windowMs,
@@ -183,6 +193,14 @@ export class ProfilingSession {
       flush: (entries) => {
         this.crashLog.add(entries);
         this.store.transactions.addCrashes(this.crashLog.list());
+      },
+    });
+    this.startupLines = new LogBatcher({
+      maxPending: 500,
+      windowMs: Infinity,
+      now: this.now,
+      flush: (entries) => {
+        this.store.startups.addLogs(entries);
       },
     });
     this.mocks = new MockRules({ now: this.now, emit: this.emit });
@@ -331,6 +349,22 @@ export class ProfilingSession {
     return this.store.transactions.list();
   }
 
+  /** The session's app startup runs, oldest first (kept for the full session). */
+  appStartups(): AppStartupRun[] {
+    return this.store.startups.list();
+  }
+
+  /** Record an `am start -W` launch result (e.g. from `launch_app`) into this session's startup store. */
+  recordAmStartLaunch(input: AmStartLaunchInput): AppStartupRun | null {
+    return this.store.startups.addAmStart({
+      ...input,
+      clockReliable:
+        this.device.clockMeasured &&
+        this.device.clockPrecision === 'ms' &&
+        this.device.legacyLogClock === null,
+    });
+  }
+
   /** HTTP exchanges kept (status counts them without building a snapshot). */
   get httpExchangeCount(): number {
     return this.store.http.count();
@@ -366,6 +400,7 @@ export class ProfilingSession {
     this.ready = true;
     this.onReady?.();
     this.followCrashes();
+    this.followStartups();
     await this.scheduler.run('cpu', () => this.cpuTick());
     if (this.stopped) return;
     this.scheduler.loop('cpu', this.intervals.cpuMs, () => this.cpuTick(), this.intervals.cpuMs);
@@ -374,6 +409,7 @@ export class ProfilingSession {
     this.flushTimer = setInterval(() => {
       this.logs.flush();
       this.crashLines.flush();
+      this.startupLines.flush();
     }, this.intervals.logFlushMs);
   }
 
@@ -394,6 +430,9 @@ export class ProfilingSession {
     this.crashLines.flush();
     this.crashLogcat?.stop();
     this.crashLogcat = null;
+    this.startupLines.flush();
+    this.startupLogcat?.stop();
+    this.startupLogcat = null;
     for (const shell of Object.values(this.shells)) shell.close();
     this.status = finalStatus;
     this.error = error;
@@ -406,6 +445,7 @@ export class ProfilingSession {
     const pid = this.appPid;
     if (this.stopped || pid === null) return;
 
+    const sampleTs = this.now();
     const output = await this.shells.cpu.run(`cat /proc/uptime /proc/${pid}/stat`, TIMEOUTS.cpu);
     if (this.stopped || this.appPid !== pid) return;
     const stat = parseProcStat(output);
@@ -416,9 +456,11 @@ export class ProfilingSession {
     if (!stat || stat.pid !== pid || uptime === null) return;
     if (this.appPidStartTime !== null && stat.startTime !== this.appPidStartTime) {
       // Same PID, different process: it died and the PID was reused between two ticks.
-      this.updatePid(pid, true);
+      this.updatePid(pid, true, stat.startTime, sampleTs);
+    } else {
+      this.appPidStartTime = stat.startTime;
+      this.store.startups.noteProcStartTime(pid, stat.startTime, sampleTs);
     }
-    this.appPidStartTime = stat.startTime;
 
     const reading: CpuReading = { ticks: stat.utime + stat.stime, atSec: uptime, threads: stat.numThreads };
     const usage = computeCpuUsage(this.cpuBaseline, reading, this.device.clkTck, this.device.cores);
@@ -476,7 +518,12 @@ export class ProfilingSession {
   }
 
   /** Apply a PID observation; `reused` marks a new process that got the same PID. */
-  private updatePid(pid: number | null, reused: boolean): void {
+  private updatePid(
+    pid: number | null,
+    reused: boolean,
+    procStartTime: number | null = null,
+    statSampledAt: number | null = null,
+  ): void {
     if (this.pidObserved && pid === this.appPid && !reused) return;
     const previous = this.appPid;
     const firstObservation = !this.pidObserved;
@@ -484,13 +531,18 @@ export class ProfilingSession {
     if (previous !== null) this.store.instances.endProcess(previous, this.now());
     this.pidObserved = true;
     this.appPid = pid;
-    this.appPidStartTime = null;
+    this.appPidStartTime = procStartTime;
     this.cpuBaseline = null;
     this.frameAggregator.reset();
     this.errors.resetParseMisses();
     this.logs.forgetResume();
     this.status = pid === null ? 'waiting_for_process' : 'running';
 
+    if (pid !== null) {
+      this.store.startups.noteProcessStart(pid, statSampledAt ?? this.now(), reused, procStartTime);
+    } else if (previous !== null) {
+      this.store.startups.noteProcessDied(previous, this.now());
+    }
     if (!firstObservation) {
       let kind: TimelineEventKind = 'process_restart';
       if (previous === null) kind = 'process_start';
@@ -575,6 +627,53 @@ export class ProfilingSession {
       'crashes',
       () => {
         if (!this.crashLogcat) this.followCrashes();
+      },
+      this.intervals.logcatRestartMs,
+    );
+  }
+
+  /**
+   * Follow `ActivityTaskManager` / `ActivityManager` INFO lines from session start so ADB-only mode captures
+   * `Start proc`, `Displayed` (TTID), and `Fully drawn` (TTFD) for the profiled package without needing `--pid`.
+   */
+  private followStartups(): void {
+    this.startupLogcat?.stop();
+    this.startupLogcat = null;
+    if (this.stopped) return;
+    let stream: LogcatStream | null = null;
+    try {
+      stream = startLogcatStream({
+        adb: this.adb,
+        serial: this.serial,
+        pid: null,
+        filterSpecs: ['ActivityTaskManager:I', 'ActivityManager:I', '*:S'],
+        legacyClock: this.device.legacyLogClock,
+        clockOffsetMs: this.device.clockOffsetMs,
+        ...(this.device.clockMeasured
+          ? { since: this.startedAt - this.device.clockOffsetMs }
+          : { historyLines: 1 }),
+        resume: this.startupLines.resume,
+        onEntry: (entry, deviceTs) => this.startupLines.add(entry, deviceTs),
+        onExit: (reason) => {
+          if (this.startupLogcat !== stream) return;
+          this.startupLogcat = null;
+          this.restartStartupsLater(`${reason}; restarting`);
+        },
+      });
+    } catch (error) {
+      this.restartStartupsLater(error);
+      return;
+    }
+    this.startupLogcat = stream;
+  }
+
+  private restartStartupsLater(reason: unknown): void {
+    if (this.stopped) return;
+    this.errors.report('startup', reason);
+    this.scheduler.schedule(
+      'startup',
+      () => {
+        if (!this.startupLogcat) this.followStartups();
       },
       this.intervals.logcatRestartMs,
     );

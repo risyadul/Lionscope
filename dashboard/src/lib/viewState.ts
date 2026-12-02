@@ -22,6 +22,7 @@ import {
   DEVICE_PROTOCOL_V7,
   DEVICE_PROTOCOL_V9,
   DEVICE_PROTOCOL_V10,
+  DEVICE_PROTOCOL_V15,
   isValidPackageName,
 } from '@lionscope/protocol/wire';
 import { isReady } from './devices.ts';
@@ -182,6 +183,11 @@ export function stallsEmptyState(input: StallsEmptyInput): StallsEmpty | null {
 /** The live SDK link speaks protocol v10 (saved-state reports, the savedStateTracking option). */
 export function isSavedStateCapable(sdk: SdkStatus | undefined): boolean {
   return sdk?.connected === true && (sdk.protocolVersion ?? 0) >= DEVICE_PROTOCOL_V10;
+}
+
+/** The live SDK link speaks protocol v15 (in-app startup phase breakdown and milestones). */
+export function isStartupCapable(sdk: SdkStatus | undefined): boolean {
+  return sdk?.connected === true && (sdk.protocolVersion ?? 0) >= DEVICE_PROTOCOL_V15;
 }
 
 /** The live SDK link speaks protocol v3 (inflation timing, view trees, the inflateTracking option). */

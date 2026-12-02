@@ -13,8 +13,10 @@ import type {
   StallSample,
   StrictModeSample,
   TimelineEvent,
+  TimelineEventKind,
   ViewTreeSample,
 } from '@lionscope/protocol';
+import { AppStartups } from './appStartups.ts';
 import { NetworkStore } from './networkStore.ts';
 import { SavedStateInstances } from './savedStateInstances.ts';
 import { TransactionFailures } from './transactionFailures.ts';
@@ -142,13 +144,21 @@ type Arrays = { [S in SampleStream]: StreamItems[S][] };
 
 export function emptySnapshot(): Required<Snapshot> {
   const streams = Object.fromEntries(SAMPLE_STREAMS.map((stream) => [stream, []])) as unknown as Arrays;
-  return { ...streams, screens: [], http: [], transactionFailures: [], savedStateInstances: [] };
+  return {
+    ...streams,
+    screens: [],
+    http: [],
+    transactionFailures: [],
+    savedStateInstances: [],
+    appStartups: [],
+  };
 }
 
 export interface SessionStoreOptions {
   windowMs: number;
   emit: (message: ServerMessage) => void;
   now: () => number;
+  packageName?: string;
 }
 
 /**
@@ -163,6 +173,8 @@ export class SessionStore {
   readonly transactions: TransactionFailures;
   /** The SDK's Activity instances (`liveActivities`; in the snapshot as `savedStateInstances`). */
   readonly instances: SavedStateInstances;
+  /** The session's app startup launches (kept all session, in the snapshot as `appStartups`). */
+  readonly startups: AppStartups;
   private readonly buffers: Buffers;
   private readonly screens: TimeWindowBuffer<ScreenEntry>;
 
@@ -194,6 +206,12 @@ export class SessionStore {
       emit: options.emit,
       now: options.now,
     });
+    this.startups = new AppStartups({
+      packageName: options.packageName ?? '',
+      emit: options.emit,
+      onMilestone: (event) => this.upsertEvent(event),
+      onMilestoneRemoved: (kind, startupRunId) => this.removeEvent(kind, startupRunId),
+    });
     this.transactions = new TransactionFailures({
       emit: options.emit,
       topScreenAt: (ts) => this.topScreenAt(ts),
@@ -223,6 +241,27 @@ export class SessionStore {
     if (fresh.length === 0) return;
     buffer.push(...fresh);
     for (const message of STREAMS[stream].toMessages(fresh)) this.options.emit(message);
+  }
+
+  /** Appends or replaces a startup milestone event keyed by `(kind, startupRunId)` and broadcasts it. */
+  upsertEvent(event: TimelineEvent): void {
+    if (event.startupRunId === undefined) {
+      this.append('events', event);
+      return;
+    }
+    this.buffers.events.upsert(
+      (existing) => existing.kind === event.kind && existing.startupRunId === event.startupRunId,
+      event,
+    );
+    this.options.emit({ type: 'event', event });
+  }
+
+  /** Removes a previously emitted startup milestone event keyed by `(kind, startupRunId)` and notifies clients. */
+  removeEvent(kind: TimelineEventKind, startupRunId: number): void {
+    const removed = this.buffers.events.remove(
+      (existing) => existing.kind === kind && existing.startupRunId === startupRunId,
+    );
+    if (removed) this.options.emit({ type: 'eventRemoved', kind, startupRunId });
   }
 
   /** The newest item of a stream. */
@@ -286,6 +325,7 @@ export class SessionStore {
       http: this.http.summaries(),
       transactionFailures: this.transactions.list(),
       savedStateInstances: this.instances.list(),
+      appStartups: this.startups.list(),
     };
   }
 

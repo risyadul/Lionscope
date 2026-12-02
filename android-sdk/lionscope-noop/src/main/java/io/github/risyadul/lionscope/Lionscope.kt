@@ -33,6 +33,13 @@ object Lionscope {
      * Exists so `addInterceptor(Lionscope.okHttpInterceptor())` compiles against both artifacts.
      */
     fun okHttpInterceptor(): Interceptor = PassThroughInterceptor.instance
+
+    /** Does nothing; exists so startup TTFD markers compile against both artifacts. */
+    fun reportFullyDrawn() = Unit
+
+    /** Does nothing; exists so custom startup milestones compile against both artifacts. */
+    @Suppress("UNUSED_PARAMETER")
+    fun markStartupMilestone(name: String) = Unit
 }
 
 /** Only loaded when [Lionscope.okHttpInterceptor] is called, so apps without OkHttp never need it. */

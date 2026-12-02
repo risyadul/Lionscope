@@ -104,6 +104,9 @@ internal interface LinkPort {
     /** [sendV8] for v11 messages: dropped unless the connection negotiated v11; held back without the link proof. */
     fun sendV11(sizeHint: Int, encode: () -> String?)
 
+    /** [sendV2] for v15 messages: dropped unless the connection negotiated v15. */
+    fun sendV15(sizeHint: Int, encode: () -> String?) = Unit
+
     /**
      * Closes the current connection (the link connects again by itself), as when the network breaks. Only for
      * runtime proofs ([StorageTestHooks.disconnectAfterNextCommit]).

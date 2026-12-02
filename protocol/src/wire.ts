@@ -7,7 +7,7 @@
  */
 
 /** Dashboard ↔ server. They ship together; a cached dashboard of another version shows a mismatch banner. */
-export const PROTOCOL_VERSION = 14;
+export const PROTOCOL_VERSION = 15;
 
 /** WebSocket path on the dashboard HTTP server. */
 export const WS_PATH = '/ws';
@@ -125,10 +125,16 @@ export interface LogEntry {
 /**
  * `transaction_too_large` (0.12.0): a binder call of the app failed as too large (TransactionFailure), from logcat, with
  * or without the SDK. `saved_state` (0.12.0): the SDK measured an Activity saved state of LARGE_SAVED_STATE_BYTES or
- * more (SavedStateSample); `detail` names it.
+ * more (SavedStateSample); `detail` names it. `startup_ttid` / `startup_ttfd`: app startup milestones (TTID / TTFD).
  */
 export type TimelineEventKind =
-  'process_start' | 'process_restart' | 'process_died' | 'transaction_too_large' | 'saved_state';
+  | 'process_start'
+  | 'process_restart'
+  | 'process_died'
+  | 'transaction_too_large'
+  | 'saved_state'
+  | 'startup_ttid'
+  | 'startup_ttfd';
 
 export interface TimelineEvent {
   ts: number;
@@ -138,6 +144,8 @@ export interface TimelineEvent {
   source?: 'adb' | 'sdk';
   /** Optional human-readable detail shown with the marker. */
   detail?: string;
+  /** Session-local startup run id for `startup_ttid` / `startup_ttfd` markers (used to upsert on enrichment). */
+  startupRunId?: number;
 }
 
 export type SessionStatus = 'idle' | 'waiting_for_process' | 'running' | 'error';
@@ -526,6 +534,108 @@ export const MAX_LIVE_ACTIVITIES = 64;
 /** Saved-state instances a session keeps: beyond this, the longest-closed go (live ones never). */
 export const MAX_SAVED_STATE_INSTANCES = 500;
 
+// ---------------------------------------------------------------------------
+// App Startup profiling: ADB launch timings (am start -W, Displayed / Fully drawn) + SDK v15 milestones
+// ---------------------------------------------------------------------------
+
+export type AppStartupType = 'cold' | 'warm' | 'hot' | 'unknown';
+export type AppStartupSource = 'adb' | 'sdk';
+export type AppStartupClassificationSource =
+  'am_start' | 'application_start_info' | 'process_start' | 'sdk_lifecycle' | 'unknown';
+
+export const APP_STARTUP_PHASE_KINDS = [
+  'process_init',
+  'content_providers',
+  'application_on_create',
+  'providers_and_app',
+  'activity_launch',
+  'activity_on_create',
+  'first_frame',
+  'to_fully_drawn',
+] as const;
+export type AppStartupPhaseKind = (typeof APP_STARTUP_PHASE_KINDS)[number];
+
+export interface AppStartupPhase {
+  kind: AppStartupPhaseKind;
+  /** Offset from startup origin (`ts`), ms. */
+  startMs: number;
+  /** Phase duration, ms. */
+  durationMs: number;
+}
+
+export interface AppStartupMilestone {
+  /** Standard milestone name or app-supplied startup marker. */
+  name: string;
+  /** Offset from startup origin (`ts`), ms. */
+  offsetMs: number;
+}
+
+export interface AmStartMetrics {
+  launchState: AppStartupType | null;
+  thisTimeMs: number | null;
+  totalTimeMs: number | null;
+  waitTimeMs: number | null;
+}
+
+/**
+ * One measured app launch (laptop clock), captured from a single source: either ADB (`am start -W`,
+ * `ActivityTaskManager` / `ActivityManager` `Displayed` & `Fully drawn` logcat lines, and `Start proc`)
+ * or the in-app debug SDK (device protocol v15). Rows are never merged across sources in the store; cold
+ * ADB and SDK rows whose `pid` and `processStartTicks` (`/proc/<pid>/stat` field 22) match 1:1 are linked
+ * at read time in `summarizeAppStartups`. Updates to the same run keep the same `id` (upsert).
+ */
+export interface AppStartupRun {
+  /** Server-assigned, increasing; a later `appStartup` with the same id replaces it. */
+  id: number;
+  /** Laptop epoch ms when the launch started. */
+  ts: number;
+  /** Laptop epoch ms when TTID completed; null if not yet observed. */
+  displayedTs: number | null;
+  /** Laptop epoch ms when TTFD completed; null if `reportFullyDrawn()` was not observed. */
+  fullyDrawnTs: number | null;
+  pid: number | null;
+  /**
+   * Kernel `/proc/<pid>/stat` field 22 (process start time in clock ticks since boot): from the server's
+   * `/proc/<pid>/stat` read on ADB rows, and from the SDK's own `/proc/self/stat` read on SDK rows.
+   */
+  processStartTicks?: number | null;
+  type: AppStartupType;
+  classificationSource: AppStartupClassificationSource;
+  /** Activity class or component name (`com.example.shop.MainActivity`), null if unknown. */
+  activity: string | null;
+  /** Time to Initial Display (ms). */
+  ttidMs: number | null;
+  /** Time to Full Display (ms). */
+  ttfdMs: number | null;
+  /** `am start -W` metrics on raw AM observations (or read-time associated ADB rows). */
+  amStart: AmStartMetrics | null;
+  /**
+   * Host `[before, after]` execution window of a raw `am start -W` observation when millisecond clock
+   * calibration was reliable; used at read time for order-independent AM ↔ Displayed association.
+   */
+  amWindow?: { before: number; after: number } | null;
+  /** `Displayed` logcat duration (ms), when observed. */
+  displayedMs: number | null;
+  /** `Displayed ... (total +Xms)` when a splash/trampoline activity preceded this one. */
+  displayedTotalMs: number | null;
+  /** `Fully drawn` logcat duration (ms), when observed. */
+  fullyDrawnLogMs: number | null;
+  /** `adb` for system/ADB observations; `sdk` for in-app debug SDK observations. */
+  source: AppStartupSource;
+  /** Non-overlapping startup phase durations relative to `ts`, populated on SDK runs. */
+  phases: AppStartupPhase[];
+  /** Key startup milestones as offsets from `ts` (ms), populated on SDK runs. */
+  milestones: AppStartupMilestone[];
+}
+
+export const MAX_STARTUP_PHASES = 16;
+export const MAX_STARTUP_MILESTONES = 32;
+export const MAX_STARTUP_RUNS = 50;
+export const MAX_STARTUP_NAME_CHARS = 128;
+export const MAX_STARTUP_DURATION_MS = 120_000;
+/** `Fully drawn` arriving within this window after TTID joins the matching ADB launch run. */
+export const FULLY_DRAWN_JOIN_MS = 60_000;
+
 export interface Snapshot {
   cpu: CpuSample[];
   memory: MemorySample[];
@@ -548,6 +658,8 @@ export interface Snapshot {
   transactionFailures?: TransactionFailure[];
   /** 0.12.0: the SDK's Activity instances (live, and closed ones in the window), oldest first. */
   savedStateInstances?: SavedStateInstance[];
+  /** App startup runs recorded during the session (kept all session, up to MAX_STARTUP_RUNS), oldest first. */
+  appStartups?: AppStartupRun[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1782,6 +1894,8 @@ export type ServerMessage =
   | { type: 'frames'; sample: FrameSample }
   | { type: 'logs'; entries: LogEntry[] }
   | { type: 'event'; event: TimelineEvent }
+  /** Removes a previously emitted startup marker when a run correction clears its TTID or TTFD. */
+  | { type: 'eventRemoved'; kind: TimelineEventKind; startupRunId: number }
   /**
    * Screen span update. If a span with the same `start` exists, replace it (the server re-sends a span with
    * `end` set when it closes on SDK disconnect / session stop). Otherwise it is a new top screen: close the
@@ -1797,6 +1911,10 @@ export type ServerMessage =
   | { type: 'savedState'; sample: SavedStateSample }
   /** 0.12.0. A TransactionTooLarge failure, new or updated (upsert by `failure.id`). */
   | { type: 'transactionFailure'; failure: TransactionFailure }
+  /** An app startup run, new or updated (upsert by `run.id`). */
+  | { type: 'appStartup'; run: AppStartupRun }
+  /** Removes app startup runs evicted from the server's retained set (server-authoritative eviction). */
+  | { type: 'appStartupRemoved'; ids: number[] }
   /**
    * 0.12.0. An Activity instance of the SDK, new or changed (upsert by `pid` and `id`). Closed ones leave by the
    * window like other samples (by `closedAt`); snapshots hold the authoritative list.
@@ -1990,7 +2108,7 @@ export const MAX_MOCK_CLIENT_MESSAGE_BYTES = 1024 * 1024;
  * SDKs keep working against older servers and vice versa. (A 0.1.0 server rejects any `protocolVersion` other
  * than 1 and closes the link on unknown types.)
  */
-export const DEVICE_PROTOCOL_VERSION = 14;
+export const DEVICE_PROTOCOL_VERSION = 15;
 export const MIN_DEVICE_PROTOCOL_VERSION = 1;
 /**
  * Message types per negotiated version. v1: hello, screen, frames, heartbeat / welcome, bye.
@@ -2044,6 +2162,8 @@ export const DEVICE_PROTOCOL_V12 = 12;
 export const DEVICE_PROTOCOL_V13 = 13;
 /** Original Network values and request completeness for copying a captured request as cURL. */
 export const DEVICE_PROTOCOL_V14 = 14;
+/** App startup milestones and phase breakdown (`appStartup`, session links only). */
+export const DEVICE_PROTOCOL_V15 = 15;
 /** Max bytes of one `httpRequest` / `httpResponse` line on a v7 link (a 64 KB body, JSON-escaped, and headers). */
 export const MAX_HTTP_LINE_BYTES = 256 * 1024;
 /** Max bytes of one server → SDK line (a `mock` with a 256 KB body in base64); the SDK skips longer ones. */
@@ -2360,6 +2480,29 @@ export type DeviceMessage =
       changes?: number;
       totalChangesDelta?: number;
       txMs?: number;
+    }
+  /**
+   * v15. In-app startup timing captured by the debug SDK (device wall-clock ms). Sent on session links once the first
+   * frame (TTID) is drawn, and updated once if `reportFullyDrawn()` (TTFD) is subsequently observed for the same
+   * launch (`runId` counts up per process from 1).
+   */
+  | {
+      type: 'appStartup';
+      runId: number;
+      ts: number;
+      launchType: AppStartupType;
+      classificationSource: 'application_start_info' | 'sdk_lifecycle';
+      activity: string;
+      ttidMs: number | null;
+      ttfdMs: number | null;
+      phases: AppStartupPhase[];
+      milestones: AppStartupMilestone[];
+      /** `/proc/self/stat` field 22 (process start time in clock ticks since boot), read off the main thread. */
+      processStartTicks?: number;
+      /** Random 64-bit hex id generated once per SDK process so tokenless processes never collide on PID reuse. */
+      processInstanceId?: string;
+      /** Monotonic per-run revision counter (1, 2, …) so out-of-order stale reports never overwrite newer state. */
+      revision?: number;
     };
 
 export type DeviceMessageType = DeviceMessage['type'];
