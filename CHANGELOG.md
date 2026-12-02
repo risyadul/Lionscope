@@ -19,6 +19,13 @@ All notable changes to Lionscope are documented here. The format is based on
 - Profiler timeline TTID/TTFD markers, a **Startup** side tab comparing Cold/Warm/Hot/Unknown medians with phase
   breakdowns and correlated stalls/inflations, and the `get_app_startup` MCP/CLI tool (`lionscope query app-startup`).
   See [App startup](docs/features/startup.md).
+- Emulator H.264 screen mirroring: when a working host `ffmpeg` H.264 encoder (zero-latency `h264_nvenc` or
+  `libx264` first, then `h264_qsv`, `h264_vaapi`, or `h264_videotoolbox`; configurable via `LIONSCOPE_FFMPEG`) and
+  browser WebCodecs are available, the server streams `RGBA8888` frames from `EmulatorController.streamScreenshot`,
+  encodes H.264 on the host with zero guest-side encoding overhead, and sends Annex B access units over
+  `/ws/screen` (with `?codec=auto|png|h264`). Automatically falls back to gRPC `PNG` when no working host
+  encoder or WebCodecs support is available or if runtime encoding/decoding fails. See
+  [Operating a device](docs/features/device.md).
 
 ## [0.13.0] - 2026-11-17
 
