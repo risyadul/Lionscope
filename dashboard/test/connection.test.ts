@@ -112,6 +112,8 @@ describe('parseServerMessage', () => {
       storageOutcome: true,
       appStartup: true,
       appStartupRemoved: true,
+      wirelessResult: true,
+      qrPairing: true,
       error: true,
     };
     for (const type of Object.keys(types)) {

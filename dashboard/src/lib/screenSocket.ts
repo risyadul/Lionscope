@@ -3,6 +3,7 @@
  * reconnect with backoff.
  */
 import type {
+  DeviceStreamPreset,
   ScreenClientMessage,
   ScreenCodecMode,
   ScreenErrorCode,
@@ -26,11 +27,13 @@ export function screenUrl(
   serial: string,
   size: ScreenSize,
   fpsCap?: ScreenFpsCap,
+  preset?: DeviceStreamPreset,
   codec?: ScreenCodecMode,
 ): string {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   const query = new URLSearchParams({ serial, size: String(size) });
   if (fpsCap !== undefined) query.set('fps', String(fpsCap));
+  if (preset !== undefined && preset !== 'standard') query.set('preset', preset);
   if (codec !== undefined && codec !== 'auto') query.set('codec', codec);
   return `${scheme}://${location.host}${SCREEN_WS_PATH}?${query.toString()}`;
 }
@@ -149,10 +152,10 @@ const OPEN = 1;
 const encoder = new TextEncoder();
 
 /** Stream settings: held until the socket opens (the URL it was opened with may predate them). */
-type HeldSetting = Extract<ScreenClientMessage, { type: 'setSize' | 'setFpsCap' }>;
+type HeldSetting = Extract<ScreenClientMessage, { type: 'setSize' | 'setFpsCap' | 'setPreset' }>;
 
 function isHeldSetting(msg: ScreenClientMessage): msg is HeldSetting {
-  return msg.type === 'setSize' || msg.type === 'setFpsCap';
+  return msg.type === 'setSize' || msg.type === 'setFpsCap' || msg.type === 'setPreset';
 }
 
 export function createScreenConnection(options: ScreenConnectionOptions): ScreenConnection {
