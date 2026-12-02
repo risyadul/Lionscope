@@ -16,8 +16,8 @@
 
 Flags win over environment variables. Without `LIONSCOPE_DASHBOARD_DIR`, the server serves the dashboard that
 ships next to it in the npm package, or `dashboard/dist` in a clone. Without `LIONSCOPE_FFMPEG`, the server
-probes `ffmpeg` on `PATH` for a working H.264 encoder (`h264_videotoolbox`, `h264_nvenc`, `h264_vaapi`,
-`h264_qsv`, or `libx264`) and automatically falls back to gRPC `PNG` if none works. There is no option to
+probes `ffmpeg` on `PATH` for a working H.264 encoder, in this order: `h264_nvenc`, `libx264`, `h264_qsv`,
+`h264_vaapi`, then `h264_videotoolbox` on macOS. It automatically falls back to gRPC `PNG` if none works. There is no option to
 listen on anything but `127.0.0.1`.
 
 ## Background lifecycle
