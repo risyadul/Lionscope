@@ -2,7 +2,7 @@
 
 # Operating a device
 
-Emulators and USB devices from the dashboard's Device column.
+Emulators, USB devices and wireless physical devices from the dashboard's Device column.
 
 <!-- /docs:added -->
 
@@ -37,13 +37,24 @@ you started yourself never is.
 
 Lionscope talks to the emulator's own gRPC endpoint, found through the emulator's discovery file
 (`avd/running/pid_<pid>.ini`, which holds its port and access token). Frames are captured by the emulator on
-the host side and sent as PNG only when the screen changes, so Android inside the emulator does no extra work
-and the app's measurements are not affected; an idle screen sends nothing. While the screen changes, the frame
-rate cap holds the emulator's stream back between frames (and while the browser is still receiving the last
-one), so the emulator doesn't encode frames that would only be dropped, and the last frame of every change (the
-settled screen) always arrives. On an M-series Mac at 540 px, a scrolling list streams at the cap; 30 fps sends
-about half the data of 60 fps (~20 vs ~41 Mbit/s) and costs the emulator noticeably less CPU. Pick 60 for smooth
-animations, 15 to save the most.
+the host side only when the screen changes, so Android inside the emulator does no encoding work and the
+app's measurements are not affected; an idle screen sends nothing.
+
+When the browser supports WebCodecs (Chrome, Firefox 130+, Safari 16.4+ on `localhost`) and a working host
+`ffmpeg` H.264 encoder is available (preferring zero-latency `baseline` encoders such as `h264_nvenc` or
+`libx264` for interactive input latency, with `h264_qsv`, `h264_vaapi`, and `h264_videotoolbox` fallbacks;
+configured via `LIONSCOPE_FFMPEG` or `PATH`), Lionscope requests `RGBA8888` frames over
+gRPC, encodes them on the host, and streams H.264 video to the browser's WebCodecs decoder. When no working
+`ffmpeg` encoder is available, the browser lacks WebCodecs, or the browser cannot decode the H.264 stream
+(or `/ws/screen` requests `codec=png`), Lionscope automatically falls back to gRPC `PNG` frames (the
+`/ws/screen` socket accepts `codec=auto|png|h264`, defaulting to `auto`).
+
+In both modes, while the screen changes, the frame rate cap holds the emulator's stream back between frames
+(and while the browser or encoder is still draining the last one), so the emulator doesn't capture frames
+that would only be dropped, and the last frame of every change (the settled screen) always arrives. Over
+PNG on an M-series Mac at 540 px, a scrolling list streams at the cap; 30 fps sends about half the data of
+60 fps (~20 vs ~41 Mbit/s) and costs the emulator noticeably less CPU. Pick 60 for smooth animations, 15 to
+save the most.
 
 If an emulator renders in software (SwiftShader, e.g. `-no-window` without `-gpu host`), the dashboard warns:
 frame times are then not representative of a device.
@@ -59,9 +70,52 @@ phone's screen stays on while it is mirrored (scrcpy's `stay_awake`); the previo
 The phone's hardware encoder sends H.264 video that the browser decodes with WebCodecs (Chrome, Firefox 130+,
 Safari 16.4+; the dashboard must be opened on `localhost`).
 
+Under the mirrored screen, next to Back/Home/Recents, the stream quality preset (**Standard** at 60 fps with
+scrcpy's default bitrate, **Wi-Fi** at 30 fps / 2 Mbps, or **Low** at 15 fps / 1 Mbps; **Standard** by default,
+remembered per browser) trades smoothness for lower bandwidth and latency on congested Wi-Fi networks. When a
+Wi-Fi stream drops, Lionscope cleans up that session's scrcpy forward and process (without disturbing other active
+mirrors) and shows reconnect progress with a **Reconnect now** action. Note that `stay_awake` only keeps the screen
+on while plugged in; on battery over Wi-Fi, Android sleeps at its normal display timeout until woken.
+
 The phone's hardware encoder does add a little work while it is mirrored, so close the Device column for the
 cleanest measurements.
 
 On Xiaomi / HyperOS (and some other OEM builds) the phone refuses injected input until **USB debugging (Security
 settings)** is turned on in Developer options; the screen still mirrors and the dashboard tells you what to turn
 on.
+
+## Wireless physical devices (Wi-Fi ADB)
+
+Click the **Connect wireless device** (Wi-Fi) button beside the device picker to connect to a physical device over
+wireless ADB (`adb connect <host>:<port>`). The dialog accepts any valid dotted-decimal IPv4, bracketed IPv6
+(`[fd00::1]:5555`), or hostname with port, and warns before connecting to any public IP (whether entered manually,
+picked from mDNS discovery, or discovered after pairing).
+
+- **Transport badges & Disconnect.** Physical devices show a **USB** or **Wi-Fi** badge next to the device picker
+  (and in the picker options). Selecting a wireless device shows a **Disconnect** button (`adb disconnect`); if a
+  profiling session is running on that device, Lionscope confirms before stopping the session and disconnecting.
+- **Same phone over USB and Wi-Fi.** If the same physical device is connected over both USB and Wi-Fi at the same
+  time, `adb devices` lists each transport separately, so both entries appear in the device picker; unplug USB or
+  disconnect the wireless entry if you only want one.
+- **AI agent tools.** `connect_device`, `disconnect_device`, `pair_device`, and `enable_wireless_adb` (under the
+  **Agent device control** permission) let agents pair, connect, hand off from USB to Wi-Fi, and disconnect
+  wireless devices on private IPv4 (`10/8`, `172.16/12`, `192.168/16`), link-local, IPv6 ULA (`fc00::/7`),
+  Tailscale (`100.64/10`), mDNS serials, or a `host:port` the user already connected from the dashboard during the
+  current server run. Other addresses are rejected.
+- **USB → Wi-Fi handoff.** Select a ready USB physical phone and click **Use Wi-Fi** next to the device picker.
+  After confirming that TCP/IP port `5555` stays open on the phone's Wi-Fi network until reboot (or `adb usb`),
+  Lionscope reads the phone's Wi-Fi IP first — if it is a public IP, Lionscope pauses before running `adb tcpip`
+  and asks you to confirm a one-shot prompt bound to the exact serial, IP address, and port (agents refuse public
+  IPs unless that exact `host:port` was already connected from the dashboard during the current server run) — then
+  runs `adb tcpip 5555`, connects wirelessly, and selects the new Wi-Fi entry so you can unplug USB.
+- **Android 11+ pairing code.** Switch to **Pair with code** in the Wireless device dialog, enter the pairing
+  IP:port and the 6-digit code shown on the phone, and optionally enter the separate connect port. If you leave the
+  connect port blank, Lionscope checks `adb mdns services` for a matching `_adb-tls-connect._tcp` endpoint and
+  connects automatically; otherwise it moves you to the **Connect** tab with the host pre-filled so you can enter
+  the connect port. Pairing codes are cleared immediately and never stored, logged, or echoed.
+- **QR code pairing & mDNS discovery.** Open **Pair with QR** in the Wireless device dialog to generate an
+  ephemeral `WIFI:T:ADB;S:<name>;P:<password>;;` QR code (rendered locally with `uqr`) and scan it from Android's
+  **Wireless debugging → Pair device with QR code**. Lionscope polls `adb mdns services` for the matching
+  `_adb-tls-pairing._tcp` advertisement, pairs automatically, and connects via `_adb-tls-connect._tcp` when
+  discovered. The **Connect** tab also lists nearby `_adb-tls-connect._tcp` devices discovered via `adb mdns
+services` for one-click connection.

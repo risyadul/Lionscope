@@ -19,6 +19,34 @@ All notable changes to Lionscope are documented here. The format is based on
 - Profiler timeline TTID/TTFD markers, a **Startup** side tab comparing Cold/Warm/Hot/Unknown medians with phase
   breakdowns and correlated stalls/inflations, and the `get_app_startup` MCP/CLI tool (`lionscope query app-startup`).
   See [App startup](docs/features/startup.md).
+- Emulator H.264 screen mirroring: when a working host `ffmpeg` H.264 encoder (zero-latency `h264_nvenc` or
+  `libx264` first, then `h264_qsv`, `h264_vaapi`, or `h264_videotoolbox`; configurable via `LIONSCOPE_FFMPEG`) and
+  browser WebCodecs are available, the server streams `RGBA8888` frames from `EmulatorController.streamScreenshot`,
+  encodes H.264 on the host with zero guest-side encoding overhead, and sends Annex B access units over
+  `/ws/screen` (with `?codec=auto|png|h264`). Automatically falls back to gRPC `PNG` when no working host
+  encoder or WebCodecs support is available or if runtime encoding/decoding fails. See
+  [Operating a device](docs/features/device.md).
+- Physical-device stream presets and wireless resilience: selectable **Standard** (60 fps, default bitrate),
+  **Wi-Fi** (30 fps, 2 Mbps), and **Low** (15 fps, 1 Mbps) scrcpy stream presets in the Device column (keeping
+  existing USB behavior as default), validated `max_fps` and `video_bit_rate` in `scrcpyServerArgs`, automatic
+  leftover scrcpy/forward cleanup and clear reconnect feedback on Wi-Fi drops, and documentation for battery
+  screen-sleep behavior over Wi-Fi.
+- USB → Wi-Fi handoff: **Use Wi-Fi** button beside the device picker for ready USB phones (with a confirmation
+  dialog noting that port 5555 stays open until reboot) and `enable_wireless_adb` agent tool to read the phone's
+  Wi-Fi IP, run `adb tcpip 5555`, and connect wirelessly.
+- Wireless QR pairing and mDNS discovery: **Pair with QR** generates an ephemeral
+  `WIFI:T:ADB;S:<name>;P:<password>;;` QR code (using `uqr`), polls `adb mdns services` for the matching
+  `_adb-tls-pairing._tcp` service, pairs, and connects automatically; the **Connect** tab lists discovered
+  `_adb-tls-connect._tcp` wireless devices for one-click connection.
+- Android 11+ wireless pairing by 6-digit code: **Pair with code** tab in the dashboard Wireless dialog and
+  `pair_device` agent tool (`adb pair`), followed by automatic connection via an explicit connect port or mDNS
+  (`_adb-tls-connect._tcp`) discovery, or pre-filled fallback to the Connect tab when the separate connect port is
+  needed. Pairing codes are redacted in `describeArgs`, scrubbed from errors, and never stored, logged, or echoed.
+- Wireless ADB connect and disconnect: connect physical Android devices by `host:port` (IPv4, bracketed IPv6, or
+  hostname) or mDNS serial from the dashboard's **Connect wireless device** dialog (with a warning for public IP
+  addresses) or the `connect_device` / `disconnect_device` agent tools (restricted to private/LAN, link-local, IPv6
+  ULA, Tailscale, mDNS serials, or a `host:port` connected from the dashboard in the current server run). The device
+  picker shows **USB** / **Wi-Fi** transport badges and a **Disconnect** action for wireless devices.
 - Deterministic E2E reproduce and verify tools for MCP and `lionscope query`:
   - App setup: `open_deep_link`, `list_app_permissions`, `set_app_permissions`, `clear_app_data`, and `install_apk`
     (with symlink rejection and descriptor-backed staging).
@@ -32,6 +60,11 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Changed
 
+- Device serials are validated more strictly before they reach adb: serials starting with `-`, hostnames with
+  underscores or trailing hyphens, and zero-padded IPv4 octets or ports (for example `my_host:5555` or
+  `192.168.001.5:5555`) are no longer listed. Connect such a device by its canonical IP address instead.
+- `enable_wireless_adb` is marked destructive in its MCP annotations, so clients that confirm destructive tools
+  ask before an agent opens the phone's adb TCP/IP port.
 - `stop_session` and `shutdown_emulator` restore orientation, dark mode and font scale changed by the agent before
   they finish. `shutdown_emulator` refuses to shut down when that restore fails unless `force: true` is passed; the
   dashboard's **Shutdown** button restores on a best-effort basis and shuts down anyway.

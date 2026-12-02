@@ -43,6 +43,32 @@ const MAX_EXEC_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 /** An intent's `key` extra: the link key handed to the app (device/linkKey.ts). */
 const KEY_EXTRA = /(--es key )\S+/g;
+/** Global adb flags that consume a following argument before the subcommand. */
+const ADB_FLAGS_WITH_VALUE: ReadonlySet<string> = new Set(['-s', '-t', '-H', '-P', '-L']);
+
+/** Index of the adb subcommand (skipping leading global options), or -1 if none. */
+function adbSubcommandIndex(args: readonly string[]): number {
+  let i = 0;
+  while (i < args.length) {
+    const arg = args[i]!;
+    if (ADB_FLAGS_WITH_VALUE.has(arg)) {
+      i += 2;
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      i += 1;
+      continue;
+    }
+    return i;
+  }
+  return -1;
+}
+
+/** Replace every literal occurrence of `secret` with `<redacted>` so errors and logs never echo it. */
+export function scrubSecret(text: string, secret: string): string {
+  return secret.length > 0 ? text.replaceAll(secret, '<redacted>') : text;
+}
+
 /** An intent's `-d <uri>` data argument inside a single `am start`/`am broadcast` shell command string. */
 const AM_DATA_URI_INLINE =
   /(\bam\s+(?:start(?:-activity)?|broadcast)\b[^\r\n]*?(?:\s)-d\s+)('[^']*(?:'\\''[^']*)*'|\S+)/g;
@@ -87,18 +113,32 @@ function extractIntentDataUris(args: readonly string[]): string[] {
   return uris;
 }
 
+/** `adb pair <host:port> <code>` arguments after the target: a pairing code/password. */
+function pairSecrets(args: readonly string[]): string[] {
+  const subcommandIdx = adbSubcommandIndex(args);
+  if (subcommandIdx === -1 || args[subcommandIdx] !== 'pair') return [];
+  return args.slice(subcommandIdx + 2).filter((value) => value.length > 0);
+}
+
 /**
- * Typed text can be a password, a link key is a secret, and an `am start`/`am broadcast` intent `-d <uri>` can
- * carry auth tokens or opaque path credentials: none of them ever reach an error message or a log line.
+ * Typed text can be a password, a link key is a secret, `adb pair <host:port> <code>` carries a pairing
+ * code/password, and an `am start`/`am broadcast` intent `-d <uri>` can carry auth tokens or opaque path
+ * credentials: none of them ever reach an error message or a log line.
  * ADB's own `-d` (USB device selector, e.g. `adb -d get-state`) is NOT masked.
  */
 export function describeArgs(args: readonly string[]): string {
+  const subcommandIdx = adbSubcommandIndex(args);
+  const isPair = subcommandIdx !== -1 && args[subcommandIdx] === 'pair';
   const shellIdx = args.indexOf('shell');
   const isAmArray = shellIdx !== -1 && args[shellIdx + 1] === 'am';
   const out: string[] = [];
   let redactNextDataUri = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
+    if (isPair && i >= subcommandIdx + 2) {
+      out.push('<redacted>');
+      continue;
+    }
     if (redactNextDataUri) {
       redactNextDataUri = false;
       out.push('<redacted>');
@@ -122,13 +162,20 @@ export function describeArgs(args: readonly string[]): string {
   return out.join(' ');
 }
 
-function scrubKnownSecrets(text: string, secrets: readonly string[]): string {
-  let out = text;
-  for (const secret of secrets) {
-    if (secret.length > 0 && out.includes(secret)) {
-      out = out.replaceAll(secret, '<redacted>');
+/** Secret values present in an adb argv array that must never leak via stderr into constructed errors. */
+function extractArgSecrets(args: readonly string[]): string[] {
+  const secrets = [...pairSecrets(args), ...extractIntentDataUris(args)];
+  for (const arg of args) {
+    for (const match of arg.matchAll(/--es key (\S+)/g)) {
+      if (match[1]) secrets.push(match[1]);
     }
   }
+  return secrets;
+}
+
+function scrubKnownSecrets(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const secret of secrets) out = scrubSecret(out, secret);
   return redactLogText(out);
 }
 
@@ -147,7 +194,7 @@ export function createAdb(adbPath: string): Adb {
         reject(new Error(`adb ${describeArgs(args)} aborted`));
         return;
       }
-      const secrets = [...extractIntentDataUris(args), ...(options.redactValues ?? [])];
+      const secrets = [...extractArgSecrets(args), ...(options.redactValues ?? [])];
       execFile(
         adbPath,
         [...args],
@@ -250,12 +297,12 @@ export function execBinary(adb: Adb, args: readonly string[], options: ExecBinar
     const maybeDone = () => {
       if (!ended || exitCode === undefined) return;
       if (exitCode === 0) finish(null);
-      else
-        finish(
-          new Error(
-            `adb ${describeArgs(args)} failed: ${stderr.trim() ? redactLogText(stderr.trim()) : `exit code ${exitCode}`}`,
-          ),
-        );
+      else {
+        const detail = stderr.trim()
+          ? scrubKnownSecrets(stderr.trim(), extractArgSecrets(args))
+          : `exit code ${exitCode}`;
+        finish(new Error(`adb ${describeArgs(args)} failed: ${detail}`));
+      }
     };
     const timer = setTimeout(
       () => finish(new Error(`adb ${describeArgs(args)} timed out`)),

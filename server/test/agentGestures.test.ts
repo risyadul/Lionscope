@@ -541,22 +541,12 @@ describe('pinch', () => {
     const coordinator = new MirrorTouchCoordinator();
     const clientA = new FakeEmulatorClient();
     const clientB = new FakeEmulatorClient();
-    const sessionA = new ScreenSession(
-      new FakeScreenSocket(),
-      clientA,
-      'emulator-5554',
-      720,
-      30,
-      coordinator,
-    );
-    const sessionB = new ScreenSession(
-      new FakeScreenSocket(),
-      clientB,
-      'emulator-5554',
-      720,
-      30,
-      coordinator,
-    );
+    const sessionA = new ScreenSession(new FakeScreenSocket(), clientA, 'emulator-5554', 720, 30, {
+      touchCoordinator: coordinator,
+    });
+    const sessionB = new ScreenSession(new FakeScreenSocket(), clientB, 'emulator-5554', 720, 30, {
+      touchCoordinator: coordinator,
+    });
     await Promise.all([sessionA.start(), sessionB.start()]);
 
     try {
@@ -617,7 +607,7 @@ describe('pinch', () => {
       'emulator-5556',
       720,
       30,
-      coordinator,
+      { touchCoordinator: coordinator },
     );
     await recoverSession.start();
     try {

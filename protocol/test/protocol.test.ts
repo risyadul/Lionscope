@@ -33,29 +33,74 @@ import {
   parseClientMessage,
   parseDeviceMessage,
   parseScreenClientMessage,
+  DEFAULT_SCREEN_CODEC_MODE,
+  isValidScreenCodecMode,
   isValidScreenFpsCap,
   MAX_SCREEN_FPS_CAP,
   MIN_SCREEN_FPS_CAP,
+  SCREEN_BINARY_KIND,
+  SCREEN_CODEC_MODES,
   SCREEN_FPS_CAPS,
   SCREEN_SIZES,
+  SCREEN_VIDEO_FLAG,
+  SCREEN_VIDEO_HEADER_BYTES,
   STALL_THRESHOLDS_MS,
 } from '../src/index.ts';
-import type { DeviceMessage, SdkFrame, StackFrame } from '../src/index.ts';
+import type { DeviceMessage, ScreenCodec, ScreenCodecMode, SdkFrame, StackFrame } from '../src/index.ts';
+import {
+  DEFAULT_SCREEN_CODEC_MODE as WIRE_DEFAULT_SCREEN_CODEC_MODE,
+  isValidScreenCodecMode as wireIsValidScreenCodecMode,
+  SCREEN_CODEC_MODES as WIRE_SCREEN_CODEC_MODES,
+} from '../src/wire.ts';
 
 const GOLDEN_LINES = readFileSync(new URL('../fixtures/device-messages.ndjson', import.meta.url), 'utf8')
   .split('\n')
   .filter((line) => line.trim() !== '');
 
 describe('isValidSerial', () => {
-  it.each(['emulator-5554', 'R58M123ABC', '192.168.1.5:5555', 'adb-R58M._adb-tls-connect._tcp'])(
-    'accepts %s',
-    (serial) => {
-      expect(isValidSerial(serial)).toBe(true);
-    },
-  );
+  it.each([
+    'emulator-5554',
+    'R58M123ABC',
+    '192.168.1.5:5555',
+    '[fd00::1]:5555',
+    '[::ffff:192.168.1.20]:5555',
+    'vsock:2:5555',
+    'vsock:2:70000',
+    'usb:1-2.3',
+    'usb:5555',
+    'USB:5555',
+    'TCP:5555',
+    'tcp:5555',
+    'tcp:127.0.0.1:5555',
+    'localabstract:adb_test',
+    'adb-R58M._adb-tls-connect._tcp',
+    'adb-SAMPLE._adb._tcp',
+    'lab._adb-tls-connect._tcp',
+  ])('accepts %s', (serial) => {
+    expect(isValidSerial(serial)).toBe(true);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'listApps', serial })).ok,
+      `serialSchema accepts ${serial}`,
+    ).toBe(true);
+  });
 
-  it.each(['', 'a b', 'emu;rm -rf /', '$(id)', 'x'.repeat(129), "emu'1"])('rejects %j', (serial) => {
+  it.each([
+    '',
+    '-s',
+    'a b',
+    'emu;rm -rf /',
+    '$(id)',
+    'x'.repeat(129),
+    "emu'1",
+    '[192.168.1.1::1]:5555',
+    '[fd00::1]:99999',
+    '0x7f.1:5555',
+  ])('rejects %j', (serial) => {
     expect(isValidSerial(serial)).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'listApps', serial })).ok,
+      `serialSchema rejects ${serial}`,
+    ).toBe(false);
   });
 });
 
@@ -302,6 +347,30 @@ describe('isValidScreenFpsCap', () => {
     for (const fps of [5, 6, 15, 30, 45, 59, 60]) expect(isValidScreenFpsCap(fps)).toBe(true);
     for (const fps of [0, 4, 61, -5, 4.99, 45.5, 60.0001, NaN, Infinity, '45', null, undefined])
       expect(isValidScreenFpsCap(fps)).toBe(false);
+  });
+});
+
+describe('isValidScreenCodecMode', () => {
+  it('accepts auto, png, and h264 from both index and wire exports and rejects everything else', () => {
+    expect(SCREEN_CODEC_MODES).toEqual(['auto', 'png', 'h264']);
+    expect(DEFAULT_SCREEN_CODEC_MODE).toBe('auto');
+    expect(WIRE_SCREEN_CODEC_MODES).toBe(SCREEN_CODEC_MODES);
+    expect(WIRE_DEFAULT_SCREEN_CODEC_MODE).toBe(DEFAULT_SCREEN_CODEC_MODE);
+    expect(wireIsValidScreenCodecMode).toBe(isValidScreenCodecMode);
+
+    const accepted: ScreenCodecMode[] = ['auto', 'png', 'h264'];
+    for (const mode of accepted) expect(isValidScreenCodecMode(mode)).toBe(true);
+
+    for (const bad of ['', 'AUTO', 'vp8', 'raw', 0, null, undefined, {}, ['auto']]) {
+      expect(isValidScreenCodecMode(bad)).toBe(false);
+    }
+
+    // Backwards-compatible existing video contracts remain intact.
+    const codecs: ScreenCodec[] = ['png', 'h264'];
+    expect(codecs).toEqual(['png', 'h264']);
+    expect(SCREEN_BINARY_KIND).toEqual({ frame: 1, screenshot: 2, video: 3 });
+    expect(SCREEN_VIDEO_HEADER_BYTES).toBe(10);
+    expect(SCREEN_VIDEO_FLAG).toEqual({ config: 1, key: 2 });
   });
 });
 

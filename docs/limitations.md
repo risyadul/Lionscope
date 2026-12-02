@@ -39,11 +39,23 @@
   parent and also on their own, and only inflation on the main thread through the Activity's inflater is seen:
   layouts inflated on a background thread, from an application-context inflater or by Compose are not.
 - **Screen mirroring.** Emulators need a discovery file with a gRPC port and token (tested with emulator 36.6).
-  AVDs have no mouse, so the wheel scrolls with a short touch drag, and typed keys are reliable for printable
+  Host-side emulator H.264 mirroring requires a working `ffmpeg` (`LIONSCOPE_FFMPEG` or on `PATH`) with
+  `h264_videotoolbox`, `h264_nvenc`, `h264_vaapi`, `h264_qsv`, or `libx264` and a browser with WebCodecs
+  (`localhost`); otherwise emulator mirroring falls back to gRPC `PNG`. AVDs have no mouse, so the wheel
+  scrolls with a short touch drag, and typed keys are reliable for printable
   ASCII (the emulator may drop other characters); use paste for anything else. Physical devices need a browser
   with WebCodecs H.264 decoding, and rotating from the dashboard only works where the app allows rotation; the
   mirrored video is the phone's own encoder output, so quality and latency depend on the phone. The discovery locations for Linux and Windows follow Android Studio's and have not
   been tried on those systems yet.
+- **Dual USB and Wi-Fi listing.** A physical phone connected over both USB and wireless ADB at the same time is
+  listed twice in the device picker (once per adb transport); Lionscope does not merge duplicate transports.
+- **Screen sleep on battery over Wi-Fi.** Physical-device mirroring passes scrcpy's `stay_awake=true`, which uses
+  Android's `stay_on_while_plugged_in` setting and only keeps the display awake while the phone has USB or AC
+  power. On battery over Wi-Fi, Android turns the screen off at its normal display timeout and the H.264 stream
+  pauses until you wake the phone (or press Power / Back in the Device column).
+- **mDNS discovery reliability.** `adb mdns services` reliability varies across Android platform-tools versions
+  and host networks (particularly on macOS or networks blocking multicast). If QR pairing or nearby device
+  discovery does not find your phone, use **Pair with code** and manual `IP:port` connect instead.
 - Memory uses `dumpsys meminfo --local`: the same App Summary numbers, without asking the app to dump its
   runtime stats (which would force a GC on every poll). It still costs ~0.3–2 s, so memory is sampled every 3 s.
 - Jank follows Android's own definition on API 31+ (frame finished after its deadline); "slow" frames are those

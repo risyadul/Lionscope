@@ -237,7 +237,9 @@ read them before assuming the action worked. `type_text` inserts at the caret, w
 tapped: to add to a filled field use `type_text --text <text> --mode append`, to overwrite it `--mode replace`
 (with `--text ""` it clears the field). `launch_app` starts an app and `stop_app` force-stops one (its unsaved
 state is lost, unlike HOME); `boot_emulator` / `shutdown_emulator` manage AVDs (shut down only an emulator you
-booted, or with the user's OK). There are no power, lock or unlock keys: never try to unlock a phone.
+booted, or with the user's OK). `connect_device`, `pair_device` and `disconnect_device` attach physical devices
+over Wi-Fi (private network addresses only); `enable_wireless_adb` switches a USB phone to Wi-Fi and leaves its
+adb port open until reboot, so ask the user first. There are no power, lock or unlock keys: never try to unlock a phone.
 `tap_element` refuses an element under the soft keyboard: hide it with `press_key --key back` first, then tap
 again (`scroll_to` doesn't account for the keyboard). `tap` and `swipe` take `--read-back` to compare screenshots from before and after (`screenChanged`,
 `changedShare`), which also sees a map or canvas the UI tree doesn't; `false` is reliable, `true` may be a caret
