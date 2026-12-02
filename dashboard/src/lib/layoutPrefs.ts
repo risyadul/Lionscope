@@ -10,6 +10,7 @@ export const LAYOUT_KEYS = {
   screenSize: 'lionscope.layout.screenSize',
   screenFpsCap: 'lionscope.layout.screenFpsCap',
   screenPreset: 'lionscope.layout.screenPreset',
+  screenPresetWireless: 'lionscope.layout.screenPresetWireless',
   clipboardShare: 'lionscope.layout.clipboardShare',
   viewMode: 'lionscope.layout.viewMode',
   stallsBreakdown: 'lionscope.layout.stallsBreakdown',

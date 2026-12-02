@@ -71,11 +71,13 @@ The phone's hardware encoder sends H.264 video that the browser decodes with Web
 Safari 16.4+; the dashboard must be opened on `localhost`).
 
 Under the mirrored screen, next to Back/Home/Recents, the stream quality preset (**Standard** at 60 fps with
-scrcpy's default bitrate, **Wi-Fi** at 30 fps / 2 Mbps, or **Low** at 15 fps / 1 Mbps; **Standard** by default,
-remembered per browser) trades smoothness for lower bandwidth and latency on congested Wi-Fi networks. When a
-Wi-Fi stream drops, Lionscope cleans up that session's scrcpy forward and process (without disturbing other active
-mirrors) and shows reconnect progress with a **Reconnect now** action. Note that `stay_awake` only keeps the screen
-on while plugged in; on battery over Wi-Fi, Android sleeps at its normal display timeout until woken.
+scrcpy's default bitrate, **Wi-Fi** at 30 fps / 2 Mbps, or **Low** at 15 fps / 1 Mbps) trades smoothness for lower
+bandwidth and latency on congested Wi-Fi networks. A USB phone starts at **Standard** and a phone connected over
+Wi-Fi starts at **Wi-Fi**; each connection type remembers its own choice per browser. If a Wi-Fi mirror still lags,
+try **Low**, move closer to the router, or compare over USB: a crowded or weak network can carry less than 1 Mbps.
+When a Wi-Fi stream drops, Lionscope cleans up that session's scrcpy forward and process (without disturbing other
+active mirrors) and shows reconnect progress with a **Reconnect now** action. Note that `stay_awake` only keeps the
+screen on while plugged in; on battery over Wi-Fi, Android sleeps at its normal display timeout until woken.
 
 The phone's hardware encoder does add a little work while it is mirrored, so close the Device column for the
 cleanest measurements.

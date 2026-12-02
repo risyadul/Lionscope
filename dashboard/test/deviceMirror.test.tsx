@@ -333,7 +333,23 @@ describe('physical device errors', () => {
     expect((screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('sends setPreset when switching stream quality preset and shows wireless reconnect feedback on drops', async () => {
+  it('a USB phone starts at Standard, and its preset choice stays separate from Wi-Fi phones', async () => {
+    window.localStorage.setItem('lionscope.layout.screenPresetWireless', 'low');
+    renderPhone({ ...PHONE, transport: 'usb' });
+    const socket = FakeScreenSocket.latest();
+    expect(socket.url).not.toContain('preset=');
+    act(() => {
+      socket.open();
+      socket.receiveJson(DEVICE_SCREEN_INFO);
+    });
+    const presetSelect = screen.getByLabelText('Stream quality preset') as HTMLSelectElement;
+    expect(presetSelect.value).toBe('standard');
+    fireEvent.change(presetSelect, { target: { value: 'wifi' } });
+    expect(window.localStorage.getItem('lionscope.layout.screenPreset')).toBe('wifi');
+    expect(window.localStorage.getItem('lionscope.layout.screenPresetWireless')).toBe('low');
+  });
+
+  it('a Wi-Fi phone starts at the Wi-Fi preset, sends setPreset on change and shows reconnect feedback on drops', async () => {
     const wifiPhone: DeviceInfo = {
       serial: '192.168.1.42:5555',
       state: 'device',
@@ -352,6 +368,7 @@ describe('physical device errors', () => {
       />,
     );
     const socket = FakeScreenSocket.latest();
+    expect(socket.url).toContain('preset=wifi');
     act(() => {
       socket.open();
       socket.receiveJson({ ...DEVICE_SCREEN_INFO, serial: wifiPhone.serial });
@@ -361,9 +378,11 @@ describe('physical device errors', () => {
     await flush();
 
     const presetSelect = screen.getByLabelText('Stream quality preset') as HTMLSelectElement;
-    expect(presetSelect.value).toBe('standard');
-    fireEvent.change(presetSelect, { target: { value: 'wifi' } });
-    expect(socket.messages()).toContainEqual({ type: 'setPreset', preset: 'wifi' });
+    expect(presetSelect.value).toBe('wifi');
+    fireEvent.change(presetSelect, { target: { value: 'low' } });
+    expect(socket.messages()).toContainEqual({ type: 'setPreset', preset: 'low' });
+    expect(window.localStorage.getItem('lionscope.layout.screenPresetWireless')).toBe('low');
+    expect(window.localStorage.getItem('lionscope.layout.screenPreset')).toBeNull();
 
     // Dropping the wireless socket shows clear Wi-Fi reconnect feedback + Reconnect now action.
     act(() => {
@@ -377,6 +396,6 @@ describe('physical device errors', () => {
     expect(screen.getByText(/Wi-Fi connection dropped.*reconnecting \(attempt 1\)/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect now' }));
     expect(FakeScreenSocket.instances).toHaveLength(2);
-    expect(FakeScreenSocket.latest().url).toContain('preset=wifi');
+    expect(FakeScreenSocket.latest().url).toContain('preset=low');
   });
 });

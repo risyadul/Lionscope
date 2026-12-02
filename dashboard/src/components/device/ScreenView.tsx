@@ -52,8 +52,15 @@ function parseScreenSize(raw: string | null): ScreenSize {
   return SCREEN_SIZES.find((size) => String(size) === raw) ?? DEFAULT_SCREEN_SIZE;
 }
 
+/** A phone on Wi-Fi starts at the Wi-Fi preset: the USB default (60 fps, scrcpy's ~8 Mbps) lags on most networks. */
+const DEFAULT_WIRELESS_STREAM_PRESET: DeviceStreamPreset = 'wifi';
+
 function parseStreamPreset(raw: string | null): DeviceStreamPreset {
   return isValidDeviceStreamPreset(raw) ? raw : DEFAULT_DEVICE_STREAM_PRESET;
+}
+
+function parseWirelessStreamPreset(raw: string | null): DeviceStreamPreset {
+  return isValidDeviceStreamPreset(raw) ? raw : DEFAULT_WIRELESS_STREAM_PRESET;
 }
 
 const STREAM_PRESET_OPTIONS: readonly { value: DeviceStreamPreset; label: string; title: string }[] = [
@@ -232,8 +239,18 @@ type Props = {
 export function ScreenView({ serial, name, label, kind, transport, isVisible, endTool }: Props) {
   const [size, setSize] = useStoredState<ScreenSize>(LAYOUT_KEYS.screenSize, parseScreenSize);
   const [fpsCap, setFpsCap] = useStoredState<ScreenFpsCap>(LAYOUT_KEYS.screenFpsCap, parseStoredFpsCap);
-  const [preset, setPreset] = useStoredState<DeviceStreamPreset>(LAYOUT_KEYS.screenPreset, parseStreamPreset);
+  // USB and Wi-Fi each remember their own preset, so a choice made for one never slows down the other.
+  const [usbPreset, setUsbPreset] = useStoredState<DeviceStreamPreset>(
+    LAYOUT_KEYS.screenPreset,
+    parseStreamPreset,
+  );
+  const [wirelessPreset, setWirelessPreset] = useStoredState<DeviceStreamPreset>(
+    LAYOUT_KEYS.screenPresetWireless,
+    parseWirelessStreamPreset,
+  );
   const isWireless = transport === 'wireless';
+  const preset = isWireless ? wirelessPreset : usbPreset;
+  const setPreset = isWireless ? setWirelessPreset : setUsbPreset;
   const [fpsNote, setFpsNote] = useState<string | null>(null);
   useEffect(() => {
     if (fpsNote === null) return;
