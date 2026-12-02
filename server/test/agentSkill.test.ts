@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
-import { inputJsonSchema } from '../src/agent/registry.ts';
+import { AGENT_TOOLS, inputJsonSchema } from '../src/agent/registry.ts';
 import type { AgentTool } from '../src/agent/tool.ts';
 import { resolveTool } from '../src/cli/queryCommand.ts';
 
@@ -14,11 +14,18 @@ const cli = JSON.parse(read('cli/package.json')) as { version: string; mcpName: 
 
 const skill = read('skills/lionscope/SKILL.md');
 const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? '';
+/** The per-task references SKILL.md sends the agent to; they ship in the same folder. */
+const referenceFiles = readdirSync(root('skills/lionscope/references'))
+  .filter((name) => name.endsWith('.md'))
+  .sort();
+const references = referenceFiles.map((name) => read(`skills/lionscope/references/${name}`));
 /** Code spans, also those wrapped over lines, as words. */
 // Fenced blocks first: their backticks would pair up with the spans' and shift every span after them.
-const spans = [...skill.replace(/```[\s\S]*?```/g, '').matchAll(/`([^`]+)`/g)].map((m) =>
-  (m[1] ?? '').trim().split(/\s+/),
-);
+const spansOf = (text: string) =>
+  [...text.replace(/```[\s\S]*?```/g, '').matchAll(/`([^`]+)`/g)].map((m) =>
+    (m[1] ?? '').trim().split(/\s+/),
+  );
+const spans = [skill, ...references].flatMap(spansOf);
 /** Flags of the CLI itself, valid on any call. */
 const GLOBAL_FLAGS = new Set(['allowDeviceControl', 'allowNetworkBodies', 'json', 'port', 'list']);
 const camel = (flag: string) => flag.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
@@ -72,9 +79,23 @@ describe('agent skill', () => {
   });
 
   it('pins the npm package and the SDK to the release version', () => {
-    const pins = [...skill.matchAll(/lionscope(?:-noop)?[@:](\d+\.\d+\.\d+)/g)].map((m) => m[1]);
-    expect(pins.length).toBeGreaterThanOrEqual(4);
-    expect(new Set(pins)).toEqual(new Set([cli.version]));
+    const pinsOf = (text: string) =>
+      [...text.matchAll(/lionscope(?:-noop)?[@:](\d+\.\d+\.\d+)/g)].map((m) => m[1]);
+    expect(pinsOf(skill).length).toBeGreaterThanOrEqual(4);
+    expect(new Set([skill, ...references].flatMap(pinsOf))).toEqual(new Set([cli.version]));
+  });
+
+  it('links every reference from SKILL.md, and every link resolves', () => {
+    expect(referenceFiles.length).toBeGreaterThan(0);
+    const linked = [...skill.matchAll(/\]\((references\/[^)#]+)\)/g)].map((m) => m[1]!);
+    for (const target of linked) expect(existsSync(root(`skills/lionscope/${target}`)), target).toBe(true);
+    expect([...new Set(linked)].sort()).toEqual(referenceFiles.map((name) => `references/${name}`));
+  });
+
+  it('mentions every agent tool somewhere in the skill', () => {
+    const text = [skill, ...references].join('\n');
+    const missing = AGENT_TOOLS.map((tool) => tool.name).filter((name) => !text.includes(`\`${name}`));
+    expect(missing).toEqual([]);
   });
 
   it('calls only tools, arguments and values the server has', () => {

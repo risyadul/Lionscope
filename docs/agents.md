@@ -166,12 +166,14 @@ reach `localhost`.
 
 ## Agent skill
 
-The MCP tools say what each call does; the **Lionscope skill** (`skills/lionscope/SKILL.md`) tells an agent how to
-use them for a task: where to start, the playbooks for a janky screen, a blocked main thread (by line and by
-origin), the element the user picked in the Inspector (and trying a fix with a live edit), the app's requests and
-mocked error states, and checking a fix before and after. It works with or without the MCP server: without one, it
-uses `npx lionscope query` from the shell. It is one [Agent Skills](https://agentskills.io) folder, so every
-harness that reads `SKILL.md` can use it; only where it goes differs.
+The MCP tools say what each call does; the **Lionscope skill** (`skills/lionscope/`) tells an agent how to use them
+for a task. `SKILL.md` holds what every task shares: how to call Lionscope, where to start, permissions and
+safety. It then sends the agent to one reference per area under `references/`: performance (jank, stalls,
+StrictMode, crashes, saved state), startup, the Inspector, network, storage, operating the device end-to-end, and
+devices (emulators, Wi-Fi connections, mirroring, location). The agent reads only the reference its task needs.
+It works with or without the MCP server: without one, it uses `npx lionscope query` from the shell. It is one
+[Agent Skills](https://agentskills.io) folder, so every harness that reads `SKILL.md` can use it; only where it goes
+differs.
 
 **Claude Code: the plugin** (the MCP server and the skill in one install). Pick one of the two plugins:
 
@@ -190,16 +192,17 @@ marketplace's auto-update turned on in `/plugin`).
 where each agent keeps its skills): `npx skills add risyadul/Lionscope` (add `-a codex`, `-a opencode`, … to pick
 the agents, `-g` for your user rather than the project).
 
-**By hand**: copy the `skills/lionscope` folder (or download its `SKILL.md` into a folder named `lionscope`) to:
+**By hand**: copy the whole `skills/lionscope` folder, with its `references/`, to:
 
-| Harness                               | Project                                                                            | Your user                                                                                                                                     |
-| :------------------------------------ | :--------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code                           | `.claude/skills/lionscope/`                                                        | `~/.claude/skills/lionscope/`                                                                                                                 |
-| Codex                                 | `.agents/skills/lionscope/`                                                        | `~/.agents/skills/lionscope/`                                                                                                                 |
-| OpenCode                              | `.opencode/skills/lionscope/` (also reads `.agents/skills/` and `.claude/skills/`) | `~/.config/opencode/skills/lionscope/`                                                                                                        |
-| Hermes Agent                          |                                                                                    | `~/.hermes/skills/lionscope/`, or `hermes skills install https://raw.githubusercontent.com/risyadul/Lionscope/main/skills/lionscope/SKILL.md` |
-| Cursor, Gemini CLI, GitHub Copilot, … | their skills folder (see their docs)                                               |                                                                                                                                               |
+| Harness                               | Project                                                                            | Your user                              |
+| :------------------------------------ | :--------------------------------------------------------------------------------- | :------------------------------------- |
+| Claude Code                           | `.claude/skills/lionscope/`                                                        | `~/.claude/skills/lionscope/`          |
+| Codex                                 | `.agents/skills/lionscope/`                                                        | `~/.agents/skills/lionscope/`          |
+| OpenCode                              | `.opencode/skills/lionscope/` (also reads `.agents/skills/` and `.claude/skills/`) | `~/.config/opencode/skills/lionscope/` |
+| Hermes Agent                          |                                                                                    | `~/.hermes/skills/lionscope/`          |
+| Cursor, Gemini CLI, GitHub Copilot, … | their skills folder (see their docs)                                               |                                        |
 
+Installing only `SKILL.md` (for example from its raw URL) leaves out the references it points to; copy the folder.
 A copied skill stays at the version you copied: copy it again after updating Lionscope. Installs from the skills
 CLI update with `npx skills update`. The skill pins the npm version it was written for (`npx -y lionscope@<version>
 query`), so its shell commands match the tools it describes.
