@@ -6,6 +6,8 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-03
+
 ### Added
 
 - App startup profiling for cold, warm and hot launches (TTID and TTFD): works in ADB-only mode (`am start -W`
@@ -846,7 +848,8 @@ Initial open-source release.
 - SDK gateway over `adb reverse` (NDJSON over TCP): hello timeout, rate limits, line and connection caps, and
   PID verification against the session's device before any data is accepted.
 
-[Unreleased]: https://github.com/risyadul/Lionscope/compare/0.13.0...HEAD
+[Unreleased]: https://github.com/risyadul/Lionscope/compare/0.14.0...HEAD
+[0.14.0]: https://github.com/risyadul/Lionscope/compare/0.13.0...0.14.0
 [0.13.0]: https://github.com/risyadul/Lionscope/compare/0.12.0...0.13.0
 [0.12.0]: https://github.com/risyadul/Lionscope/compare/0.11.0...0.12.0
 [0.11.0]: https://github.com/risyadul/Lionscope/compare/0.10.0...0.11.0

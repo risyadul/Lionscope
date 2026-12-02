@@ -26,4 +26,4 @@ Start with the [README](../README.md): what Lionscope is, requirements, quick st
 
 <!-- /docs:added -->
 
-Release maintenance: [procedure](releasing.md) and [0.13.0 notes](releases/0.13.0.md).
+Release maintenance: [procedure](releasing.md), [0.14.0 notes](releases/0.14.0.md) and [0.13.0 notes](releases/0.13.0.md).

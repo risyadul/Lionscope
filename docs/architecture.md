@@ -28,7 +28,7 @@ The SDK talks to the server over plain TCP with one JSON object per line rather 
 while plain sockets are not subject to that policy. The Kotlin encoders and the server's validator are both
 tested against the same golden file, `protocol/fixtures/device-messages.ndjson`.
 
-The SDK's `hello` carries its protocol version (15 on this branch; 14 in release 0.13.0); the server answers `welcome` with the lower
+The SDK's `hello` carries its protocol version (15 in release 0.14.0; 14 in 0.13.0); the server answers `welcome` with the lower
 of that and its own
 (the negotiated version, accepted from 1 to 1000), and lines of a message type the server does not know are
 skipped and counted instead of closing the connection; known types are still validated strictly. From 0.1.1 on,

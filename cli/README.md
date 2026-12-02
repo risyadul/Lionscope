@@ -70,11 +70,11 @@ prints a tool's JSON result for shell-only agents (`npx lionscope query --list`)
 
 Nothing needs to be installed on the device. For screen names, per-frame `FrameMetrics`, stall lines and origins,
 the Inspector's layout sources and Compose tree, live view edits and the network inspector, add the optional
-debug-only SDK to the app (`debugImplementation "com.github.risyadul.Lionscope:lionscope:0.13.0"` from JitPack).
+debug-only SDK to the app (`debugImplementation "com.github.risyadul.Lionscope:lionscope:0.14.0"` from JitPack).
 
 Register the app-owned Room instance with `Lionscope.trackDatabase(name, db)`; preferences are discovered
 automatically. Apps calling Lionscope APIs also need
-`releaseImplementation "com.github.risyadul.Lionscope:lionscope-noop:0.13.0"`.
+`releaseImplementation "com.github.risyadul.Lionscope:lionscope-noop:0.14.0"`.
 All permissions start enabled. Change them live in the dashboard **Permissions** menu or with
 `lionscope permissions --disable-storage-write` (read-only), `--disable-storage-read` (Storage off),
 `--disable-device-control` or `--disable-network-bodies`. Use the corresponding `--allow-*` flag to re-enable.

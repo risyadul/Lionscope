@@ -11,7 +11,7 @@ description: >-
 license: Apache-2.0
 compatibility: Needs Node.js 22.12+, adb and Android 6.0+ (API 23) for profiling; FrameMetrics and UI-helper tree operations need API 24.
 metadata:
-  version: 0.13.0
+  version: 0.14.0
   homepage: https://github.com/risyadul/Lionscope
 ---
 
@@ -24,13 +24,13 @@ Lionscope is a local Android profiler and Layout Inspector (server and dashboard
 
 - **MCP tools** (preferred): if tools named `status`, `get_summary`, `get_stalls`… from a `lionscope` MCP server
   are available, call them directly.
-- **Shell**: otherwise run `npx -y lionscope@0.13.0 query <tool> --<arg> <value>` against a running server; it
+- **Shell**: otherwise run `npx -y lionscope@0.14.0 query <tool> --<arg> <value>` against a running server; it
   prints the tool's JSON. Keep the version: a bare `npx lionscope` can run an older cached release that lacks
   tools. Short names work (`query summary`, `query stalls --window 5m`), `--json '{…}'` passes arguments as JSON
-  (needed for arrays and for text that looks like a number or `true`), and `npx -y lionscope@0.13.0 query --list`
+  (needed for arrays and for text that looks like a number or `true`), and `npx -y lionscope@0.14.0 query --list`
   prints every tool with its arguments. If no server is running, ask the user to start one with
-  `npx -y lionscope@0.13.0` (it starts in the background). Start a long-lived server yourself only when authorized.
-  `npx -y lionscope@0.13.0 --foreground` keeps it attached. Use `lionscope status`, `lionscope logs` and
+  `npx -y lionscope@0.14.0` (it starts in the background). Start a long-lived server yourself only when authorized.
+  `npx -y lionscope@0.14.0 --foreground` keeps it attached. Use `lionscope status`, `lionscope logs` and
   `lionscope stop` to manage an owned background instance.
 
 Device tools need the server's device-control permission and an unrestricted client. All four permissions start
@@ -54,10 +54,10 @@ logcat. Screens, stalls, layouts, network and the Inspector's layout sources nee
 JitPack (`maven { url = uri("https://jitpack.io") }` in the repositories):
 
 ```kotlin
-debugImplementation("com.github.risyadul.Lionscope:lionscope:0.13.0")
+debugImplementation("com.github.risyadul.Lionscope:lionscope:0.14.0")
 // Only when the app's code calls Lionscope (okHttpInterceptor(), trackNavigation()…): the release build needs
 // the no-op artifact with the same API, or it does not compile.
-releaseImplementation("com.github.risyadul.Lionscope:lionscope-noop:0.13.0")
+releaseImplementation("com.github.risyadul.Lionscope:lionscope-noop:0.14.0")
 ```
 
 ## Read the reference for the task
