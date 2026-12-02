@@ -2,9 +2,10 @@ import type { ShellSession } from '../adb/shellSession.ts';
 import type { LegacyLogClock } from '../parsers/logcat.ts';
 import {
   parseCpuList,
-  parseDeviceEpochMs,
+  parseDeviceEpochReading,
   parseLegacyLogClock,
   parsePositiveInt,
+  type DeviceClockPrecision,
 } from '../parsers/shellValues.ts';
 
 /** First API level whose logcat has `-v epoch` and `--pid`. */
@@ -18,6 +19,8 @@ export interface DeviceFacts {
   clockOffsetMs: number;
   /** clockOffsetMs was measured (false: the probe failed and it is a guess of 0). */
   clockMeasured: boolean;
+  /** Precision of `clockOffsetMs` (`'ms'` from `date +%s%3N`, `'sec'` from whole-second fallback, or null if unmeasured). */
+  clockPrecision: DeviceClockPrecision | null;
   /**
    * The device's logcat predates `-v epoch` / `--pid` (API < 24): its lines come as `-v threadtime` and are
    * dated with this clock. Null: the modern dialect.
@@ -30,6 +33,7 @@ export const DEFAULT_DEVICE_FACTS: DeviceFacts = {
   cores: 1,
   clockOffsetMs: 0,
   clockMeasured: false,
+  clockPrecision: null,
   legacyLogClock: null,
 };
 const PROBE_TIMEOUT_MS = 3000;
@@ -62,11 +66,12 @@ export async function probeDevice(
   });
   await attempt(async () => {
     const before = now();
-    const deviceMs = parseDeviceEpochMs(await shell.run('date +%s%3N', PROBE_TIMEOUT_MS));
+    const reading = parseDeviceEpochReading(await shell.run('date +%s%3N', PROBE_TIMEOUT_MS));
     const after = now();
-    if (deviceMs === null) return;
-    facts.clockOffsetMs = Math.round((before + after) / 2 - deviceMs);
+    if (reading === null) return;
+    facts.clockOffsetMs = Math.round((before + after) / 2 - reading.epochMs);
     facts.clockMeasured = true;
+    facts.clockPrecision = reading.precision;
   });
   await attempt(async () => {
     const apiLevel = parsePositiveInt(await shell.run('getprop ro.build.version.sdk', PROBE_TIMEOUT_MS));

@@ -38,8 +38,11 @@ class StorageLinkProofTest {
             assertFalse(line, UnprovenType.allows(line))
         }
         assertEquals(3, held[0])
-        // Fail-closed: the allowlist is exactly the three classified types (no storage type, read or write).
-        assertEquals(setOf("viewPropertyResult", "savedState", "liveActivities"), UnprovenType.values().map { it.wire }.toSet())
+        // Fail-closed: the allowlist is exactly the classified non-storage types (no storage type, read or write).
+        assertEquals(
+            setOf("viewPropertyResult", "savedState", "liveActivities", "appStartup"),
+            UnprovenType.values().map { it.wire }.toSet(),
+        )
         assertTrue(UnprovenType.values().none { it.wire.startsWith("storage") })
     }
 

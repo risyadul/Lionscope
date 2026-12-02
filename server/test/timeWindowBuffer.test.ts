@@ -77,4 +77,40 @@ describe('TimeWindowBuffer', () => {
     buffer.prune(10_000);
     expect(buffer.last()).toBeUndefined();
   });
+
+  it('inserts new out-of-order upserts in ascending ts order and drops already-expired ones', () => {
+    const buffer = new TimeWindowBuffer<{ ts: number; id: number }>(100, 10);
+    buffer.push({ ts: 200, id: 1 });
+    // First-time out-of-order upsert within the 100 ms window is inserted before ts=200.
+    buffer.upsert((item) => item.id === 2, { ts: 150, id: 2 });
+    expect(buffer.toArray()).toEqual([
+      { ts: 150, id: 2 },
+      { ts: 200, id: 1 },
+    ]);
+    // Out-of-order upsert already outside the 100 ms window at ts=220 is dropped instead of producing [200, 50].
+    buffer.push({ ts: 220, id: 3 });
+    buffer.upsert((item) => item.id === 4, { ts: 50, id: 4 });
+    expect(buffer.toArray()).toEqual([
+      { ts: 150, id: 2 },
+      { ts: 200, id: 1 },
+      { ts: 220, id: 3 },
+    ]);
+  });
+
+  it('removes matching items while keeping remaining order and byte accounting intact', () => {
+    const buffer = new TimeWindowBuffer<{ ts: number; id: number; text: string }>(10_000, 10, {
+      maxBytes: 100,
+      sizeOf: (item) => item.text.length,
+    });
+    buffer.push(
+      { ts: 100, id: 1, text: 'aaaa' },
+      { ts: 200, id: 2, text: 'bbbbbb' },
+      { ts: 300, id: 3, text: 'cc' },
+    );
+    expect(buffer.totalBytes).toBe(12);
+    expect(buffer.remove((item) => item.id === 2)).toBe(true);
+    expect(buffer.remove((item) => item.id === 99)).toBe(false);
+    expect(buffer.toArray().map((item) => item.id)).toEqual([1, 3]);
+    expect(buffer.totalBytes).toBe(6);
+  });
 });

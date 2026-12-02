@@ -144,6 +144,7 @@ describe('SessionStore', () => {
       http: [],
       transactionFailures: [],
       savedStateInstances: [],
+      appStartups: [],
     });
     expect(setup().store.snapshot()).toEqual(emptySnapshot());
     expect(SAMPLE_STREAMS).toContain('breakdown');

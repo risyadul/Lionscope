@@ -42,6 +42,8 @@ export interface LogcatStreamOptions {
   legacyClock?: LegacyLogClock | null;
   /** A logcat buffer (`-b crash`) instead of the default ones. */
   buffer?: 'crash';
+  /** Optional logcat filter specs appended at the end (e.g. `['ActivityTaskManager:I', 'ActivityManager:I', '*:S']`). */
+  filterSpecs?: readonly string[];
   /** laptop clock − device clock, in ms. */
   clockOffsetMs: number;
   /** Device epoch ms to start from instead of the last lines (`historyLines`). */
@@ -85,7 +87,7 @@ export function formatLegacyTimestamp(
  * API < 24) and emit parsed entries until stopped. Throws if the process cannot be spawned at all.
  */
 export function startLogcatStream(options: LogcatStreamOptions): LogcatStream {
-  const { adb, serial, pid, buffer, since, clockOffsetMs, onEntry, onExit } = options;
+  const { adb, serial, pid, buffer, filterSpecs, since, clockOffsetMs, onEntry, onExit } = options;
   const resume = options.resume ?? null;
   const legacyClock = options.legacyClock ?? null;
   let tail = String(options.historyLines ?? LOGCAT_HISTORY_LINES);
@@ -108,6 +110,7 @@ export function startLogcatStream(options: LogcatStreamOptions): LogcatStream {
     ...(pid === null || legacyClock !== null ? [] : [`--pid=${pid}`]),
     '-T',
     tail,
+    ...(filterSpecs ?? []),
   ]);
   let stopped = false;
   let duplicatesToSkip = resume?.linesAtTs ?? 0;

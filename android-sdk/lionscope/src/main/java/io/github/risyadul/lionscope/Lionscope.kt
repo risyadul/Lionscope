@@ -90,4 +90,21 @@ object Lionscope {
      * returns a pass-through interceptor, so release builds keep the same code.
      */
     fun okHttpInterceptor(): Interceptor = LionscopeOkHttpInterceptor.shared
+
+    /**
+     * Marks Time to Full Display (TTFD) for the current app startup run (device protocol v15). Optional: on API 35+
+     * and `ComponentActivity` (`FullyDrawnReporter`) or via ADB logcat `Fully drawn`, `Activity.reportFullyDrawn()` is
+     * already observed automatically. Safe from any thread; no-op in release builds (`lionscope-noop`).
+     */
+    fun reportFullyDrawn() {
+        LionscopeRuntime.reportFullyDrawn()
+    }
+
+    /**
+     * Records a named timestamp milestone during app startup (e.g. DI container or cache initialization), capped to
+     * 128 characters. Safe from any thread; no-op in release builds (`lionscope-noop`).
+     */
+    fun markStartupMilestone(name: String) {
+        LionscopeRuntime.markStartupMilestone(name)
+    }
 }

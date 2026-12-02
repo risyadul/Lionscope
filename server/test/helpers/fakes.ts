@@ -128,6 +128,8 @@ export class FakeAdb implements Adb {
   readonly logcats: { args: readonly string[]; child: FakeChild }[] = [];
   /** `logcat -b crash` children (a session's crash stream), kept apart from `logcats`. */
   readonly crashLogcats: { args: readonly string[]; child: FakeChild }[] = [];
+  /** Filtered `ActivityTaskManager`/`ActivityManager` startup logcat children, kept apart from `logcats`. */
+  readonly startupLogcats: { args: readonly string[]; child: FakeChild }[] = [];
   readonly execCalls: (readonly string[])[] = [];
   /** Spawn PTY shells like API 23 does (echo, prompt, CRLF). */
   pty = false;
@@ -162,7 +164,9 @@ export class FakeAdb implements Adb {
   spawn(args: readonly string[]): FakeChild {
     if (args.includes('logcat')) {
       const child = new FakeChild();
-      (args.includes('crash') ? this.crashLogcats : this.logcats).push({ args, child });
+      if (args.includes('crash')) this.crashLogcats.push({ args, child });
+      else if (args.includes('ActivityTaskManager:I')) this.startupLogcats.push({ args, child });
+      else this.logcats.push({ args, child });
       return child;
     }
     const shell = new FakeShellChild((command) => this.shellHandler(command));
