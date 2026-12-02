@@ -70,6 +70,11 @@ All notable changes to Lionscope are documented here. The format is based on
   dashboard's **Shutdown** button restores on a best-effort basis and shuts down anyway.
 - `screenshot` keeps a baseline for `diff_screenshot`, and agent tool calls are cancelled when the MCP or HTTP client
   disconnects.
+- The Lionscope agent skill is split into a short `SKILL.md` (calling Lionscope, the first steps, permissions and
+  safety) and per-area references under `skills/lionscope/references/`, so an agent loads only what its task needs.
+  The skill now also covers StrictMode (`get_strictmode`), the SDK options (`set_sdk_options`), view hierarchy depth
+  (`get_view_tree`), emulators, Wi-Fi pairing and connections, and a laggy mirror. Copy the whole folder when
+  installing it by hand.
 
 ## [0.13.0] - 2026-11-17
 

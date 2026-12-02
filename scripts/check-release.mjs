@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import console from 'node:console';
 import process from 'node:process';
 import { URL } from 'node:url';
@@ -54,6 +54,15 @@ for (const file of [
   const pins = [...text.matchAll(/(?:lionscope(?:-noop)?:|lionscope@)(\d+\.\d+\.\d+)/g)];
   check(pins.length > 0, `${file}: missing current installation pin`);
   for (const pin of pins) same(pin[1], `${file} installation pin`);
+}
+// The skill's references carry no pin of their own, but any they gain must match.
+for (const name of readdirSync(new URL('skills/lionscope/references/', root)).filter((n) =>
+  n.endsWith('.md'),
+)) {
+  const file = `skills/lionscope/references/${name}`;
+  for (const pin of read(file).matchAll(/(?:lionscope(?:-noop)?:|lionscope@)(\d+\.\d+\.\d+)/g)) {
+    same(pin[1], `${file} installation pin`);
+  }
 }
 check(read('docs/development.md').includes(`default \`${version}\``), 'Development SDK default');
 check(read('CHANGELOG.md').includes(`## [${version}] - `), 'Missing current changelog heading');

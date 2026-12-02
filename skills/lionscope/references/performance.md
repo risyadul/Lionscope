@@ -1,0 +1,78 @@
+# Performance: jank, stalls, StrictMode, crashes and saved state
+
+Read with a window that covers what the user did (`1m`, `5m` or `10m` ending now). Screens, stalls, layouts,
+StrictMode and saved-state reports need the debug SDK; CPU, memory, `gfxinfo` frames, crashes and logcat work
+without it.
+
+# "This screen is slow / janky"
+
+1. `get_summary --window 5m`: jank %, p90 frame time, stalls, the worst screens and layouts.
+2. `get_screens --window 5m`: per-screen jank and the dominant frame stage (layout, draw, sync, GPU…).
+3. If stalls show up: the stalls playbook. If inflation is high: `get_layouts --window 5m` (count × time; a
+   row's `nested` count is time already inside its parent's).
+4. Answer with the screen, the number, the stage or line, and one concrete change to try. Numbers from a debug
+   build are slower than release; compare before and after, don't quote them as absolute.
+
+# "What blocks the main thread?"
+
+1. `get_stalls --window 5m --includeStacks true`.
+2. `offenders` rank the lines that blocked (the innermost app frame); `origins` say where the work came from.
+   Each origin has a `kind` (`rx`, `coroutine`, `handler`, `frame`, `input`, `lifecycle`, `idle`, `unknown`) and a
+   `label`:
+   - `rx`: an RxJava chain delivered on the main thread (`observeOn`); its subscribe site is the line to look at.
+   - `coroutine`: a coroutine resumed on Main (named only in kotlinx.coroutines debug mode).
+   - `handler` (`Handler.post`, `LiveData.postValue`), `frame` (measure, layout, draw), `input` (a click),
+     `lifecycle` (`onCreate`, `onResume`…).
+     A third-party package in the culprit or origin (an analytics or session-replay SDK) is worth naming as such.
+3. Debugger stalls are counted apart (breakpoints); ignore them.
+4. `search_logcat --level E --since <iso>` around a stall's time for errors that came with it.
+
+## StrictMode: disk, network and leaks on the main thread
+
+1. StrictMode reporting is off by default because it changes the app's StrictMode policy. Turn it on for the
+   running session with `set_sdk_options --strictMode true`, then reopen the screen.
+2. `get_strictmode --window 5m`: violations grouped by class and culprit line, most occurrences first, with the
+   screens they happened on and the latest stack. `strictModeOn` says whether reporting is on; an empty result
+   with `strictModeOn: false` means it was never enabled, not that the app is clean.
+3. Name the culprit line and the policy (disk read, disk write, network, leaked closeable). Turn reporting off
+   again with `set_sdk_options --strictMode false` when you are done, unless the user wants it kept.
+
+## SDK options for the running session
+
+`set_sdk_options` changes the in-app SDK options of the running session (the dashboard's Stalls tab controls);
+omitted fields stay as they are and the result is the options now in effect:
+
+- `--stallThresholdMs`: the main-thread watchdog threshold, one of 100, 150, 250, 500 or 1000 ms (default 150).
+  Lower it (`set_sdk_options --stallThresholdMs 100`) to catch shorter stalls, raise it to see only long ones.
+- `--strictMode`: StrictMode violation reporting (default off, see above).
+- `--inflateTracking`: layout inflation timing (default on).
+- `--rxTracking`: the RxJava 2 hooks that name the Rx chain and its subscribe site for each stall (default on).
+- `--savedStateTracking`: the saved-state measurement behind `get_saved_state` (default on).
+
+Changes apply to this session only; mention what you changed.
+
+# "Did the app crash?"
+
+1. `get_crashes`: the session's uncaught exceptions and native fatal signals (time, thread, exception, message,
+   stack with every `Caused by`), kept for the whole session. `processRestarts` in `get_summary` also counts
+   force-stops, so it does not tell a crash apart.
+2. `search_logcat --since <iso>` around a crash's time for what led up to it. The log buffer keeps the newest
+   5000 lines only (well under a minute in an app that logs its HTTP traffic): its `retained` field says how far
+   back it reaches, so an empty result before `retained.oldest` means "dropped", not "nothing logged".
+
+# "TransactionTooLargeException" / "why is the saved state so big?"
+
+1. `get_saved_state`: `transactionFailures` are the app's failed binder calls from logcat (works without the SDK):
+   `parcelBytes`, the failed call (`activityStopped` = an Activity's saved state sent when it went to the
+   background), whether it crashed, and `savedState`, the SDK's measurement of that moment when it has one.
+2. With the SDK (0.12.0+): `savedStates` lists the largest reports; `fragments` names the Fragment classes by bytes
+   (a parent's bytes include its child fragments'), `top` the largest keys with their path from the Activity's bundle
+   (`fragment_<who>` › `savedInstanceState` › key on androidx.fragment 1.6+). Point at the deepest big entry: that is
+   what to stop saving (a list or cache in `onSaveInstanceState`, large Fragment `arguments`, a
+   `FragmentStatePagerAdapter` keeping every page's state).
+   `instances` lists each Activity object (live first): `saves`, `firstBytes` → `lastBytes` in the range, so a live
+   Activity whose state keeps growing stands out; `sdkInstanceIds` is the SDK's per-process counter (a rotation
+   continues the chain under a new id). It is not `get_activity_instance`'s `instanceId` (a dumpsys hash). Each
+   failure keeps its whole `report` (top keys) for the session, after `savedStates` has moved on.
+3. To reproduce: open the screen, then `press_key --key home` (device control); the report comes as the Activity stops.
+   `stop_app` instead loses the state without saving it.
