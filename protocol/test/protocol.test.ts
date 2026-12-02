@@ -561,6 +561,7 @@ describe('parseDeviceMessage', () => {
         'viewPropertyResult',
         'savedState',
         'liveActivities',
+        'appStartup',
       ]),
     );
   });

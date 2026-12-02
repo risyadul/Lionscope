@@ -80,3 +80,14 @@
   have not been tried. Tables in a deferred foreign key are read-only, and edits are refused while the app leaves
   `PRAGMA defer_foreign_keys` on; any Lionscope read or edit switches that pragma off (see
   [Storage](features/storage.md#editing)).
+- **App startup classification, cross-source linking, and phase granularity depend on the source and Android API.**
+  Without the SDK, an activity `Start proc`, or an attached `am start -W`, an ADB `Displayed` line cannot distinguish
+  cold, warm, or hot (and service/broadcast/provider `Start proc` lines stay `unknown`), so Lionscope marks it `unknown`
+  rather than guessing. Rows are stored per source and linked at read time only when exactly one ADB cold row and one
+  SDK cold row share the same PID and `/proc` start ticks (`processStartTicks`); warm, hot, missing-token, or ambiguous
+  rows stay separate and summary medians are computed per source so system and in-app clocks are never mixed. On API
+  24–34 the SDK reports `providers_and_app` as one combined phase (process start to first main-queue turn after
+  `Application.onCreate`); splitting `process_init`, `content_providers`, and `application_on_create` uses
+  `ApplicationStartInfo` on API 35+. On API 23 `Process.getStartUptimeMillis()` is unavailable, so the SDK falls back
+  to `LionscopeInitializer` uptime. Startup numbers from debuggable builds are slower than release; compare runs before
+  and after a change rather than treating them as release budgets (see [App startup](features/startup.md)).

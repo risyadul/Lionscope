@@ -48,6 +48,8 @@ class NoopParityTest {
         val api = publicApi(Lionscope::class.java)
         assertTrue(api.contains("fun okHttpInterceptor(): okhttp3.Interceptor"))
         assertTrue(api.contains("fun trackDatabase(java.lang.String, androidx.room.RoomDatabase): void"))
+        assertTrue(api.contains("fun reportFullyDrawn(): void"))
+        assertTrue(api.contains("fun markStartupMilestone(java.lang.String): void"))
         assertEquals(api, publicApi(noop))
     }
 

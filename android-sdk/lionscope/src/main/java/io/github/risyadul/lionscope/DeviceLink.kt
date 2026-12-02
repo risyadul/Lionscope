@@ -126,6 +126,12 @@ internal class DeviceLink(
         }
     }
 
+    override fun sendV15(sizeHint: Int, encode: () -> String?) {
+        if (isConnected && speaks(negotiatedVersion, DEVICE_PROTOCOL_V15)) {
+            queue.offer(V2Item(sizeHint, DEVICE_PROTOCOL_V15, encode))
+        }
+    }
+
     /** Records the top screen (re-sent after every reconnect); encoding happens on the link thread. */
     override fun onScreen(ts: Long, screen: ScreenRef?) {
         currentScreen = screen
@@ -496,6 +502,13 @@ internal enum class UnprovenType(val wire: String) {
      * sent when an Activity is created or destroyed and after a welcome, never on the server's request.
      */
     LIVE_ACTIVITIES("liveActivities"),
+
+    /**
+     * App startup milestones and phase durations (v15, DeviceMessages.appStartup): launch type, Activity class name,
+     * TTID/TTFD and startup phase timings. Profiling data like screens/frames; sent on startup completion, never on
+     * server request.
+     */
+    APP_STARTUP("appStartup"),
     ;
 
     companion object {

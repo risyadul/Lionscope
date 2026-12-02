@@ -16,6 +16,7 @@ import { useDeviceColumn } from '../../src/hooks/useDeviceColumn.ts';
 import { createFixtureServices, stats } from './data.ts';
 import { NetworkFixture } from './NetworkFixture.tsx';
 import { PermissionsFixture } from './PermissionsFixture.tsx';
+import { StartupFixture } from './StartupFixture.tsx';
 import { WirelessFixture } from './WirelessFixture.tsx';
 
 const services = createFixtureServices();
@@ -108,6 +109,8 @@ function Fixture() {
       return <NetworkFixture state={query.get('state')} />;
     case 'stats':
       return <StatsFixture />;
+    case 'startup':
+      return <StartupFixture />;
     default:
       return <StorageFixture />;
   }

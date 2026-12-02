@@ -1,12 +1,13 @@
 ---
 name: lionscope
 description: >-
-  Profile and inspect an Android app with Lionscope: CPU, memory, frames and jank per screen, main-thread stalls
+  Profile and inspect an Android app with Lionscope: CPU, memory, frames and jank per screen, app startup
+  (cold/warm/hot TTID and TTFD), main-thread stalls
   with the line that blocked and where the work came from (RxJava, coroutine, Handler, click), layout inflation,
   logcat, saved-state size and TransactionTooLargeException, the Layout Inspector (XML layout sources, Compose call
   sites, live View edits), HTTP requests with mock responses, and SharedPreferences or registered Room data.
   Use it when the user asks why an Android
-  screen is slow, janky or frozen, what blocks the main thread, which layout is expensive, why the app crashes with
+  screen is slow, janky or frozen, why app startup is slow, what blocks the main thread, which layout is expensive, why the app crashes with
   TransactionTooLargeException, what a view on screen is or where it comes from, what
   requests the app makes, wants to inspect or edit app storage, test an error or slow-network state, or operate a device.
 license: Apache-2.0
@@ -71,6 +72,23 @@ releaseImplementation("com.github.risyadul.Lionscope:lionscope-noop:0.13.0")
    row's `nested` count is time already inside its parent's).
 4. Answer with the screen, the number, the stage or line, and one concrete change to try. Numbers from a debug
    build are slower than release; compare before and after, don't quote them as absolute.
+
+### "App startup is slow" (cold / warm / hot TTID and TTFD)
+
+1. `get_app_startup --type cold --limit 10` (or omit `--type` to see cold, warm, hot and unknown runs together):
+   `summary.sdk` and `summary.adb` give per-source statistics (kept separate so in-app and system clocks are never
+   mixed): `latest`/`min`/`median`/`max` for TTID and `latest`/`median` for TTFD. `runs` lists each launch newest first
+   with `source` (`sdk` or `adb`), `linked` (and `linkedAdbId` when linked), `classificationSource`, `ttidMs`, `ttfdMs`,
+   `sdkTtidMs`, `sdkTtfdMs`, `amStart`, and (with SDK protocol 15+) `phases`, `milestones`, plus overlapping `stalls`
+   and `inflates`. Exactly one ADB cold row and one SDK cold row sharing the same PID and `/proc` start ticks link at
+   read time; warm, hot, unmatched, and ambiguous rows appear separately per source.
+2. Without the SDK, Lionscope still captures `am start -W`, `ActivityTaskManager` `Displayed` (TTID), `Fully drawn`
+   (TTFD) and activity `Start proc` launches. With the SDK, check which phase dominates (`providers_and_app`,
+   `application_on_create`, `activity_on_create`, `first_frame`, `to_fully_drawn`) and inspect overlapping stalls
+   (`get_stalls`) or inflations (`get_layouts`).
+3. To compare before and after a change with device control: `mark --label before`, run `launch_app --package-name <pkg> --cold true`
+   a few times, read `get_app_startup --sinceMarker before --type cold`, apply the fix, reinstall, `mark --label after`,
+   repeat, and compare `summary.sdk.cold.medianTtidMs` / `summary.adb.cold.medianTtidMs` and `medianTtfdMs`.
 
 ### "What blocks the main thread?"
 

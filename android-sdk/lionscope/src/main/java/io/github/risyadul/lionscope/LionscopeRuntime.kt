@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import androidx.navigation.NavController
@@ -28,22 +29,48 @@ internal object LionscopeRuntime {
     @Volatile
     private var mainScheduler: MainScheduler? = null
 
+    @Volatile
+    private var startupTracker: StartupTracker? = null
+
     /** Created on the main thread by the first [trackNavigation]. */
     private var navigation: NavigationTracker? = null
 
     /** Entry point for the initializer and [Lionscope.install]. Contains every failure, including errors. */
-    fun installIfEligible(context: Context, processName: () -> String? = ProcessInfo::currentProcessName) {
+    fun installIfEligible(
+        context: Context,
+        initializerUptimeMs: Long = SystemClock.uptimeMillis(),
+        initializerWallMs: Long = System.currentTimeMillis(),
+        processName: () -> String? = ProcessInfo::currentProcessName,
+    ) {
         try {
             val app = context.applicationContext as? Application ?: return
             if (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
             if (processName() != app.packageName) return
-            install(app)
+            install(app, initializerUptimeMs, initializerWallMs)
         } catch (t: Throwable) {
             try {
                 Log.w(LOG_TAG, "Lionscope disabled: $t")
             } catch (ignored: Throwable) {
                 // Logging itself failed; stay silent.
             }
+        }
+    }
+
+    /** Records an app-reported TTFD milestone (`reportFullyDrawn`). Never throws. */
+    fun reportFullyDrawn() {
+        try {
+            startupTracker?.reportFullyDrawn()
+        } catch (_: Throwable) {
+            // Contain all SDK failures.
+        }
+    }
+
+    /** Records a custom named startup milestone. Never throws. */
+    fun markStartupMilestone(name: String) {
+        try {
+            startupTracker?.markMilestone(name)
+        } catch (_: Throwable) {
+            // Contain all SDK failures.
         }
     }
 
@@ -68,7 +95,7 @@ internal object LionscopeRuntime {
     }
 
     @Synchronized
-    private fun install(app: Application) {
+    private fun install(app: Application, initializerUptimeMs: Long, initializerWallMs: Long) {
         if (link != null) return
         // First: a composition can only be inspected if inspection was on when it was first composed.
         ComposeSupport.install(app)
@@ -149,13 +176,32 @@ internal object LionscopeRuntime {
             Log.w(LOG_TAG, "Lionscope saved-state profiler disabled: $t")
             null
         }
+        // Minimal timestamp-only startup tracker (v15); replays cold start once a v15 session welcomes it.
+        val startup = try {
+            StartupTracker(
+                link = deviceLink,
+                main = main,
+                initializerUptimeMs = initializerUptimeMs,
+                initializerWallMs = initializerWallMs,
+            ).also {
+                it.probeProcessStartTicks()
+                it.probeProcessImportance()
+                it.observeSystemStartInfo(app)
+            }
+        } catch (t: Throwable) {
+            if (isFatal(t)) throw t
+            Log.w(LOG_TAG, "Lionscope startup tracker disabled: $t")
+            null
+        }
         screenTracker = screens
         mainScheduler = main
+        startupTracker = startup
         app.registerActivityLifecycleCallbacks(screens)
         frames?.let(app::registerActivityLifecycleCallbacks)
         diagnostics?.let(app::registerActivityLifecycleCallbacks)
         layouts?.let(app::registerActivityLifecycleCallbacks)
         savedState?.let(app::registerActivityLifecycleCallbacks)
+        startup?.let(app::registerActivityLifecycleCallbacks)
         NetworkCapture.shared.attach(deviceLink)
         link = deviceLink // Set before start(): a failed start must not lead to double registration on retry.
         deviceLink.start()

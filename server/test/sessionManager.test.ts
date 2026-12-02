@@ -29,6 +29,7 @@ const EMPTY_SNAPSHOT = {
   http: [],
   transactionFailures: [],
   savedStateInstances: [],
+  appStartups: [],
 };
 const DEVICES = fixture('adb-devices.txt');
 

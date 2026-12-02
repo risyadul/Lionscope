@@ -544,8 +544,13 @@ describe('ProfilingSession', () => {
     const spawn = adb.spawn.bind(adb);
     let failures = 2;
     adb.spawn = (args) => {
-      // The app's own logcat (the crash stream has its own error and retry).
-      if (args.includes('logcat') && !args.includes('crash') && failures > 0) {
+      // The app's own logcat (the crash and startup streams have their own errors and retries).
+      if (
+        args.includes('logcat') &&
+        !args.includes('crash') &&
+        !args.includes('ActivityTaskManager:I') &&
+        failures > 0
+      ) {
         failures -= 1;
         throw new Error('spawn EAGAIN');
       }

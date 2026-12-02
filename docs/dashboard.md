@@ -4,7 +4,7 @@ Device/app selection and session Start/Stop controls stay in the top bar. A labe
 workspaces (a drawer on narrow windows):
 
 - **Profiler**: CPU, memory and rendering charts on a shared timeline, logcat below them, and Screens, Stalls,
-  Layouts and Saved State analysis tabs alongside. The device mirror is collapsible and becomes a drawer below
+  Layouts, Startup and Saved State analysis tabs alongside. The device mirror is collapsible and becomes a drawer below
   1280 px. Clicking a request on the timeline opens contextual request details without leaving the charts;
   **Open in Network** continues in the dedicated workspace.
 - **Layout Inspector**: the device and view hierarchy/property editor, with room for the tree and attributes.
@@ -27,6 +27,7 @@ viewer remembers the last workspace.
 | Frames (FPS, jank, p50/p90 frame time)                | `dumpsys gfxinfo <pid> framestats reset` (+ `/proc/uptime` for device-side elapsed time) | 0.5 s    |
 | Logcat (app PID only)                                 | `logcat -v epoch --pid=<pid>`                                                            | stream   |
 | Crashes (agents' `get_crashes`)                       | `logcat -v epoch -b crash -T <session start>`                                            | stream   |
+| App startup (TTID, TTFD, cold/warm/hot)               | `logcat -v epoch` (`ActivityTaskManager`/`ActivityManager`) + `am start -W`              | stream   |
 | Process start / restart / died markers                | `pidof <pkg>`                                                                            | 1 s      |
 
 With the SDK installed in the app's debug build, the dashboard also shows:
@@ -40,6 +41,7 @@ With the SDK installed in the app's debug build, the dashboard also shows:
 | Main thread lane (one bar per stall)              | Main-thread watchdog; StrictMode violations as ticks        |
 | Stalls tab (offenders, events, stack detail)      | Sampled main-thread stacks; StrictMode violations (opt-in)  |
 | Layouts tab, Inflate column, gold lane markers    | XML layout inflation timing (Android 10+)                   |
+| Startup tab + TTID/TTFD timeline markers          | In-app startup milestones (protocol 15) + ADB launch events |
 | Views column (count and depth per screen)         | View hierarchy snapshot after a screen's first frame        |
 | Network tab, Network lane, mocks                  | `Lionscope.okHttpInterceptor()` in the app's `OkHttpClient` |
 
@@ -66,6 +68,7 @@ stacks.</sub>
 
 - [Finding the line that blocks the main thread](features/stalls.md)
 - [Layouts: what inflating XML costs](features/layouts.md)
+- [App startup: cold, warm and hot TTID and TTFD](features/startup.md)
 - [Layout Inspector: pick a view, see where it came from](features/layout-inspector.md), and editing views live
 - [Network: requests and mocks](features/network.md)
 - [Saved state: what makes it too large](features/saved-state.md)

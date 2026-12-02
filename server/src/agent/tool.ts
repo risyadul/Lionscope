@@ -62,6 +62,8 @@ export type AgentSessions = Pick<
   | 'getSdkEverLinked'
   | 'getCrashes'
   | 'getTransactionFailures'
+  | 'getAppStartups'
+  | 'recordAmStartLaunch'
   | 'getNetworkMocks'
   | 'setNetworkMock'
   | 'clearNetworkMocks'
