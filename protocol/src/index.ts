@@ -9,6 +9,7 @@
  */
 import { z } from 'zod';
 import {
+  APP_STARTUP_PHASE_KINDS,
   AVD_NAME_PATTERN,
   DEVICE_PROTOCOL_V2,
   DEVICE_PROTOCOL_V3,
@@ -19,6 +20,7 @@ import {
   DEVICE_PROTOCOL_V11,
   DEVICE_PROTOCOL_V12,
   DEVICE_PROTOCOL_V13,
+  DEVICE_PROTOCOL_V15,
   DEVICE_PROTOCOL_VERSION,
   isValidPackageName,
   LINK_NONCE_PATTERN,
@@ -47,6 +49,11 @@ import {
   MAX_LIVE_ACTIVITIES,
   MAX_SAVED_STATE_DEPTH,
   MAX_SAVED_STATE_ENTRIES,
+  MAX_STARTUP_DURATION_MS,
+  MAX_STARTUP_MILESTONES,
+  MAX_STARTUP_NAME_CHARS,
+  MAX_STARTUP_PHASES,
+  MAX_STARTUP_RUNS,
   MAX_DEVICE_LINE_BYTES,
   MAX_DEVICE_PROTOCOL_VERSION,
   MAX_EDIT_TEXT_CHARS,
@@ -86,6 +93,8 @@ import {
   STALL_THRESHOLDS_MS,
   VIEW_PROPERTIES,
   VIEW_PROPERTY_GROUPS,
+  type AppStartupMilestone,
+  type AppStartupPhase,
   type ClientMessage,
   type DeviceMessage,
   type DeviceMessageType,
@@ -801,6 +810,33 @@ const storagePageSchema = z
     'row width',
   ) as z.ZodType<StoragePage>;
 
+const startupMs = z.number().nonnegative().max(MAX_STARTUP_DURATION_MS);
+const appStartupPhaseSchema = z
+  .object({
+    kind: z.enum(APP_STARTUP_PHASE_KINDS),
+    startMs: startupMs,
+    durationMs: startupMs,
+  })
+  .strip() satisfies z.ZodType<AppStartupPhase>;
+
+const appStartupMilestoneSchema = z
+  .object({
+    name: textOf(MAX_STARTUP_NAME_CHARS),
+    offsetMs: startupMs,
+  })
+  .strip() satisfies z.ZodType<AppStartupMilestone>;
+
+/** Validates server → dashboard `appStartupRemoved` messages (evicted server row ids). */
+export const appStartupRemovedMessageSchema = z
+  .object({
+    type: z.literal('appStartupRemoved'),
+    ids: z
+      .array(z.number().int().min(1))
+      .min(1)
+      .max(MAX_STARTUP_RUNS + 1),
+  })
+  .strict();
+
 export const deviceMessageSchema = z.discriminatedUnion('type', [
   z
     .object({
@@ -1096,10 +1132,30 @@ export const deviceMessageSchema = z.discriminatedUnion('type', [
       txMs: storageMs.optional(),
     })
     .strip(),
+  z
+    .object({
+      type: z.literal('appStartup'),
+      runId: activityInstanceId,
+      ts: epochMs,
+      launchType: z.enum(['cold', 'warm', 'hot', 'unknown']),
+      classificationSource: z.enum(['application_start_info', 'sdk_lifecycle']),
+      activity: layoutText,
+      ttidMs: startupMs.nullable(),
+      ttfdMs: startupMs.nullable(),
+      phases: z.array(appStartupPhaseSchema).max(MAX_STARTUP_PHASES),
+      milestones: z.array(appStartupMilestoneSchema).max(MAX_STARTUP_MILESTONES),
+      processStartTicks: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+      processInstanceId: z
+        .string()
+        .regex(/^[0-9a-f]{16}$/, 'invalid processInstanceId')
+        .optional(),
+      revision: z.number().int().min(1).max(MAX_JAVA_INT).optional(),
+    })
+    .strip(),
 ]) satisfies z.ZodType<DeviceMessage>;
 
 /**
- * Diagnostics (v2, v3 `inflate` / `viewtree`, v10 `savedState` / `liveActivities`), the v4 Inspector answers and the v7 network messages: a line of these
+ * Diagnostics (v2, v3 `inflate` / `viewtree`, v10 `savedState` / `liveActivities`, v15 `appStartup`), the v4 Inspector answers and the v7 network messages: a line of these
  * types that fails validation is dropped by the caller (`invalidDiagnostic`), not fatal to the link like a bad v1
  * message (an invalid Inspector answer fails its request instead).
  */
@@ -1120,6 +1176,7 @@ const DIAGNOSTIC_TYPES: ReadonlySet<DeviceMessageType> = new Set([
   'storageListResult',
   'storageReadResult',
   'storageWriteResult',
+  'appStartup',
 ]);
 
 /**
@@ -1147,6 +1204,7 @@ const DEVICE_MESSAGE_VERSIONS: Readonly<Record<DeviceMessageType, number>> = {
   storageListResult: DEVICE_PROTOCOL_V11,
   storageReadResult: DEVICE_PROTOCOL_V11,
   storageWriteResult: DEVICE_PROTOCOL_V11,
+  appStartup: DEVICE_PROTOCOL_V15,
 };
 
 /**

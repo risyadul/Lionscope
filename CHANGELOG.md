@@ -8,6 +8,17 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- App startup profiling for cold, warm and hot launches (TTID and TTFD): works in ADB-only mode (`am start -W`
+  `LaunchState`/`TotalTime`/`ThisTime`/`WaitTime`, `ActivityTaskManager`/`ActivityManager` `Displayed` and `Fully drawn`
+  logcat lines, and process starts) and adds an in-app phase breakdown (`process_init`, `content_providers`,
+  `application_on_create`, `providers_and_app`, `activity_launch`, `activity_on_create`, `first_frame`,
+  `to_fully_drawn`), custom milestones
+  (`Lionscope.markStartupMilestone()`), optional `Lionscope.reportFullyDrawn()` (with `lionscope-noop` parity), and
+  API 35+ `ApplicationStartInfo` support when the debug SDK connects on negotiated device protocol 15. Older device
+  protocol links keep working with ADB-only capture.
+- Profiler timeline TTID/TTFD markers, a **Startup** side tab comparing Cold/Warm/Hot/Unknown medians with phase
+  breakdowns and correlated stalls/inflations, and the `get_app_startup` MCP/CLI tool (`lionscope query app-startup`).
+  See [App startup](docs/features/startup.md).
 - Emulator H.264 screen mirroring: when a working host `ffmpeg` H.264 encoder (zero-latency `h264_nvenc` or
   `libx264` first, then `h264_qsv`, `h264_vaapi`, or `h264_videotoolbox`; configurable via `LIONSCOPE_FFMPEG`) and
   browser WebCodecs are available, the server streams `RGBA8888` frames from `EmulatorController.streamScreenshot`,

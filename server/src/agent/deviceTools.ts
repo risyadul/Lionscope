@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { isValidAvdName } from '@lionscope/protocol';
 import { adbShell, execBinary } from '../adb/adb.ts';
 import type { Size } from '../emulator/screenInput.ts';
+import { isRecordedAmStart, parseAmStartOutput } from '../parsers/appStartup.ts';
 import { displaySize, sameSize, SCREENSHOT_SHORT_EDGE } from './display.ts';
 import { inside, joinNotes, KEYBOARD_UNCHECKED, screenInsets } from './insets.ts';
 import type { Insets } from './insets.ts';
@@ -394,20 +395,38 @@ export const launchAppTool = defineTool({
     }
     try {
       if (cold) await adbShell(ctx.adb, serial, `am force-stop ${packageName}`, options);
+      const startedAt = ctx.now();
       // Quoted: an activity name may contain `$`.
       const started = await adbShell(ctx.adb, serial, `am start -W -n '${activity}'`, {
         timeoutMs: LAUNCH_TIMEOUT_MS,
       });
+      const completedAt = ctx.now();
       const failure = /^(?:Error|Exception)[^\n]*/m.exec(started)?.[0];
       if (failure) throw new ToolError(`Could not start ${activity}: ${failure.slice(0, 200)}`);
-      const totalTime = /TotalTime:\s*(\d+)/.exec(started)?.[1];
+      const parsed = parseAmStartOutput(started, packageName);
+      const launchMs = parsed.totalTimeMs;
+      if (isRecordedAmStart(parsed)) {
+        ctx.sessions.recordAmStartLaunch(serial, packageName, {
+          startedAt,
+          ts: completedAt,
+          activity: parsed.activity ?? activity,
+          launchState: parsed.launchState,
+          thisTimeMs: parsed.thisTimeMs,
+          totalTimeMs: parsed.totalTimeMs,
+          waitTimeMs: parsed.waitTimeMs,
+          forcedCold: cold,
+        });
+      }
       return {
         data: {
           serial,
           packageName,
           activity,
           cold,
-          launchMs: totalTime === undefined ? null : Number(totalTime),
+          launchMs,
+          ...(parsed.launchState !== null ? { launchState: parsed.launchState } : {}),
+          ...(parsed.thisTimeMs !== null ? { thisTimeMs: parsed.thisTimeMs } : {}),
+          ...(parsed.waitTimeMs !== null ? { waitTimeMs: parsed.waitTimeMs } : {}),
         },
       };
     } finally {

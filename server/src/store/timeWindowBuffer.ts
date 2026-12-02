@@ -74,6 +74,103 @@ export class TimeWindowBuffer<T extends { ts: number }> {
     this.prune(item.ts);
   }
 
+  /**
+   * Replaces the newest item matching `predicate` with `item` (or inserts `item` at its `ts` position if none
+   * matches), preserving `ts`-ascending order, retention window bounds, and byte-cap accounting.
+   */
+  upsert(predicate: (item: T) => boolean, item: T): void {
+    let found = -1;
+    for (let i = this.items.length - 1; i >= this.head; i -= 1) {
+      const existing = this.items[i];
+      if (existing !== undefined && predicate(existing)) {
+        found = i;
+        break;
+      }
+    }
+    const newestExistingTs = this.size > 0 ? (this.items.at(-1)?.ts ?? -Infinity) : -Infinity;
+    const newestTs = Math.max(newestExistingTs, item.ts);
+    if (found < 0) {
+      // Drop out-of-order arrivals already older than the retention window of the current buffer.
+      if (item.ts < newestTs - this.windowMs) return;
+      this.items.push(item);
+      if (this.byteLimit) {
+        const size = this.byteLimit.sizeOf(item);
+        this.sizes.push(size);
+        this.bytes += size;
+      }
+      let i = this.items.length - 1;
+      while (i > this.head && (this.items[i - 1]?.ts ?? -Infinity) > item.ts) {
+        this.items[i] = this.items[i - 1]!;
+        this.items[i - 1] = item;
+        if (this.byteLimit) {
+          const tmp = this.sizes[i]!;
+          this.sizes[i] = this.sizes[i - 1]!;
+          this.sizes[i - 1] = tmp;
+        }
+        i -= 1;
+      }
+      this.prune(newestTs);
+      return;
+    }
+    const newSize = this.byteLimit ? this.byteLimit.sizeOf(item) : 0;
+    if (this.byteLimit) {
+      this.bytes += newSize - (this.sizes[found] ?? 0);
+      this.sizes[found] = newSize;
+    }
+    this.items[found] = item;
+    // Keep ascending ts order when an enriched marker shifts slightly in time.
+    let i = found;
+    while (i > this.head && (this.items[i - 1]?.ts ?? -Infinity) > item.ts) {
+      this.items[i] = this.items[i - 1]!;
+      this.items[i - 1] = item;
+      if (this.byteLimit) {
+        const tmp = this.sizes[i]!;
+        this.sizes[i] = this.sizes[i - 1]!;
+        this.sizes[i - 1] = tmp;
+      }
+      i -= 1;
+    }
+    while (i + 1 < this.items.length && (this.items[i + 1]?.ts ?? Infinity) < item.ts) {
+      this.items[i] = this.items[i + 1]!;
+      this.items[i + 1] = item;
+      if (this.byteLimit) {
+        const tmp = this.sizes[i]!;
+        this.sizes[i] = this.sizes[i + 1]!;
+        this.sizes[i + 1] = tmp;
+      }
+      i += 1;
+    }
+    const newest = this.items.at(-1);
+    if (newest) this.prune(newest.ts);
+  }
+
+  /** Removes every active item matching `predicate`, preserving order and byte-cap accounting. */
+  remove(predicate: (item: T) => boolean): boolean {
+    let removed = false;
+    const keptItems: T[] = [];
+    const keptSizes: number[] = [];
+    let bytes = 0;
+    for (let i = this.head; i < this.items.length; i += 1) {
+      const item = this.items[i]!;
+      if (predicate(item)) {
+        removed = true;
+        continue;
+      }
+      keptItems.push(item);
+      if (this.byteLimit) {
+        const size = this.sizes[i] ?? this.byteLimit.sizeOf(item);
+        keptSizes.push(size);
+        bytes += size;
+      }
+    }
+    if (!removed) return false;
+    this.items = keptItems;
+    this.sizes = keptSizes;
+    this.head = 0;
+    this.bytes = bytes;
+    return true;
+  }
+
   /** Drop items older than `nowMs - windowMs` and anything beyond the item / byte caps. */
   prune(nowMs: number): void {
     const cutoff = nowMs - this.windowMs;

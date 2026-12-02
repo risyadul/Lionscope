@@ -59,6 +59,8 @@ internal class FakeLink : LinkPort {
     /** v11 lines (storage answers) from any thread. */
     val v11Lines = CopyOnWriteArrayList<String>()
     val v11Items = CopyOnWriteArrayList<DeviceLink.V2Item>()
+    val v15Lines = ArrayList<String>()
+    val v15Items = ArrayList<DeviceLink.V2Item>()
     var failure: Throwable? = null
     /** [dropConnection] calls (the connection-drop hook). */
     var drops = 0
@@ -166,6 +168,13 @@ internal class FakeLink : LinkPort {
         if ((negotiatedVersion ?: 0) < DEVICE_PROTOCOL_V10) return
         v10Items += DeviceLink.V2Item(sizeHint, DEVICE_PROTOCOL_V10, encode)
         encode()?.let { v10Lines += it }
+    }
+
+    /** Encodes right away, as the link thread would; dropped below v15 like the real link. */
+    override fun sendV15(sizeHint: Int, encode: () -> String?) {
+        if ((negotiatedVersion ?: 0) < DEVICE_PROTOCOL_V15) return
+        v15Items += DeviceLink.V2Item(sizeHint, DEVICE_PROTOCOL_V15, encode)
+        encode()?.let { v15Lines += it }
     }
 
     fun inspect(requestId: Int) {

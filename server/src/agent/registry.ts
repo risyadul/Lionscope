@@ -33,6 +33,7 @@ import {
   simulateProcessDeathTool,
 } from './restoreTools.ts';
 import { savedStateTool } from './savedStateTools.ts';
+import { appStartupTool } from './startupTools.ts';
 import { listStorageTool, readStorageTool, storageAuditTool, writeStorageTool } from './storageTools.ts';
 import { executeStorageSqlTool, queryStorageSqlTool } from './storageSqlTools.ts';
 import { sdkOptionsTool, startSessionTool, stopSessionTool } from './sessionTools.ts';
@@ -56,6 +57,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   logcatTool,
   crashesTool,
   savedStateTool,
+  appStartupTool,
   networkTool,
   networkRequestTool,
   getLocationTool,

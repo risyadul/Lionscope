@@ -41,6 +41,7 @@ internal object DeviceMessages {
     private const val MATCH_PARENT = "match_parent"
     private const val WRAP_CONTENT = "wrap_content"
     private val LAYOUT_PX = Regex("-?\\d{1,6}px")
+    private val PROCESS_INSTANCE_ID_PATTERN = Regex("[0-9a-f]{16}")
 
     fun hello(
         packageName: String,
@@ -325,8 +326,7 @@ internal object DeviceMessages {
             .endObject().toString()
     }
 
-    /**
-     * v10. Every Activity object alive in the app ([ActivityInstances]): `id` ascending, `prevId` always written
+    /** v10. Every Activity object alive in the app ([ActivityInstances]): `id` ascending, `prevId` always written
      * (null: none). The newest MAX_LIVE_ACTIVITIES at most, names of at most 200 characters, so the line stays far
      * below MAX_DEVICE_LINE_BYTES.
      */
@@ -347,6 +347,59 @@ internal object DeviceMessages {
         return json.endArray()
             .name("truncated").value(truncated || activities.size > MAX_LIVE_ACTIVITIES)
             .endObject().toString()
+    }
+
+    /** v15. In-app startup timing (device wall-clock ms, phases, milestones, optional process tokens & revision). */
+    fun appStartup(
+        runId: Int,
+        ts: Long,
+        launchType: AppStartupType,
+        classificationSource: AppStartupClassificationSource,
+        activity: String,
+        ttidMs: Double?,
+        ttfdMs: Double?,
+        phases: List<AppStartupPhase>,
+        milestones: List<AppStartupMilestone>,
+        processStartTicks: Long? = null,
+        processInstanceId: String? = null,
+        revision: Int? = null,
+    ): String {
+        val json = JsonWriter().beginObject()
+            .name("type").value("appStartup")
+            .name("runId").value(runId.coerceAtLeast(1))
+            .name("ts").value(ts)
+            .name("launchType").value(launchType.wire)
+            .name("classificationSource").value(classificationSource.wire)
+            .name("activity").value(WireText.required(activity, MAX_V3_TEXT_LENGTH))
+            .name("ttidMs").nullableValue(ttidMs?.let { clampMs(it, MAX_STARTUP_DURATION_MS) })
+            .name("ttfdMs").nullableValue(ttfdMs?.let { clampMs(it, MAX_STARTUP_DURATION_MS) })
+            .name("phases").beginArray()
+        for (phase in phases.take(MAX_STARTUP_PHASES)) {
+            json.beginObject()
+                .name("kind").value(phase.kind.wire)
+                .name("startMs").value(clampMs(phase.startMs, MAX_STARTUP_DURATION_MS))
+                .name("durationMs").value(clampMs(phase.durationMs, MAX_STARTUP_DURATION_MS))
+                .endObject()
+        }
+        json.endArray().name("milestones").beginArray()
+        for (milestone in milestones.take(MAX_STARTUP_MILESTONES)) {
+            val name = WireText.clean(milestone.name, MAX_STARTUP_NAME_CHARS) ?: continue
+            json.beginObject()
+                .name("name").value(name)
+                .name("offsetMs").value(clampMs(milestone.offsetMs, MAX_STARTUP_DURATION_MS))
+                .endObject()
+        }
+        json.endArray()
+        if (processStartTicks != null && processStartTicks >= 0L) {
+            json.name("processStartTicks").value(processStartTicks)
+        }
+        if (processInstanceId != null && PROCESS_INSTANCE_ID_PATTERN.matches(processInstanceId)) {
+            json.name("processInstanceId").value(processInstanceId)
+        }
+        if (revision != null && revision >= 1) {
+            json.name("revision").value(revision)
+        }
+        return json.endObject().toString()
     }
 
     /**

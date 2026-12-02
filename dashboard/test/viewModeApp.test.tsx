@@ -88,7 +88,13 @@ describe('View switch', () => {
     expect(option('Profiler').getAttribute('aria-checked')).toBe('true');
     expect(workspace().dataset.view).toBe('profile');
     expect(isShown('.instrument')).toBe(true);
-    expect(sideTabs().map((tab) => tab.textContent)).toEqual(['Screens', 'Stalls', 'Layouts', 'Saved State']);
+    expect(sideTabs().map((tab) => tab.textContent)).toEqual([
+      'Screens',
+      'Stalls',
+      'Layouts',
+      'Startup',
+      'Saved State',
+    ]);
     expect(window.location.search).toBe('');
   });
 
@@ -102,12 +108,18 @@ describe('View switch', () => {
       expect(workspace().dataset.view).toBe(id);
       expect(window.location.search).toBe(`?view=${id}`);
       expect(isShown('.instrument')).toBe(false);
-      expect(screen.queryByRole('tab', { name: /Screens|Stalls|Layouts|Saved State/ })).toBeNull();
+      expect(screen.queryByRole('tab', { name: /Screens|Stalls|Layouts|Startup|Saved State/ })).toBeNull();
       expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(false);
     }
     fireEvent.click(option('Profiler'));
     expect(isShown('.instrument')).toBe(true);
-    expect(sideTabs().map((tab) => tab.textContent)).toEqual(['Screens', 'Stalls', 'Layouts', 'Saved State']);
+    expect(sideTabs().map((tab) => tab.textContent)).toEqual([
+      'Screens',
+      'Stalls',
+      'Layouts',
+      'Startup',
+      'Saved State',
+    ]);
   });
 
   it('keeps independent hide/show choices for Network and Storage while switching workspaces', () => {

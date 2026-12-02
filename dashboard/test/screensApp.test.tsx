@@ -396,6 +396,7 @@ describe('SDK review round 1', () => {
     const screensTab = screen.getByRole('tab', { name: /Screens/ });
     expect(screensTab.getAttribute('aria-selected')).toBe('true');
     const layoutsTab = screen.getByRole('tab', { name: /Layouts/ });
+    const startupTab = screen.getByRole('tab', { name: /Startup/ });
     const stateTab = screen.getByRole('tab', { name: /Saved State/ });
     expect(screen.queryByRole('tab', { name: /Network|Storage|Inspector/ })).toBeNull();
     fireEvent.keyDown(screensTab, { key: 'End' });
@@ -405,6 +406,8 @@ describe('SDK review round 1', () => {
     fireEvent.keyDown(screensTab, { key: 'ArrowLeft' });
     expect(stateTab.getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(stateTab, { key: 'ArrowLeft' });
+    expect(startupTab.getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(startupTab, { key: 'ArrowLeft' });
     expect(layoutsTab.getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(layoutsTab, { key: 'ArrowLeft' });
     expect(screen.getByRole('tab', { name: /Stalls/ }).getAttribute('aria-selected')).toBe('true');
