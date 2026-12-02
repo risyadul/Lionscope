@@ -98,8 +98,8 @@ manufacture links:
   `(pid, processInstanceId, runId)` update that SDK row in place when their `revision` is non-decreasing, and reconcile
   timeline markers (removing any marker whose measurement becomes null). At the 50-row cap, the server atomically
   evicts associated ADB units (`Displayed` + its associated `am start -W` / `Fully drawn` row) together, never
-  broadcasts an evicted `appStartup` row, and sends `appStartupRemoved` with the evicted row IDs so every dashboard
-  client stays in exact sync regardless of its prior retained set; a bounded history of evicted SDK keys prevents
+  broadcasts an evicted `appStartup` row, and sends `appStartupRemoved` with the evicted row IDs so connected dashboards drop them too. Eviction is
+  authoritative on the server, and a dashboard fully converges on the next snapshot (reload or reconnect); a bounded history of evicted SDK keys prevents
   reconnect replays from re-inserting evicted runs.
 - **Read-time AM ↔ `Displayed` and `Fully drawn` ↔ `Displayed` association**: over all retained ADB rows, a raw
   `am start -W` observation with a millisecond-calibrated `[before, after]` host window associates 1:1 with a
