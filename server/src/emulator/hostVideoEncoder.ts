@@ -481,6 +481,7 @@ export class HostVideoEncoder implements HostVideoEncoderHandle {
   private closing = false;
   private exited = false;
   private exitNotified = false;
+  private outputFailed = false;
   private closePromise: Promise<void> | null = null;
   private readonly exitWaiters = new Set<() => void>();
 
@@ -527,8 +528,15 @@ export class HostVideoEncoder implements HostVideoEncoderHandle {
     });
     this.child.stdout?.on('error', () => undefined);
     this.child.stdout?.on('data', (chunk: Buffer | string) => {
+      if (this.outputFailed) return;
       const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-      this.emitParsedPackets(this.parser.push(buf));
+      // The parser throws on output that is not FLV H.264 (a wrapper printing to stdout, a truncated tag):
+      // inside a child-process listener that would be an uncaught exception that ends the whole server.
+      try {
+        this.emitParsedPackets(this.parser.push(buf));
+      } catch (error) {
+        this.failOutput(error);
+      }
     });
     this.child.stderr?.on('error', () => undefined);
     this.child.stderr?.on('data', (chunk: Buffer | string) => {
@@ -723,6 +731,19 @@ export class HostVideoEncoder implements HostVideoEncoderHandle {
       this.clearFlushTimer();
       this.flushAttempts = 0;
     }
+  }
+
+  /** Unreadable stdout: report it once (the session falls back to PNG) and stop the process. */
+  private failOutput(error: unknown): void {
+    if (this.outputFailed) return;
+    this.outputFailed = true;
+    const message = `ffmpeg produced unreadable output: ${errorMessage(error)}`;
+    log.warn(message);
+    if (!this.closing && !this.exitNotified) {
+      this.exitNotified = true;
+      this.options.onExit(new Error(message));
+    }
+    void this.close();
   }
 
   private onProcessFinish(error?: Error): void {

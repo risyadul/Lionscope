@@ -429,6 +429,31 @@ describe('HostVideoEncoder', () => {
     expect(exits[0]!.message.length).toBeLessThan(400);
   });
 
+  it('reports unreadable stdout once through onExit and stops ffmpeg instead of throwing', async () => {
+    const fake = new FakeFfmpegProcess();
+    const exits: (Error | undefined)[] = [];
+    const packets: HostVideoPacket[] = [];
+    const encoder = new HostVideoEncoder(
+      probe,
+      { width: 4, height: 4, fpsCap: 30, onPacket: (p) => packets.push(p), onExit: (e) => exits.push(e) },
+      { spawn: () => fake, eofGraceMs: 10, termGraceMs: 10 },
+    );
+
+    // A wrapper script printing a banner: not an FLV signature. Before the fix this threw out of the
+    // stdout listener (an uncaught exception, which shuts the server down).
+    expect(() => fake.stdout.emit('data', Buffer.from('NOTFLV wrapper banner\n'))).not.toThrow();
+    expect(() => fake.stdout.emit('data', Buffer.from('more garbage'))).not.toThrow();
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(packets).toEqual([]);
+    expect(exits).toHaveLength(1);
+    expect(exits[0]?.message).toContain('unreadable output');
+    expect(fake.kills).toContain('SIGTERM');
+    expect(encoder.writeFrame(Buffer.alloc(4 * 4 * 4), 1000)).toBe(false);
+    await encoder.close();
+    expect(exits).toHaveLength(1);
+  });
+
   it('escalates close() from stdin EOF to SIGTERM then SIGKILL if ffmpeg refuses to exit', async () => {
     const fake = new FakeFfmpegProcess();
     fake.autoCloseOnSignal = 'SIGKILL';
