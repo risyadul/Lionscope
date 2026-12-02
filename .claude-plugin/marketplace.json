@@ -10,7 +10,7 @@
       "name": "lionscope",
       "source": "./",
       "description": "Profile and inspect an Android app: the Lionscope MCP server with configurable debugging permissions and its skill",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "author": {
         "name": "risyadul"
       },
@@ -22,7 +22,7 @@
       "mcpServers": {
         "lionscope": {
           "command": "npx",
-          "args": ["-y", "lionscope@0.13.0", "mcp"]
+          "args": ["-y", "lionscope@0.14.0", "mcp"]
         }
       }
     },
@@ -30,7 +30,7 @@
       "name": "lionscope-device-control",
       "source": "./",
       "description": "Compatibility alias for Lionscope with agent device control requested; disabled server permissions still apply",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "author": {
         "name": "risyadul"
       },
@@ -42,7 +42,7 @@
       "mcpServers": {
         "lionscope": {
           "command": "npx",
-          "args": ["-y", "lionscope@0.13.0", "mcp", "--allow-device-control"]
+          "args": ["-y", "lionscope@0.14.0", "mcp", "--allow-device-control"]
         }
       }
     }

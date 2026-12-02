@@ -28,7 +28,7 @@ Use the final reviewed `main` commit, not an integration candidate whose feature
 all prepared release commits, including documentation follow-ups, after those PRs merge if needed. Resolve
 conflicts and rerun affected checks; do not carry over the local integration merge as a substitute for the PRs.
 
-For 0.13.0, the tag convention is `0.13.0` (no `v` prefix), matching existing releases. Confirm that npm has not
+Tags use the bare version (`0.14.0`, no `v` prefix), matching existing releases. Confirm that npm has not
 already published it and that the tag is unused. Once publication is authorized:
 
 1. Create and push the annotated version tag at the approved release commit. Never move a published tag.
@@ -45,5 +45,6 @@ already published it and that the tag is unused. Once publication is authorized:
 6. Smoke-test a clean `npx -y lionscope@<version>` install and the matching debug/no-op SDK integration. Retain
    the evidence and close the release checklist. Do not overwrite a running user's profiling session to do this.
 
-Version 0.13.0's [notes](releases/0.13.0.md) and [candidate verification](verification/release-0.13.0.md) list its
-scope and current blockers.
+Version 0.14.0's [notes](releases/0.14.0.md) and [candidate verification](verification/release-0.14.0.md) list its
+scope and current blockers; 0.13.0 kept its [notes](releases/0.13.0.md) and
+[verification](verification/release-0.13.0.md).
