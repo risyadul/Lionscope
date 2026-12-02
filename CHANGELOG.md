@@ -6,6 +6,12 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- The Android SDK device link now resets the negotiated protocol version, welcome, link proof and session state
+  before it reports itself disconnected, so code that sees `isConnected == false` no longer observes the previous
+  connection's values.
+
 ## [0.13.0] - 2026-11-17
 
 ### Added

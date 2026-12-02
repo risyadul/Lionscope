@@ -14,7 +14,9 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class DeviceLinkTest {
 
@@ -155,6 +157,41 @@ class DeviceLinkTest {
                 waitFor { link.isWelcomed }
                 assertEquals(MIN_DEVICE_PROTOCOL_VERSION, link.negotiatedVersion)
             }
+        }
+    }
+
+    @Test(timeout = 20_000)
+    fun disconnectIsPublishedOnlyAfterThePerConnectionStateIsReset() {
+        localServer().use { server ->
+            val link = link(server.localPort)
+            val tearingDown = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            // Holds the link thread inside its disconnect teardown, so the check below runs mid-way through it.
+            link.addWelcomeListener { welcomed ->
+                if (!welcomed) {
+                    tearingDown.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                }
+            }
+            link.start()
+
+            server.accept().use { client ->
+                assertEquals(hello, client.reader().readLine())
+                client.reply("{\"type\":\"welcome\",\"protocolVersion\":1}") // Below v5: always a session.
+                waitFor { link.isWelcomed && link.isSession }
+            }
+            assertTrue(tearingDown.await(5, TimeUnit.SECONDS))
+            try {
+                // Anyone who sees the link disconnected must also see the old connection's state gone.
+                assertTrue("disconnect published before the session was reset", link.isConnected || !link.isSession)
+            } finally {
+                release.countDown()
+            }
+            waitFor { !link.isConnected }
+            assertFalse(link.isWelcomed)
+            assertFalse(link.isSession)
+            assertFalse(link.isServerVerified)
+            assertNull(link.negotiatedVersion)
         }
     }
 
@@ -377,8 +414,10 @@ class DeviceLinkTest {
             }
             server.soTimeout = 10_000
             link.setForeground(true)
-            server.accept().use { client -> assertEquals(hello, client.reader().readLine()) }
-            assertTrue(link.isConnected)
+            server.accept().use { client ->
+                assertEquals(hello, client.reader().readLine())
+                assertTrue(link.isConnected) // While the socket is open: closing it lets the link disconnect.
+            }
         }
     }
 

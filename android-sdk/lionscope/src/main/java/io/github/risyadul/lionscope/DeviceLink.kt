@@ -29,7 +29,10 @@ internal class DeviceLink(
     private val newNonce: () -> String = LinkProof::newNonce,
     private val withheld: WithheldMessages = WithheldMessages(),
 ) : LinkPort {
-    /** True while a socket is open; items sent while disconnected are discarded (not counted as drops). */
+    /**
+     * True while a socket is open; items sent while disconnected are discarded (not counted as drops). Cleared only
+     * after the connection's welcome, version, proof and session state are reset.
+     */
     @Volatile
     var isConnected = false
         private set
@@ -219,13 +222,18 @@ internal class DeviceLink(
             // e.g. SecurityException without the INTERNET permission.
         } finally {
             current = null
-            isConnected = false
-            session.close()
-            negotiatedVersion = null
-            isServerVerified = false
-            if (session.welcomed) setWelcomed(false)
-            if (isSession) setSession(false)
-            withheld.endConnection(connection)
+            // Reset every per-connection value before publishing the disconnect: whoever sees
+            // `isConnected == false` must not see the old connection's version, proof or session.
+            try {
+                session.close()
+                negotiatedVersion = null
+                isServerVerified = false
+                if (session.welcomed) setWelcomed(false)
+                if (isSession) setSession(false)
+                withheld.endConnection(connection)
+            } finally {
+                isConnected = false
+            }
         }
         val reason = session.byeReason
         return if (reason != null) LinkState.bye(reason) else LinkState.DISCONNECTED
