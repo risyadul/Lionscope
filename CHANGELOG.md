@@ -30,6 +30,14 @@ All notable changes to Lionscope are documented here. The format is based on
   ULA, Tailscale, mDNS serials, or a `host:port` connected from the dashboard in the current server run). The device
   picker shows **USB** / **Wi-Fi** transport badges and a **Disconnect** action for wireless devices.
 
+### Changed
+
+- Device serials are validated more strictly before they reach adb: serials starting with `-`, hostnames with
+  underscores or trailing hyphens, and zero-padded IPv4 octets or ports (for example `my_host:5555` or
+  `192.168.001.5:5555`) are no longer listed. Connect such a device by its canonical IP address instead.
+- `enable_wireless_adb` is marked destructive in its MCP annotations, so clients that confirm destructive tools
+  ask before an agent opens the phone's adb TCP/IP port.
+
 ## [0.13.0] - 2026-11-17
 
 ### Added
