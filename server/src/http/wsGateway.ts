@@ -273,7 +273,10 @@ export function createWsGateway(options: WsGatewayOptions): WsGateway {
         await emulators.boot(message.avdName, message.mode);
         return;
       case 'shutdownEmulator':
-        await emulators.shutdown(message.avdName, message.confirmUnmanaged === true);
+        // The Shutdown button must work on a hung or offline emulator, which is exactly when restoring
+        // agent-changed device settings fails: restore is best effort here (outstanding settings are logged).
+        // Only the agent tool refuses without `force`. This never force-kills the emulator itself.
+        await emulators.shutdown(message.avdName, message.confirmUnmanaged === true, { force: true });
         return;
       case 'listApps':
         send(ws, { type: 'apps', serial: message.serial, apps: await manager.listApps(message.serial) });
