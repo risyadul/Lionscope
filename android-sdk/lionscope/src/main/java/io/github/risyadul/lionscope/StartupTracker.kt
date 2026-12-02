@@ -994,9 +994,15 @@ internal object Api35StartInfo {
                 am.addApplicationStartInfoCompletionListener(
                     executor,
                     Consumer { info ->
-                        if (info.pid == Process.myPid()) {
-                            val converted = convert(info)
-                            if (converted != null) main.post(Runnable { guarded { onInfo(converted) } })
+                        // Runs on the executor thread, outside the registration try: a throw here would reach the
+                        // default uncaught-exception handler and crash the host app.
+                        try {
+                            if (info.pid == Process.myPid()) {
+                                val converted = convert(info)
+                                if (converted != null) main.post(Runnable { guarded { onInfo(converted) } })
+                            }
+                        } catch (_: Throwable) {
+                            // Best-effort OS telemetry.
                         }
                     },
                 )
