@@ -261,17 +261,17 @@ describe('WebSocket gateway refreshDevices', () => {
 });
 
 describe('WebSocket gateway shutdownEmulator', () => {
-  it('passes confirmUnmanaged on, false when absent', async () => {
+  it('passes confirmUnmanaged on, false when absent, and never blocks on device-settings restore', async () => {
     const server = createServer();
     let port = 0;
-    const calls: [string, boolean][] = [];
+    const calls: [string, boolean, { force?: boolean } | undefined][] = [];
     const gateway = createWsGateway({
       server,
       manager,
       emulators: {
         ...emulators,
-        shutdown: async (avdName, confirmUnmanaged) => {
-          calls.push([avdName, confirmUnmanaged ?? false]);
+        shutdown: async (avdName, confirmUnmanaged, options) => {
+          calls.push([avdName, confirmUnmanaged ?? false, options]);
         },
       },
       inspector,
@@ -287,9 +287,10 @@ describe('WebSocket gateway shutdownEmulator', () => {
       client.send({ type: 'shutdownEmulator', avdName: 'Pixel_9a' });
       client.send({ type: 'shutdownEmulator', avdName: 'Tablet', confirmUnmanaged: true });
       await waitUntil(() => calls.length === 2);
+      // A failed restore of agent-changed settings must not strand the dashboard's Shutdown button.
       expect(calls).toEqual([
-        ['Pixel_9a', false],
-        ['Tablet', true],
+        ['Pixel_9a', false, { force: true }],
+        ['Tablet', true, { force: true }],
       ]);
       client.close();
     } finally {

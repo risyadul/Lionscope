@@ -47,6 +47,16 @@ All notable changes to Lionscope are documented here. The format is based on
   addresses) or the `connect_device` / `disconnect_device` agent tools (restricted to private/LAN, link-local, IPv6
   ULA, Tailscale, mDNS serials, or a `host:port` connected from the dashboard in the current server run). The device
   picker shows **USB** / **Wi-Fi** transport badges and a **Disconnect** action for wireless devices.
+- Deterministic E2E reproduce and verify tools for MCP and `lionscope query`:
+  - App setup: `open_deep_link`, `list_app_permissions`, `set_app_permissions`, `clear_app_data`, and `install_apk`
+    (with symlink rejection and descriptor-backed staging).
+  - Device environment: `set_orientation`, `set_display_options` (dark mode where `cmd uimode night` is supported,
+    and font scale), and `restore_device_settings` with automatic restore on `stop_session` and server close.
+  - Synchronization: `wait_for_network`, `wait_for_screen`, and `wait_for_idle`.
+  - Gestures and verification: `long_press_element`, `drag`, `pinch` (two-finger zoom over active scrcpy or emulator
+    mirroring), `diff_ui_tree`, `diff_screenshot`, and `get_notifications` (session target package only, redacted like
+    logcat).
+- Sample app hooks for E2E verification (`lionscope://detail/<id>` deep link and a test notification button).
 
 ### Changed
 
@@ -55,6 +65,11 @@ All notable changes to Lionscope are documented here. The format is based on
   `192.168.001.5:5555`) are no longer listed. Connect such a device by its canonical IP address instead.
 - `enable_wireless_adb` is marked destructive in its MCP annotations, so clients that confirm destructive tools
   ask before an agent opens the phone's adb TCP/IP port.
+- `stop_session` and `shutdown_emulator` restore orientation, dark mode and font scale changed by the agent before
+  they finish. `shutdown_emulator` refuses to shut down when that restore fails unless `force: true` is passed; the
+  dashboard's **Shutdown** button restores on a best-effort basis and shuts down anyway.
+- `screenshot` keeps a baseline for `diff_screenshot`, and agent tool calls are cancelled when the MCP or HTTP client
+  disconnects.
 
 ## [0.13.0] - 2026-11-17
 
