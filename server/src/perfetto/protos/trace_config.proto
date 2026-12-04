@@ -1,0 +1,56 @@
+/*
+ * Copyright (C) 2017 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Vendored subset of Perfetto v59.1
+// Source: protos/perfetto/config/trace_config.proto (tag v59.1)
+
+syntax = "proto2";
+
+package perfetto.protos;
+
+import "data_source_config.proto";
+
+// The overall config that is used when starting a new tracing session.
+message TraceConfig {
+  message BufferConfig {
+    optional uint32 size_kb = 1;
+
+    reserved 2;
+    reserved 3;
+
+    enum FillPolicy {
+      UNSPECIFIED = 0;
+      RING_BUFFER = 1;
+      DISCARD = 2;
+    }
+    optional FillPolicy fill_policy = 4;
+  }
+  repeated BufferConfig buffers = 1;
+
+  message DataSource {
+    optional DataSourceConfig config = 1;
+    repeated string producer_name_filter = 2;
+    repeated string producer_name_regex_filter = 3;
+    repeated string machine_name_filter = 4;
+  }
+  repeated DataSource data_sources = 2;
+
+  // If specified, the trace will be stopped |duration_ms| after starting.
+  optional uint32 duration_ms = 3;
+
+  // If set, periodically issues a Flush() to all data sources every N ms.
+  optional uint32 flush_period_ms = 13;
+}
