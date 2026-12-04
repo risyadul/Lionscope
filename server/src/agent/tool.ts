@@ -15,6 +15,7 @@ import type { LocationService } from '../location/locationService.ts';
 import type { SessionManager } from '../session/sessionManager.ts';
 import type { StorageService } from '../storage/storageService.ts';
 import type { WirelessService } from '../device/wirelessService.ts';
+import type { SystemTraceService } from '../perfetto/systemTraceService.ts';
 import type { DeviceSettings } from './deviceSettings.ts';
 import type { BaselineToken, DiffBaselines } from './diffBaselines.ts';
 import type { DontKeepActivities } from './dontKeepActivities.ts';
@@ -100,6 +101,22 @@ export type AgentLocations = Pick<
 /** Wireless ADB actions (connect, disconnect, pair, tcpip handoff): shared with the dashboard gateway. */
 export type AgentWireless = Pick<WirelessService, 'connect' | 'disconnect' | 'pair' | 'enableTcpipHandoff'>;
 
+/** Perfetto system trace capture and status (never downloads trace_processor_shell on agent calls). */
+export type AgentSystemTrace = Pick<
+  SystemTraceService,
+  | 'activeCaptures'
+  | 'activeCapture'
+  | 'resolveStopSerial'
+  | 'listCaptures'
+  | 'getCapture'
+  | 'traceProcessorStatus'
+  | 'reparsePendingCaptures'
+  | 'startCapture'
+  | 'stopCapture'
+  | 'captureForDuration'
+  | 'abortCaptureOn'
+>;
+
 /** The last screenshot of a device: tap / swipe coordinates are in `shot` pixels, adb input wants `device` ones. */
 export interface ScreenshotSize {
   shot: Size;
@@ -127,6 +144,8 @@ export interface AgentContext {
   storage?: AgentStorage;
   /** Omitted: wireless ADB tools say wireless is unavailable. */
   wireless?: AgentWireless;
+  /** Omitted: Perfetto system trace tools say capture is unavailable. */
+  systemTrace?: AgentSystemTrace;
   adb: Adb;
   serverVersion: string;
   bufferWindowMs: number;
