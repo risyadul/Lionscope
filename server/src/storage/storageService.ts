@@ -13,6 +13,7 @@ import {
   DEVICE_PROTOCOL_V11,
   DEVICE_PROTOCOL_V12,
   DEVICE_PROTOCOL_V13,
+  DEVICE_PROTOCOL_V16,
   DEFAULT_STORAGE_ROWS,
   planStorageSql,
   storageQueryInputSchema,
@@ -171,13 +172,20 @@ export class StorageService {
       const result = await link.storage({ type: 'storageList' });
       if (result.type !== 'storageListResult') return refusal('failed');
       if (result.code !== 'ok') return refusal(result.code, readMessage(result.code));
+      const v16 = link.protocolVersion >= DEVICE_PROTOCOL_V16;
+      const databases = v16
+        ? result.databases
+        : result.databases.map(({ name, status }) => ({ name, status }));
       return {
         ok: true,
         kind: 'list',
         target,
         prefs: result.prefs,
         prefsTruncated: result.prefsTruncated,
-        databases: result.databases,
+        databases,
+        ...(v16 && result.untracked !== undefined && result.untracked > 0
+          ? { untracked: result.untracked }
+          : {}),
       };
     });
   }

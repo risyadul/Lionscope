@@ -203,4 +203,38 @@ describe('storage agent tools', () => {
     expect(stale).toMatchObject({ ok: false, error: expect.stringMatching(/^failed: .*Read again/) });
     expect(link.storageRequests.map((request) => request.type)).toEqual(['storageRead']);
   });
+
+  it('surfaces v16 database lib, auto and untracked count in list_storage', async () => {
+    const agent = fakeAgent();
+    const link = new FakeLink(16);
+    agent.ctx.storage = new StorageService({
+      consent: 'read',
+      target: () => ({ serial: 'emulator-5640', packageName: 'com.example.shop', link, ready: true }),
+    });
+    link.answerStorage = () =>
+      Promise.resolve({
+        type: 'storageListResult',
+        requestId: 1,
+        code: 'ok',
+        prefs: [{ name: 'app_settings', backupOnly: false }],
+        prefsTruncated: false,
+        databases: [
+          { name: 'app.db', status: 'ok' },
+          { name: 'androidx.work.workdb', status: 'ok', lib: 'androidx.work:work-runtime', auto: true },
+        ],
+        untracked: 8,
+      } satisfies SdkStorageResult);
+    const listed = await callTool(agent.ctx, 'list_storage', {}, false);
+    expect(listed).toMatchObject({
+      ok: true,
+      result: {
+        untrusted: UNTRUSTED_NOTE,
+        databases: [
+          { name: 'app.db', status: 'ok' },
+          { name: 'androidx.work.workdb', status: 'ok', lib: 'androidx.work:work-runtime', auto: true },
+        ],
+        untracked: 8,
+      },
+    });
+  });
 });

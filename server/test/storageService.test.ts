@@ -967,4 +967,84 @@ describe('protocol 12 row edits and original values', () => {
     }));
     expect(outcomeOf(await service.write(rowEdit)).undo).toBeUndefined();
   });
+
+  it('forwards v16 database lib, auto and untracked metadata, strips them below v16, and formats read_only:library', async () => {
+    const v16 = harness({ version: 16 });
+    v16.link.answerStorage = () =>
+      Promise.resolve({
+        type: 'storageListResult',
+        requestId: 1,
+        code: 'ok',
+        prefs: [{ name: 'app_settings', backupOnly: false }],
+        prefsTruncated: false,
+        databases: [
+          { name: 'app.db', status: 'ok' },
+          { name: 'androidx.work.workdb', status: 'ok', lib: 'androidx.work:work-runtime', auto: true },
+        ],
+        untracked: 8,
+      });
+    await expect(v16.service.list()).resolves.toMatchObject({
+      ok: true,
+      kind: 'list',
+      databases: [
+        { name: 'app.db', status: 'ok' },
+        { name: 'androidx.work.workdb', status: 'ok', lib: 'androidx.work:work-runtime', auto: true },
+      ],
+      untracked: 8,
+    });
+
+    // untracked: 0 is omitted per wire contract.
+    v16.link.answerStorage = () =>
+      Promise.resolve({
+        type: 'storageListResult',
+        requestId: 2,
+        code: 'ok',
+        prefs: [],
+        prefsTruncated: false,
+        databases: [{ name: 'app.db', status: 'ok' }],
+        untracked: 0,
+      });
+    const zeroUntracked = await v16.service.list();
+    expect(zeroUntracked).toMatchObject({ ok: true, kind: 'list' });
+    expect(zeroUntracked).not.toHaveProperty('untracked');
+
+    // Links below v16 omit lib, auto and untracked.
+    const v15 = harness({ version: 15 });
+    v15.link.answerStorage = () =>
+      Promise.resolve({
+        type: 'storageListResult',
+        requestId: 1,
+        code: 'ok',
+        prefs: [],
+        prefsTruncated: false,
+        databases: [
+          { name: 'androidx.work.workdb', status: 'ok', lib: 'androidx.work:work-runtime', auto: true },
+        ],
+        untracked: 4,
+      });
+    const legacy = await v15.service.list();
+    expect(legacy).toMatchObject({
+      ok: true,
+      kind: 'list',
+      databases: [{ name: 'androidx.work.workdb', status: 'ok' }],
+    });
+    expect(legacy).not.toHaveProperty('untracked');
+
+    // Library database write refusal formats cleanly.
+    v16.answerWrites(() => ({ code: 'read_only:library' }));
+    expect(
+      outcomeOf(
+        await v16.service.write({
+          store: 'db',
+          name: 'androidx.work.workdb',
+          table: 'WorkSpec',
+          column: 'state',
+          op: 'update',
+          pk: [{ t: 'string', v: 'w1' }],
+          expected: { t: 'integer', v: '0' },
+          value: { t: 'integer', v: '1' },
+        }),
+      ),
+    ).toMatchObject({ code: 'read_only:library', message: 'Read-only: library.' });
+  });
 });

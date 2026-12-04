@@ -17,8 +17,12 @@ import type {
   ViewTreeSample,
 } from '@lionscope/protocol';
 import { AppStartups } from './appStartups.ts';
+import { LibraryTable } from './labelTable.ts';
+import { MethodStatsStore } from './methodStatsStore.ts';
 import { NetworkStore } from './networkStore.ts';
 import { SavedStateInstances } from './savedStateInstances.ts';
+import { ScreenVisitStore } from './screenVisits.ts';
+import { SpanStore } from './spanStore.ts';
 import { TransactionFailures } from './transactionFailures.ts';
 import { TimeWindowBuffer } from './timeWindowBuffer.ts';
 import type { ByteLimit } from './timeWindowBuffer.ts';
@@ -52,6 +56,8 @@ const MAX_SAMPLES = 5000;
 /** Log lines kept (within the window and 8 MB); a chatty app fills this in well under the window. */
 export const MAX_LOG_ENTRIES = 5000;
 const MAX_SCREEN_SPANS = 2000;
+/** Distinct wire `lib` strings tracked in the session-level library display catalog. */
+export const MAX_SESSION_LIBRARIES = 4096;
 /**
  * Stalls / StrictMode violations: rare, but each carries a stack of up to MAX_STACK_FRAMES frames. Sized as
  * serialised (they arrive at a low rate), so each stream stays well within a client's send buffer in a snapshot.
@@ -161,6 +167,17 @@ export interface SessionStoreOptions {
   packageName?: string;
 }
 
+export interface AppendScreenMeta {
+  /** Protocol 16 SDK screen visit id. */
+  visit?: number;
+  /** SDK link generation id scoping `visit`. */
+  linkId?: number;
+  /** Monotonic enter timestamp (`System.nanoTime()` decimal string) when present. */
+  monoNs?: string | null;
+  /** True when `start` came from wall-clock ms without `monoNs` or a clock anchor. */
+  approximate?: boolean;
+}
+
 /**
  * Every data stream of one profiling session: a TimeWindowBuffer per stream, and the single place where
  * new data is buffered and announced. Buffers are written before broadcasting, so a snapshot taken for a
@@ -175,10 +192,22 @@ export class SessionStore {
   readonly instances: SavedStateInstances;
   /** The session's app startup launches (kept all session, in the snapshot as `appStartups`). */
   readonly startups: AppStartups;
+  /** Session-level library display catalog keyed by wire `lib` string (spans, method stats, HTTP). */
+  readonly libraries: LibraryTable;
+  /** Per-screen visit records (10-minute window) with optional Protocol 16 monotonic intervals. */
+  readonly visits: ScreenVisitStore;
+  /** Protocol 16 spans (50 000 spans, 16 MB, 10-minute window). */
+  readonly spans: SpanStore;
+  /** Protocol 16 per-visit method statistics (500 visits × top 200 rows, 4 MB, 10-minute window). */
+  readonly methodStats: MethodStatsStore;
   private readonly buffers: Buffers;
   private readonly screens: TimeWindowBuffer<ScreenEntry>;
 
   constructor(private readonly options: SessionStoreOptions) {
+    const packageName = options.packageName ?? '';
+    const recordLibrary = (lib: string) => {
+      this.libraries.record(lib);
+    };
     const buffer = <S extends SampleStream>(stream: S): TimeWindowBuffer<StreamItems[S]> =>
       new TimeWindowBuffer(options.windowMs, STREAMS[stream].maxItems, STREAMS[stream].byteLimit);
     this.buffers = {
@@ -195,11 +224,28 @@ export class SessionStore {
       savedStates: buffer('savedStates'),
     };
     this.screens = new TimeWindowBuffer(options.windowMs, MAX_SCREEN_SPANS);
+    this.libraries = new LibraryTable({ packageName, maxEntries: MAX_SESSION_LIBRARIES });
+    this.visits = new ScreenVisitStore({ windowMs: options.windowMs, now: options.now });
+    this.spans = new SpanStore({
+      windowMs: options.windowMs,
+      now: options.now,
+      packageName,
+      visits: this.visits,
+      onLibrary: recordLibrary,
+    });
+    this.methodStats = new MethodStatsStore({
+      windowMs: options.windowMs,
+      now: options.now,
+      packageName,
+      visits: this.visits,
+      onLibrary: recordLibrary,
+    });
     this.http = new NetworkStore({
       windowMs: options.windowMs,
       emit: options.emit,
       now: options.now,
       topScreenAt: (ts) => this.topScreenAt(ts),
+      onLibrary: recordLibrary,
     });
     this.instances = new SavedStateInstances({
       windowMs: options.windowMs,
@@ -271,12 +317,21 @@ export class SessionStore {
 
   /**
    * A new top screen from `start` on; closes the open span (starts never go backwards). Repeating the
-   * screen that is already on top is a no-op.
+   * screen that is already on top is a no-op for `ScreenSpan` (and for visits unless a new `visit` id arrives).
    */
-  appendScreen(start: number, screen: ScreenRef | null): void {
+  appendScreen(start: number, screen: ScreenRef | null, meta?: AppendScreenMeta): void {
     const previous = this.screens.last()?.span;
+    const clampedStart = Math.max(start, previous?.start ?? start);
+    this.visits.record({
+      start: clampedStart,
+      screen,
+      sdkVisitId: meta?.visit ?? null,
+      linkId: meta?.linkId ?? null,
+      monoNs: meta?.monoNs ?? null,
+      approximate: meta?.approximate ?? (meta?.monoNs === undefined || meta?.monoNs === null),
+    });
     if (previous?.end === null && sameScreen(previous.screen, screen)) return;
-    const span: ScreenSpan = { start: Math.max(start, previous?.start ?? start), end: null, screen };
+    const span: ScreenSpan = { start: clampedStart, end: null, screen };
     this.closeOpenSpan(span.start);
     this.screens.push({ ts: span.start, span });
     this.options.emit({ type: 'screen', span });
@@ -286,7 +341,8 @@ export class SessionStore {
    * End the open span at `end` (SDK link closed, session stopped). Announced as a `screen` message carrying
    * the closed span: it has the same `start` as the open one, which it replaces.
    */
-  closeScreen(end: number): void {
+  closeScreen(end: number, endMonoNs: string | null = null): void {
+    this.visits.close(end, endMonoNs);
     const closed = this.closeOpenSpan(end);
     if (closed) this.options.emit({ type: 'screen', span: closed });
   }

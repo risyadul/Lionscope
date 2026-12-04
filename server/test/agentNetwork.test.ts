@@ -388,4 +388,38 @@ describe('status network section', () => {
     expect(NO_CAPTURE).toContain('link key');
     expect((await run(agent(V7_SESSION), 'status')).sdk.network).toBe('active');
   });
+
+  it('surfaces v16 library labels and startup flags in get_network and get_network_request', async () => {
+    const tagged = exchange(42, NOW - 5000, {
+      lib: 'com.squareup.okhttp3:okhttp',
+      startup: true,
+    });
+    const plain = exchange(43, NOW - 4000);
+    const fake = fakeAgent({ http: [tagged, plain] }, { session: V7_SESSION, now: NOW });
+    fake.httpDetails.set(tagged.id, {
+      ...tagged,
+      protocol: 'h2',
+      requestHeaders: [],
+      responseHeaders: [],
+      requestBody: null,
+      responseBody: null,
+    });
+
+    const list = await run(fake, 'get_network');
+    expect(list.exchanges).toHaveLength(2);
+    expect(list.exchanges[0]).not.toHaveProperty('lib');
+    expect(list.exchanges[0]).not.toHaveProperty('startup');
+    expect(list.exchanges[1]).toMatchObject({
+      id: 42,
+      lib: 'com.squareup.okhttp3:okhttp',
+      startup: true,
+    });
+
+    const detail = await run(fake, 'get_network_request', { id: 42 });
+    expect(detail).toMatchObject({
+      id: 42,
+      lib: 'com.squareup.okhttp3:okhttp',
+      startup: true,
+    });
+  });
 });

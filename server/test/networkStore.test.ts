@@ -45,7 +45,7 @@ function response(id: number, overrides: Partial<SdkHttpResponse> = {}): SdkHttp
   };
 }
 
-function setup(limits: { maxExchanges?: number; maxBytes?: number } = {}) {
+function setup(limits: { maxExchanges?: number; maxBytes?: number; onLibrary?: (lib: string) => void } = {}) {
   let clock = T0;
   const messages: ServerMessage[] = [];
   const store = new NetworkStore({
@@ -437,5 +437,54 @@ describe('NetworkStore', () => {
     expect(exchange).toMatchObject({ state: 'pending', screen: null });
     expect(exchange).not.toHaveProperty('requestHeaders');
     expect(messages).toEqual([{ type: 'http', exchange }]);
+  });
+
+  it('preserves v16 lib and startup labels, counts lib bytes, resolves serverIdFor, and gates below v16', () => {
+    const recordedLibs: string[] = [];
+    const { store } = setup({ onLibrary: (lib) => recordedLibs.push(lib) });
+    const link = {};
+    store.request(
+      link,
+      T0,
+      request(15, {
+        headers: [],
+        url: 'https://api.example.test/config',
+        lib: 'com.squareup.okhttp3:okhttp',
+        startup: true,
+      }),
+      16,
+    );
+    const summary = store.summaries()[0];
+    expect(summary).toMatchObject({
+      lib: 'com.squareup.okhttp3:okhttp',
+      startup: true,
+    });
+    expect(store.serverIdFor(link, 15)).toBe(summary?.id);
+    expect(store.detail(summary?.id ?? -1)).toMatchObject({
+      lib: 'com.squareup.okhttp3:okhttp',
+      startup: true,
+    });
+    expect(store.totalBytes).toBe(
+      Buffer.byteLength('https://api.example.test/config') + Buffer.byteLength('com.squareup.okhttp3:okhttp'),
+    );
+    expect(recordedLibs).toEqual(['com.squareup.okhttp3:okhttp']);
+
+    // Links below v16 omit lib and startup even if present on the incoming object.
+    const legacyLink = {};
+    store.request(
+      legacyLink,
+      T0 + 100,
+      request(16, {
+        headers: [],
+        url: 'https://api.example.test/legacy',
+        lib: 'com.squareup.okhttp3:okhttp',
+        startup: true,
+      }),
+      15,
+    );
+    const legacy = store.summaries()[1];
+    expect(legacy).not.toHaveProperty('lib');
+    expect(legacy).not.toHaveProperty('startup');
+    expect(recordedLibs).toEqual(['com.squareup.okhttp3:okhttp']);
   });
 });
