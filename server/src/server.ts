@@ -43,6 +43,9 @@ import type { Permissions } from '@lionscope/protocol';
 import { PermissionSettings } from './permissions.ts';
 import { handlePermissions, PERMISSIONS_PATH } from './http/permissions.ts';
 import { handleScreenVisitsHttp, SCREENS_API_PREFIX } from './http/screenVisits.ts';
+import { handlesSystemTracePath, handleSystemTrace } from './http/systemTrace.ts';
+import { SystemTraceService } from './perfetto/systemTraceService.ts';
+import type { SystemTraceServiceOptions } from './perfetto/systemTraceService.ts';
 
 export interface LionscopeServerOptions {
   savePermissions?: (permissions: Readonly<Permissions>) => Promise<void>;
@@ -77,6 +80,8 @@ export interface LionscopeServerOptions {
   allowStorageWrite?: boolean;
   /** The UI helper tried before `uiautomator dump`; defaults to the vendored one. */
   uiHelperJarPath?: string;
+  /** Optional overrides for Perfetto system trace capture (tests pass fake resolver/spawner/store). */
+  systemTraceOptions?: Omit<SystemTraceServiceOptions, 'adb'>;
 }
 
 export interface LionscopeServer {
@@ -88,6 +93,7 @@ export interface LionscopeServer {
   readonly deviceAddress: AddressInfo | null;
   readonly manager: SessionManager;
   readonly emulators: EmulatorManager;
+  readonly systemTrace: SystemTraceService;
   /** What the agent tools run against (`lionscope mcp` calls them in-process). */
   readonly agent: AgentBaseContext;
 }
@@ -117,6 +123,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
 
   // Device settings this server changed: restored on session stop, emulator shutdown, and server close.
   const deviceSettings = new DeviceSettings({ adb: options.adb });
+  const systemTrace = new SystemTraceService({ adb: options.adb, ...options.systemTraceOptions });
   const diffBaselines = new DiffBaselines();
   const emulatorHost = options.emulatorHost ?? createEmulatorHost(options.adb.path);
   const emulators = new EmulatorManager({
@@ -125,6 +132,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     broadcast: (message) => gateway?.broadcast(message),
     pollMs: options.emulatorPollMs,
     stopSessionOn: async (serial, shutdownOptions) => {
+      await systemTrace.abortCaptureOn(serial);
       await manager.stopSessionOn(serial);
       // Unconditional restore barrier inside the serialized emulator shutdown operation.
       const restore = await deviceSettings.restore(serial);
@@ -165,6 +173,8 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     options.allowStorageRead ?? true,
     options.allowStorageWrite ?? true,
   );
+  let lastSessionSerial: string | null = null;
+  let lastSessionStartedAt: number | null = null;
   const manager: SessionManager = new SessionManager({
     adb: options.adb,
     broadcast: (message) => {
@@ -180,6 +190,19 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
         dontKeepActivities.sessionChanged(message.session, () => manager.getSessionState());
         deviceSettings.sessionChanged(message.session, () => manager.getSessionState());
         diffBaselines.sessionChanged(message.session);
+        if (message.session.status === 'idle' || message.session.status === 'error') {
+          if (lastSessionSerial) void systemTrace.onSessionStopped(lastSessionSerial);
+          lastSessionSerial = null;
+          lastSessionStartedAt = null;
+        } else if (message.session.startedAt !== null && message.session.startedAt !== lastSessionStartedAt) {
+          const prevSerial = lastSessionSerial;
+          lastSessionStartedAt = message.session.startedAt;
+          lastSessionSerial = message.session.serial;
+          if (prevSerial && prevSerial !== message.session.serial) {
+            void systemTrace.onSessionStopped(prevSerial);
+          }
+          void systemTrace.onSessionStarted(message.session.serial);
+        }
       }
       gateway?.broadcast(message);
     },
@@ -271,6 +294,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     deviceCalls: new Map(),
     storage,
     wireless,
+    systemTrace,
   };
   const agentHttp = createAgentHttp({
     ctx: agent,
@@ -295,6 +319,15 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     }
     if (pathname === PERMISSIONS_PATH) {
       await handlePermissions(req, res, { port: address?.port ?? 0, allowedOrigins, settings: permissions });
+      return;
+    }
+    if (handlesSystemTracePath(pathname)) {
+      await handleSystemTrace(req, res, pathname, {
+        port: address?.port ?? 0,
+        allowedOrigins,
+        systemTrace,
+        sessions: manager,
+      });
       return;
     }
     if (options.daemon && pathname.startsWith(DAEMON_PATH)) {
@@ -377,6 +410,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     permissions,
     manager,
     emulators,
+    systemTrace,
     agent,
     get address() {
       return address;
@@ -425,6 +459,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     async close() {
       // Restore device settings and "Don't keep activities" before shutting down Lionscope-owned emulators.
       await Promise.all([
+        systemTrace.close(),
         locations.close(),
         screenGateway.close(),
         Promise.all([

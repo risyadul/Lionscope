@@ -88,7 +88,7 @@ plugins {
 }
 ```
 
-What the plugin does today (no bytecode is modified yet; instrumentation hooks follow in later issues):
+What the plugin does today (no concrete library hooks or method probes are injected yet; those follow in later issues):
 
 - **Variant selection and debuggable check.** Defaults to the `debug` build type. Every configured name in
   `lionscope { variants }` is validated against actual build types and variants (typos fail configuration), and every
@@ -106,22 +106,49 @@ What the plugin does today (no bytecode is modified yet; instrumentation hooks f
   the merged manifest on every build and prints a build warning naming `Lionscope.install(context)` in
   `Application.onCreate()` if `LionscopeInitializer` or `androidx.startup.InitializationProvider` was removed. It never
   fails the build.
+- **Package-to-library table (`lionscopeLibraries<Variant>`).** A cacheable task scans the variant's external runtime
+  classpath (`android-classes-jar` artifact view) and generates
+  `io.github.risyadul.lionscope.internal.LionscopeLibraries` (for zero-I/O runtime lookup of package prefix → library
+  coordinate and version) plus `build/intermediates/lionscope/<variant>/libraries.json` for build-time hook gating and
+  reporting. Local project modules and Lionscope's own SDK are excluded from third-party library attribution.
+- **Build info (`lionscopeBuildInfo<Variant>`).** A cacheable task reads the variant's merged manifest and generates
+  `io.github.risyadul.lionscope.internal.LionscopeBuildInfo` holding the resolved main process name
+  (`MAIN_PROCESS_NAME`), application ID, variant name, and plugin version so the debug SDK recorder can check process
+  eligibility without a `Context` or I/O.
+- **Cache-safe method id → label table (`lionscopeMethodLabels<Variant>`).** A cacheable task scans the variant's
+  classes directly (`ScopedArtifact.CLASSES`, `Scope.ALL`) together with `libraries.json` and writes the deterministic
+  id → label table to `build/outputs/lionscope/<variant>/method-labels.tsv`, avoiding visitor side effects so the table
+  stays complete when ASM transforms come from Gradle's build cache.
+- **Shared hook pass (`HookClassVisitorFactory`).** Provides the hook `AsmClassVisitorFactory`
+  (`InstrumentationScope.ALL`, `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`) separately from the later method-probe pass,
+  always excluding Lionscope's own SDK packages (`io.github.risyadul.lionscope` root classes plus `probe`, `hooks`,
+  `internal`, and `gradle`) while still allowing sibling packages such as the sample app, together with the reusable
+  exit-hook and call-site ASM helpers that later hook issues build on. Registration with AGP is skipped while
+  `HookRegistry` is empty so debug builds pay no ASM-transform cost until concrete hooks land.
+- **Instrumentation build report (`lionscopeReport<Variant>`).** A cacheable task inspects post-transform classes and
+  `libraries.json` and writes `build/reports/lionscope/instrumentation-report-<variant>.txt` and `.json` listing
+  injected hook counts, missed call sites rewritten by other bytecode plugins (such as Firebase Performance, New Relic,
+  Dynatrace, or AppDynamics), and libraries found on the classpath but not hooked (such as OkHttp 3.x, Room 3,
+  Navigation 3, Voyager, Ktor CIO, Cronet, or libraries disabled in `lionscope {}`). Console warnings are printed when
+  the task executes; on `UP-TO-DATE` or `FROM-CACHE` builds the full findings remain in the `.txt` and `.json` report
+  files.
 - **Release safety checks (`lionscopeCheck<Variant>` and `lionscopeCheck<Variant>Bundle`).** For every
   non-instrumented variant, `lionscopeCheck<Variant>` is wired to `assemble<Variant>` (inspecting the packaged APK) and
   `lionscopeCheck<Variant>Bundle` is wired to `bundle<Variant>` (inspecting the packaged AAB directly, including any
   dynamic-feature modules, without forcing APK packaging). Both read the packaged DEX and merged manifest and fail if
   they find any call into `io.github.risyadul.lionscope.probe.*` or `io.github.risyadul.lionscope.hooks.*` from outside
-  Lionscope's own SDK packages (`io.github.risyadul.lionscope`, `probe`, `hooks`, `internal`), a debug-only class
-  (`LionscopeRuntime`, `LionscopeInitializer`), or a `LionscopeInitializer` manifest entry. `lionscope-noop` classes in
-  Lionscope's SDK packages are allowed.
+  Lionscope's own SDK packages (`io.github.risyadul.lionscope`, `probe`, `hooks`, `internal`, `gradle`), a debug-only
+  class (`LionscopeRuntime`, `LionscopeInitializer`), or a `LionscopeInitializer` manifest entry. `lionscope-noop`
+  classes in Lionscope's SDK packages are allowed.
 
 The `lionscope {}` block also declares the `network`, `storage`, `navigation`, `semantic`, and `methods` options now.
-Those options are accepted and validated (for example, rejecting Lionscope's own package in `methods.deep` or
-`methods.include`), and have no bytecode effect yet until the later instrumentation issues land. Passing
-`-Plionscope.enabled=false` turns off debug instrumentation, the debug merged-manifest initializer warning, and the
-`lionscopeVerifySdk<Variant>` repository check (normal Gradle dependency resolution errors still surface) for one
-build while keeping debuggable variant validation, SDK dependency wiring, strict version checks, and release safety
-checks active:
+Those options are accepted, validated (for example, rejecting Lionscope's own package in `methods.deep` or
+`methods.include`), wired into the shared hook pass parameters and build report, and have no bytecode effect yet until
+the later instrumentation issues land. Passing `-Plionscope.enabled=false` turns off debug instrumentation (the shared
+hook pass, `lionscopeLibraries<Variant>`, `lionscopeBuildInfo<Variant>`, `lionscopeMethodLabels<Variant>`,
+`lionscopeReport<Variant>`), the debug merged-manifest initializer warning, and the `lionscopeVerifySdk<Variant>`
+repository check (normal Gradle dependency resolution errors still surface) for one build while keeping debuggable
+variant validation, SDK dependency wiring, strict version checks, and release safety checks active:
 
 ```kotlin
 lionscope {

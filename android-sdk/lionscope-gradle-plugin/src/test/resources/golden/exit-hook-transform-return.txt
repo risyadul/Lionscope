@@ -1,0 +1,111 @@
+// access flags 0x21
+public class fixture/FakeClient {
+
+  // access flags 0x1
+  public <init>()V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    RETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  // signature (I)Ljava/util/List<Ljava/lang/String;>;
+  // declaration: java.util.List<java.lang.String> interceptors(int)
+  public interceptors(I)Ljava/util/List;
+    TRYCATCHBLOCK L0 L1 L2 java/lang/IllegalStateException
+    TRYCATCHBLOCK L3 L4 L2 java/lang/IllegalStateException
+    TRYCATCHBLOCK L0 L1 L5 null
+    TRYCATCHBLOCK L3 L4 L5 null
+    TRYCATCHBLOCK L2 L6 L5 null
+    TRYCATCHBLOCK L5 L7 L5 null
+    ILOAD 1
+    IFGE L0
+    NEW java/lang/IllegalArgumentException
+    DUP
+    LDC "bad mode"
+    INVOKESPECIAL java/lang/IllegalArgumentException.<init> (Ljava/lang/String;)V
+    ATHROW
+   L0
+    ILOAD 1
+    IFNE L3
+    LDC "zero"
+    INVOKESTATIC java/util/Collections.singletonList (Ljava/lang/Object;)Ljava/util/List;
+    ASTORE 2
+   L1
+    ILOAD 1
+    ICONST_1
+    IADD
+    ISTORE 1
+    ALOAD 2
+    ALOAD 0
+    SWAP
+    INVOKESTATIC fixture/HookRecorder.transformList (Ljava/lang/Object;Ljava/util/List;)Ljava/util/List;
+    ARETURN
+   L3
+    ILOAD 1
+    ICONST_1
+    IF_ICMPNE L8
+    NEW java/lang/IllegalStateException
+    DUP
+    LDC "recoverable"
+    INVOKESPECIAL java/lang/IllegalStateException.<init> (Ljava/lang/String;)V
+    ATHROW
+   L8
+    ICONST_2
+    ANEWARRAY java/lang/String
+    DUP
+    ICONST_0
+    LDC "a"
+    AASTORE
+    DUP
+    ICONST_1
+    LDC "b"
+    AASTORE
+    INVOKESTATIC java/util/Arrays.asList ([Ljava/lang/Object;)Ljava/util/List;
+    ASTORE 2
+   L4
+    ILOAD 1
+    ICONST_1
+    IADD
+    ISTORE 1
+    ALOAD 2
+    ALOAD 0
+    SWAP
+    INVOKESTATIC fixture/HookRecorder.transformList (Ljava/lang/Object;Ljava/util/List;)Ljava/util/List;
+    ARETURN
+   L2
+    ASTORE 2
+    LDC "fallback"
+    INVOKESTATIC java/util/Collections.singletonList (Ljava/lang/Object;)Ljava/util/List;
+    ASTORE 3
+   L6
+    ILOAD 1
+    ICONST_1
+    IADD
+    ISTORE 1
+    ALOAD 3
+    ALOAD 0
+    SWAP
+    INVOKESTATIC fixture/HookRecorder.transformList (Ljava/lang/Object;Ljava/util/List;)Ljava/util/List;
+    ARETURN
+   L5
+    ASTORE 4
+   L7
+    ILOAD 1
+    ICONST_1
+    IADD
+    ISTORE 1
+    ALOAD 4
+    ATHROW
+    MAXSTACK = 4
+    MAXLOCALS = 5
+
+  // access flags 0x9
+  public static tag(Ljava/lang/String;)Ljava/lang/String;
+    ALOAD 0
+    INVOKESTATIC fixture/HookRecorder.transformNoReceiver (Ljava/lang/String;)Ljava/lang/String;
+    ARETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+}

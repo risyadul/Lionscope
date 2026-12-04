@@ -86,3 +86,17 @@ Changes apply to this session only; mention what you changed.
    failure keeps its whole `report` (top keys) for the session, after `savedStates` has moved on.
 3. To reproduce: open the screen, then `press_key --key home` (device control); the report comes as the Activity stops.
    `stop_app` instead loses the state without saving it.
+
+# System traces (Perfetto, API 29+)
+
+1. Start a manual capture window with `capture_system_trace --action start --durationMs 30000` (requires device
+   control; defaults to the active profiling session's device and package), reproduce the slow interaction, then
+   stop and pull with `capture_system_trace --action stop` — or run a single timed window with
+   `capture_system_trace --durationMs 10000`.
+2. Check active or stored captures and `trace_processor` readiness with `get_system_trace` (read-only; pass
+   `--id <capture-id>` for one capture).
+3. If `capture_system_trace` fails with `traced_disabled`, tell the user to run
+   `adb shell setprop persist.traced.enable 1` (Lionscope never sets it). If `parseStatus` is
+   `trace_processor_unconfirmed`, ask the user to confirm the one-time download with
+   `lionscope trace-processor install` (or set `LIONSCOPE_TRACE_PROCESSOR`). On API 29–30 FrameTimeline is
+   unavailable: jank comes from SDK FrameMetrics with no app-against-system attribution.
