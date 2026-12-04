@@ -52,6 +52,8 @@ describe('tool definitions', () => {
   it('warns about app-controlled strings wherever a tool returns them', () => {
     for (const name of [
       'get_summary',
+      'get_screen_summary',
+      'get_screen_timeline',
       'get_stalls',
       'get_strictmode',
       'get_layouts',

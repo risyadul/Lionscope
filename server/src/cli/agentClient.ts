@@ -6,6 +6,7 @@ import {
   AGENT_HEADER,
   DEVICE_CONTROL_HEADER,
   NETWORK_BODIES_HEADER,
+  STORAGE_READ_HEADER,
 } from '../agent/http.ts';
 import type { ToolOutcome } from '../agent/registry.ts';
 
@@ -29,6 +30,7 @@ function isConnectionRefused(error: unknown): boolean {
 export interface CallPermissions {
   deviceControl?: boolean;
   networkBodies?: boolean;
+  storageRead?: boolean;
 }
 
 async function post(
@@ -51,6 +53,9 @@ async function post(
         : {}),
       ...(permissions.networkBodies !== undefined
         ? { [NETWORK_BODIES_HEADER]: permissions.networkBodies ? '1' : '0' }
+        : {}),
+      ...(permissions.storageRead !== undefined
+        ? { [STORAGE_READ_HEADER]: permissions.storageRead ? '1' : '0' }
         : {}),
     },
     body: JSON.stringify(args ?? {}),

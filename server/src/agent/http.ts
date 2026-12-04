@@ -25,6 +25,8 @@ export const AGENT_HEADER = 'x-lionscope-agent';
 export const DEVICE_CONTROL_HEADER = 'x-lionscope-device-control';
 /** JSON API client restriction: `0` hides bodies for this call; `1` cannot override the server. */
 export const NETWORK_BODIES_HEADER = 'x-lionscope-network-bodies';
+/** JSON API client restriction: `0` disables storage reads and hides database labels for this call; `1` cannot override the server. */
+export const STORAGE_READ_HEADER = 'x-lionscope-storage-read';
 export const MAX_MCP_BODY_BYTES = 1024 * 1024;
 /** As large as /mcp: a set_network_mock body (up to 256 KB of text, JSON-escaped) comes through here too. */
 export const MAX_AGENT_BODY_BYTES = MAX_MCP_BODY_BYTES;
@@ -169,6 +171,8 @@ export function createAgentHttp(options: AgentHttpOptions): AgentHttp {
   const networkBodies = options.networkBodies ?? false;
   const currentDevice = () => options.permissions?.().deviceControl ?? deviceControl;
   const currentBodies = () => options.permissions?.().networkBodies ?? networkBodies;
+  const currentStorageRead = () =>
+    options.permissions?.().storageRead ?? (ctx.storage ? ctx.storage.consent !== 'off' : true);
   // Stateless per request: a fresh MCP server over the same tool layer each time.
   const mcp = createMcpHandler(
     () =>
@@ -179,6 +183,7 @@ export function createAgentHttp(options: AgentHttpOptions): AgentHttp {
         invoke: (name, args, extra) =>
           callTool(ctx, name, args, currentDevice(), {
             networkBodies: currentBodies(),
+            storageRead: currentStorageRead(),
             ...(extra?.signal ? { signal: extra.signal } : {}),
           }),
       }),
@@ -212,6 +217,7 @@ export function createAgentHttp(options: AgentHttpOptions): AgentHttp {
     const args = parseArguments(await readBody(req, MAX_AGENT_BODY_BYTES));
     const allowDevice = currentDevice() && req.headers[DEVICE_CONTROL_HEADER] !== '0';
     const allowBodies = currentBodies() && req.headers[NETWORK_BODIES_HEADER] !== '0';
+    const allowStorageRead = currentStorageRead() && req.headers[STORAGE_READ_HEADER] !== '0';
     const aborted = new AbortController();
     const onClose = () => {
       if (!res.writableEnded) aborted.abort();
@@ -219,6 +225,7 @@ export function createAgentHttp(options: AgentHttpOptions): AgentHttp {
     res.on('close', onClose);
     const outcome = await callTool(ctx, name, args, allowDevice, {
       networkBodies: allowBodies,
+      storageRead: allowStorageRead,
       signal: aborted.signal,
     }).finally(() => res.off('close', onClose));
     if (!res.destroyed && !res.writableEnded) {

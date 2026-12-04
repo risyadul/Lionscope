@@ -64,6 +64,7 @@ class McpBackend {
     private readonly config: LionscopeConfig,
     private readonly deviceControl: boolean,
     private readonly networkBodies: boolean,
+    private readonly storageRead: boolean,
   ) {}
 
   async connect(): Promise<void> {
@@ -102,6 +103,7 @@ class McpBackend {
     if (local) {
       return callTool(local.agent, name, args, this.deviceControl, {
         networkBodies: this.networkBodies,
+        storageRead: this.storageRead,
         ...(extra?.signal ? { signal: extra.signal } : {}),
       });
     }
@@ -111,6 +113,7 @@ class McpBackend {
     const outcome = await callRemoteTool(this.config.port, name, args, {
       deviceControl: this.deviceControl,
       networkBodies: this.networkBodies,
+      storageRead: this.storageRead,
       ...(extra?.signal ? { signal: extra.signal } : {}),
     });
     if (outcome.ok || outcome.code !== 'unreachable') return outcome;
@@ -153,7 +156,7 @@ export async function runMcpCommand(argv: readonly string[]): Promise<void> {
   }
   const config = loadConfig(process.env, args);
   const deviceControl = config.allowDeviceControl;
-  const backend = new McpBackend(config, deviceControl, config.allowNetworkBodies);
+  const backend = new McpBackend(config, deviceControl, config.allowNetworkBodies, config.allowStorageRead);
   await backend.connect();
 
   serveStdio(
