@@ -1,7 +1,11 @@
 package io.github.risyadul.lionscope
 
 /** Query results use the existing operation envelope so a timed-out mutation can still receive its late outcome. */
-internal class StorageQuery(private val databases: DatabaseRegistry, private val db: DbInspector = DbInspector()) {
+internal class StorageQuery(
+    private val databases: DatabaseRegistry,
+    private val db: DbInspector = DbInspector(),
+    private val protocol16: Boolean = false,
+) {
     fun run(message: GatewayMessage.StorageQuery): String = try {
         val plan = StorageSql.plan(message.sql)
         if (!plan.readOnly && message.offset != 0) throw StorageAbort("invalid_value")
@@ -28,7 +32,8 @@ internal class StorageQuery(private val databases: DatabaseRegistry, private val
         check(utf8Bytes(line) <= MAX_STORAGE_REPLY_BYTES)
         line
     } catch (abort: StorageAbort) {
-        header(message, abort.code).endObject().toString()
+        val code = if (!protocol16 && abort.code == "read_only:library") "unsupported:library" else abort.code
+        header(message, code).endObject().toString()
     } catch (constraint: SqlConstraintException) {
         header(message, "constraint_failed").endObject().toString()
     } catch (t: Throwable) {

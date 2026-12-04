@@ -81,6 +81,12 @@ internal interface TrackedDatabase {
     /** `ok`, or `unsupported:closed` / `unsupported:driver`. */
     fun status(): String
 
+    /** v16. Library coordinate that owns this database (null for app databases). */
+    val lib: String? get() = null
+
+    /** v16. True when auto-registered by the Room hook rather than `Lionscope.trackDatabase`. */
+    val auto: Boolean get() = false
+
     /** Runs [block] in one transaction of the app's database; an exception thrown by it rolls everything back. */
     fun <T> inTransaction(block: (SqlConnection) -> T): T
 }

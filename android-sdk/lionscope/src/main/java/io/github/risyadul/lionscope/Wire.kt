@@ -3,7 +3,7 @@ package io.github.risyadul.lionscope
 // Mirrors protocol/src/wire.ts, section "In-app SDK ↔ server (device gateway)".
 
 /** Highest device protocol version this SDK speaks, sent in `hello`; the server answers min(sdk, server). */
-internal const val DEVICE_PROTOCOL_VERSION = 15
+internal const val DEVICE_PROTOCOL_VERSION = 16
 internal const val MIN_DEVICE_PROTOCOL_VERSION = 1
 /** First version with `stall` / `strictmode` (SDK → server) and `config` (server → SDK). */
 internal const val DEVICE_PROTOCOL_V2 = 2
@@ -55,6 +55,13 @@ internal const val DEVICE_PROTOCOL_V13 = 13
 internal const val DEVICE_PROTOCOL_V14 = 14
 /** App startup milestones and phase breakdown (`appStartup`, session links only). */
 internal const val DEVICE_PROTOCOL_V15 = 15
+/**
+ * Per-screen timelines and library labels (ADR 0005): `spans`, `methodStats` (with `truncated` and optional
+ * `calls`, `probeNsPerCall`, `untracked`), `screen.visit` / `screen.monoNs`, clock `anchor` on `hello`, `heartbeat`
+ * and `spans`, `httpRequest.lib` / `httpRequest.startup`, storage `lib` / `auto` / `untracked` with 32-database cap
+ * (16 below v16), and `library` table read-only reason (`unsupported:library` below v16).
+ */
+internal const val DEVICE_PROTOCOL_V16 = 16
 /** Failure messages were capped at 160 chars after redaction on legacy Network links. */
 internal const val MAX_HTTP_LEGACY_FAILURE_CHARS = 160
 /** Which lifecycle point saw the complete bundle: `onActivityPostSaveInstanceState` (API 29+), or a main-thread post. */
@@ -463,7 +470,10 @@ internal const val DEFAULT_STORAGE_KEYS = 500
 internal const val MAX_STORAGE_KEYS = 500
 internal const val MAX_STORAGE_TABLES = 256
 internal const val MAX_STORAGE_COLUMNS = 256
+/** Max databases listed on links below device protocol 16. */
 internal const val MAX_STORAGE_DATABASES = 16
+/** Max databases listed on device protocol 16 links. */
+internal const val MAX_STORAGE_DATABASES_V16 = 32
 internal const val MAX_STORAGE_SET_ELEMENTS = 500
 internal const val MAX_STORAGE_NAME_CHARS = 1024
 /** A cursor is an opaque token of the device ([StorageCursors]); a longer one is refused. */
@@ -519,4 +529,59 @@ internal data class AppStartupPhase(
 internal data class AppStartupMilestone(
     val name: String,
     val offsetMs: Double,
+)
+
+// Per-screen timelines & library labels (v16, ADR 0005), mirrors protocol/src/wire.ts.
+
+internal const val MAX_SPANS_PER_BATCH = 512
+internal const val MAX_SPAN_NAME_CHARS = 256
+internal const val MAX_LIB_NAME_CHARS = 200
+internal const val MAX_METHOD_STATS_ROWS = 200
+internal const val MAX_METHOD_NAME_CHARS = 256
+internal const val MAX_PROBE_NS_PER_CALL = 1_000_000.0
+
+/** Back-to-back CLOCK_MONOTONIC ns and device wall-clock epoch ms reading for clock mapping. */
+internal data class ClockAnchor(val monoNs: Long, val wallMs: Long)
+
+internal enum class SpanKind(val wire: String) {
+    API("api"),
+    DB("db"),
+    INFLATE("inflate"),
+    LIFECYCLE("lifecycle"),
+    MESSAGE("message"),
+    TASK("task"),
+    IMAGE("image"),
+    COMPOSE("compose"),
+    METHOD("method"),
+    CUSTOM("custom"),
+}
+
+internal data class SpanRef(val http: Int? = null)
+
+/**
+ * One timed span on a v16 link. [threadId] is null for `"main"` or the positive Linux TID (`Process.myTid()`).
+ * [startNs] and [durNs] are non-negative nanoseconds serialized as decimal strings.
+ */
+internal data class SdkSpan(
+    val id: Int,
+    val kind: SpanKind,
+    val name: String,
+    val threadId: Int? = null,
+    val startNs: Long,
+    val durNs: Long,
+    val parent: Int? = null,
+    val visit: Int? = null,
+    val sectioned: Boolean = false,
+    val startup: Boolean = false,
+    val lib: String? = null,
+    val ref: SpanRef? = null,
+)
+
+/** One inclusive aggregate row of a per-visit `methodStats` message (v16). */
+internal data class MethodStatsRow(
+    val lib: String,
+    val method: String? = null,
+    val count: Long,
+    val totalNs: Long,
+    val maxNs: Long,
 )

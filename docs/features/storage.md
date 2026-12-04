@@ -40,8 +40,9 @@ Lionscope.trackDatabase("shop.db", db)
 ```
 
 The no-op artifact has the same call, so release builds need no change. Lionscope keeps the instance only weakly
-(a database the app dropped lists as `unsupported:closed`), at most 16 of them; registering a name again replaces
-it. A database opened through a `SQLiteDriver` (Room 2.7 `setDriver`) lists as `unsupported:driver`.
+(a database the app dropped lists as `unsupported:closed`), up to 32 of them on device protocol 16 links (16 on
+older links); registering a name again replaces it. A database opened through a `SQLiteDriver` (Room 2.7
+`setDriver`) lists as `unsupported:driver`.
 
 ## Where it was proven
 

@@ -614,8 +614,11 @@ or more. NDJSON lines stay at most 64 KiB, batched every 250–500 ms within the
     name: string; lib?: string; thread: 'main' | number; startNs: string; durNs: string;
     ref?: { http?: number } }> }
 { type: 'methodStats', visit: number, truncated: boolean,
-  rows: Array<{ lib: string; method?: string; count: number; totalNs: string; maxNs: string }> }
+  rows: Array<{ lib: string; method?: string; count: number; totalNs: string; maxNs: string }>,
+  calls?: number, probeNsPerCall?: number, untracked?: number }
 { type: 'screen', ts, screen, visit?: number, monoNs?: string } // optional new fields
+{ type: 'hello', ..., anchor?: { monoNs: string; wallMs: number } } // optional clock anchor (v16 SDK)
+{ type: 'heartbeat', ts, droppedMessages, anchor?: { monoNs: string; wallMs: number } } // v16 negotiated links
 ```
 
 Nanosecond values are decimal strings because they exceed 2^53 on long-running devices. `visit` names the

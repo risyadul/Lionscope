@@ -28,7 +28,7 @@ The SDK talks to the server over plain TCP with one JSON object per line rather 
 while plain sockets are not subject to that policy. The Kotlin encoders and the server's validator are both
 tested against the same golden file, `protocol/fixtures/device-messages.ndjson`.
 
-The SDK's `hello` carries its protocol version (15 in release 0.14.0; 14 in 0.13.0); the server answers `welcome` with the lower
+The SDK's `hello` carries its protocol version (16 on the current development branch; 15 in release 0.14.0; 14 in 0.13.0); the server answers `welcome` with the lower
 of that and its own
 (the negotiated version, accepted from 1 to 1000), and lines of a message type the server does not know are
 skipped and counted instead of closing the connection; known types are still validated strictly. From 0.1.1 on,
@@ -49,7 +49,12 @@ Protocol 12 adds original Storage values and primary-key row edits; protocol 13 
 app-owned Room connection. The dashboard Query console and MCP/CLI SQL tools share the same Storage service,
 validation and consent checks; the agent entry points add no wire messages. Protocol 14 preserves original captured Network values
 and reports request completeness for Copy cURL. Protocol 15 adds in-app `appStartup` milestone and phase-breakdown
-messages (replayed on cold connect); older negotiated links skip it and continue with ADB-only startup capture. Older negotiated links retain their earlier behavior. See
+messages (replayed on cold connect); older negotiated links skip it and continue with ADB-only startup capture. Protocol 16 adds
+`spans` and `methodStats` (with `truncated` and optional `calls`, `probeNsPerCall` and `untracked`) under the 64 KiB line cap,
+optional `visit` and `monoNs` on `screen`, optional `{monoNs, wallMs}` clock `anchor` pairs on `hello` (sent by v16 SDKs; older
+servers strip unknown `hello` keys), `heartbeat` (v16 negotiated links only) and `spans`, optional `lib` and `startup` on
+`httpRequest` and HTTP listings, and Storage library metadata (`lib` and `auto` on databases, `untracked` on listings, a 32-database
+cap on v16 links vs 16 below v16, and `library` as a table read-only reason on v16 vs `unsupported:library` on older links). Older negotiated links retain their earlier behavior. See
 [Storage](features/storage.md), [Network](features/network.md) and [App startup](features/startup.md) for bounds and contracts.
 
 Stall origins use device protocol 9 (SDK and server 0.9.0): its stalls may carry the stack's outermost frames, the

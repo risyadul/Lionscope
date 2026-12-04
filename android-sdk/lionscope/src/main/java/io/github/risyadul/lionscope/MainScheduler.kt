@@ -108,6 +108,12 @@ internal interface LinkPort {
     fun sendV15(sizeHint: Int, encode: () -> String?) = Unit
 
     /**
+     * [sendV8] for v16 messages (`spans`, `methodStats`): dropped unless the connection negotiated v16 and
+     * [isServerVerified] (held back without the link proof).
+     */
+    fun sendV16(sizeHint: Int, encode: () -> String?) = Unit
+
+    /**
      * Closes the current connection (the link connects again by itself), as when the network breaks. Only for
      * runtime proofs ([StorageTestHooks.disconnectAfterNextCommit]).
      */

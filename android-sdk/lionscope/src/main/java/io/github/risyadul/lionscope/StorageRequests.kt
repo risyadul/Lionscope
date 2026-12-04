@@ -112,6 +112,7 @@ internal class StorageRequests(
             cursorConnection = connection
         }
         inspector.originalValues = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V12)
+        inspector.protocol16 = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V16)
         when (message) {
             is GatewayMessage.StorageList -> send(connection, inspector.list(message.requestId))
             is GatewayMessage.StorageRead -> send(connection, inspector.read(message))

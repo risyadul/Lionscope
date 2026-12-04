@@ -379,22 +379,27 @@ class StorageContractTest {
     }
 
     @Test
-    fun theRegistryHoldsSixteenReplacesByNameAndReportsClosedOnes() {
+    fun theRegistryHoldsThirtyTwoReplacesByNameAndReportsClosedOnes() {
         val registry = DatabaseRegistry()
         val first = JdbcDatabase()
         val second = JdbcDatabase()
         try {
-            for (i in 1..16) assertTrue(registry.register("db$i", first))
-            assertFalse(registry.register("db17", first))
+            for (i in 1..32) assertTrue(registry.register("db$i", first))
+            assertFalse(registry.register("db33", first))
             assertTrue(registry.register("db3", second))
             assertTrue(registry.get("db3") === second)
-            assertEquals(16, registry.all().size)
+            assertEquals(32, registry.all().size)
             second.status = "unsupported:closed"
             val closed = StorageInspector(FakePrefsAccess(), registry, ManualCommits().runner)
             assertEquals("unsupported:closed", json(closed.read(GatewayMessage.StorageRead(1, "db", "db3", null, null, null)))["code"])
             val listed = (json(closed.list(1))["databases"] as List<*>).map { it as Map<*, *> }.associate { it["name"] to it["status"] }
+            assertEquals(16, listed.size)
             assertEquals("unsupported:closed", listed["db3"])
             assertEquals("ok", listed["db1"])
+            closed.protocol16 = true
+            val listedV16 = (json(closed.list(2))["databases"] as List<*>).map { it as Map<*, *> }.associate { it["name"] to it["status"] }
+            assertEquals(32, listedV16.size)
+            assertEquals("unsupported:closed", listedV16["db3"])
         } finally {
             first.close()
             second.close()

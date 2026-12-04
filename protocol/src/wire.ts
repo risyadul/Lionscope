@@ -17,7 +17,7 @@ import type { DeviceTransport } from './wireless.ts';
 export * from './wireless.ts';
 
 /** Dashboard ↔ server. They ship together; a cached dashboard of another version shows a mismatch banner. */
-export const PROTOCOL_VERSION = 15;
+export const PROTOCOL_VERSION = 16;
 
 /** WebSocket path on the dashboard HTTP server. */
 export const WS_PATH = '/ws';
@@ -1187,6 +1187,10 @@ export interface HttpExchange {
   error: HttpFailure | null;
   /** Top screen when it started (SDK screens), null when unknown. */
   screen: string | null;
+  /** v16. Library coordinate that built the client or opened the connection (from the plugin's library table). */
+  lib?: string;
+  /** v16. True when the request was captured in the startup buffer before a profiling session connected. */
+  startup?: true;
 }
 
 /** An exchange with its headers and bodies (`httpExchange`, get_network_request). */
@@ -1551,7 +1555,10 @@ export const DEFAULT_STORAGE_KEYS = 500;
 export const MAX_STORAGE_KEYS = 500;
 export const MAX_STORAGE_TABLES = 256;
 export const MAX_STORAGE_COLUMNS = 256;
+/** Max databases listed on links below device protocol 16. */
 export const MAX_STORAGE_DATABASES = 16;
+/** Max databases listed on device protocol 16 links (app databases first, with an `untracked` overflow count). */
+export const MAX_STORAGE_DATABASES_V16 = 32;
 /** Elements of a `stringSet` value sent at most (more: cut, read-only). */
 export const MAX_STORAGE_SET_ELEMENTS = 500;
 /** Storage writes per device: a burst, then this many per second (server and SDK alike). */
@@ -1635,6 +1642,7 @@ export type StorageReadOnlyReason =
   | 'internal'
   | 'redacted'
   | 'truncated'
+  | 'library'
   | `unsupported:${string}`;
 
 /** A file in `shared_prefs/` (name without `.xml`); `backupOnly`: only `<name>.xml.bak` is there (Android restores it). */
@@ -1643,10 +1651,14 @@ export interface StoragePrefsFile {
   backupOnly: boolean;
 }
 
-/** A database the app registered (`Lionscope.trackDatabase`): `ok`, or `unsupported:closed` / `unsupported:driver`. */
+/** A database the app registered (`Lionscope.trackDatabase` or auto-registered on v16): `ok`, or `unsupported:closed` / `unsupported:driver`. */
 export interface StorageDatabase {
   name: string;
   status: 'ok' | `unsupported:${string}`;
+  /** v16. Library coordinate that owns this database (read-only in v1); absent for app databases and links below v16. */
+  lib?: string;
+  /** v16. True when registered automatically by the Room hook rather than `Lionscope.trackDatabase`. */
+  auto?: boolean;
 }
 
 export interface StorageColumn {
@@ -1857,6 +1869,8 @@ export type StorageResponse =
       prefs: StoragePrefsFile[];
       prefsTruncated: boolean;
       databases: StorageDatabase[];
+      /** v16. Databases that did not fit the 32-database cap (omitted when 0 or on links below v16). */
+      untracked?: number;
     }
   | {
       ok: true;
@@ -2285,7 +2299,7 @@ export const MAX_MOCK_CLIENT_MESSAGE_BYTES = 1024 * 1024;
  * SDKs keep working against older servers and vice versa. (A 0.1.0 server rejects any `protocolVersion` other
  * than 1 and closes the link on unknown types.)
  */
-export const DEVICE_PROTOCOL_VERSION = 15;
+export const DEVICE_PROTOCOL_VERSION = 16;
 export const MIN_DEVICE_PROTOCOL_VERSION = 1;
 /**
  * Message types per negotiated version. v1: hello, screen, frames, heartbeat / welcome, bye.
@@ -2341,6 +2355,89 @@ export const DEVICE_PROTOCOL_V13 = 13;
 export const DEVICE_PROTOCOL_V14 = 14;
 /** App startup milestones and phase breakdown (`appStartup`, session links only). */
 export const DEVICE_PROTOCOL_V15 = 15;
+/**
+ * Per-screen timelines and library attribution (ADR 0005): `spans`, `methodStats` (with `truncated` and optional
+ * `calls`, `probeNsPerCall`, `untracked`), `screen.visit` / `screen.monoNs`, clock `anchor` on `hello`, `heartbeat`
+ * and `spans`, `httpRequest.lib` / `httpRequest.startup`, storage database `lib` / `auto`, listing `untracked` and
+ * 32-database cap (16 below v16), and `library` table read-only reason (`unsupported:library` below v16).
+ */
+export const DEVICE_PROTOCOL_V16 = 16;
+
+// ---------------------------------------------------------------------------
+// Per-screen timelines & library labels (device protocol v16, ADR 0005)
+// ---------------------------------------------------------------------------
+
+/** Non-negative 64-bit decimal nanosecond string (fits signed int64; checked against Long.MAX_VALUE). */
+export const MONO_NS_PATTERN = /^(0|[1-9][0-9]{0,18})$/;
+/** Max spans in one `spans` batch (lines also stay under MAX_DEVICE_LINE_BYTES). */
+export const MAX_SPANS_PER_BATCH = 512;
+export const MAX_SPAN_NAME_CHARS = 256;
+/** Max characters of a library coordinate label (`group:artifact`, e.g. `androidx.work:work-runtime`). */
+export const MAX_LIB_NAME_CHARS = 200;
+/** Max rows in one `methodStats` message (top 200 by inclusive total time). */
+export const MAX_METHOD_STATS_ROWS = 200;
+export const MAX_METHOD_NAME_CHARS = 256;
+/** Upper bound on calibrated probe cost per call (ns): 1 ms is far above any real probe. */
+export const MAX_PROBE_NS_PER_CALL = 1_000_000;
+
+/** Back-to-back CLOCK_MONOTONIC ns and device wall-clock epoch ms reading for timeline clock mapping. */
+export interface ClockAnchor {
+  /** Monotonic nanoseconds (`System.nanoTime()`) as a decimal string. */
+  monoNs: string;
+  /** Device wall-clock epoch ms (`System.currentTimeMillis()`). */
+  wallMs: number;
+}
+
+export const SPAN_KINDS = [
+  'api',
+  'db',
+  'inflate',
+  'lifecycle',
+  'message',
+  'task',
+  'image',
+  'compose',
+  'method',
+  'custom',
+] as const;
+export type SpanKind = (typeof SPAN_KINDS)[number];
+
+/** Optional cross-reference from a span to another record (e.g. an HTTP exchange id). */
+export interface SdkSpanRef {
+  http?: number;
+}
+
+/** One timed span emitted by the SDK recorder on a v16 link. */
+export interface SdkSpan {
+  id: number;
+  parent?: number;
+  visit?: number;
+  /** True when the SDK also emitted an `android.os.Trace` section (skipped during Perfetto export). */
+  sectioned?: true;
+  /** True when flushed from the pre-session startup buffer. */
+  startup?: true;
+  kind: SpanKind;
+  name: string;
+  lib?: string;
+  /** `'main'` for the main thread, or the positive Linux TID (`Process.myTid()`). */
+  thread: 'main' | number;
+  /** Monotonic start timestamp in nanoseconds (decimal string). */
+  startNs: string;
+  /** Span duration in nanoseconds (decimal string). */
+  durNs: string;
+  ref?: SdkSpanRef;
+}
+
+/** One inclusive aggregate row in a per-visit `methodStats` message. */
+export interface MethodStatsRow {
+  lib: string;
+  method?: string;
+  count: number;
+  /** Inclusive total duration in nanoseconds (decimal string). */
+  totalNs: string;
+  /** Maximum observed single-call duration in nanoseconds (decimal string, lower bound). */
+  maxNs: string;
+}
 /** Max bytes of one `httpRequest` / `httpResponse` line on a v7 link (a 64 KB body, JSON-escaped, and headers). */
 export const MAX_HTTP_LINE_BYTES = 256 * 1024;
 /** Max bytes of one server → SDK line (a `mock` with a 256 KB body in base64); the SDK skips longer ones. */
@@ -2421,9 +2518,19 @@ export type DeviceMessage =
       refreshRateHz: number;
       /** v7. A fresh random challenge for the link proof (LINK_NONCE_PATTERN); absent from older SDKs. */
       nonce?: string;
+      /** v16. Clock anchor pair read back-to-back for monotonic ↔ wall-clock mapping. */
+      anchor?: ClockAnchor;
     }
   /** The top screen changed; `screen: null` when the app went to background. */
-  | { type: 'screen'; ts: number; screen: ScreenRef | null }
+  | {
+      type: 'screen';
+      ts: number;
+      screen: ScreenRef | null;
+      /** v16. Monotonically increasing per-process screen visit id. */
+      visit?: number;
+      /** v16. Monotonic timestamp (`System.nanoTime()`) as a decimal string. */
+      monoNs?: string;
+    }
   | {
       type: 'frames';
       window: string;
@@ -2432,7 +2539,13 @@ export type DeviceMessage =
       /** Frames FrameMetrics dropped before the SDK saw them (`dropCountSinceLastInvocation`); absent = 0. */
       droppedFrames?: number;
     }
-  | { type: 'heartbeat'; ts: number; droppedMessages: number }
+  | {
+      type: 'heartbeat';
+      ts: number;
+      droppedMessages: number;
+      /** v16. Clock anchor pair read back-to-back (sent only on negotiated v16+ links). */
+      anchor?: ClockAnchor;
+    }
   /** v2. A main-thread block ≥ the configured threshold; sent when the block ends (or is cut at 30 s). */
   | {
       type: 'stall';
@@ -2531,6 +2644,10 @@ export type DeviceMessage =
       dropped: number;
       /** v14 only; false for omitted, transformed or truncated request data. */
       requestComplete?: boolean;
+      /** v16 only; library coordinate that built the client or opened the connection. */
+      lib?: string;
+      /** v16 only; true when flushed from the pre-session startup network buffer. */
+      startup?: true;
     }
   /**
    * v7. The call ended at `ts`: its response body was read to the end or closed, or (bodiless, streaming) its
@@ -2604,7 +2721,8 @@ export type DeviceMessage =
     }
   /**
    * v11. The answer to `storageList`: `code` `ok` or why not (`consent_required`, `busy`, `failed`, …); the prefs
-   * files (at most MAX_STORAGE_PREFS_FILES, `prefsTruncated` when there were more) and the registered databases.
+   * files (at most MAX_STORAGE_PREFS_FILES, `prefsTruncated` when there were more) and the registered databases
+   * (at most MAX_STORAGE_DATABASES below v16, or MAX_STORAGE_DATABASES_V16 on v16 links with optional `untracked`).
    */
   | {
       type: 'storageListResult';
@@ -2613,6 +2731,8 @@ export type DeviceMessage =
       prefs: StoragePrefsFile[];
       prefsTruncated: boolean;
       databases: StorageDatabase[];
+      /** v16 only; count of databases beyond MAX_STORAGE_DATABASES_V16 that could not be tracked. */
+      untracked?: number;
     }
   /**
    * v11. The answer to `storageRead`: for prefs `entries` (keys in order from the cursor, `nextCursor` /
@@ -2680,6 +2800,31 @@ export type DeviceMessage =
       processInstanceId?: string;
       /** Monotonic per-run revision counter (1, 2, …) so out-of-order stale reports never overwrite newer state. */
       revision?: number;
+    }
+  /**
+   * v16. Batched spans from the SDK recorder (semantic hooks and method probes above threshold), staying within
+   * MAX_DEVICE_LINE_BYTES. Sent only on verified v16 profiling sessions.
+   */
+  | {
+      type: 'spans';
+      anchor: ClockAnchor;
+      seq: number;
+      dropped: number;
+      spans: SdkSpan[];
+    }
+  /**
+   * v16. Per-visit inclusive method aggregates (top MAX_METHOD_STATS_ROWS by totalNs). Sent only on verified v16
+   * profiling sessions. `calls` and `probeNsPerCall` carry session-level calibration for the overhead note;
+   * `untracked` counts calls to methods that could not be inserted once the method table hit 75% load.
+   */
+  | {
+      type: 'methodStats';
+      visit: number;
+      truncated: boolean;
+      rows: MethodStatsRow[];
+      calls?: number;
+      probeNsPerCall?: number;
+      untracked?: number;
     };
 
 export type DeviceMessageType = DeviceMessage['type'];

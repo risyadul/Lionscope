@@ -28,6 +28,7 @@ internal class DeviceLink(
     private val linkKey: () -> ByteArray? = { LinkKey.current },
     private val newNonce: () -> String = LinkProof::newNonce,
     private val withheld: WithheldMessages = WithheldMessages(),
+    private val nanoTime: () -> Long = System::nanoTime,
 ) : LinkPort {
     /** True while a socket is open; items sent while disconnected are discarded (not counted as drops). */
     @Volatile
@@ -130,6 +131,11 @@ internal class DeviceLink(
         if (isConnected && speaks(negotiatedVersion, DEVICE_PROTOCOL_V15)) {
             queue.offer(V2Item(sizeHint, DEVICE_PROTOCOL_V15, encode))
         }
+    }
+
+    override fun sendV16(sizeHint: Int, encode: () -> String?) {
+        if (!isConnected || !speaks(negotiatedVersion, DEVICE_PROTOCOL_V16)) return
+        if (isServerVerified) queue.offer(V2Item(sizeHint, DEVICE_PROTOCOL_V16, encode)) else withheld.add(connection)
     }
 
     /** Records the top screen (re-sent after every reconnect); encoding happens on the link thread. */
@@ -254,7 +260,8 @@ internal class DeviceLink(
             batch.clear()
             val now = clock()
             if (now >= nextHeartbeat) {
-                out.writeLine(DeviceMessages.heartbeat(now, queue.takeDropped()))
+                val anchor = if (speaks(negotiatedVersion, DEVICE_PROTOCOL_V16)) ClockAnchor(nanoTime(), now) else null
+                out.writeLine(DeviceMessages.heartbeat(now, queue.takeDropped(), anchor, negotiatedVersion))
                 nextHeartbeat = now + heartbeatIntervalMs
             }
             out.flush()

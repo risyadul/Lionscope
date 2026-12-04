@@ -73,7 +73,10 @@ internal class NetworkCapture(
     fun sendRequest(recording: Recording, record: HttpRequestRecord) {
         val link = linkFor(recording) ?: return
         val originalValues = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V14)
-        link.sendV7(record.sizeHint()) { HttpMessages.httpRequest(record, originalValues = originalValues) }
+        val protocol16 = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V16)
+        link.sendV7(record.sizeHint()) {
+            HttpMessages.httpRequest(record, originalValues = originalValues, protocol16 = protocol16)
+        }
     }
 
     fun sendResponse(recording: Recording, record: HttpResponseRecord) {

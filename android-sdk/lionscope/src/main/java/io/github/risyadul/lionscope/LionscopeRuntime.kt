@@ -101,14 +101,17 @@ internal object LionscopeRuntime {
         ComposeSupport.install(app)
         val processName = ProcessInfo.currentProcessName() ?: app.packageName
         val deviceLink = DeviceLink(helloLine = { nonce ->
+            val monoNs = System.nanoTime()
+            val wallMs = System.currentTimeMillis()
             DeviceMessages.hello(
                 packageName = app.packageName,
                 processName = processName,
                 pid = Process.myPid(),
                 apiLevel = Build.VERSION.SDK_INT,
-                deviceWallMs = System.currentTimeMillis(),
+                deviceWallMs = wallMs,
                 refreshRateHz = defaultRefreshRate(app),
                 nonce = nonce,
+                anchor = ClockAnchor(monoNs, wallMs),
             )
         })
         val main = HandlerScheduler(Handler(Looper.getMainLooper()))
