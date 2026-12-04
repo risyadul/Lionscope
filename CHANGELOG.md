@@ -21,6 +21,11 @@ All notable changes to Lionscope are documented here. The format is based on
   `lionscopeCheck<Variant>Bundle` (AAB) release safety verification on `assemble<Variant>` and `bundle<Variant>`, the
   `lionscope {}` DSL with `-Plionscope.enabled=false` per-build off switch, and Gradle Plugin Portal publishing
   configuration (no bytecode transformations yet). See [The SDK](docs/sdk.md).
+- Server stores and clock mapping for Protocol 16 timelines (ADR 0005): `SpanStore` (50 000 spans, 16 MB),
+  `MethodStatsStore` (500 visits × top 200 rows, 4 MB, replaced per visit), screen-visit records inside the
+  10-minute window, reference-counted interned label and library tables (app vs AndroidX vs third-party display
+  classification), `{monoNs, wallMs}` clock-anchor mapping (flagging messages without `monoNs` as `approximate`),
+  and Protocol 16 library labels (`lib`, `startup`, `auto`, `untracked`) surfaced through Network and Storage.
 
 ## [0.14.0] - 2026-12-03
 
