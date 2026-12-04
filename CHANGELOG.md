@@ -32,6 +32,17 @@ All notable changes to Lionscope are documented here. The format is based on
   10-minute window, reference-counted interned label and library tables (app vs AndroidX vs third-party display
   classification), `{monoNs, wallMs}` clock-anchor mapping (flagging messages without `monoNs` as `approximate`),
   and Protocol 16 library labels (`lib`, `startup`, `auto`, `untracked`) surfaced through Network and Storage.
+- Perfetto system trace capture on Android 10+ (API 29+, ADR 0005): server-owned binary `TraceConfig` encoded with
+  `protobufjs` (7.6.6) from vendored Perfetto v59.1 config protos, pre-flight `traced` check with typed
+  `traced_disabled` error (never setting `persist.traced.enable`), API gating (API 31+ with FrameTimeline; API
+  29–30 with SDK FrameMetrics jank and no app-against-system attribution; API 28 and below unsupported), adb
+  start/stop waiting for `/proc/<pid>` to exit before pulling the fixed `/data/misc/perfetto-traces/lionscope.pftrace`
+  file (deleted on API 30+, shrunk on API 29), pinned SHA-256-verified `trace_processor_shell` v59.1 resolver
+  downloading only after one-time user confirmation (`lionscope trace-processor install` or settings-guarded HTTP
+  endpoint; `LIONSCOPE_TRACE_PROCESSOR` override), one-shot version-tolerant PerfettoSQL queries, bounded
+  `SystemTraceStore` (3 captures / 256 MB on disk / 8 MB parsed rows in memory), HTTP endpoints
+  (`/api/system-trace`), and `capture_system_trace` / `get_system_trace` MCP tools. See
+  [System traces](docs/features/system-trace.md).
 
 ## [0.14.0] - 2026-12-03
 

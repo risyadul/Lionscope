@@ -10,6 +10,7 @@ Start with the [README](../README.md): what Lionscope is, requirements, quick st
 | [Finding the line that blocks the main thread](features/stalls.md)                    | Main-thread stalls, their lines and origins, StrictMode, RxJava tracking           |
 | [Layouts: what inflating XML costs](features/layouts.md)                              | Inflation timing per layout                                                        |
 | [App startup: cold, warm and hot TTID and TTFD](features/startup.md)                  | Cold/warm/hot launch timings, SDK phase breakdown, stalls/inflates during startup  |
+| [System traces (Perfetto)](features/system-trace.md)                                  | Bounded Perfetto capture on API 29+, `traced` checks and `trace_processor` setup   |
 | [Layout Inspector: pick a view, see where it came from](features/layout-inspector.md) | The view tree, layout sources and owners, Compose, editing views live              |
 | [Network: requests and mocks](features/network.md)                                    | The OkHttp interceptor, the Network tab, mock rules                                |
 | [Saved state: what makes it too large](features/saved-state.md)                       | `TransactionTooLargeException` and each Activity's saved-state size                |

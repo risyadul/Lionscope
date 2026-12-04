@@ -94,3 +94,14 @@
   `ApplicationStartInfo` on API 35+. On API 23 `Process.getStartUptimeMillis()` is unavailable, so the SDK falls back
   to `LionscopeInitializer` uptime. Startup numbers from debuggable builds are slower than release; compare runs before
   and after a change rather than treating them as release budgets (see [App startup](features/startup.md)).
+- **Perfetto system traces require API 29+, and API 29–30 has no FrameTimeline or app-against-system jank
+  attribution.** API 28 and older devices use the SDK-only timeline. On API 29–30 (Android 10–11),
+  `android.surfaceflinger.frametimeline` does not exist: jank counts come from the SDK's FrameMetrics (with frame
+  deadlines inferred from timestamps) rather than Perfetto, there is no app-against-system jank attribution, and
+  Perfetto provides only CPU-side frame breakdowns (`Choreographer#doFrame` → `DrawFrame`), thread states, GC and
+  app sections. Lionscope never enables `persist.traced.enable` automatically; on Android 10 phones where `traced`
+  is off by default, you must run `adb shell setprop persist.traced.enable 1` yourself. API 29 capture has been
+  verified on Google APIs emulators only — a real non-Pixel Android 10 phone with `traced` off has not yet been
+  verified (do not assume OEM Android 10 support until that check completes). On emulators, SurfaceFlinger jank
+  dominates both FrameTimeline and FrameMetrics, so emulator jank counts are not representative of physical devices.
+  See [System traces](features/system-trace.md).

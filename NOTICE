@@ -4,3 +4,8 @@ Copyright 2026 risyadul
 This product includes scrcpy-server (server/vendor/scrcpy-server-v5.0.1), from scrcpy
 (https://github.com/Genymobile/scrcpy), Copyright (C) 2018 Genymobile and Copyright (C) 2018-2026 Romain Vimont,
 licensed under the Apache License, Version 2.0.
+
+This product includes a vendored subset of Perfetto v59.1 config protobuf definitions
+(server/src/perfetto/protos/) and optionally downloads the pinned Perfetto v59.1 trace_processor_shell binary
+after one-time user confirmation, from Perfetto (https://github.com/google/perfetto), Copyright (C) 2017-2026
+The Android Open Source Project, licensed under the Apache License, Version 2.0.
