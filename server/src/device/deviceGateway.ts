@@ -363,6 +363,8 @@ const SHEDDABLE_TYPES: ReadonlySet<string> = new Set([
   'httpResponse',
   'mocksApplied',
   'appStartup',
+  'spans',
+  'methodStats',
   ...STORAGE_DEVICE_MESSAGE_TYPES,
 ]);
 

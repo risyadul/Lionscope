@@ -194,19 +194,25 @@ describe('golden device messages through the gateway', () => {
       className: 'product/{id}?tab={tab}',
       kind: 'destination',
     };
+    const catalog = {
+      name: 'catalog',
+      className: 'com.example.shop.ui.catalog.CatalogFragment',
+      kind: 'fragment',
+    };
     const spans = ofType('screen').map((message) => message.span);
-    expect(spans.slice(0, 5)).toEqual([
+    expect(spans.slice(0, 6)).toEqual([
       { start: laptop(1792516375100), end: null, screen: main },
       { start: laptop(1792516375250), end: null, screen: home },
       { start: laptop(1792516376000), end: null, screen: promo },
       { start: laptop(1792516377000), end: null, screen: null },
       { start: laptop(1792516377500), end: null, screen: product },
+      { start: laptop(1792516377800), end: null, screen: catalog },
     ]);
-    // Link closed: the open (navigation destination) span is re-sent closed.
-    expect(spans[5]).toEqual({
-      start: laptop(1792516377500),
+    // Link closed: the open span is re-sent closed.
+    expect(spans[6]).toEqual({
+      start: laptop(1792516377800),
       end: laptop(DEVICE_START_MS),
-      screen: product,
+      screen: catalog,
     });
     expect(manager.getSessionState().sdk?.framesActive).toBe(false);
 
@@ -216,6 +222,7 @@ describe('golden device messages through the gateway', () => {
       laptop(1792516376000),
       laptop(1792516377000),
       laptop(1792516377500),
+      laptop(1792516377800),
       laptop(DEVICE_START_MS),
     ]);
     expect(snapshot.breakdown?.length).toBeGreaterThanOrEqual(1);
@@ -393,7 +400,7 @@ describe('golden device messages through the gateway', () => {
     await waitUntil(() => manager.getNetworkMocks().appliedRev === 3);
     const http = manager.getSnapshot().http ?? [];
     // Responses 3 and 4 have no request in the fixture: dropped.
-    expect(http).toHaveLength(3);
+    expect(http).toHaveLength(4);
     expect(http[0]).toMatchObject({
       ts: laptop(1792516381000),
       endTs: laptop(1792516381000) + 182.7,

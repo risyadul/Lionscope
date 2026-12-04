@@ -619,6 +619,49 @@ describe('device gateway', () => {
     expect(client.isClosed).toBe(false);
   });
 
+  it('sheds spans and methodStats lines over the line budget so the link stays open and heartbeat still succeeds', async () => {
+    const port = await start({ lineBurst: 5, linesPerSecond: 1 });
+    const client = await open(port);
+    client.send({ ...HELLO, protocolVersion: 16 });
+    await client.waitFor((message) => message.type === 'welcome');
+    const spans = {
+      type: 'spans',
+      anchor: { monoNs: '1042000000000', wallMs: 1_792_516_397_500 },
+      seq: 0,
+      dropped: 0,
+      spans: [
+        {
+          id: 1,
+          kind: 'method',
+          name: 'com.example.shop.HomeVm.load',
+          thread: 'main',
+          startNs: '1042000000000',
+          durNs: '2500000',
+        },
+      ],
+    };
+    const stats = {
+      type: 'methodStats',
+      visit: 1,
+      truncated: false,
+      rows: [{ lib: 'com.example.shop', count: 1, totalNs: '2500000', maxNs: '2500000' }],
+    };
+    // Hello took 1 token; 4 v16 lines fit and the remaining 6 are shed without closing the link.
+    for (let i = 0; i < 5; i += 1) {
+      client.send({ ...spans, seq: i });
+      client.send({ ...stats, visit: i + 1 });
+    }
+    await waitUntil(() => target.messages.length === 4);
+    expect(client.isClosed).toBe(false);
+
+    // Refill token bucket and confirm a subsequent heartbeat is still processed on the same link.
+    clock += 2000;
+    client.send(HEARTBEAT);
+    await waitUntil(() => target.messages.length === 5);
+    expect(target.messages.at(-1)).toEqual(HEARTBEAT);
+    expect(client.isClosed).toBe(false);
+  });
+
   it('still closes on a flood of non-diagnostic lines', async () => {
     const port = await start({ lineBurst: 20, linesPerSecond: 1 });
     const client = await linked(port);
