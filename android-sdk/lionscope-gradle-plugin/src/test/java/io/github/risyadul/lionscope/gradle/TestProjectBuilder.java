@@ -20,7 +20,7 @@ import org.gradle.testkit.runner.GradleRunner;
  * Shared fixture helper for Gradle TestKit tests: generates minimal self-contained synthetic SDK AARs in a
  * local Maven repository and minimal Android application/library Gradle projects.
  */
-final class TestProjectBuilder {
+public final class TestProjectBuilder {
 
     static final String PLUGIN_VERSION = System.getProperty("lionscope.pluginVersion", "0.14.0");
     static final String PLUGIN_REPO_DIR = System.getProperty("lionscope.pluginRepoDir", "");
@@ -46,7 +46,7 @@ final class TestProjectBuilder {
      * Populates a local Maven repository with synthetic {@code lionscope} and {@code lionscope-noop} AARs
      * for the given versions.
      */
-    static void publishSyntheticSdkArtifacts(Path mavenRepoDir, String... versions) throws IOException {
+    public static void publishSyntheticSdkArtifacts(Path mavenRepoDir, String... versions) throws IOException {
         for (String version : versions) {
             publishSdkAar(mavenRepoDir, "lionscope", version, true);
             publishSdkAar(mavenRepoDir, "lionscope-noop", version, false);
