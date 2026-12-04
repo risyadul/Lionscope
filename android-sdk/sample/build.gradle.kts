@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    id("io.github.risyadul.lionscope")
 }
 
 // Compose compatibility checks: `-PsampleComposeBom=2024.06.00 -PsampleNavigationCompose=2.7.7` (defaults: the catalog).
@@ -13,6 +14,13 @@ val composeBom = providers.gradleProperty("sampleComposeBom").getOrElse(libs.ver
 val navigationCompose = providers.gradleProperty("sampleNavigationCompose").getOrElse(libs.versions.navigationCompose.get())
 // Saved-state attribution checks against another androidx.fragment: `-PsampleFragment=1.6.2` (default: the catalog).
 val sampleFragment = providers.gradleProperty("sampleFragment").orNull
+// Release minification override for release-check verification: `-PsampleReleaseMinify=false` (default: true).
+val sampleReleaseMinify = providers.gradleProperty("sampleReleaseMinify").map { it.toBoolean() }.getOrElse(true)
+
+lionscope {
+    // The sample consumes local project(:lionscope) / project(:lionscope-noop) modules rather than JitPack.
+    addDependencies.set(false)
+}
 
 android {
     namespace = "io.github.risyadul.lionscope.sample"
@@ -28,7 +36,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = sampleReleaseMinify
             isDebuggable = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             // Demo only: lets `assembleRelease` produce an installable APK without a release keystore.
