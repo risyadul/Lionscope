@@ -1,0 +1,10 @@
+1796404782 qemu=[-avd lionscope_storage_v1_a28,] devices=[emulator-5554,] gradleProcs=0 load=5.34 5.92 6.77
+1796404802 qemu=[-avd lionscope_storage_v1_a28,] devices=[emulator-5554,] gradleProcs=0 load=4.60 5.72 6.68
+1796404822 qemu=[-avd lionscope_storage_v1_a28,] devices=[emulator-5554,] gradleProcs=0 load=4.58 5.64 6.62
+1796404842 qemu=[-avd lionscope_storage_v1_a28,] devices=[emulator-5554,] gradleProcs=0 load=4.82 5.63 6.60
+1796404862 qemu=[-avd lionscope_storage_v1_a28,] devices=[emulator-5554,] gradleProcs=0 load=4.74 5.56 6.55
+1796404882 qemu=[-avd lionscope_storage_v1_a28,] devices=[emulator-5554,] gradleProcs=0 load=4.71 5.51 6.51
+1796404902 qemu=[-avd lionscope_storage_v1_a28,] devices=[emulator-5554,] gradleProcs=0 load=4.61 5.44 6.46
+1796404922 qemu=[-avd lionscope_storage_v1_a28,] devices=[emulator-5554,] gradleProcs=0 load=4.18 5.30 6.39
+1796404943 qemu=[-avd lionscope_storage_v1_a28,] devices=[emulator-5554,] gradleProcs=0 load=3.92 5.16 6.31
+1796404963 qemu=[-avd lionscope_storage_v1_a28,] devices=[emulator-5554,] gradleProcs=0 load=3.97 5.10 6.26

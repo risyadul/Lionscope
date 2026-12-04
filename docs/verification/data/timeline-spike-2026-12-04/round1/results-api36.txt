@@ -1,0 +1,60 @@
+startup run=1 pkg=spike.ls act=ListActivity totalTime=472 readyMs=500 fullyDrawn=875ms
+startup run=1 pkg=spike.ls act=ComposeActivity totalTime=487 readyMs=457 fullyDrawn=776ms
+startup run=1 pkg=spike.ls.plain act=ListActivity totalTime=371 readyMs=326 fullyDrawn=636ms
+startup run=1 pkg=spike.ls.plain act=ComposeActivity totalTime=433 readyMs=776 fullyDrawn=1s87ms
+startup run=2 pkg=spike.ls act=ListActivity totalTime=455 readyMs=364 fullyDrawn=728ms
+startup run=2 pkg=spike.ls act=ComposeActivity totalTime=551 readyMs=702 fullyDrawn=1s73ms
+startup run=2 pkg=spike.ls.plain act=ListActivity totalTime=395 readyMs=351 fullyDrawn=665ms
+startup run=2 pkg=spike.ls.plain act=ComposeActivity totalTime=446 readyMs=773 fullyDrawn=1s77ms
+startup run=3 pkg=spike.ls act=ListActivity totalTime=418 readyMs=873 fullyDrawn=1s208ms
+startup run=3 pkg=spike.ls act=ComposeActivity totalTime=484 readyMs=830 fullyDrawn=1s158ms
+startup run=3 pkg=spike.ls.plain act=ListActivity totalTime=375 readyMs=340 fullyDrawn=645ms
+startup run=3 pkg=spike.ls.plain act=ComposeActivity totalTime=448 readyMs=644 fullyDrawn=949ms
+startup run=4 pkg=spike.ls act=ListActivity totalTime=407 readyMs=353 fullyDrawn=676ms
+startup run=4 pkg=spike.ls act=ComposeActivity totalTime=497 readyMs=438 fullyDrawn=771ms
+startup run=4 pkg=spike.ls.plain act=ListActivity totalTime=385 readyMs=307 fullyDrawn=607ms
+startup run=4 pkg=spike.ls.plain act=ComposeActivity totalTime=442 readyMs=791 fullyDrawn=1s78ms
+startup run=5 pkg=spike.ls act=ListActivity totalTime=430 readyMs=419 fullyDrawn=756ms
+startup run=5 pkg=spike.ls act=ComposeActivity totalTime=500 readyMs=505 fullyDrawn=828ms
+startup run=5 pkg=spike.ls.plain act=ListActivity totalTime=367 readyMs=270 fullyDrawn=571ms
+startup run=5 pkg=spike.ls.plain act=ComposeActivity totalTime=439 readyMs=638 fullyDrawn=939ms
+startup run=6 pkg=spike.ls act=ListActivity totalTime=392 readyMs=338 fullyDrawn=660ms
+startup run=6 pkg=spike.ls act=ComposeActivity totalTime=519 readyMs=835 fullyDrawn=1s191ms
+startup run=6 pkg=spike.ls.plain act=ListActivity totalTime=348 readyMs=300 fullyDrawn=586ms
+startup run=6 pkg=spike.ls.plain act=ComposeActivity totalTime=408 readyMs=355 fullyDrawn=643ms
+startup run=7 pkg=spike.ls act=ListActivity totalTime=402 readyMs=851 fullyDrawn=1s179ms
+startup run=7 pkg=spike.ls act=ComposeActivity totalTime=530 readyMs=504 fullyDrawn=842ms
+startup run=7 pkg=spike.ls.plain act=ListActivity totalTime=373 readyMs=317 fullyDrawn=625ms
+startup run=7 pkg=spike.ls.plain act=ComposeActivity totalTime=474 readyMs=705 fullyDrawn=1s10ms
+startup run=8 pkg=spike.ls act=ListActivity totalTime=418 readyMs=740 fullyDrawn=1s76ms
+startup run=8 pkg=spike.ls act=ComposeActivity totalTime=477 readyMs=484 fullyDrawn=814ms
+startup run=8 pkg=spike.ls.plain act=ListActivity totalTime=381 readyMs=316 fullyDrawn=630ms
+startup run=8 pkg=spike.ls.plain act=ComposeActivity totalTime=441 readyMs=419 fullyDrawn=715ms
+startup run=9 pkg=spike.ls act=ListActivity totalTime=437 readyMs=356 fullyDrawn=700ms
+startup run=9 pkg=spike.ls act=ComposeActivity totalTime=492 readyMs=577 fullyDrawn=908ms
+startup run=9 pkg=spike.ls.plain act=ListActivity totalTime=367 readyMs=302 fullyDrawn=605ms
+startup run=9 pkg=spike.ls.plain act=ComposeActivity totalTime=461 readyMs=372 fullyDrawn=667ms
+startup run=10 pkg=spike.ls act=ListActivity totalTime=410 readyMs=867 fullyDrawn=1s189ms
+startup run=10 pkg=spike.ls act=ComposeActivity totalTime=492 readyMs=491 fullyDrawn=819ms
+startup run=10 pkg=spike.ls.plain act=ListActivity totalTime=397 readyMs=408 fullyDrawn=719ms
+startup run=10 pkg=spike.ls.plain act=ComposeActivity totalTime=419 readyMs=469 fullyDrawn=754ms
+frames run=1 pkg=spike.ls act=ListActivity Total frames rendered: 360;Janky frames: 20 (5.56%);50th percentile: 18ms;90th percentile: 31ms;95th percentile: 36ms;99th percentile: 48ms;
+frames run=1 pkg=spike.ls act=ComposeActivity Total frames rendered: 352;Janky frames: 25 (7.10%);50th percentile: 23ms;90th percentile: 32ms;95th percentile: 40ms;99th percentile: 46ms;
+frames run=1 pkg=spike.ls.plain act=ListActivity Total frames rendered: 360;Janky frames: 20 (5.56%);50th percentile: 21ms;90th percentile: 29ms;95th percentile: 34ms;99th percentile: 40ms;
+frames run=1 pkg=spike.ls.plain act=ComposeActivity Total frames rendered: 349;Janky frames: 26 (7.45%);50th percentile: 23ms;90th percentile: 32ms;95th percentile: 40ms;99th percentile: 53ms;
+frames run=2 pkg=spike.ls act=ListActivity Total frames rendered: 371;Janky frames: 12 (3.23%);50th percentile: 20ms;90th percentile: 27ms;95th percentile: 32ms;99th percentile: 38ms;
+frames run=2 pkg=spike.ls act=ComposeActivity Total frames rendered: 323;Janky frames: 28 (8.67%);50th percentile: 24ms;90th percentile: 32ms;95th percentile: 42ms;99th percentile: 57ms;
+frames run=2 pkg=spike.ls.plain act=ListActivity Total frames rendered: 367;Janky frames: 17 (4.63%);50th percentile: 19ms;90th percentile: 28ms;95th percentile: 32ms;99th percentile: 42ms;
+frames run=2 pkg=spike.ls.plain act=ComposeActivity Total frames rendered: 341;Janky frames: 13 (3.81%);50th percentile: 21ms;90th percentile: 30ms;95th percentile: 32ms;99th percentile: 42ms;
+frames run=3 pkg=spike.ls act=ListActivity Total frames rendered: 375;Janky frames: 6 (1.60%);50th percentile: 20ms;90th percentile: 25ms;95th percentile: 28ms;99th percentile: 32ms;
+frames run=3 pkg=spike.ls act=ComposeActivity Total frames rendered: 364;Janky frames: 10 (2.75%);50th percentile: 21ms;90th percentile: 28ms;95th percentile: 31ms;99th percentile: 36ms;
+frames run=3 pkg=spike.ls.plain act=ListActivity Total frames rendered: 374;Janky frames: 10 (2.67%);50th percentile: 19ms;90th percentile: 25ms;95th percentile: 27ms;99th percentile: 38ms;
+frames run=3 pkg=spike.ls.plain act=ComposeActivity Total frames rendered: 367;Janky frames: 12 (3.27%);50th percentile: 20ms;90th percentile: 28ms;95th percentile: 32ms;99th percentile: 42ms;
+frames run=4 pkg=spike.ls act=ListActivity Total frames rendered: 372;Janky frames: 9 (2.42%);50th percentile: 18ms;90th percentile: 23ms;95th percentile: 26ms;99th percentile: 34ms;
+frames run=4 pkg=spike.ls act=ComposeActivity Total frames rendered: 362;Janky frames: 12 (3.31%);50th percentile: 22ms;90th percentile: 29ms;95th percentile: 32ms;99th percentile: 42ms;
+frames run=4 pkg=spike.ls.plain act=ListActivity Total frames rendered: 370;Janky frames: 11 (2.97%);50th percentile: 18ms;90th percentile: 23ms;95th percentile: 24ms;99th percentile: 32ms;
+frames run=4 pkg=spike.ls.plain act=ComposeActivity Total frames rendered: 367;Janky frames: 14 (3.81%);50th percentile: 21ms;90th percentile: 30ms;95th percentile: 34ms;99th percentile: 44ms;
+frames run=5 pkg=spike.ls act=ListActivity Total frames rendered: 369;Janky frames: 8 (2.17%);50th percentile: 18ms;90th percentile: 24ms;95th percentile: 26ms;99th percentile: 34ms;
+frames run=5 pkg=spike.ls act=ComposeActivity Total frames rendered: 362;Janky frames: 12 (3.31%);50th percentile: 22ms;90th percentile: 29ms;95th percentile: 32ms;99th percentile: 40ms;
+frames run=5 pkg=spike.ls.plain act=ListActivity Total frames rendered: 365;Janky frames: 12 (3.29%);50th percentile: 20ms;90th percentile: 29ms;95th percentile: 32ms;99th percentile: 38ms;
+frames run=5 pkg=spike.ls.plain act=ComposeActivity Total frames rendered: 364;Janky frames: 11 (3.02%);50th percentile: 22ms;90th percentile: 30ms;95th percentile: 32ms;99th percentile: 42ms;

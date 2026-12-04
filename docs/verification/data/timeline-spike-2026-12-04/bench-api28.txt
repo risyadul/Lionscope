@@ -1,0 +1,31 @@
+ 0:23  up 1 day, 10:25, 2 users, load averages: 3.84 4.98 6.18
+-avd lionscope_storage_v1_a28
+== spike.ls.p (bench) pid=30612
+BENCH sdk=28 emptyLoop ns/op=0.28
+BENCH sdk=28 leafPlain ns/op=0.82
+BENCH sdk=28 nanoTime ns/op=129.51
+BENCH sdk=28 currentThreadIsMain ns/op=0.76
+BENCH sdk=28 pairShipped ns/op=4.35
+BENCH sdk=28 pairMainSplit ns/op=3.11
+BENCH sdk=28 pairShadowStackSelf ns/op=3.75
+BENCH sdk=28 pairNanoTime ns/op=258.48
+BENCH sdk=28 pairRecorderOff ns/op=1.91
+BENCH sdk=28 pairShippedBg ns/op=3.82
+DONE bench
+== spike.ls.a (bench) pid=30695
+BENCH sdk=28 emptyLoop ns/op=0.29
+BENCH sdk=28 leafPlain ns/op=6.25
+BENCH sdk=28 nanoTime ns/op=130.41
+BENCH sdk=28 currentThreadIsMain ns/op=1.00
+BENCH sdk=28 pairShipped ns/op=4.46
+BENCH sdk=28 pairMainSplit ns/op=3.21
+BENCH sdk=28 pairShadowStackSelf ns/op=3.77
+BENCH sdk=28 pairNanoTime ns/op=259.22
+BENCH sdk=28 pairRecorderOff ns/op=2.10
+BENCH sdk=28 pairShippedBg ns/op=3.84
+DONE bench
+== spike.ls.p (clock) pid=30776
+CLOCK sdk=28 idle ticksPerSec=171 tickerCpuMsPer10s=120 (cpu sampled every 1024 ticks)
+CLOCK sdk=28 idle samples=98586 lagUs p50=3698 p99=9281 p999=9448 max=9615
+CLOCK sdk=28 load8threads samples=44219 lagUs p50=533 p99=1065 p999=8023 max=10296
+DONE clock

@@ -1,0 +1,24 @@
+startup run=1 pkg=traced act=ListActivity totalTime=481 readyMs=379 
+startup run=1 pkg=plain act=ListActivity totalTime=425 readyMs=379 
+startup run=1 pkg=traced act=ComposeActivity totalTime=541 readyMs=432 tracerEvents=0 over1ms=0 over500us=0
+startup run=1 pkg=plain act=ComposeActivity totalTime=462 readyMs=432 tracerEvents=0 over1ms=0 over500us=0
+startup run=2 pkg=traced act=ListActivity totalTime=492 readyMs=406 
+startup run=2 pkg=plain act=ListActivity totalTime=426 readyMs=406 
+startup run=2 pkg=traced act=ComposeActivity totalTime=532 readyMs=414 tracerEvents=0 over1ms=0 over500us=0
+startup run=2 pkg=plain act=ComposeActivity totalTime=489 readyMs=414 tracerEvents=0 over1ms=0 over500us=0
+startup run=3 pkg=traced act=ListActivity totalTime=461 readyMs=276 
+startup run=3 pkg=plain act=ListActivity totalTime=410 readyMs=276 
+startup run=3 pkg=traced act=ComposeActivity totalTime=536 readyMs=411 tracerEvents=0 over1ms=0 over500us=0
+startup run=3 pkg=plain act=ComposeActivity totalTime=461 readyMs=411 tracerEvents=0 over1ms=0 over500us=0
+startup run=4 pkg=traced act=ListActivity totalTime=478 readyMs=320 
+startup run=4 pkg=plain act=ListActivity totalTime=402 readyMs=320 
+startup run=4 pkg=traced act=ComposeActivity totalTime=542 readyMs=389 tracerEvents=0 over1ms=0 over500us=0
+startup run=4 pkg=plain act=ComposeActivity totalTime=471 readyMs=389 tracerEvents=0 over1ms=0 over500us=0
+startup run=5 pkg=traced act=ListActivity totalTime=467 readyMs=319 
+startup run=5 pkg=plain act=ListActivity totalTime=480 readyMs=319 
+startup run=5 pkg=traced act=ComposeActivity totalTime=525 readyMs=391 tracerEvents=0 over1ms=0 over500us=0
+startup run=5 pkg=plain act=ComposeActivity totalTime=486 readyMs=391 tracerEvents=0 over1ms=0 over500us=0
+startup run=6 pkg=traced act=ListActivity totalTime=475 readyMs=268 
+startup run=6 pkg=plain act=ListActivity totalTime=410 readyMs=268 
+startup run=6 pkg=traced act=ComposeActivity totalTime=584 readyMs=420 tracerEvents=0 over1ms=0 over500us=0
+startup run=6 pkg=plain act=ComposeActivity totalTime=479 readyMs=420 tracerEvents=0 over1ms=0 over500us=0
