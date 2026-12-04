@@ -32,6 +32,15 @@ All notable changes to Lionscope are documented here. The format is based on
   10-minute window, reference-counted interned label and library tables (app vs AndroidX vs third-party display
   classification), `{monoNs, wallMs}` clock-anchor mapping (flagging messages without `monoNs` as `approximate`),
   and Protocol 16 library labels (`lib`, `startup`, `auto`, `untracked`) surfaced through Network and Storage.
+- Bytecode-plugin compatibility harness (`android-sdk/lionscope-gradle-plugin` TestKit matrix and opt-in
+  debug-only `-PsampleCompatPlugins` / `-PsampleCompatOrder` mode on `:sample`): tests
+  `io.github.risyadul.lionscope` with Firebase Performance Monitoring, Sentry Android Gradle plugin, Hilt,
+  kotlinx-serialization and Parcelize, JaCoCo, and New Relic Android Agent alone and all together in both apply
+  orders (`lionscope-first` and `other-first`), records and asserts AGP's `TransformClassesWithAsmTask` visitor
+  order, runtime bytecode order, and post-ASM New Relic/JaCoCo pipeline order, keeps all uploads disabled with
+  non-routable dummy configs, runs the all-together smoke suite in the `Android SDK` CI job and the full 14-row
+  matrix plus `:sample` builds in a manual workflow (`.github/workflows/plugin-compat.yml`), and records baseline
+  results in [Bytecode-plugin compatibility harness, 5 December 2026](docs/verification/plugin-compat-harness-2026-12-05.md).
 
 ## [0.14.0] - 2026-12-03
 
