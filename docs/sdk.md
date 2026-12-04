@@ -67,6 +67,94 @@ captured automatically and replayed once the SDK connects. Call `Lionscope.repor
 readiness without `FullyDrawnReporter`, or `Lionscope.markStartupMilestone("di_ready")` to add custom milestones
 to the active startup run. Both exist in `lionscope-noop`. See [App startup](features/startup.md).
 
+## Gradle plugin (`io.github.risyadul.lionscope`)
+
+> **Unreleased:** The Gradle plugin is implemented in `android-sdk/lionscope-gradle-plugin` and will be published to
+> the Gradle Plugin Portal starting with the next release (it is not published under `0.14.0`). Until then, use the
+> manual `debugImplementation` setup in the [README](../README.md#adding-the-sdk-optional-debug-builds-only), or consume
+> the plugin from a local checkout via `includeBuild`.
+
+Apply `io.github.risyadul.lionscope` to Android application modules (`com.android.application`, AGP 8.0+; verified on
+AGP 8.0, 8.9.1 and 9.x). Library modules cannot apply the plugin; apply it to the consuming app module instead.
+
+```kotlin
+// settings.gradle.kts (dependencyResolutionManagement.repositories)
+maven { url = uri("https://jitpack.io"); content { includeGroup("com.github.risyadul.Lionscope") } }
+
+// app/build.gradle.kts (from the next release)
+plugins {
+    id("com.android.application")
+    id("io.github.risyadul.lionscope") version "<version>"
+}
+```
+
+What the plugin does today (no bytecode is modified yet; instrumentation hooks follow in later issues):
+
+- **Variant selection and debuggable check.** Defaults to the `debug` build type. Every configured name in
+  `lionscope { variants }` is validated against actual build types and variants (typos fail configuration), and every
+  selected variant is verified at configuration time to be debuggable; selecting a non-debuggable variant (such as
+  `release`) always fails the build, even when `-Plionscope.enabled=false` is set.
+- **Strict SDK dependency wiring.** Adds `com.github.risyadul.Lionscope:lionscope:<plugin version>` to selected
+  debuggable variants and `lionscope-noop:<plugin version>` to all other variants (opt out with
+  `addDependencies.set(false)`). The plugin and SDK share one version: if any direct or transitive dependency requests
+  another Lionscope SDK version, the build fails naming both versions instead of resolving silently.
+- **Missing-repository error.** The plugin adds no repositories (compatible with
+  `RepositoriesMode.FAIL_ON_PROJECT_REPOS`). When resolving the variant's classpath fails because `lionscope` is not
+  found in any configured repository (not for `clean`, `--offline`, or server/network errors), the build fails with the
+  JitPack `maven { ... }` snippet and where to place it.
+- **Merged-manifest initializer warning.** For each selected debug variant, `lionscopeCheckManifest<Variant>` inspects
+  the merged manifest on every build and prints a build warning naming `Lionscope.install(context)` in
+  `Application.onCreate()` if `LionscopeInitializer` or `androidx.startup.InitializationProvider` was removed. It never
+  fails the build.
+- **Release safety checks (`lionscopeCheck<Variant>` and `lionscopeCheck<Variant>Bundle`).** For every
+  non-instrumented variant, `lionscopeCheck<Variant>` is wired to `assemble<Variant>` (inspecting the packaged APK) and
+  `lionscopeCheck<Variant>Bundle` is wired to `bundle<Variant>` (inspecting the packaged AAB directly, including any
+  dynamic-feature modules, without forcing APK packaging). Both read the packaged DEX and merged manifest and fail if
+  they find any call into `io.github.risyadul.lionscope.probe.*` or `io.github.risyadul.lionscope.hooks.*` from outside
+  Lionscope's own SDK packages (`io.github.risyadul.lionscope`, `probe`, `hooks`, `internal`), a debug-only class
+  (`LionscopeRuntime`, `LionscopeInitializer`), or a `LionscopeInitializer` manifest entry. `lionscope-noop` classes in
+  Lionscope's SDK packages are allowed.
+
+The `lionscope {}` block also declares the `network`, `storage`, `navigation`, `semantic`, and `methods` options now.
+Those options are accepted and validated (for example, rejecting Lionscope's own package in `methods.deep` or
+`methods.include`), and have no bytecode effect yet until the later instrumentation issues land. Passing
+`-Plionscope.enabled=false` turns off debug instrumentation, the debug merged-manifest initializer warning, and the
+`lionscopeVerifySdk<Variant>` repository check (normal Gradle dependency resolution errors still surface) for one
+build while keeping debuggable variant validation, SDK dependency wiring, strict version checks, and release safety
+checks active:
+
+```kotlin
+lionscope {
+    variants.set(setOf("debug"))
+    addDependencies.set(true)
+    network {
+        okhttp.set(true)
+        httpUrlConnection.set(true)
+        urlOpenConnection.set(true)
+        urlOpenConnectionProxy.set(true)
+        urlOpenStream.set(true)
+        excludePackages("com.example.analytics")
+        excludeHosts("telemetry.example.com")
+    }
+    storage { autoRegister.set(true) }
+    navigation { autoTrack.set(true) }
+    semantic {
+        sqlite.set(true)
+        inflate.set(true)
+        images.set(true)
+    }
+    methods {
+        scope("extended") // "extended" (default), "boundary", or "all"
+        exclude.add("com.example.noisy")
+        deep.add("androidx.work")
+        appThresholdMs.set(2L)
+        deepThresholdMs.set(16L)
+        semanticThresholdMs.set(1L)
+        trivialMaxInstructions.set(12)
+    }
+}
+```
+
 ## Keeping it out of release builds
 
 `debugImplementation` means release builds contain nothing from Lionscope: no classes, no

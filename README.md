@@ -118,15 +118,19 @@ maven { url "https://jitpack.io"; content { includeGroup "com.github.risyadul.Li
 debugImplementation "com.github.risyadul.Lionscope:lionscope:0.14.0"
 ```
 
-If the project uses `dependencyResolutionManagement`, the `maven` block goes in `settings.gradle`; otherwise
-in the module's `repositories`. The `content { includeGroup … }` filter keeps JitPack from serving anything
-except Lionscope.
+If the project uses `dependencyResolutionManagement`, the `maven` block goes in `settings.gradle` /
+`settings.gradle.kts`; otherwise in the module's `repositories`. The `content { includeGroup … }` filter keeps
+JitPack from serving anything except Lionscope.
 
 No code changes are needed for automatic profiling: the SDK starts itself through androidx.startup, and only
 does anything in a debuggable build and in the app's main process. When a session starts, the server runs
 `adb reverse tcp:8700 tcp:<gateway port>` for the selected device itself and removes it when the session stops.
 If an app removes androidx.startup's `InitializationProvider`, call `Lionscope.install(context)` from
 `Application.onCreate`.
+
+An optional Gradle plugin (`io.github.risyadul.lionscope`, AGP 8.0+) ships on the Gradle Plugin Portal starting with
+the next release; see [The SDK](docs/sdk.md#gradle-plugin-iogithubrisyadullionscope) for its configuration and release
+safety checks.
 
 <!-- docs:added -->
 

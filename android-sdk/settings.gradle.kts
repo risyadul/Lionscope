@@ -1,4 +1,5 @@
 pluginManagement {
+    includeBuild("lionscope-gradle-plugin")
     repositories {
         google()
         mavenCentral()

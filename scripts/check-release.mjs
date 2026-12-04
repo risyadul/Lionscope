@@ -43,6 +43,9 @@ for (const plugin of json('.claude-plugin/marketplace.json').plugins) {
 }
 same(read('skills/lionscope/SKILL.md').match(/^ {2}version: (.+)$/m)?.[1], 'Packaged skill');
 
+const INSTALL_PIN_RE =
+  /(?:lionscope(?:-noop)?:|lionscope@|id(?:\(|\s+)["']io\.github\.risyadul\.lionscope["']\)?\s+version\s+["'])(\d+\.\d+\.\d+)/g;
+
 for (const file of [
   'README.md',
   'cli/README.md',
@@ -51,7 +54,7 @@ for (const file of [
   'dashboard/src/components/topbar/SdkStatus.tsx',
 ]) {
   const text = read(file);
-  const pins = [...text.matchAll(/(?:lionscope(?:-noop)?:|lionscope@)(\d+\.\d+\.\d+)/g)];
+  const pins = [...text.matchAll(INSTALL_PIN_RE)];
   check(pins.length > 0, `${file}: missing current installation pin`);
   for (const pin of pins) same(pin[1], `${file} installation pin`);
 }
@@ -60,7 +63,7 @@ for (const name of readdirSync(new URL('skills/lionscope/references/', root)).fi
   n.endsWith('.md'),
 )) {
   const file = `skills/lionscope/references/${name}`;
-  for (const pin of read(file).matchAll(/(?:lionscope(?:-noop)?:|lionscope@)(\d+\.\d+\.\d+)/g)) {
+  for (const pin of read(file).matchAll(INSTALL_PIN_RE)) {
     same(pin[1], `${file} installation pin`);
   }
 }

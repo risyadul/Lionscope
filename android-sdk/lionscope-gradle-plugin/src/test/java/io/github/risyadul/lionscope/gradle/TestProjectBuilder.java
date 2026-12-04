@@ -1,0 +1,381 @@
+package io.github.risyadul.lionscope.gradle;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import javax.tools.JavaCompiler;
+import javax.tools.ToolProvider;
+import org.gradle.testkit.runner.GradleRunner;
+
+/**
+ * Shared fixture helper for Gradle TestKit tests: generates minimal self-contained synthetic SDK AARs in a
+ * local Maven repository and minimal Android application/library Gradle projects.
+ */
+final class TestProjectBuilder {
+
+    static final String PLUGIN_VERSION = System.getProperty("lionscope.pluginVersion", "0.14.0");
+    static final String PLUGIN_REPO_DIR = System.getProperty("lionscope.pluginRepoDir", "");
+    static final String ANDROID_SDK_DIR = System.getProperty("lionscope.androidSdkDir", "");
+    static final String TESTKIT_DIR = System.getProperty("lionscope.testKitDir", "");
+    static final String DEFAULT_AGP = "8.9.1";
+    static final String DEFAULT_GRADLE = "8.11.1";
+
+    private TestProjectBuilder() {}
+
+    static GradleRunner gradleRunner(Path projectDir, String gradleVersion, String... args) {
+        GradleRunner runner = GradleRunner.create()
+                .withProjectDir(projectDir.toFile())
+                .withGradleVersion(gradleVersion)
+                .withArguments(args);
+        if (!TESTKIT_DIR.isEmpty()) {
+            runner.withTestKitDir(Path.of(TESTKIT_DIR).toFile());
+        }
+        return runner;
+    }
+
+    /**
+     * Populates a local Maven repository with synthetic {@code lionscope} and {@code lionscope-noop} AARs
+     * for the given versions.
+     */
+    static void publishSyntheticSdkArtifacts(Path mavenRepoDir, String... versions) throws IOException {
+        for (String version : versions) {
+            publishSdkAar(mavenRepoDir, "lionscope", version, true);
+            publishSdkAar(mavenRepoDir, "lionscope-noop", version, false);
+        }
+    }
+
+    private static void publishSdkAar(Path repoDir, String artifactId, String version, boolean debugSdk)
+            throws IOException {
+        Path artifactDir = repoDir.resolve("com/github/risyadul/Lionscope/" + artifactId + "/" + version);
+        Files.createDirectories(artifactDir);
+
+        String pom = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                  <modelVersion>4.0.0</modelVersion>
+                  <groupId>com.github.risyadul.Lionscope</groupId>
+                  <artifactId>%s</artifactId>
+                  <version>%s</version>
+                  <packaging>aar</packaging>
+                </project>
+                """.formatted(artifactId, version);
+        Files.writeString(artifactDir.resolve(artifactId + "-" + version + ".pom"), pom, StandardCharsets.UTF_8);
+
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put(
+                "io/github/risyadul/lionscope/Lionscope.java",
+                """
+                package io.github.risyadul.lionscope;
+                public final class Lionscope {
+                    public static final String VERSION = "%s";
+                    public static void reportFullyDrawn() {}
+                    public static boolean isActive() { return %s; }
+                }
+                """.formatted(version, debugSdk ? "true" : "false"));
+        sources.put(
+                "io/github/risyadul/lionscope/probe/Probe.java",
+                """
+                package io.github.risyadul.lionscope.probe;
+                public final class Probe {
+                    public static long i() { return 0L; }
+                    public static void o(long t, int id) {}
+                }
+                """);
+        sources.put(
+                "io/github/risyadul/lionscope/hooks/UrlHooks.java",
+                """
+                package io.github.risyadul.lionscope.hooks;
+                public final class UrlHooks {
+                    public static Object openConnection(Object url) { return url; }
+                }
+                """);
+        if (debugSdk) {
+            sources.put(
+                    "io/github/risyadul/lionscope/LionscopeRuntime.java",
+                    """
+                    package io.github.risyadul.lionscope;
+                    public final class LionscopeRuntime {
+                        public static void install() {}
+                    }
+                    """);
+            sources.put(
+                    "io/github/risyadul/lionscope/LionscopeInitializer.java",
+                    """
+                    package io.github.risyadul.lionscope;
+                    public final class LionscopeInitializer {
+                        public void init() { LionscopeRuntime.install(); }
+                    }
+                    """);
+        }
+
+        byte[] classesJar = compileToJar(sources);
+        String manifest = debugSdk
+                ? """
+                <?xml version="1.0" encoding="utf-8"?>
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                    xmlns:tools="http://schemas.android.com/tools"
+                    package="io.github.risyadul.lionscope">
+                    <application>
+                        <provider
+                            android:name="androidx.startup.InitializationProvider"
+                            android:authorities="${applicationId}.androidx-startup"
+                            android:exported="false"
+                            tools:node="merge">
+                            <meta-data
+                                android:name="io.github.risyadul.lionscope.LionscopeInitializer"
+                                android:value="androidx.startup" />
+                        </provider>
+                    </application>
+                </manifest>
+                """
+                : """
+                <?xml version="1.0" encoding="utf-8"?>
+                <manifest package="io.github.risyadul.lionscope.noop" />
+                """;
+
+        Path aarFile = artifactDir.resolve(artifactId + "-" + version + ".aar");
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(aarFile))) {
+            zos.putNextEntry(new ZipEntry("AndroidManifest.xml"));
+            zos.write(manifest.getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+
+            zos.putNextEntry(new ZipEntry("classes.jar"));
+            zos.write(classesJar);
+            zos.closeEntry();
+        }
+    }
+
+    private static byte[] compileToJar(Map<String, String> sources) throws IOException {
+        Path tempRoot = Files.createTempDirectory("lionscope-test-aar-");
+        try {
+            Path srcDir = tempRoot.resolve("src");
+            Path outDir = tempRoot.resolve("classes");
+            Files.createDirectories(srcDir);
+            Files.createDirectories(outDir);
+
+            List<String> javaFiles = new ArrayList<>();
+            for (Map.Entry<String, String> entry : sources.entrySet()) {
+                Path file = srcDir.resolve(entry.getKey());
+                Files.createDirectories(file.getParent());
+                Files.writeString(file, entry.getValue(), StandardCharsets.UTF_8);
+                javaFiles.add(file.toString());
+            }
+
+            JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+            List<String> args = new ArrayList<>();
+            args.add("--release");
+            args.add("8");
+            args.add("-d");
+            args.add(outDir.toString());
+            args.addAll(javaFiles);
+            ByteArrayOutputStream err = new ByteArrayOutputStream();
+            int rc = compiler.run(null, null, err, args.toArray(new String[0]));
+            if (rc != 0) {
+                throw new IOException("javac failed: " + err.toString(StandardCharsets.UTF_8));
+            }
+
+            ByteArrayOutputStream jarOut = new ByteArrayOutputStream();
+            try (ZipOutputStream zos = new ZipOutputStream(jarOut);
+                    Stream<Path> walk = Files.walk(outDir)) {
+                List<Path> files = walk.filter(Files::isRegularFile).toList();
+                for (Path file : files) {
+                    String rel = outDir.relativize(file).toString().replace('\\', '/');
+                    zos.putNextEntry(new ZipEntry(rel));
+                    zos.write(Files.readAllBytes(file));
+                    zos.closeEntry();
+                }
+            }
+            return jarOut.toByteArray();
+        } finally {
+            deleteRecursively(tempRoot);
+        }
+    }
+
+    static void writeLocalProperties(Path projectDir) throws IOException {
+        String sdk = ANDROID_SDK_DIR;
+        if (sdk.isEmpty()) {
+            sdk = System.getenv("ANDROID_HOME");
+        }
+        if (sdk == null || sdk.isEmpty()) {
+            throw new IllegalStateException("Android SDK path not found");
+        }
+        String escaped = sdk.replace("\\", "\\\\");
+        Files.writeString(projectDir.resolve("local.properties"), "sdk.dir=" + escaped + "\n", StandardCharsets.UTF_8);
+    }
+
+    static void writeGradleProperties(Path projectDir, String extra) throws IOException {
+        String content = """
+                org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+                android.useAndroidX=true
+                android.nonTransitiveRClass=true
+                android.suppressUnsupportedCompileSdk=36
+                """ + (extra == null ? "" : extra);
+        Files.writeString(projectDir.resolve("gradle.properties"), content, StandardCharsets.UTF_8);
+    }
+
+    static void writeSettings(
+            Path projectDir,
+            Path sdkMavenRepo,
+            Path buildCacheDir,
+            String... subprojects)
+            throws IOException {
+        String pluginRepoUri = Path.of(PLUGIN_REPO_DIR).toUri().toString();
+        StringBuilder sb = new StringBuilder();
+        sb.append("pluginManagement {\n");
+        sb.append("    repositories {\n");
+        sb.append("        maven { url = uri(\"").append(pluginRepoUri).append("\") }\n");
+        sb.append("        google()\n");
+        sb.append("        mavenCentral()\n");
+        sb.append("        gradlePluginPortal()\n");
+        sb.append("    }\n");
+        sb.append("}\n\n");
+        sb.append("dependencyResolutionManagement {\n");
+        sb.append("    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n");
+        sb.append("    repositories {\n");
+        if (sdkMavenRepo != null) {
+            sb.append("        maven {\n");
+            sb.append("            url = uri(\"").append(sdkMavenRepo.toUri()).append("\")\n");
+            sb.append("            content { includeGroup(\"com.github.risyadul.Lionscope\") }\n");
+            sb.append("        }\n");
+        }
+        sb.append("        google()\n");
+        sb.append("        mavenCentral()\n");
+        sb.append("    }\n");
+        sb.append("}\n\n");
+        if (buildCacheDir != null) {
+            sb.append("buildCache {\n");
+            sb.append("    local {\n");
+            sb.append("        directory = file(\"").append(buildCacheDir.toAbsolutePath().toString().replace("\\", "\\\\")).append("\")\n");
+            sb.append("    }\n");
+            sb.append("}\n\n");
+        }
+        sb.append("rootProject.name = \"test-app\"\n");
+        for (String sub : subprojects) {
+            sb.append("include(\"").append(sub).append("\")\n");
+        }
+        Files.writeString(projectDir.resolve("settings.gradle.kts"), sb.toString(), StandardCharsets.UTF_8);
+    }
+
+    static void writeRootBuild(Path projectDir, String agpVersion) throws IOException {
+        String content = """
+                plugins {
+                    id("com.android.application") version "%s" apply false
+                    id("com.android.library") version "%s" apply false
+                    id("io.github.risyadul.lionscope") version "%s" apply false
+                }
+                """.formatted(agpVersion, agpVersion, PLUGIN_VERSION);
+        Files.writeString(projectDir.resolve("build.gradle.kts"), content, StandardCharsets.UTF_8);
+    }
+
+    static void writeMinimalAppModule(
+            Path projectDir,
+            String moduleDirName,
+            String extraBuildGradle,
+            String mainManifestXml,
+            String appClassSource)
+            throws IOException {
+        writeMinimalAppModule(projectDir, moduleDirName, 36, extraBuildGradle, mainManifestXml, appClassSource);
+    }
+
+    static void writeMinimalAppModule(
+            Path projectDir,
+            String moduleDirName,
+            int compileSdk,
+            String extraBuildGradle,
+            String mainManifestXml,
+            String appClassSource)
+            throws IOException {
+        Path appDir = projectDir.resolve(moduleDirName);
+        Files.createDirectories(appDir.resolve("src/main/java/com/example/testapp"));
+
+        String buildKts = """
+                plugins {
+                    id("com.android.application")
+                    id("io.github.risyadul.lionscope")
+                }
+
+                android {
+                    namespace = "com.example.testapp"
+                    compileSdk = %d
+
+                    defaultConfig {
+                        applicationId = "com.example.testapp"
+                        minSdk = 23
+                        targetSdk = %d
+                        versionCode = 1
+                        versionName = "1.0"
+                    }
+
+                    compileOptions {
+                        sourceCompatibility = JavaVersion.VERSION_1_8
+                        targetCompatibility = JavaVersion.VERSION_1_8
+                    }
+                }
+
+                %s
+                """.formatted(compileSdk, compileSdk, extraBuildGradle == null ? "" : extraBuildGradle);
+        Files.writeString(appDir.resolve("build.gradle.kts"), buildKts, StandardCharsets.UTF_8);
+
+        String manifest = mainManifestXml != null
+                ? mainManifestXml
+                : """
+                <?xml version="1.0" encoding="utf-8"?>
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                    <application android:label="TestApp">
+                        <activity
+                            android:name=".MainActivity"
+                            android:exported="true">
+                            <intent-filter>
+                                <action android:name="android.intent.action.MAIN" />
+                                <category android:name="android.intent.category.LAUNCHER" />
+                            </intent-filter>
+                        </activity>
+                    </application>
+                </manifest>
+                """;
+        Files.writeString(appDir.resolve("src/main/AndroidManifest.xml"), manifest, StandardCharsets.UTF_8);
+
+        String source = appClassSource != null
+                ? appClassSource
+                : """
+                package com.example.testapp;
+
+                import android.app.Activity;
+                import android.os.Bundle;
+                import io.github.risyadul.lionscope.Lionscope;
+
+                public class MainActivity extends Activity {
+                    @Override
+                    protected void onCreate(Bundle savedInstanceState) {
+                        super.onCreate(savedInstanceState);
+                        Lionscope.reportFullyDrawn();
+                    }
+                }
+                """;
+        Files.writeString(
+                appDir.resolve("src/main/java/com/example/testapp/MainActivity.java"),
+                source,
+                StandardCharsets.UTF_8);
+    }
+
+    private static void deleteRecursively(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            List<Path> paths = walk.sorted((a, b) -> b.compareTo(a)).toList();
+            for (Path p : paths) {
+                Files.deleteIfExists(p);
+            }
+        }
+    }
+}

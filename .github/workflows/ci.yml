@@ -81,15 +81,23 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: gradle
-      # ubuntu-latest ships an Android SDK (ANDROID_HOME) with accepted licenses; AGP fetches missing platforms.
-      - name: Test SDK, build no-op and sample
+      - name: Cache Gradle TestKit home
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/lionscope-testkit
+          key: ${{ runner.os }}-testkit-${{ hashFiles('android-sdk/lionscope-gradle-plugin/build.gradle.kts', 'android-sdk/lionscope-gradle-plugin/src/test/**') }}
+          restore-keys: |
+            ${{ runner.os }}-testkit-
+      # ubuntu-latest ships an Android SDK (ANDROID_HOME) with accepted licenses; ensure platforms 33 & 36 and build-tools 36 are installed.
+      - name: Install Android SDK components
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "platforms;android-36" "platforms;android-33" > /dev/null
+      - name: Test SDK, Gradle plugin, build no-op and sample
         working-directory: android-sdk
-        run: ./gradlew :lionscope:test :lionscope-noop:assemble :sample:assembleDebug :ui-helper:test --no-daemon
+        run: LIONSCOPE_TESTKIT_DIR="$HOME/.gradle/lionscope-testkit" ./gradlew :lionscope:test :lionscope-noop:assemble :sample:assembleDebug :sample:lionscopeCheckRelease :sample:bundleRelease :ui-helper:test :lionscope-gradle-plugin:validatePlugins :lionscope-gradle-plugin:test --no-daemon
       # The committed UI helper jar must be what its sources build (same JDK 17 toolchain and build-tools).
       - name: Rebuild the UI helper and compare it with the vendored jar
         working-directory: android-sdk
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "platforms;android-36" > /dev/null
           ./gradlew :ui-helper:helperJar --no-daemon
           expected=$(cut -d' ' -f1 ../server/vendor/lionscope-ui-helper-v1.jar.sha256)
           actual=$(sha256sum ui-helper/build/helper/lionscope-ui-helper-v1.jar | cut -d' ' -f1)

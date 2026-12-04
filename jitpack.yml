@@ -1,4 +1,6 @@
-# JitPack builds only the published SDK modules (not :sample), from the Gradle build in android-sdk/.
+# JitPack publishes only the Android SDK artifacts (:lionscope and :lionscope-noop, not :sample).
+# android-sdk/settings.gradle.kts includes lionscope-gradle-plugin (built with JDK 17 + Plugin Portal deps),
+# while the Gradle plugin itself is published separately to the Gradle Plugin Portal.
 # Coordinates: com.github.risyadul.Lionscope:lionscope[-noop]:<tag>
 jdk:
   - openjdk17
