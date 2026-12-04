@@ -1,0 +1,30 @@
+
+## ListActivity: phase durations (ms), median over all variants / median of the slowest 20% by ready / plain only
+start->app0: all 304 | slow 304 | plain 293 | max 355
+app0->act: all 27 | slow 27 | plain 26 | max 37
+act->content: all 40 | slow 41 | plain 38 | max 47
+content->net: all 55 | slow 57 | plain 53 | max 149
+net->db: all 22 | slow 22 | plain 23 | max 69
+db->adapter: all 0 | slow 0 | plain 1 | max 33
+adapter->img1: all 84 | slow 141 | plain 84 | max 225
+img1->ready: all 44 | slow 46 | plain 42 | max 87
+ready values sorted per variant:
+  p [533, 546, 553, 591, 598, 600, 627, 638]
+  a0 [601, 605, 606, 609, 619, 631, 650, 683]
+  a [569, 589, 590, 605, 606, 611, 612, 637]
+  e [578, 586, 595, 620, 628, 639, 641, 728]
+  b [538, 543, 551, 567, 578, 609, 655, 665]
+
+## ComposeActivity: phase durations (ms), median over all variants / median of the slowest 20% by ready / plain only
+start->app0: all 302 | slow 306 | plain 289 | max 323
+app0->act: all 17 | slow 18 | plain 17 | max 22
+act->composed: all 138 | slow 145 | plain 135 | max 149
+composed->net: all 106 | slow 107 | plain 108 | max 168
+net->db: all 13 | slow 14 | plain 13 | max 50
+db->ready: all 94 | slow 121 | plain 92 | max 157
+ready values sorted per variant:
+  p [631, 641, 643, 646, 660, 675, 678, 710]
+  a0 [671, 681, 683, 691, 695, 696, 716, 725]
+  a [681, 686, 693, 694, 700, 720, 729, 736]
+  e [645, 667, 667, 672, 678, 689, 700, 719]
+  b [628, 629, 638, 659, 676, 680, 685, 692]

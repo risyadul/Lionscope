@@ -1,0 +1,15 @@
+== spike.ls.a (checks) pid=18694
+CHECKS sdk=28 pkg=spike.ls.a innerCatch=PASS throwsOut=PASS finallyOverride=PASS synchronized=PASS ctorSuperArgs=PASS ctorThrows=PASS lambdas=PASS recursion=PASS interfaceDefault=PASS suspend=PASS monitorBlock=PASS inlineFn=PASS
+DONE checks
+== spike.ls.e (checks) pid=18761
+CHECKS sdk=28 pkg=spike.ls.e innerCatch=PASS throwsOut=PASS finallyOverride=PASS synchronized=PASS ctorSuperArgs=PASS ctorThrows=PASS lambdas=PASS recursion=PASS interfaceDefault=PASS suspend=PASS monitorBlock=PASS inlineFn=PASS
+DONE checks
+== spike.ls.b (checks) pid=18829
+CHECKS sdk=28 pkg=spike.ls.b innerCatch=PASS throwsOut=PASS finallyOverride=PASS synchronized=PASS ctorSuperArgs=PASS ctorThrows=PASS lambdas=PASS recursion=PASS interfaceDefault=PASS suspend=PASS monitorBlock=PASS inlineFn=PASS
+DONE checks
+== spike.ls.a0 (checks) pid=18897
+CHECKS sdk=28 pkg=spike.ls.a0 innerCatch=PASS throwsOut=PASS finallyOverride=PASS synchronized=PASS ctorSuperArgs=PASS ctorThrows=PASS lambdas=PASS recursion=PASS interfaceDefault=PASS suspend=PASS monitorBlock=PASS inlineFn=PASS
+DONE checks
+== spike.ls.b (net) pid=18968
+NET perRequestCaptures manual=1 derived=1 shared=1 retrofit=1 noArgCtor=1 clientsBuilt=5 interceptorsAdded=2 urlConnections=2 urlConnClass=com.android.okhttp.internal.huc.HttpURLConnectionImpl
+DONE net

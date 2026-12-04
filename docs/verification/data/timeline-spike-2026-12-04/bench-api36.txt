@@ -1,0 +1,35 @@
+23:57  up 1 day,  9:59, 2 users, load averages: 5.42 6.26 7.01
+-avd Pixel_9
+-avd jvmti_a28
+-avd [^
+== spike.ls.p (bench)
+BENCH sdk=36 emptyLoop ns/op=0.56
+BENCH sdk=36 leafPlain ns/op=2.24
+BENCH sdk=36 nanoTime ns/op=25.88
+BENCH sdk=36 currentThreadIsMain ns/op=54.18
+BENCH sdk=36 pairShipped ns/op=4.56
+BENCH sdk=36 pairMainSplit ns/op=55.87
+BENCH sdk=36 pairShadowStackSelf ns/op=110.03
+BENCH sdk=36 pairNanoTime ns/op=57.66
+BENCH sdk=36 pairRecorderOff ns/op=2.51
+BENCH sdk=36 traceIsEnabled ns/op=19.34
+BENCH sdk=36 pairShippedBg ns/op=4.60
+DONE bench
+== spike.ls.a (bench)
+BENCH sdk=36 emptyLoop ns/op=0.38
+BENCH sdk=36 leafPlain ns/op=7.69
+BENCH sdk=36 nanoTime ns/op=25.99
+BENCH sdk=36 currentThreadIsMain ns/op=55.77
+BENCH sdk=36 pairShipped ns/op=4.72
+BENCH sdk=36 pairMainSplit ns/op=57.27
+BENCH sdk=36 pairShadowStackSelf ns/op=110.94
+BENCH sdk=36 pairNanoTime ns/op=59.58
+BENCH sdk=36 pairRecorderOff ns/op=2.48
+BENCH sdk=36 traceIsEnabled ns/op=19.37
+BENCH sdk=36 pairShippedBg ns/op=4.66
+DONE bench
+== spike.ls.p (clock)
+CLOCK sdk=36 idle ticksPerSec=214 tickerCpuMsPer10s=65 (cpu sampled every 1024 ticks)
+CLOCK sdk=36 idle samples=95167 lagUs p50=866 p99=2937 p999=5031 max=6642
+CLOCK sdk=36 load4threads samples=39399 lagUs p50=502 p99=1053 p999=1785 max=4062
+DONE clock

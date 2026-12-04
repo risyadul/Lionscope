@@ -1,0 +1,50 @@
+startup run=1 pkg=extSkip act=ListActivity totalTime=420 readyMs=347 
+startup run=1 pkg=plain act=ListActivity totalTime=440 readyMs=326 
+startup run=1 pkg=extSkip act=ComposeActivity totalTime=526 readyMs=415 tracerEvents=0 over1ms=0 over500us=0
+startup run=1 pkg=plain act=ComposeActivity totalTime=528 readyMs=437 tracerEvents=0 over1ms=0 over500us=0
+startup run=1 pkg=plainTracer act=ComposeActivity totalTime=489 readyMs=406 tracerEvents=767 over1ms=210 over500us=259
+startup run=2 pkg=extSkip act=ListActivity totalTime=427 readyMs=331 
+startup run=2 pkg=plain act=ListActivity totalTime=431 readyMs=393 
+startup run=2 pkg=extSkip act=ComposeActivity totalTime=442 readyMs=394 tracerEvents=0 over1ms=0 over500us=0
+startup run=2 pkg=plain act=ComposeActivity totalTime=424 readyMs=371 tracerEvents=0 over1ms=0 over500us=0
+startup run=2 pkg=plainTracer act=ComposeActivity totalTime=430 readyMs=419 tracerEvents=767 over1ms=218 over500us=260
+startup run=3 pkg=extSkip act=ListActivity totalTime=407 readyMs=409 
+startup run=3 pkg=plain act=ListActivity totalTime=418 readyMs=701 
+startup run=3 pkg=extSkip act=ComposeActivity totalTime=490 readyMs=428 tracerEvents=0 over1ms=0 over500us=0
+startup run=3 pkg=plain act=ComposeActivity totalTime=467 readyMs=501 tracerEvents=0 over1ms=0 over500us=0
+startup run=3 pkg=plainTracer act=ComposeActivity totalTime=454 readyMs=385 tracerEvents=767 over1ms=221 over500us=261
+startup run=4 pkg=extSkip act=ListActivity totalTime=400 readyMs=403 
+startup run=4 pkg=plain act=ListActivity totalTime=384 readyMs=294 
+startup run=4 pkg=extSkip act=ComposeActivity totalTime=475 readyMs=379 tracerEvents=0 over1ms=0 over500us=0
+startup run=4 pkg=plain act=ComposeActivity totalTime=459 readyMs=566 tracerEvents=0 over1ms=0 over500us=0
+startup run=4 pkg=plainTracer act=ComposeActivity totalTime=815 readyMs=639 tracerEvents=767 over1ms=247 over500us=266
+startup run=5 pkg=extSkip act=ListActivity totalTime=459 readyMs=359 
+startup run=5 pkg=plain act=ListActivity totalTime=445 readyMs=307 
+startup run=5 pkg=extSkip act=ComposeActivity totalTime=522 readyMs=421 tracerEvents=0 over1ms=0 over500us=0
+startup run=5 pkg=plain act=ComposeActivity totalTime=494 readyMs=421 tracerEvents=0 over1ms=0 over500us=0
+startup run=5 pkg=plainTracer act=ComposeActivity totalTime=453 readyMs=482 tracerEvents=767 over1ms=195 over500us=260
+startup run=6 pkg=extSkip act=ListActivity totalTime=426 readyMs=392 
+startup run=6 pkg=plain act=ListActivity totalTime=406 readyMs=323 
+startup run=6 pkg=extSkip act=ComposeActivity totalTime=480 readyMs=793 tracerEvents=0 over1ms=0 over500us=0
+startup run=6 pkg=plain act=ComposeActivity totalTime=473 readyMs=805 tracerEvents=0 over1ms=0 over500us=0
+startup run=6 pkg=plainTracer act=ComposeActivity totalTime=483 readyMs=399 tracerEvents=767 over1ms=157 over500us=251
+startup run=7 pkg=extSkip act=ListActivity totalTime=404 readyMs=322 
+startup run=7 pkg=plain act=ListActivity totalTime=365 readyMs=298 
+startup run=7 pkg=extSkip act=ComposeActivity totalTime=473 readyMs=431 tracerEvents=0 over1ms=0 over500us=0
+startup run=7 pkg=plain act=ComposeActivity totalTime=469 readyMs=691 tracerEvents=0 over1ms=0 over500us=0
+startup run=7 pkg=plainTracer act=ComposeActivity totalTime=539 readyMs=583 tracerEvents=767 over1ms=122 over500us=243
+startup run=8 pkg=extSkip act=ListActivity totalTime=422 readyMs=338 
+startup run=8 pkg=plain act=ListActivity totalTime=418 readyMs=289 
+startup run=8 pkg=extSkip act=ComposeActivity totalTime=479 readyMs=374 tracerEvents=0 over1ms=0 over500us=0
+startup run=8 pkg=plain act=ComposeActivity totalTime=458 readyMs=388 tracerEvents=0 over1ms=0 over500us=0
+startup run=8 pkg=plainTracer act=ComposeActivity totalTime=449 readyMs=359 tracerEvents=767 over1ms=193 over500us=254
+startup run=9 pkg=extSkip act=ListActivity totalTime=384 readyMs=317 
+startup run=9 pkg=plain act=ListActivity totalTime=368 readyMs=390 
+startup run=9 pkg=extSkip act=ComposeActivity totalTime=462 readyMs=357 tracerEvents=0 over1ms=0 over500us=0
+startup run=9 pkg=plain act=ComposeActivity totalTime=430 readyMs=370 tracerEvents=0 over1ms=0 over500us=0
+startup run=9 pkg=plainTracer act=ComposeActivity totalTime=418 readyMs=368 tracerEvents=767 over1ms=219 over500us=259
+startup run=10 pkg=extSkip act=ListActivity totalTime=419 readyMs=459 
+startup run=10 pkg=plain act=ListActivity totalTime=374 readyMs=298 
+startup run=10 pkg=extSkip act=ComposeActivity totalTime=468 readyMs=424 tracerEvents=0 over1ms=0 over500us=0
+startup run=10 pkg=plain act=ComposeActivity totalTime=503 readyMs=437 tracerEvents=0 over1ms=0 over500us=0
+startup run=10 pkg=plainTracer act=ComposeActivity totalTime=449 readyMs=428 tracerEvents=767 over1ms=205 over500us=258

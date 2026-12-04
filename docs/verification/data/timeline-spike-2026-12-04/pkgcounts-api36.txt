@@ -1,0 +1,114 @@
+
+## b ListActivity: calls=2787 unlabelled=0 spans(total, main in ring)=['39', '21']
+     1150  spike.app
+      512  androidx.appcompat.widget
+      504  androidx.appcompat.app
+      302  androidx.recyclerview.widget
+      133  androidx.fragment.app
+       78  androidx.emoji2.viewsintegration
+       25  androidx.appcompat.view
+       16  androidx.lifecycle.ReportFragment$LifecycleCallbacks
+       14  com.contentsquare.autocapture
+       12  com.bumptech.glide
+        7  androidx.core.app
+        7  androidx.lifecycle.EmptyActivityLifecycleCallbacks
+  top    600 spike.app.Item.<init>(ILjava/lang/String;DLjava/lang/String;)V
+  top    409 androidx.appcompat.app.AppCompatActivity.getResources()Landroid/content/res/Resources;
+  top    300 spike.app.ItemDao_Impl$1.bind(Landroidx/sqlite/SQLiteStatement;Lspike/app/Item;)V
+  top    120 spike.app.ListActivity$Adapter.getItemCount()I
+  top    117 androidx.recyclerview.widget.RecyclerView.checkLayoutParams(Landroid/view/ViewGroup$LayoutParams;)Z
+
+## a ListActivity: calls=74278 unlabelled=0 spans(total, main in ring)=['489', '167']
+    17904  com.google.protobuf
+    11758  com.bumptech.glide
+     9050  androidx.room.driver
+     8858  androidx.recyclerview.widget
+     7830  com.contentsquare.core
+     3917  androidx.appcompat.widget
+     2164  com.contentsquare.proto
+     1681  androidx.sqlite.db
+     1135  spike.app
+      884  androidx.emoji2.viewsintegration
+      852  androidx.appcompat.app
+      772  com.contentsquare.android
+  top   3049 androidx.room.driver.SupportSQLiteStatement.throwIfClosed()V
+  top   2115 com.google.protobuf.UnsafeUtil.getInt(Ljava/lang/Object;J)I
+  top   2115 com.google.protobuf.UnsafeUtil$MemoryAccessor.getInt(Ljava/lang/Object;J)I
+  top   1751 com.google.protobuf.MessageSchema.isFieldPresent(Ljava/lang/Object;I)Z
+  top   1214 androidx.room.driver.SupportSQLiteStatement$SupportAndroidSQLiteStatement.throwIfInvalidColumn(Landroid/databa
+
+## e ListActivity: calls=27254 unlabelled=0 spans(total, main in ring)=['363', '52']
+    11734  com.bumptech.glide
+     7920  com.contentsquare.core
+     2172  com.contentsquare.proto
+     1150  spike.app
+      773  com.contentsquare.android
+      697  androidx.exifinterface.media
+      423  androidx.fragment.app
+      393  okhttp3.internal
+      376  androidx.arch.core
+      240  okhttp3.CipherSuite$Companion
+      239  okhttp3.CipherSuite
+      160  com.contentsquare.autocapture
+  top    827 com.bumptech.glide.load.model.MultiModelLoaderFactory$Entry.handles(Ljava/lang/Class;)Z
+  top    785 com.bumptech.glide.load.model.MultiModelLoaderFactory$Entry.handles(Ljava/lang/Class;Ljava/lang/Class;)Z
+  top    671 com.bumptech.glide.util.Preconditions.checkNotNull(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;
+  top    600 spike.app.Item.<init>(ILjava/lang/String;DLjava/lang/String;)V
+  top    574 com.bumptech.glide.util.Preconditions.checkNotNull(Ljava/lang/Object;)Ljava/lang/Object;
+
+## a ComposeActivity: calls=149417 unlabelled=0 spans(total, main in ring)=['1238', '1046']
+    97588  androidx.compose.ui
+    18071  com.google.protobuf
+     9050  androidx.room.driver
+     7920  com.contentsquare.core
+     4225  androidx.compose.foundation
+     2172  com.contentsquare.proto
+     1681  androidx.sqlite.db
+     1576  spike.app
+      773  com.contentsquare.android
+      559  androidx.arch.core
+      548  okhttp3.internal
+      451  androidx.lifecycle.LifecycleRegistry
+  top   4451 androidx.compose.ui.node.MeasurePassDelegate.getLayoutNode()Landroidx/compose/ui/node/LayoutNode;
+  top   3049 androidx.room.driver.SupportSQLiteStatement.throwIfClosed()V
+  top   2328 androidx.compose.ui.node.LayoutNode.getParent$ui_release()Landroidx/compose/ui/node/LayoutNode;
+  top   2137 com.google.protobuf.UnsafeUtil.getInt(Ljava/lang/Object;J)I
+  top   2137 com.google.protobuf.UnsafeUtil$MemoryAccessor.getInt(Ljava/lang/Object;J)I
+
+## b ComposeActivity: calls=1701 unlabelled=0 spans(total, main in ring)=['30', '21']
+     1576  spike.app
+       58  androidx.compose.ui
+       16  androidx.lifecycle.ReportFragment$LifecycleCallbacks
+        7  com.contentsquare.autocapture
+        7  androidx.core.app
+        7  androidx.lifecycle.EmptyActivityLifecycleCallbacks
+        6  com.contentsquare.core
+        4  io.heap
+        3  com.contentsquare.android
+        3  androidx.sqlite.db
+        3  androidx.lifecycle.ReportFragment
+        2  androidx.lifecycle.ProcessLifecycleOwner$attach$1$onActivityPreCreated$1
+  top    750 spike.app.Item.<init>(ILjava/lang/String;DLjava/lang/String;)V
+  top    300 spike.app.ItemDao_Impl$1.bind(Landroidx/sqlite/SQLiteStatement;Lspike/app/Item;)V
+  top    150 spike.app.Item.copy(ILjava/lang/String;DLjava/lang/String;)Lspike/app/Item;
+  top    130 spike.app.ComposeActivity.onCreate$lambda$9$lambda$8$lambda$7$lambda$5(Lspike/app/Item;)Ljava/lang/Object;
+  top    130 spike.app.ComposeActivity$onCreate$lambda$9$lambda$8$lambda$7$$inlined$items$default$2.invoke(I)Ljava/lang/Obj
+
+## e ComposeActivity: calls=15379 unlabelled=0 spans(total, main in ring)=['141', '44']
+     7920  com.contentsquare.core
+     2172  com.contentsquare.proto
+     1576  spike.app
+      773  com.contentsquare.android
+      559  androidx.arch.core
+      557  okhttp3.internal
+      240  okhttp3.CipherSuite$Companion
+      239  okhttp3.CipherSuite
+      109  com.contentsquare.autocapture
+       88  io.heap
+       87  okhttp3.Headers$Companion
+       78  okhttp3.Headers$Builder
+  top    750 spike.app.Item.<init>(ILjava/lang/String;DLjava/lang/String;)V
+  top    367 com.contentsquare.proto.state.v1.State$SdkState.getRemoteConfiguration()Lcom/contentsquare/proto/state/v1/Remo
+  top    339 com.contentsquare.core.statemanager.model.SdkState.getPaMode()Lcom/contentsquare/core/statemanager/model/SdkSt
+  top    305 com.contentsquare.proto.state.v1.RemoteConfig$RemoteConfiguration.getProjectConfigurations()Lcom/contentsquare
+  top    305 com.contentsquare.proto.state.v1.RemoteConfig$RemoteConfiguration$ProjectConfigurations.getProjectConfig()Lcom

@@ -1,0 +1,44 @@
+
+## ListActivity: phase durations (ms), median over all variants / median of the slowest 20% by ready / plain only
+start->app0: all 239 | slow 243 | plain 232 | max 376
+app0->act: all 27 | slow 28 | plain 28 | max 62
+act->content: all 32 | slow 32 | plain 33 | max 58
+content->net: all 64 | slow 60 | plain 60 | max 130
+net->db: all 29 | slow 40 | plain 26 | max 84
+db->adapter: all 0 | slow 0 | plain 0 | max 24
+adapter->img1: all 106 | slow 254 | plain 117 | max 568
+img1->ready: all 99 | slow 92 | plain 101 | max 142
+ready values sorted per variant:
+  p [531, 536, 551, 562, 568, 579, 590, 593, 600, 603, 605, 613, 618, 624, 640, 696, 720, 726, 728, 1047]
+  a0 [544, 566, 572, 572, 588, 590, 590, 598, 622, 642, 649, 650, 654, 658, 665, 769, 815, 828, 835, 881]
+  a [563, 582, 591, 591, 595, 613, 620, 626, 627, 631, 644, 645, 658, 683, 690, 722, 738, 760, 775, 845]
+  e [554, 562, 565, 574, 578, 582, 583, 593, 599, 599, 601, 607, 622, 645, 661, 665, 677, 723, 736, 930]
+  b [545, 545, 549, 557, 563, 563, 566, 573, 574, 597, 599, 608, 621, 676, 677, 719, 721, 724, 752, 802]
+  outlier p round=19 ready=1047 (median 604) largest step ->img1 568 ms; app0=221
+  outlier a0 round=1 ready=828 (median 646) largest step ->ready 111 ms; app0=351
+  outlier a0 round=3 ready=835 (median 646) largest step ->img1 348 ms; app0=250
+  outlier a0 round=11 ready=815 (median 646) largest step ->img1 333 ms; app0=240
+  outlier a0 round=20 ready=881 (median 646) largest step ->img1 399 ms; app0=229
+  outlier a round=9 ready=845 (median 638) largest step ->img1 350 ms; app0=243
+  outlier e round=15 ready=930 (median 600) largest step ->img1 426 ms; app0=243
+  outlier b round=12 ready=752 (median 598) largest step ->img1 299 ms; app0=232
+  outlier b round=14 ready=802 (median 598) largest step ->img1 333 ms; app0=242
+
+## ComposeActivity: phase durations (ms), median over all variants / median of the slowest 20% by ready / plain only
+start->app0: all 239 | slow 276 | plain 232 | max 463
+app0->act: all 22 | slow 25 | plain 22 | max 88
+act->composed: all 151 | slow 180 | plain 150 | max 225
+composed->net: all 121 | slow 150 | plain 116 | max 415
+net->db: all 13 | slow 14 | plain 13 | max 78
+db->ready: all 118 | slow 134 | plain 110 | max 185
+ready values sorted per variant:
+  p [612, 612, 624, 627, 627, 630, 631, 633, 634, 638, 645, 649, 654, 662, 692, 693, 704, 714, 717, 928]
+  a0 [611, 620, 649, 653, 653, 655, 658, 668, 669, 698, 708, 709, 729, 736, 755, 778, 803, 834, 903, 1010]
+  a [668, 679, 679, 680, 689, 707, 713, 720, 724, 731, 731, 732, 737, 761, 766, 787, 792, 862, 862, 868]
+  e [597, 615, 625, 629, 630, 638, 642, 648, 648, 653, 680, 683, 685, 704, 708, 709, 720, 770, 793, 858]
+  b [572, 588, 605, 607, 608, 616, 620, 628, 629, 631, 636, 637, 647, 647, 653, 663, 684, 714, 718, 933]
+  outlier p round=2 ready=928 (median 642) largest step ->net 202 ms; app0=305
+  outlier a0 round=1 ready=1010 (median 703) largest step ->composed 195 ms; app0=321
+  outlier a0 round=20 ready=903 (median 703) largest step ->net 415 ms; app0=238
+  outlier e round=2 ready=858 (median 666) largest step ->net 250 ms; app0=277
+  outlier b round=1 ready=933 (median 634) largest step ->composed 169 ms; app0=463

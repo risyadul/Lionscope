@@ -5,7 +5,7 @@ Lionscope is a local workspace for profiling, inspecting, and operating a debug 
 ## Language
 
 **Profiler**:
-The workspace for diagnosing app performance across a shared timeline, including screens, stalls, layout
+The workspace for diagnosing app performance across a shared time axis, including screens, stalls, layout
 inflation, and saved-state size.
 
 **Layout Inspector**:
@@ -24,3 +24,41 @@ read-only projection; SQL mutations have no row-editor compare-and-set or undo c
 
 **Device**:
 The workspace for viewing and operating the connected Android device or emulator.
+
+**Screen visit**:
+One stay on a screen, from enter to exit, identified by a visit id for grouping spans, method aggregates, and
+findings.
+
+**Span**:
+One timed piece of work with a start time and duration, such as a network request, database query, layout
+inflation, image load, Compose trace event, or method execution at or above threshold.
+
+**Summary**:
+The per-screen-visit findings list inside Profiler (time to ready, main-thread blocking, top libraries,
+network, database, inflation, jank, and GC), produced from SDK data and enriched with Perfetto when present.
+
+**Timeline**:
+The per-screen-visit drill-down view inside Profiler that draws a visit's spans over time, alongside
+overlapping Perfetto system trace evidence when present.
+
+**Capture window**:
+A bounded period, started and stopped manually from the dashboard or an agent, during which the server records
+a Perfetto system trace over adb.
+
+**Hook**:
+A call the Lionscope Gradle plugin injects at one known library method or call site for automatic setup or
+semantic capture (such as OkHttp, `HttpURLConnection`, Room, Navigation, SQLite, layout inflation, or image
+loading).
+
+**Probe**:
+A timing entry/exit pair the Lionscope Gradle plugin injects into every non-skipped method of a configured
+scope to collect per-method aggregates and spans at or above threshold.
+
+**Boundary tracing**:
+A lighter method-probe mode (`boundary`) that probes app packages in full while probing library classes
+outside the skip list only on non-static, non-private methods overriding platform supertypes (`android.*`),
+`androidx.startup.Initializer`, or `Runnable`, `Callable`, `Thread`, and `TimerTask`.
+
+**Third-party SDK**:
+Any library an app ships that it did not write (such as analytics, crash reporting, ads, attribution, messaging,
+payments, or session replay), attributed per library in summaries, timelines, network, and storage listings.
