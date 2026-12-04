@@ -21,6 +21,7 @@ import {
   DEVICE_PROTOCOL_V12,
   DEVICE_PROTOCOL_V13,
   DEVICE_PROTOCOL_V15,
+  DEVICE_PROTOCOL_V16,
   DEVICE_PROTOCOL_VERSION,
   DEVICE_STREAM_PRESETS,
   isAdbMdnsTransportSerial,
@@ -71,11 +72,18 @@ import {
   MAX_SCREEN_TEXT_CHARS,
   MAX_SDK_FRAMES_PER_BATCH,
   MAX_STACK_FRAMES,
+  MAX_LIB_NAME_CHARS,
+  MAX_METHOD_NAME_CHARS,
+  MAX_METHOD_STATS_ROWS,
+  MAX_PROBE_NS_PER_CALL,
+  MAX_SPAN_NAME_CHARS,
+  MAX_SPANS_PER_BATCH,
   MAX_STORAGE_CLIENT_MESSAGE_BYTES,
   MAX_STORAGE_COLUMNS,
   MAX_STORAGE_CURSOR_CHARS,
   MAX_STORAGE_KEY_UNITS,
   MAX_STORAGE_DATABASES,
+  MAX_STORAGE_DATABASES_V16,
   MAX_STORAGE_KEYS,
   MAX_STORAGE_LINE_BYTES,
   MAX_STORAGE_NAME_CHARS,
@@ -83,6 +91,8 @@ import {
   MAX_STORAGE_PREFS_FILES,
   MAX_STORAGE_ROWS,
   MAX_STORAGE_TABLES,
+  MONO_NS_PATTERN,
+  SPAN_KINDS,
   STORAGE_CODE_PATTERN,
   STORAGE_CURSOR_PATTERN,
   MAX_VIEW_PATH_NODES,
@@ -103,15 +113,19 @@ import {
   type AppStartupMilestone,
   type AppStartupPhase,
   type ClientMessage,
+  type ClockAnchor,
   type DeviceMessage,
   type DeviceMessageType,
   type HttpBody,
   type HttpHeader,
   type InspectorNode,
   type InspectorWindow,
+  type MethodStatsRow,
   type NetworkMockInput,
   type SavedStateEntry,
   type ScreenClientMessage,
+  type SdkSpan,
+  type SdkSpanRef,
   type StallRx,
   type StorageColumn,
   type StorageDatabase,
@@ -807,9 +821,10 @@ const storageMs = z.number().nonnegative().max(600_000);
 const storageReadOnly = z
   .string()
   .regex(
-    /^(no_explicit_pk|pk_column|view|virtual|internal|redacted|truncated|unsupported:[a-z_]{1,32})$/,
+    /^(no_explicit_pk|pk_column|view|virtual|internal|redacted|truncated|library|unsupported:[a-z_]{1,32})$/,
     'invalid read-only reason',
   );
+const libLabel = textOf(MAX_LIB_NAME_CHARS);
 const storagePrefsFileSchema = z
   .object({ name: storageNameText, backupOnly: z.boolean() })
   .strip() satisfies z.ZodType<StoragePrefsFile>;
@@ -817,6 +832,8 @@ const storageDatabaseSchema = z
   .object({
     name: storageNameText,
     status: z.string().regex(/^(ok|unsupported:[a-z_]{1,32})$/, 'invalid database status'),
+    lib: libLabel.optional(),
+    auto: z.boolean().optional(),
   })
   .strip() as z.ZodType<StorageDatabase>;
 const storagePrefsEntrySchema = z
@@ -885,6 +902,46 @@ const appStartupMilestoneSchema = z
   })
   .strip() satisfies z.ZodType<AppStartupMilestone>;
 
+const MAX_INT64 = 9_223_372_036_854_775_807n;
+
+/** Non-negative signed 64-bit decimal integer string (nanoseconds from `System.nanoTime()` or durations). */
+export function isMonoNs(text: string): boolean {
+  return text.length <= 19 && MONO_NS_PATTERN.test(text) && BigInt(text) <= MAX_INT64;
+}
+
+const monoNsSchema = z.string().max(19).refine(isMonoNs, 'invalid nanosecond value');
+const clockAnchorSchema = z
+  .object({ monoNs: monoNsSchema, wallMs: epochMs })
+  .strip() satisfies z.ZodType<ClockAnchor>;
+const visitId = z.number().int().min(1).max(MAX_JAVA_INT);
+const spanId = z.number().int().min(1).max(MAX_JAVA_INT);
+const sdkSpanRefSchema = z.object({ http: exchangeId.optional() }).strip() satisfies z.ZodType<SdkSpanRef>;
+const sdkSpanSchema = z
+  .object({
+    id: spanId,
+    parent: spanId.optional(),
+    visit: visitId.optional(),
+    sectioned: z.literal(true).optional(),
+    startup: z.literal(true).optional(),
+    kind: z.enum(SPAN_KINDS),
+    name: textOf(MAX_SPAN_NAME_CHARS),
+    lib: libLabel.optional(),
+    thread: z.union([z.literal('main'), z.number().int().min(1).max(MAX_JAVA_INT)]),
+    startNs: monoNsSchema,
+    durNs: monoNsSchema,
+    ref: sdkSpanRefSchema.optional(),
+  })
+  .strip() satisfies z.ZodType<SdkSpan>;
+const methodStatsRowSchema = z
+  .object({
+    lib: libLabel,
+    method: textOf(MAX_METHOD_NAME_CHARS).optional(),
+    count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    totalNs: monoNsSchema,
+    maxNs: monoNsSchema,
+  })
+  .strip() satisfies z.ZodType<MethodStatsRow>;
+
 /** Validates server → dashboard `appStartupRemoved` messages (evicted server row ids). */
 export const appStartupRemovedMessageSchema = z
   .object({
@@ -910,9 +967,18 @@ export const deviceMessageSchema = z.discriminatedUnion('type', [
       deviceWallMs: epochMs,
       refreshRateHz: z.number().min(1).max(1000),
       nonce: z.string().regex(LINK_NONCE_PATTERN, 'invalid nonce').optional(),
+      anchor: clockAnchorSchema.optional(),
     })
     .strip(),
-  z.object({ type: z.literal('screen'), ts: epochMs, screen: screenRefSchema.nullable() }).strip(),
+  z
+    .object({
+      type: z.literal('screen'),
+      ts: epochMs,
+      screen: screenRefSchema.nullable(),
+      visit: visitId.optional(),
+      monoNs: monoNsSchema.optional(),
+    })
+    .strip(),
   z
     .object({
       type: z.literal('frames'),
@@ -923,7 +989,12 @@ export const deviceMessageSchema = z.discriminatedUnion('type', [
     })
     .strip(),
   z
-    .object({ type: z.literal('heartbeat'), ts: epochMs, droppedMessages: z.number().int().nonnegative() })
+    .object({
+      type: z.literal('heartbeat'),
+      ts: epochMs,
+      droppedMessages: z.number().int().nonnegative(),
+      anchor: clockAnchorSchema.optional(),
+    })
     .strip(),
   z
     .object({
@@ -1042,6 +1113,8 @@ export const deviceMessageSchema = z.discriminatedUnion('type', [
       mockId: z.string().regex(MOCK_ID_PATTERN, 'invalid mock id').nullable(),
       dropped: z.number().int().min(0).max(MAX_HTTP_DROPPED),
       requestComplete: z.boolean().optional(),
+      lib: libLabel.optional(),
+      startup: z.literal(true).optional(),
     })
     .strip(),
   z
@@ -1136,7 +1209,8 @@ export const deviceMessageSchema = z.discriminatedUnion('type', [
       code: storageCode,
       prefs: z.array(storagePrefsFileSchema).max(MAX_STORAGE_PREFS_FILES),
       prefsTruncated: z.boolean(),
-      databases: z.array(storageDatabaseSchema).max(MAX_STORAGE_DATABASES),
+      databases: z.array(storageDatabaseSchema).max(MAX_STORAGE_DATABASES_V16),
+      untracked: z.number().int().min(0).max(MAX_JAVA_INT).optional(),
     })
     .strip(),
   z
@@ -1211,6 +1285,26 @@ export const deviceMessageSchema = z.discriminatedUnion('type', [
       revision: z.number().int().min(1).max(MAX_JAVA_INT).optional(),
     })
     .strip(),
+  z
+    .object({
+      type: z.literal('spans'),
+      anchor: clockAnchorSchema,
+      seq: z.number().int().min(0).max(MAX_JAVA_INT),
+      dropped: z.number().int().min(0).max(MAX_JAVA_INT),
+      spans: z.array(sdkSpanSchema).max(MAX_SPANS_PER_BATCH),
+    })
+    .strip(),
+  z
+    .object({
+      type: z.literal('methodStats'),
+      visit: visitId,
+      truncated: z.boolean(),
+      rows: z.array(methodStatsRowSchema).max(MAX_METHOD_STATS_ROWS),
+      calls: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+      probeNsPerCall: z.number().nonnegative().max(MAX_PROBE_NS_PER_CALL).optional(),
+      untracked: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+    })
+    .strip(),
 ]) satisfies z.ZodType<DeviceMessage>;
 
 /**
@@ -1236,6 +1330,8 @@ const DIAGNOSTIC_TYPES: ReadonlySet<DeviceMessageType> = new Set([
   'storageReadResult',
   'storageWriteResult',
   'appStartup',
+  'spans',
+  'methodStats',
 ]);
 
 /**
@@ -1264,6 +1360,8 @@ const DEVICE_MESSAGE_VERSIONS: Readonly<Record<DeviceMessageType, number>> = {
   storageReadResult: DEVICE_PROTOCOL_V11,
   storageWriteResult: DEVICE_PROTOCOL_V11,
   appStartup: DEVICE_PROTOCOL_V15,
+  spans: DEVICE_PROTOCOL_V16,
+  methodStats: DEVICE_PROTOCOL_V16,
 };
 
 /**
@@ -1391,5 +1489,25 @@ export function parseDeviceMessage(
   const result = validate(json.value, deviceMessageSchema);
   if (!result.ok && type !== null && DIAGNOSTIC_TYPES.has(type))
     return { ...result, invalidDiagnostic: type };
+  if (result.ok && protocolVersion < DEVICE_PROTOCOL_V16) {
+    if (result.value.type === 'storageListResult' && result.value.databases.length > MAX_STORAGE_DATABASES) {
+      return {
+        ok: false,
+        error: `databases exceeds protocol ${protocolVersion} cap of ${MAX_STORAGE_DATABASES}`,
+        invalidDiagnostic: 'storageListResult',
+      };
+    }
+    if (
+      result.value.type === 'storageReadResult' &&
+      (result.value.tables?.some((table) => table.readOnly === 'library') ||
+        result.value.pages?.some((page) => page.readOnly === 'library'))
+    ) {
+      return {
+        ok: false,
+        error: 'invalid read-only reason',
+        invalidDiagnostic: 'storageReadResult',
+      };
+    }
+  }
   return result;
 }

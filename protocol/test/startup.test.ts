@@ -31,9 +31,9 @@ const fixtureLines = readFileSync(new URL('../fixtures/device-messages.ndjson', 
 const startupFixtureLines = fixtureLines.filter((line) => line.startsWith('{"type":"appStartup"'));
 
 describe('appStartup wire protocol v15', () => {
-  it('announces protocol version 15', () => {
-    expect(DEVICE_PROTOCOL_VERSION).toBe(15);
-    expect(PROTOCOL_VERSION).toBe(15);
+  it('announces protocol version 16', () => {
+    expect(DEVICE_PROTOCOL_VERSION).toBe(16);
+    expect(PROTOCOL_VERSION).toBe(16);
   });
 
   it('parses golden appStartup lines on v15 and gates them below v15', () => {

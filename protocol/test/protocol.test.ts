@@ -597,6 +597,8 @@ describe('parseDeviceMessage', () => {
         'savedState',
         'liveActivities',
         'appStartup',
+        'spans',
+        'methodStats',
       ]),
     );
   });
