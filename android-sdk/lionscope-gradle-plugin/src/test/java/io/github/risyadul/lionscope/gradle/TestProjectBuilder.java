@@ -53,6 +53,36 @@ final class TestProjectBuilder {
         }
     }
 
+    /**
+     * Publishes a synthetic external Maven JAR artifact into {@code mavenRepoDir} compiled from the given
+     * Java sources (used by TestKit tests for OkHttp 3, Room 3, and APM wrapper fixtures without network).
+     */
+    static void publishSyntheticJarArtifact(
+            Path mavenRepoDir,
+            String group,
+            String artifact,
+            String version,
+            Map<String, String> javaSources)
+            throws IOException {
+        Path artifactDir = mavenRepoDir.resolve(group.replace('.', '/') + "/" + artifact + "/" + version);
+        Files.createDirectories(artifactDir);
+
+        String pom = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                  <modelVersion>4.0.0</modelVersion>
+                  <groupId>%s</groupId>
+                  <artifactId>%s</artifactId>
+                  <version>%s</version>
+                  <packaging>jar</packaging>
+                </project>
+                """.formatted(group, artifact, version);
+        Files.writeString(artifactDir.resolve(artifact + "-" + version + ".pom"), pom, StandardCharsets.UTF_8);
+
+        byte[] jarBytes = compileToJar(javaSources);
+        Files.write(artifactDir.resolve(artifact + "-" + version + ".jar"), jarBytes);
+    }
+
     private static void publishSdkAar(Path repoDir, String artifactId, String version, boolean debugSdk)
             throws IOException {
         Path artifactDir = repoDir.resolve("com/github/risyadul/Lionscope/" + artifactId + "/" + version);
@@ -228,6 +258,16 @@ final class TestProjectBuilder {
             Path buildCacheDir,
             String... subprojects)
             throws IOException {
+        writeSettingsWithExtraRepo(projectDir, sdkMavenRepo, null, buildCacheDir, subprojects);
+    }
+
+    static void writeSettingsWithExtraRepo(
+            Path projectDir,
+            Path sdkMavenRepo,
+            Path extraMavenRepo,
+            Path buildCacheDir,
+            String... subprojects)
+            throws IOException {
         String pluginRepoUri = Path.of(PLUGIN_REPO_DIR).toUri().toString();
         StringBuilder sb = new StringBuilder();
         sb.append("pluginManagement {\n");
@@ -246,6 +286,9 @@ final class TestProjectBuilder {
             sb.append("            url = uri(\"").append(sdkMavenRepo.toUri()).append("\")\n");
             sb.append("            content { includeGroup(\"com.github.risyadul.Lionscope\") }\n");
             sb.append("        }\n");
+        }
+        if (extraMavenRepo != null) {
+            sb.append("        maven { url = uri(\"").append(extraMavenRepo.toUri()).append("\") }\n");
         }
         sb.append("        google()\n");
         sb.append("        mavenCentral()\n");

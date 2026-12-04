@@ -166,20 +166,11 @@ final class DexInspector {
 
     /**
      * Returns {@code true} only for Lionscope's own SDK packages (the root {@code io.github.risyadul.lionscope}
-     * classes plus {@code probe}, {@code hooks}, and {@code internal} subpackages), never for sibling subpackages
-     * such as {@code io.github.risyadul.lionscope.sample}.
+     * classes plus {@code probe}, {@code hooks}, {@code internal}, and {@code gradle} subpackages), never for
+     * sibling subpackages such as {@code io.github.risyadul.lionscope.sample}.
      */
     static boolean isLionscopeSdkPackage(String typeDescriptor) {
-        if (!typeDescriptor.startsWith(LIONSCOPE_PACKAGE_PREFIX)) {
-            return false;
-        }
-        String rest = typeDescriptor.substring(LIONSCOPE_PACKAGE_PREFIX.length());
-        int nextSlash = rest.indexOf('/');
-        if (nextSlash < 0) {
-            return true;
-        }
-        String subpackage = rest.substring(0, nextSlash);
-        return "probe".equals(subpackage) || "hooks".equals(subpackage) || "internal".equals(subpackage);
+        return LionscopePackages.isOwnSdkDescriptor(typeDescriptor);
     }
 
     private static boolean isForbiddenTargetType(String typeDescriptor) {
