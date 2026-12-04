@@ -6,6 +6,15 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Device and dashboard wire protocol 16 (ADR 0005, wire contract, validators, Kotlin encoders/negotiation, and
+  golden fixtures; server stores and dashboard/MCP views follow in later changes): adds `spans` and `methodStats`
+  (with `truncated` and optional `calls`, `probeNsPerCall`, `untracked`), `screen.visit` and `screen.monoNs`,
+  `{monoNs, wallMs}` clock anchors on `hello`, `heartbeat` and `spans`, optional `lib` and `startup` fields on
+  `httpRequest`, and Storage database `lib`, `auto`, `untracked`, a 32-database cap on protocol 16 links (16 below),
+  and `library` as a table read-only reason on protocol 16 (`unsupported:library` on older links).
+
 ## [0.14.0] - 2026-12-03
 
 ### Added
