@@ -253,7 +253,7 @@ describe('dependencies', () => {
     for (const file of readdirSync(dir)) {
       const source = readFileSync(new URL(file, dir), 'utf8');
       for (const [, specifier] of source.matchAll(/from '([^']+)'/g)) {
-        expect(specifier, `${file} imports ${specifier}`).toMatch(/^\.\.?\/(?:wire|[a-z]+)\.ts$/);
+        expect(specifier, `${file} imports ${specifier}`).toMatch(/^\.\.?\/(?:wire|[a-zA-Z]+)\.ts$/);
       }
     }
   });
