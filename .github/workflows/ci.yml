@@ -85,7 +85,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.gradle/lionscope-testkit
-          key: ${{ runner.os }}-testkit-${{ hashFiles('android-sdk/lionscope-gradle-plugin/build.gradle.kts', 'android-sdk/lionscope-gradle-plugin/src/test/**') }}
+          key: ${{ runner.os }}-testkit-${{ hashFiles('android-sdk/lionscope-gradle-plugin/build.gradle.kts', 'android-sdk/lionscope-gradle-plugin/src/test/**', 'android-sdk/gradle/compat-versions.properties') }}
           restore-keys: |
             ${{ runner.os }}-testkit-
       # ubuntu-latest ships an Android SDK (ANDROID_HOME) with accepted licenses; ensure platforms 33 & 36 and build-tools 36 are installed.
@@ -93,7 +93,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "platforms;android-36" "platforms;android-33" > /dev/null
       - name: Test SDK, Gradle plugin, build no-op and sample
         working-directory: android-sdk
-        run: LIONSCOPE_TESTKIT_DIR="$HOME/.gradle/lionscope-testkit" ./gradlew :lionscope:test :lionscope-noop:assemble :sample:assembleDebug :sample:lionscopeCheckRelease :sample:bundleRelease :ui-helper:test :lionscope-gradle-plugin:validatePlugins :lionscope-gradle-plugin:test --no-daemon
+        run: LIONSCOPE_TESTKIT_DIR="$HOME/.gradle/lionscope-testkit" ./gradlew :lionscope:test :lionscope-noop:assemble :sample:assembleDebug :sample:lionscopeCheckRelease :sample:bundleRelease :ui-helper:test :lionscope-gradle-plugin:validatePlugins :lionscope-gradle-plugin:test :lionscope-gradle-plugin:compatSmokeTest --no-daemon
       # The committed UI helper jar must be what its sources build (same JDK 17 toolchain and build-tools).
       - name: Rebuild the UI helper and compare it with the vendored jar
         working-directory: android-sdk
