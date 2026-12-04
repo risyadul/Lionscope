@@ -1,23 +1,45 @@
 package io.github.risyadul.lionscope.gradle;
 
+import com.android.build.api.artifact.ScopedArtifact;
 import com.android.build.api.artifact.SingleArtifact;
 import com.android.build.api.dsl.ApplicationBuildType;
+import com.android.build.api.instrumentation.FramesComputationMode;
+import com.android.build.api.instrumentation.InstrumentationScope;
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension;
 import com.android.build.api.variant.ApplicationVariant;
+import com.android.build.api.variant.ScopedArtifacts;
+import com.android.build.api.variant.SourceDirectories;
+import io.github.risyadul.lionscope.gradle.hooks.HookClassVisitorFactory;
+import io.github.risyadul.lionscope.gradle.hooks.HookRegistry;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
+import kotlin.Unit;
 import org.gradle.api.GradleException;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
+import org.gradle.api.artifacts.ArtifactCollection;
+import org.gradle.api.artifacts.ArtifactView;
 import org.gradle.api.artifacts.Configuration;
 import org.gradle.api.artifacts.Dependency;
 import org.gradle.api.artifacts.DependencyConstraint;
 import org.gradle.api.artifacts.ExternalModuleDependency;
+import org.gradle.api.artifacts.component.ComponentIdentifier;
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier;
+import org.gradle.api.artifacts.result.DependencyResult;
+import org.gradle.api.artifacts.result.ResolvedArtifactResult;
+import org.gradle.api.artifacts.result.ResolvedComponentResult;
+import org.gradle.api.artifacts.result.ResolvedDependencyResult;
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult;
+import org.gradle.api.attributes.Attribute;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.TaskProvider;
 
@@ -47,7 +69,8 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
     static final String JITPACK_REPOSITORY_SNIPPET =
             "maven { url = uri(\"https://jitpack.io\"); content { includeGroup(\"com.github.risyadul.Lionscope\") } }";
 
-    private static final String LIONSCOPE_OWN_PACKAGE = "io.github.risyadul.lionscope";
+    private static final Attribute<String> ARTIFACT_TYPE = Attribute.of("artifactType", String.class);
+    private static final String ANDROID_CLASSES_JAR = "android-classes-jar";
 
     @Override
     public void apply(Project project) {
@@ -132,17 +155,24 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
             }
 
             boolean addDependencies = extension.getAddDependencies().get();
+            TaskProvider<LionscopeVerifySdkRepositoryTask> verifySdkTask = null;
             if (addDependencies) {
                 // Never wire the full debug SDK into a non-debuggable variant.
                 wireVariantDependency(project, variant, selected && debuggable, pluginVersion);
                 if (enabled) {
-                    registerRepositoryCheckTask(project, variant, missingRepoAction);
+                    verifySdkTask = registerRepositoryCheckTask(project, variant, missingRepoAction);
                 }
             }
 
             if (selected && debuggable) {
                 if (enabled) {
                     registerManifestCheckTask(project, variant);
+                    TaskProvider<LionscopeLibrariesTask> librariesTask =
+                            registerLibrariesTask(project, variant, verifySdkTask);
+                    registerBuildInfoTask(project, variant, pluginVersion);
+                    registerHookPass(variant, extension, librariesTask);
+                    registerMethodLabelsTask(project, variant, librariesTask);
+                    registerBuildReportTask(project, variant, extension, librariesTask, pluginVersion);
                 }
             } else {
                 registerReleaseCheckTasks(project, variant);
@@ -169,7 +199,7 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
         });
     }
 
-    private static void registerRepositoryCheckTask(
+    private static TaskProvider<LionscopeVerifySdkRepositoryTask> registerRepositoryCheckTask(
             Project project, ApplicationVariant variant, MissingSdkRepositoryAction action) {
         String capVariant = capitalize(variant.getName());
         Provider<String> errorProvider = variant.getRuntimeConfiguration()
@@ -188,6 +218,7 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
         project.getTasks()
                 .matching(task -> preBuildName.equals(task.getName()))
                 .configureEach(task -> task.dependsOn(checkTask));
+        return checkTask;
     }
 
     private void validateExtensionOptions(LionscopeExtension extension) {
@@ -219,12 +250,7 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
     }
 
     private static boolean isLionscopeOwnPackage(String pkg) {
-        if (pkg == null) {
-            return false;
-        }
-        String normalized = pkg.trim();
-        return normalized.equals(LIONSCOPE_OWN_PACKAGE)
-                || normalized.startsWith(LIONSCOPE_OWN_PACKAGE + ".");
+        return LionscopePackages.isOwnSdkPackagePrefix(pkg);
     }
 
     private boolean resolveEnabled(Project project, LionscopeExtension extension) {
@@ -340,6 +366,282 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
         project.getTasks()
                 .matching(task -> assembleName.equals(task.getName()) || bundleName.equals(task.getName()))
                 .configureEach(task -> task.dependsOn(checkTask));
+    }
+
+    private static TaskProvider<LionscopeLibrariesTask> registerLibrariesTask(
+            Project project,
+            ApplicationVariant variant,
+            TaskProvider<LionscopeVerifySdkRepositoryTask> verifySdkTask) {
+        String capVariant = capitalize(variant.getName());
+        ArtifactView classesView = variant.getRuntimeConfiguration().getIncoming().artifactView(view -> {
+            view.attributes(attrs -> attrs.attribute(ARTIFACT_TYPE, ANDROID_CLASSES_JAR));
+            view.componentFilter(LionscopeGradlePlugin::isExternalModuleComponent);
+            view.setLenient(true);
+        });
+        ArtifactCollection artifactCollection = classesView.getArtifacts();
+        Provider<List<LibraryArtifactInput>> artifactsProvider =
+                artifactCollection.getResolvedArtifacts().map(LionscopeGradlePlugin::toLibraryArtifactInputs);
+        Provider<List<String>> coordinatesProvider =
+                artifactsProvider.map(LionscopeGradlePlugin::toLibraryCoordinateKeys);
+        Provider<List<String>> resolutionFailuresProvider = variant.getRuntimeConfiguration()
+                .getIncoming()
+                .getResolutionResult()
+                .getRootComponent()
+                .map(LionscopeGradlePlugin::collectUnresolvedLibraries);
+        Provider<List<String>> artifactFailuresProvider =
+                project.getProviders().provider(() -> collectArtifactFailures(artifactCollection));
+
+        TaskProvider<LionscopeLibrariesTask> librariesTask =
+                project.getTasks().register("lionscopeLibraries" + capVariant, LionscopeLibrariesTask.class, task -> {
+                    task.setGroup("lionscope");
+                    task.setDescription(
+                            "Generates the package-to-library table and metadata for variant '"
+                                    + variant.getName()
+                                    + "'.");
+                    if (verifySdkTask != null) {
+                        task.dependsOn(verifySdkTask);
+                    }
+                    task.getLibraryCoordinates().set(coordinatesProvider);
+                    task.getResolutionFailures().set(resolutionFailuresProvider);
+                    task.getArtifactFailures().set(artifactFailuresProvider);
+                    task.getArtifacts().set(artifactsProvider);
+                    task.getArtifactFiles().from(artifactCollection.getArtifactFiles());
+                    task.getMetadataFile()
+                            .set(project.getLayout()
+                                    .getBuildDirectory()
+                                    .file("intermediates/lionscope/" + variant.getName() + "/libraries.json"));
+                });
+
+        SourceDirectories.Flat javaSources = variant.getSources().getJava();
+        if (javaSources != null) {
+            javaSources.addGeneratedSourceDirectory(librariesTask, LionscopeLibrariesTask::getGeneratedSourceDir);
+        }
+        return librariesTask;
+    }
+
+    private static boolean isExternalModuleComponent(ComponentIdentifier id) {
+        return id instanceof ModuleComponentIdentifier;
+    }
+
+    private static List<LibraryArtifactInput> toLibraryArtifactInputs(Set<ResolvedArtifactResult> resolved) {
+        List<LibraryArtifactInput> inputs = new ArrayList<>(resolved.size());
+        for (ResolvedArtifactResult result : resolved) {
+            ComponentIdentifier id = result.getId().getComponentIdentifier();
+            if (id instanceof ModuleComponentIdentifier moduleId) {
+                inputs.add(new LibraryArtifactInput(
+                        moduleId.getGroup(), moduleId.getModule(), moduleId.getVersion(), result.getFile()));
+            }
+        }
+        Collections.sort(inputs);
+        return inputs;
+    }
+
+    private static List<String> toLibraryCoordinateKeys(List<LibraryArtifactInput> inputs) {
+        List<String> keys = new ArrayList<>(inputs.size());
+        for (LibraryArtifactInput input : inputs) {
+            keys.add(input.getGroup() + ":" + input.getArtifact() + ":" + input.getVersion());
+        }
+        return keys;
+    }
+
+    static List<String> collectArtifactFailures(ArtifactCollection collection) {
+        if (collection == null) {
+            return Collections.emptyList();
+        }
+        Set<String> failures = new TreeSet<>();
+        for (Throwable failure : collection.getFailures()) {
+            if (failure == null) {
+                continue;
+            }
+            String message = failure.getMessage();
+            Throwable cause = failure.getCause();
+            if (cause != null && cause.getMessage() != null && !cause.getMessage().isEmpty()) {
+                if (message == null || message.isEmpty()) {
+                    message = cause.getMessage();
+                } else if (!message.contains(cause.getMessage())) {
+                    message = message + " (" + cause.getMessage() + ")";
+                }
+            }
+            if (message == null || message.isEmpty()) {
+                message = failure.getClass().getSimpleName();
+            }
+            failures.add(message);
+        }
+        return new ArrayList<>(failures);
+    }
+
+    static List<String> collectUnresolvedLibraries(ResolvedComponentResult root) {
+        if (root == null) {
+            return Collections.emptyList();
+        }
+        Set<ComponentIdentifier> visited = new HashSet<>();
+        Set<String> failures = new TreeSet<>();
+        collectUnresolvedRecursive(root, visited, failures);
+        return new ArrayList<>(failures);
+    }
+
+    private static void collectUnresolvedRecursive(
+            ResolvedComponentResult component, Set<ComponentIdentifier> visited, Set<String> out) {
+        if (!visited.add(component.getId())) {
+            return;
+        }
+        for (DependencyResult dep : component.getDependencies()) {
+            if (dep instanceof UnresolvedDependencyResult unresolved) {
+                String requested = unresolved.getRequested().getDisplayName();
+                Throwable failure = unresolved.getFailure();
+                String reason = failure != null && failure.getMessage() != null
+                        ? failure.getMessage()
+                        : "resolution failed";
+                out.add(requested + " (" + reason + ")");
+            } else if (dep instanceof ResolvedDependencyResult resolved) {
+                collectUnresolvedRecursive(resolved.getSelected(), visited, out);
+            }
+        }
+    }
+
+    private static void registerBuildInfoTask(
+            Project project, ApplicationVariant variant, String pluginVersion) {
+        String capVariant = capitalize(variant.getName());
+        TaskProvider<LionscopeBuildInfoTask> buildInfoTask =
+                project.getTasks().register("lionscopeBuildInfo" + capVariant, LionscopeBuildInfoTask.class, task -> {
+                    task.setGroup("lionscope");
+                    task.setDescription(
+                            "Generates LionscopeBuildInfo (main process name) for variant '"
+                                    + variant.getName()
+                                    + "'.");
+                    task.getMergedManifest().set(variant.getArtifacts().get(SingleArtifact.MERGED_MANIFEST.INSTANCE));
+                    task.getApplicationId().set(variant.getApplicationId());
+                    task.getVariantName().set(variant.getName());
+                    task.getPluginVersion().set(pluginVersion);
+                });
+
+        SourceDirectories.Flat javaSources = variant.getSources().getJava();
+        if (javaSources != null) {
+            javaSources.addGeneratedSourceDirectory(buildInfoTask, LionscopeBuildInfoTask::getGeneratedSourceDir);
+        }
+    }
+
+    private static void registerHookPass(
+            ApplicationVariant variant,
+            LionscopeExtension extension,
+            TaskProvider<LionscopeLibrariesTask> librariesTask) {
+        if (HookRegistry.defaultRegistry().getHooks().isEmpty()) {
+            // Avoid running AGP's ASM transform across every dependency while no concrete hooks are registered.
+            return;
+        }
+        NetworkOptions network = extension.getNetwork();
+        StorageOptions storage = extension.getStorage();
+        NavigationOptions navigation = extension.getNavigation();
+        SemanticOptions semantic = extension.getSemantic();
+
+        variant.getInstrumentation()
+                .transformClassesWith(HookClassVisitorFactory.class, InstrumentationScope.ALL, params -> {
+                    params.getNetworkOkhttp().set(network.getOkhttp());
+                    params.getNetworkHttpUrlConnection().set(network.getHttpUrlConnection());
+                    params.getUrlOpenConnection().set(network.getUrlOpenConnection());
+                    params.getUrlOpenConnectionProxy().set(network.getUrlOpenConnectionProxy());
+                    params.getUrlOpenStream().set(network.getUrlOpenStream());
+                    params.getNetworkExcludePackages().set(network.getExcludePackages());
+                    params.getNetworkExcludeHosts().set(network.getExcludeHosts());
+                    params.getStorageAutoRegister().set(storage.getAutoRegister());
+                    params.getNavigationAutoTrack().set(navigation.getAutoTrack());
+                    params.getSemanticSqlite().set(semantic.getSqlite());
+                    params.getSemanticInflate().set(semantic.getInflate());
+                    params.getSemanticImages().set(semantic.getImages());
+                    params.getLibrariesFile().set(librariesTask.flatMap(LionscopeLibrariesTask::getMetadataFile));
+                    return Unit.INSTANCE;
+                });
+        variant.getInstrumentation()
+                .setAsmFramesComputationMode(FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS);
+    }
+
+    private static void registerMethodLabelsTask(
+            Project project,
+            ApplicationVariant variant,
+            TaskProvider<LionscopeLibrariesTask> librariesTask) {
+        String capVariant = capitalize(variant.getName());
+        TaskProvider<LionscopeMethodLabelsTask> labelsTask = project.getTasks()
+                .register("lionscopeMethodLabels" + capVariant, LionscopeMethodLabelsTask.class, task -> {
+                    task.setGroup("lionscope");
+                    task.setDescription(
+                            "Generates the cache-safe method id-to-label table for variant '"
+                                    + variant.getName()
+                                    + "'.");
+                    task.getLibrariesFile().set(librariesTask.flatMap(LionscopeLibrariesTask::getMetadataFile));
+                    task.getOutputFile()
+                            .set(project.getLayout()
+                                    .getBuildDirectory()
+                                    .file("outputs/lionscope/" + variant.getName() + "/method-labels.tsv"));
+                });
+
+        variant.getArtifacts()
+                .forScope(ScopedArtifacts.Scope.ALL)
+                .use(labelsTask)
+                .toGet(
+                        ScopedArtifact.CLASSES.INSTANCE,
+                        LionscopeMethodLabelsTask::getAllJars,
+                        LionscopeMethodLabelsTask::getAllDirs);
+
+        String assembleName = "assemble" + capVariant;
+        String bundleName = "bundle" + capVariant;
+        project.getTasks()
+                .matching(task -> assembleName.equals(task.getName()) || bundleName.equals(task.getName()))
+                .configureEach(task -> task.dependsOn(labelsTask));
+    }
+
+    private static void registerBuildReportTask(
+            Project project,
+            ApplicationVariant variant,
+            LionscopeExtension extension,
+            TaskProvider<LionscopeLibrariesTask> librariesTask,
+            String pluginVersion) {
+        String capVariant = capitalize(variant.getName());
+        NetworkOptions network = extension.getNetwork();
+        StorageOptions storage = extension.getStorage();
+        NavigationOptions navigation = extension.getNavigation();
+        SemanticOptions semantic = extension.getSemantic();
+
+        TaskProvider<LionscopeBuildReportTask> reportTask = project.getTasks()
+                .register("lionscopeReport" + capVariant, LionscopeBuildReportTask.class, task -> {
+                    task.setGroup("reporting");
+                    task.setDescription(
+                            "Writes the Lionscope instrumentation build report (hook counts, missed call sites, "
+                                    + "and unhooked libraries) for variant '"
+                                    + variant.getName()
+                                    + "'.");
+                    task.getVariantName().set(variant.getName());
+                    task.getPluginVersion().set(pluginVersion);
+                    task.getNetworkOkhttp().set(network.getOkhttp());
+                    task.getNetworkHttpUrlConnection().set(network.getHttpUrlConnection());
+                    task.getStorageAutoRegister().set(storage.getAutoRegister());
+                    task.getNavigationAutoTrack().set(navigation.getAutoTrack());
+                    task.getSemanticSqlite().set(semantic.getSqlite());
+                    task.getSemanticInflate().set(semantic.getInflate());
+                    task.getSemanticImages().set(semantic.getImages());
+                    task.getLibrariesFile().set(librariesTask.flatMap(LionscopeLibrariesTask::getMetadataFile));
+                    task.getTextReportFile()
+                            .set(project.getLayout()
+                                    .getBuildDirectory()
+                                    .file("reports/lionscope/instrumentation-report-" + variant.getName() + ".txt"));
+                    task.getJsonReportFile()
+                            .set(project.getLayout()
+                                    .getBuildDirectory()
+                                    .file("reports/lionscope/instrumentation-report-" + variant.getName() + ".json"));
+                });
+
+        variant.getArtifacts()
+                .forScope(ScopedArtifacts.Scope.ALL)
+                .use(reportTask)
+                .toGet(
+                        ScopedArtifact.CLASSES.INSTANCE,
+                        LionscopeBuildReportTask::getAllJars,
+                        LionscopeBuildReportTask::getAllDirs);
+
+        String assembleName = "assemble" + capVariant;
+        String bundleName = "bundle" + capVariant;
+        project.getTasks()
+                .matching(task -> assembleName.equals(task.getName()) || bundleName.equals(task.getName()))
+                .configureEach(task -> task.dependsOn(reportTask));
     }
 
     private static void registerReleaseCheckTasks(Project project, ApplicationVariant variant) {

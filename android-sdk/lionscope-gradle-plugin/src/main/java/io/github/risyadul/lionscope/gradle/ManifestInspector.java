@@ -89,6 +89,48 @@ final class ManifestInspector {
         return false;
     }
 
+    /**
+     * Resolves the application's main process name from a merged {@code AndroidManifest.xml}.
+     *
+     * <p>Follows Android's {@code android:process} rules:
+     * <ul>
+     *   <li>If {@code <application android:process>} is omitted or blank, the main process name is the
+     *       manifest's {@code package} (falling back to {@code fallbackApplicationId}).</li>
+     *   <li>If {@code android:process} starts with {@code ':'}, it is appended to the package name
+     *       (e.g. {@code com.example.app:main}).</li>
+     *   <li>Otherwise the explicit {@code android:process} value is used as-is.</li>
+     * </ul>
+     *
+     * @param manifestPath path to the merged manifest
+     * @param fallbackApplicationId fallback application ID when the manifest has no {@code package} attribute
+     * @return resolved main process name (never {@code null})
+     * @throws IOException if the manifest cannot be parsed
+     */
+    static String resolveMainProcessName(Path manifestPath, String fallbackApplicationId) throws IOException {
+        Document doc = parse(manifestPath);
+        Element root = doc.getDocumentElement();
+        String manifestPackage = root == null ? "" : root.getAttribute("package");
+        if (manifestPackage == null || manifestPackage.trim().isEmpty()) {
+            manifestPackage = fallbackApplicationId == null ? "" : fallbackApplicationId.trim();
+        } else {
+            manifestPackage = manifestPackage.trim();
+        }
+
+        NodeList apps = doc.getElementsByTagName("application");
+        if (apps.getLength() > 0) {
+            Element app = (Element) apps.item(0);
+            String processAttr = androidAttr(app, "process");
+            if (processAttr != null && !processAttr.trim().isEmpty()) {
+                String trimmed = processAttr.trim();
+                if (trimmed.startsWith(":")) {
+                    return manifestPackage + trimmed;
+                }
+                return trimmed;
+            }
+        }
+        return manifestPackage;
+    }
+
     private static boolean isRemoved(Element element) {
         String toolsNode = element.getAttributeNS(TOOLS_NS, "node");
         if (toolsNode == null || toolsNode.isEmpty()) {
