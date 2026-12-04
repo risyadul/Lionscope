@@ -14,6 +14,13 @@ All notable changes to Lionscope are documented here. The format is based on
   `{monoNs, wallMs}` clock anchors on `hello`, `heartbeat` and `spans`, optional `lib` and `startup` fields on
   `httpRequest`, and Storage database `lib`, `auto`, `untracked`, a 32-database cap on protocol 16 links (16 below),
   and `library` as a table read-only reason on protocol 16 (`unsupported:library` on older links).
+- Gradle plugin skeleton `io.github.risyadul.lionscope` (`android-sdk/lionscope-gradle-plugin`) for Android application
+  modules (AGP 8.0+): debuggable variant selection and name validation, strict version-matched `lionscope` /
+  `lionscope-noop` dependency wiring (with `addDependencies` opt-out and missing-JitPack resolution error),
+  merged-manifest `LionscopeInitializer` removal warning on every build, `lionscopeCheck<Variant>` (APK) and
+  `lionscopeCheck<Variant>Bundle` (AAB) release safety verification on `assemble<Variant>` and `bundle<Variant>`, the
+  `lionscope {}` DSL with `-Plionscope.enabled=false` per-build off switch, and Gradle Plugin Portal publishing
+  configuration (no bytecode transformations yet). See [The SDK](docs/sdk.md).
 
 ## [0.14.0] - 2026-12-03
 

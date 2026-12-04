@@ -1,8 +1,9 @@
 # Releasing Lionscope
 
-The npm package, workspace packages, Android SDK/no-op, MCP metadata, plugin pins and packaged skill share one
-release version. Device and dashboard protocol versions change only when their compatibility contracts change.
-Run `npm run release:check` to check package/lockfile versions and active installation instructions together.
+The npm package, workspace packages, Android SDK/no-op, Gradle plugin (`io.github.risyadul.lionscope`), MCP metadata,
+plugin pins and packaged skill share one release version. Device and dashboard protocol versions change only when their
+compatibility contracts change. Run `npm run release:check` to check package/lockfile versions and active installation
+instructions together.
 
 ## Prepare
 
@@ -21,6 +22,12 @@ Run `npm run release:check` to check package/lockfile versions and active instal
 6. Run JitPack's Gradle publication tasks into an isolated local Maven repository using `JITPACK=true` and
    `VERSION=<release-version>`. Check both AARs, POM coordinates and embedded SDK version. This does not publish
    to JitPack or npm. Keep the release commit separate from feature scopes.
+7. Validate the Gradle plugin (`android-sdk/lionscope-gradle-plugin`) and run a local Portal publishing dry run without
+   uploading:
+   `./gradlew :lionscope-gradle-plugin:validatePlugins :lionscope-gradle-plugin:test :lionscope-gradle-plugin:publishAllPublicationsToLocalDryRunRepository`.
+   Check the generated plugin JAR, sources/javadoc JARs, POM metadata and marker artifact
+   (`io.github.risyadul.lionscope:io.github.risyadul.lionscope.gradle.plugin:<release-version>`). When Portal API keys
+   are configured locally, also run `./gradlew :lionscope-gradle-plugin:publishPlugins --validate-only` before approval.
 
 ## Publish after approval
 
@@ -38,12 +45,17 @@ already published it and that the tag is unused. Once publication is authorized:
 3. Trigger/check the JitPack build for that tag and resolve both `lionscope` and `lionscope-noop` coordinates from
    a clean consumer. Local Maven publication does not prove remote JitPack availability. See
    [JitPack's build procedure](https://docs.jitpack.io/building/).
-4. Create the GitHub release using the prepared notes and final commit/tag. Update the notes' preparation status.
-5. Publish the updated `server.json` through the project's MCP registry publisher if that distribution is used;
+4. Publish the matching Gradle plugin version to the Gradle Plugin Portal from `android-sdk/` with
+   `./gradlew :lionscope-gradle-plugin:publishPlugins` (using local Portal credentials, never committed to the repo),
+   and confirm `id("io.github.risyadul.lionscope") version "<release-version>"` resolves with its marker artifact and
+   matches the JitPack SDK version.
+5. Create the GitHub release using the prepared notes and final commit/tag. Update the notes' preparation status.
+6. Publish the updated `server.json` through the project's MCP registry publisher if that distribution is used;
    a GitHub tag alone does not update the registry. Verify plugin metadata points to the published npm version.
    See the [MCP registry publication guide](https://modelcontextprotocol.io/registry/quickstart).
-6. Smoke-test a clean `npx -y lionscope@<version>` install and the matching debug/no-op SDK integration. Retain
-   the evidence and close the release checklist. Do not overwrite a running user's profiling session to do this.
+7. Smoke-test a clean `npx -y lionscope@<version>` install and the matching debug/no-op SDK and Gradle plugin
+   integration. Retain the evidence and close the release checklist. Do not overwrite a running user's profiling
+   session to do this.
 
 Version 0.14.0's [notes](releases/0.14.0.md) and [candidate verification](verification/release-0.14.0.md) list its
 scope and current blockers; 0.13.0 kept its [notes](releases/0.13.0.md) and
