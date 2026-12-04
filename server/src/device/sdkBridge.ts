@@ -1,12 +1,14 @@
 import {
   DEFAULT_SDK_OPTIONS,
   DEVICE_PROTOCOL_V7,
+  DEVICE_PROTOCOL_V16,
   HTTP_EXCHANGES_PER_SECOND,
   LARGE_SAVED_STATE_BYTES,
   MAX_STARTUP_DURATION_MS,
 } from '@lionscope/protocol';
 import { redactFreeText } from '@lionscope/protocol/insights';
 import type {
+  ClockAnchor,
   DeviceMessageType,
   SdkFrame,
   SdkNetworkState,
@@ -17,6 +19,7 @@ import type {
 import { ErrorThrottle } from '../errors.ts';
 import { errorMessage, log } from '../log.ts';
 import { SdkFrameAggregator } from '../metrics/sdkFrames.ts';
+import { ClockAnchorMapper } from '../store/clockAnchor.ts';
 import type { SessionStore } from '../store/sessionStore.ts';
 import type { SdkHello, SdkLink, SdkLinkHandler, SdkLinkMessage } from './sdkLink.ts';
 
@@ -128,6 +131,7 @@ export class SdkBridge {
   private linkedOnce = false;
   private readonly pending = new Set<LinkEntry>();
   private readonly frames = new SdkFrameAggregator();
+  private readonly clockAnchorMapper: ClockAnchorMapper;
   private readonly refusals: ErrorThrottle;
   private lastFramesAt = 0;
   /** Frames FrameMetrics dropped before the SDK saw them, summed over the session. */
@@ -142,6 +146,12 @@ export class SdkBridge {
 
   constructor(private readonly options: SdkBridgeOptions) {
     this.refusals = new ErrorThrottle(options.now);
+    this.clockAnchorMapper = new ClockAnchorMapper(options.clockOffsetMs);
+  }
+
+  /** Latest Protocol 16 `{monoNs, wallMs}` clock anchor, or null when none has arrived. */
+  get clockAnchor(): ClockAnchor | null {
+    return this.clockAnchorMapper.current();
   }
 
   get status(): SdkStatus {
@@ -287,6 +297,10 @@ export class SdkBridge {
     const linkGeneration = (this.status.linkGeneration ?? 0) + 1;
     // Calls still open on the old link get no response anymore.
     if (previous) this.options.store.http.linkClosed(previous.link);
+    this.clockAnchorMapper.clear();
+    if (entry.link.protocolVersion >= DEVICE_PROTOCOL_V16 && entry.hello.anchor) {
+      this.clockAnchorMapper.update(entry.hello.anchor);
+    }
     this.update({
       connected: true,
       linkGeneration,
@@ -334,14 +348,29 @@ export class SdkBridge {
   }
 
   private onMessage(message: SdkLinkMessage): void {
+    const protocolVersion = this.active?.link.protocolVersion ?? 0;
+    const isV16 = protocolVersion >= DEVICE_PROTOCOL_V16;
+    const linkId = this.current.linkGeneration ?? 0;
     switch (message.type) {
-      case 'screen':
-        this.options.store.appendScreen(this.sessionTime(message.ts), message.screen);
+      case 'screen': {
+        const mapped = this.clockAnchorMapper.mapTimestamp(
+          message.ts,
+          isV16 ? (message.monoNs ?? null) : null,
+        );
+        const start = this.clampSessionTime(mapped.ts);
+        this.options.store.appendScreen(start, message.screen, {
+          ...(isV16 && message.visit !== undefined ? { visit: message.visit } : {}),
+          linkId,
+          monoNs: mapped.monoNs,
+          approximate: mapped.approximate,
+        });
         return;
+      }
       case 'frames':
         this.onFrames(message);
         return;
       case 'heartbeat':
+        if (isV16 && message.anchor) this.clockAnchorMapper.update(message.anchor);
         if (message.droppedMessages > 0) {
           this.options.notify(
             'sdk:dropped',
@@ -410,8 +439,15 @@ export class SdkBridge {
           this.options.notify('sdk:dropped-http', droppedHttpMessage(this.droppedHttp));
         }
         const link = this.active?.link;
-        if (link)
-          this.options.store.http.request(link, this.sessionTime(message.ts), message, link.protocolVersion);
+        if (link) {
+          // Startup-buffer requests (up to 30 s before connect) keep their original pre-session timing rather
+          // than clamping to `startedAt`, while still bounded <= `now` and pruned by NetworkStore's window.
+          const ts =
+            isV16 && message.startup === true
+              ? Math.min(this.toLaptop(message.ts), this.options.now())
+              : this.sessionTime(message.ts);
+          this.options.store.http.request(link, ts, message, link.protocolVersion);
+        }
         return;
       }
       case 'httpResponse': {
@@ -505,6 +541,23 @@ export class SdkBridge {
           phases: message.phases,
           milestones: message.milestones,
         });
+        return;
+      }
+      case 'spans': {
+        if (!isV16) return;
+        if (this.current.network !== 'active') return this.dropUnproven(message.type);
+        const link = this.active?.link;
+        if (!link) return;
+        this.clockAnchorMapper.update(message.anchor);
+        this.options.store.spans.addBatch(linkId, message, this.clockAnchorMapper, (sdkHttpId) =>
+          this.options.store.http.serverIdFor(link, sdkHttpId),
+        );
+        return;
+      }
+      case 'methodStats': {
+        if (!isV16) return;
+        if (this.current.network !== 'active') return this.dropUnproven(message.type);
+        this.options.store.methodStats.upsert(linkId, message);
         return;
       }
       case 'storageWriteResult':
@@ -638,7 +691,8 @@ export class SdkBridge {
   private release(): void {
     this.drain(Infinity);
     this.stopFrames();
-    this.options.store.closeScreen(this.options.now());
+    const now = this.options.now();
+    this.options.store.closeScreen(now, this.clockAnchorMapper.laptopMsToMonoNs(now));
   }
 
   private stopFrames(): void {
@@ -663,6 +717,10 @@ export class SdkBridge {
 
   /** Laptop time of a device timestamp, clamped into [session start, now]. */
   private sessionTime(deviceMs: number): number {
-    return Math.max(this.options.startedAt, Math.min(this.toLaptop(deviceMs), this.options.now()));
+    return this.clampSessionTime(this.toLaptop(deviceMs));
+  }
+
+  private clampSessionTime(laptopMs: number): number {
+    return Math.max(this.options.startedAt, Math.min(laptopMs, this.options.now()));
   }
 }

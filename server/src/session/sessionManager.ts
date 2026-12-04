@@ -2,6 +2,7 @@ import { DEVICE_LINK_PORT, DEVICE_PROTOCOL_V7, isValidPackageName, isValidSerial
 import type {
   AppInfo,
   AppStartupRun,
+  ClockAnchor,
   DeviceInfo,
   HttpExchange,
   HttpExchangeDetail,
@@ -29,7 +30,11 @@ import { buildAppList, parsePackageList } from '../parsers/packages.ts';
 import { parsePs } from '../parsers/ps.ts';
 import type { AppCrash } from '../store/crashLog.ts';
 import type { AmStartLaunchInput } from '../store/appStartups.ts';
+import type { LibraryEntry } from '../store/labelTable.ts';
+import type { StoredMethodStats } from '../store/methodStatsStore.ts';
+import type { ScreenVisitRecord } from '../store/screenVisits.ts';
 import { emptySnapshot } from '../store/sessionStore.ts';
+import type { StoredSpan } from '../store/spanStore.ts';
 import { AppPidResolver, PS_COMMAND, PS_NAMES_COMMAND } from './appPids.ts';
 import { EMPTY_MOCKS, NO_SESSION_MOCKS_MESSAGE } from './mockRules.ts';
 import type { MockOrigin } from './mockRules.ts';
@@ -198,6 +203,46 @@ export class SessionManager implements SdkLinkTarget {
   /** Currently active SDK screen (open span) without rebuilding the full snapshot. */
   getCurrentScreen(): ScreenRef | null {
     return this.session?.currentScreen() ?? null;
+  }
+
+  /** Screen visits of the current (or last) session, oldest first. */
+  getScreenVisits(): ScreenVisitRecord[] {
+    return this.session?.screenVisits() ?? [];
+  }
+
+  /** One screen visit of the current (or last) session by server visit id. */
+  getScreenVisit(id: number): ScreenVisitRecord | null {
+    return this.session?.screenVisit(id) ?? null;
+  }
+
+  /** Protocol 16 spans of the current (or last) session. */
+  getSpans(): StoredSpan[] {
+    return this.session?.spans() ?? [];
+  }
+
+  /** Protocol 16 spans attributed to screen visit `visitId`. */
+  getSpansForVisit(visitId: number): StoredSpan[] {
+    return this.session?.spansForVisit(visitId) ?? [];
+  }
+
+  /** Protocol 16 per-visit method statistics of the current (or last) session. */
+  getMethodStats(): StoredMethodStats[] {
+    return this.session?.methodStats() ?? [];
+  }
+
+  /** Protocol 16 method statistics for screen visit `visitId`. */
+  getMethodStatsForVisit(visitId: number): StoredMethodStats | null {
+    return this.session?.methodStatsForVisit(visitId) ?? null;
+  }
+
+  /** Derived library entries observed in the current (or last) session. */
+  getLibraries(): LibraryEntry[] {
+    return this.session?.libraries() ?? [];
+  }
+
+  /** Latest Protocol 16 `{monoNs, wallMs}` clock anchor of the current (or last) session. */
+  getClockAnchor(): ClockAnchor | null {
+    return this.session?.clockAnchor() ?? null;
   }
 
   /** The newest time of a log line the current (or last) session already dropped; null while none was. */

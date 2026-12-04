@@ -72,6 +72,8 @@ function exchangeView(exchange: HttpExchange, maxUrlChars = MAX_LISTED_URL_CHARS
     mockId: exchange.mockId,
     error: exchange.error,
     screen: exchange.screen,
+    ...(exchange.lib !== undefined ? { lib: exchange.lib } : {}),
+    ...(exchange.startup === true ? { startup: true as const } : {}),
   };
 }
 

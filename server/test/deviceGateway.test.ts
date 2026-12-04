@@ -662,6 +662,61 @@ describe('device gateway', () => {
     expect(client.isClosed).toBe(false);
   });
 
+  it('enforces the shared 100 lines/s default budget: sheds over-budget spans/methodStats and refills at 100/s', async () => {
+    expect(DEFAULT_DEVICE_LIMITS.linesPerSecond).toBe(100);
+    expect(DEFAULT_DEVICE_LIMITS.lineBurst).toBe(200);
+    const port = await start();
+    const client = await open(port);
+    client.send({ ...HELLO, protocolVersion: 16 });
+    await client.waitFor((message) => message.type === 'welcome');
+
+    const spans = {
+      type: 'spans',
+      anchor: { monoNs: '1042000000000', wallMs: 1_792_516_397_500 },
+      seq: 0,
+      dropped: 0,
+      spans: [
+        {
+          id: 1,
+          kind: 'method',
+          name: 'com.example.shop.HomeVm.load',
+          thread: 'main',
+          startNs: '1042000000000',
+          durNs: '2500000',
+        },
+      ],
+    };
+    const stats = {
+      type: 'methodStats',
+      visit: 1,
+      truncated: false,
+      rows: [{ lib: 'com.example.shop', count: 1, totalNs: '2500000', maxNs: '2500000' }],
+    };
+
+    // Burst 240 sheddable v16 lines on the default 200-line burst (hello used 1 token -> 199 pass, 41 shed).
+    for (let i = 0; i < 120; i += 1) {
+      client.send({ ...spans, seq: i });
+      client.send({ ...stats, visit: i + 1 });
+    }
+    await waitUntil(() => target.messages.length === 199);
+    expect(client.isClosed).toBe(false);
+
+    // Advance 1 second: 100 tokens refill at 100 lines/s; send 99 spans + 1 heartbeat -> all 100 pass.
+    clock += 1000;
+    for (let i = 0; i < 99; i += 1) client.send({ ...spans, seq: 200 + i });
+    client.send({ ...HEARTBEAT, anchor: { monoNs: '1043000000000', wallMs: 1_792_516_398_500 } });
+    await waitUntil(() => target.messages.length === 299);
+    expect(target.messages.at(-1)?.type).toBe('heartbeat');
+    expect(client.isClosed).toBe(false);
+
+    // Bucket is now empty: one more sheddable line is dropped, while a non-sheddable line closes the link.
+    client.send({ ...spans, seq: 999 });
+    client.send(HEARTBEAT);
+    await client.closed;
+    expect(client.received.at(-1)).toEqual({ type: 'bye', reason: 'protocol_error' });
+    expect(target.messages.length).toBe(299);
+  });
+
   it('still closes on a flood of non-diagnostic lines', async () => {
     const port = await start({ lineBurst: 20, linesPerSecond: 1 });
     const client = await linked(port);

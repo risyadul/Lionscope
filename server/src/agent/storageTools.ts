@@ -44,11 +44,19 @@ export const listStorageTool = defineTool({
   input: z.object({}),
   annotations: READ_ONLY,
   async run(_args, ctx) {
-    const { target, prefs, prefsTruncated, databases } = answer(await storage(ctx).list()) as Extract<
-      StorageResponse,
-      { kind: 'list' }
-    >;
-    return { data: { untrusted: UNTRUSTED_NOTE, target, prefs, prefsTruncated, databases } };
+    const { target, prefs, prefsTruncated, databases, untracked } = answer(
+      await storage(ctx).list(),
+    ) as Extract<StorageResponse, { kind: 'list' }>;
+    return {
+      data: {
+        untrusted: UNTRUSTED_NOTE,
+        target,
+        prefs,
+        prefsTruncated,
+        databases,
+        ...(untracked !== undefined ? { untracked } : {}),
+      },
+    };
   },
 });
 

@@ -467,4 +467,282 @@ describe('golden device messages through the gateway', () => {
     expect(manager.getSessionState().sdk?.connected).toBe(true);
     client.close();
   });
+
+  it('on a proven v16 link: populates clock anchors, screen visits, SpanStore, MethodStatsStore, library table and Network labels', async () => {
+    const { manager, port, clock, keys } = await startSession();
+    const v16Hello = JSON.parse(GOLDEN.findLast(isHello) ?? '{}') as Extract<
+      DeviceMessage,
+      { type: 'hello' }
+    >;
+    expect(v16Hello.protocolVersion).toBe(16);
+    const v16Heartbeat = GOLDEN.find(
+      (line) => line.startsWith('{"type":"heartbeat"') && line.includes('"anchor"'),
+    );
+    const v16Screen = GOLDEN.find((line) => line.startsWith('{"type":"screen"') && line.includes('"monoNs"'));
+    const v16Http = GOLDEN.find((line) => line.startsWith('{"type":"httpRequest"') && line.includes('"lib"'));
+    const v16Spans = GOLDEN.find((line) => line.startsWith('{"type":"spans"'));
+    const v16MethodStats = GOLDEN.filter((line) => line.startsWith('{"type":"methodStats"'));
+    expect(Boolean(v16Heartbeat && v16Screen && v16Http && v16Spans && v16MethodStats.length === 2)).toBe(
+      true,
+    );
+
+    clock.set(laptop(1792516405000));
+    const client = await DeviceClient.open(port);
+    client.send(v16Hello);
+    await client.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getSessionState().sdk?.connected === true);
+    expect(keys).toHaveLength(1);
+    expect(manager.getSessionState().sdk).toMatchObject({ protocolVersion: 16, network: 'active' });
+    expect(manager.getClockAnchor()).toEqual(v16Hello.anchor);
+
+    client.send(v16Heartbeat!);
+    client.send(v16Screen!);
+    client.send(v16Http!);
+    client.send(v16Spans!);
+    for (const line of v16MethodStats) client.send(line);
+    await waitUntil(
+      () =>
+        manager.getMethodStats().length === 2 && manager.getClockAnchor()?.monoNs === '9007199254740993123',
+    );
+
+    const visits = manager.getScreenVisits();
+    expect(visits).toHaveLength(1);
+    expect(visits[0]).toMatchObject({
+      sdkVisitId: 1,
+      screen: { name: 'catalog', className: 'com.example.shop.ui.catalog.CatalogFragment', kind: 'fragment' },
+      start: laptop(1792516397100),
+      startMonoNs: '1042100000000',
+      approximate: false,
+    });
+
+    const exchanges = manager.getHttpExchanges();
+    expect(exchanges).toHaveLength(1);
+    expect(exchanges[0]).toMatchObject({
+      url: 'https://api.example.test/config',
+      lib: 'com.squareup.okhttp3:okhttp',
+      startup: true,
+    });
+
+    const spans = manager.getSpans();
+    expect(spans).toHaveLength(2);
+    expect(spans[0]).toMatchObject({
+      id: 1,
+      sdkVisitId: 1,
+      visitId: visits[0]?.id,
+      visitAttribution: 'causal',
+      confidence: 'measured',
+      sectioned: true,
+      startup: true,
+      kind: 'api',
+      name: 'GET /config',
+      lib: 'com.squareup.okhttp3:okhttp',
+      library: { isApp: false, isThirdParty: true, kind: 'third_party', displayName: 'okhttp' },
+      ts: laptop(1792516397500),
+      durationMs: 48.2,
+      approximate: false,
+      ref: { http: exchanges[0]?.id },
+    });
+    expect(spans[1]).toMatchObject({
+      id: 2,
+      parent: 1,
+      visitId: visits[0]?.id,
+      kind: 'db',
+      lib: 'androidx.room:room-runtime',
+      library: { isApp: false, isThirdParty: true, kind: 'androidx', displayName: 'room-runtime' },
+      ts: laptop(1792516397500) + 9.006877,
+      durationMs: 3.15,
+    });
+    expect(manager.getSpansForVisit(visits[0]!.id)).toHaveLength(2);
+
+    expect(manager.getMethodStatsForVisit(visits[0]!.id)).toMatchObject({
+      sdkVisitId: 1,
+      truncated: true,
+      calls: 27254,
+      probeNsPerCall: 4.6,
+      untracked: 18,
+      rows: [
+        {
+          lib: 'com.example.shop',
+          library: { isApp: true, kind: 'app' },
+          method: 'com.example.shop.CatalogVm.load',
+        },
+        { lib: 'com.example.analytics:sdk', library: { isThirdParty: true, kind: 'third_party' } },
+      ],
+    });
+
+    expect(manager.getLibraries().map((entry) => entry.lib)).toEqual(
+      expect.arrayContaining([
+        'com.squareup.okhttp3:okhttp',
+        'androidx.room:room-runtime',
+        'com.example.shop',
+        'com.example.analytics:sdk',
+      ]),
+    );
+    // Closing the link fills endMonoNs on the open visit via the active clock anchor (F5).
+    client.close();
+    await waitUntil(() => manager.getSessionState().sdk?.connected === false);
+    const closedVisit = manager.getScreenVisits()[0];
+    expect(closedVisit?.end).toBe(laptop(1792516405000));
+    expect(closedVisit?.endMonoNs).not.toBeNull();
+  });
+
+  it('preserves screen monoNs before any anchor arrives (F2) and pre-session startup HTTP timestamps (F6)', async () => {
+    const { manager, port, clock } = await startSession();
+    const v16Hello = JSON.parse(GOLDEN.findLast(isHello) ?? '{}') as Extract<
+      DeviceMessage,
+      { type: 'hello' }
+    >;
+    const { anchor: _omittedAnchor, ...helloWithoutAnchor } = v16Hello;
+    const startedAt = manager.getSessionState().startedAt!;
+
+    clock.set(laptop(1792516405000));
+    const client = await DeviceClient.open(port);
+    client.send(helloWithoutAnchor);
+    await client.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getSessionState().sdk?.connected === true);
+    expect(manager.getClockAnchor()).toBeNull();
+
+    // Screen arrives with monoNs before any anchor exists: approximate wall placement, but startMonoNs kept.
+    client.send({
+      type: 'screen',
+      ts: 1792516397100,
+      screen: { name: 'catalog', className: 'com.example.shop.CatalogFragment', kind: 'fragment' },
+      visit: 1,
+      monoNs: '1042100000000',
+    });
+    // Later spans batch supplies an anchor and a non-causal span inside that visit's monotonic interval.
+    client.send({
+      type: 'spans',
+      anchor: { monoNs: '1042500000000', wallMs: 1792516397500 },
+      seq: 1,
+      dropped: 0,
+      spans: [
+        {
+          id: 10,
+          kind: 'method',
+          name: 'com.example.shop.CatalogVm.load',
+          thread: 'main',
+          startNs: '1042200000000',
+          durNs: '5000000',
+        },
+      ],
+    });
+    // Pre-session startup HTTP request keeps its timestamp before startedAt; normal request clamps to startedAt.
+    const preSessionDeviceMs = startedAt - OFFSET_MS - 10_000;
+    client.send({
+      type: 'httpRequest',
+      id: 101,
+      ts: preSessionDeviceMs,
+      method: 'GET',
+      url: 'https://api.example.test/startup',
+      headers: [],
+      body: null,
+      mockId: null,
+      dropped: 0,
+      startup: true,
+    });
+    client.send({
+      type: 'httpRequest',
+      id: 102,
+      ts: preSessionDeviceMs,
+      method: 'GET',
+      url: 'https://api.example.test/live',
+      headers: [],
+      body: null,
+      mockId: null,
+      dropped: 0,
+    });
+    await waitUntil(() => manager.getHttpExchanges().length === 2 && manager.getSpans().length === 1);
+
+    const visit = manager.getScreenVisits()[0]!;
+    expect(visit).toMatchObject({
+      sdkVisitId: 1,
+      startMonoNs: '1042100000000',
+      approximate: true,
+    });
+    // Because startMonoNs was preserved, the non-causal span still attributes by monotonic interval.
+    expect(manager.getSpansForVisit(visit.id)).toHaveLength(1);
+    expect(manager.getSpansForVisit(visit.id)[0]).toMatchObject({
+      id: 10,
+      visitId: visit.id,
+      visitAttribution: 'interval',
+      confidence: 'measured',
+    });
+
+    const [startupReq, liveReq] = manager.getHttpExchanges();
+    expect(startupReq).toMatchObject({ url: 'https://api.example.test/startup', startup: true });
+    expect(startupReq!.ts).toBe(startedAt - 10_000);
+    expect(liveReq).toMatchObject({ url: 'https://api.example.test/live' });
+    expect(liveReq!.ts).toBe(startedAt);
+    client.close();
+  });
+
+  it('resets the clock anchor when a new v16 link connects with a lower monoNs (N1)', async () => {
+    const { manager, port, clock } = await startSession();
+    const v16Hello = JSON.parse(GOLDEN.findLast(isHello) ?? '{}') as Extract<
+      DeviceMessage,
+      { type: 'hello' }
+    >;
+
+    clock.set(laptop(1792516405000));
+    const first = await DeviceClient.open(port);
+    first.send({
+      ...v16Hello,
+      anchor: { monoNs: '900000000000000', wallMs: 1792516397000 },
+    });
+    await first.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getClockAnchor()?.monoNs === '900000000000000');
+
+    // A second v16 link (e.g. after a snapshot load/reboot) starts with a lower monoNs anchor.
+    const second = await DeviceClient.open(port);
+    const secondAnchor = { monoNs: '5000000000', wallMs: 1792516400000 };
+    second.send({ ...v16Hello, anchor: secondAnchor });
+    await second.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getClockAnchor()?.monoNs === '5000000000');
+    expect(manager.getClockAnchor()).toEqual(secondAnchor);
+
+    // A screen on the second link maps accurately against the replacement anchor (+500 ms).
+    second.send({
+      type: 'screen',
+      ts: 1792516390000,
+      screen: { name: 'home', className: 'com.example.shop.HomeFragment', kind: 'fragment' },
+      visit: 1,
+      monoNs: '5500000000',
+    });
+    await waitUntil(() => manager.getScreenVisits().length === 1);
+    expect(manager.getScreenVisits()[0]).toMatchObject({
+      start: laptop(1792516400500),
+      startMonoNs: '5500000000',
+      approximate: false,
+    });
+    first.close();
+    second.close();
+  });
+
+  it('drops spans and methodStats from an unproven v16 link without storing them', async () => {
+    const { manager, port, clock } = await startSession();
+    const v16Hello = JSON.parse(GOLDEN.findLast(isHello) ?? '{}') as Extract<
+      DeviceMessage,
+      { type: 'hello' }
+    >;
+    const v16Spans = GOLDEN.find((line) => line.startsWith('{"type":"spans"'));
+    const v16Stats = GOLDEN.find((line) => line.startsWith('{"type":"methodStats"'));
+    const v16Screen = GOLDEN.find((line) => line.startsWith('{"type":"screen"') && line.includes('"monoNs"'));
+
+    clock.set(laptop(1792516405000));
+    const client = await DeviceClient.open(port);
+    const { nonce: _nonce, ...unprovenHello } = v16Hello;
+    client.send(unprovenHello);
+    await client.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getSessionState().sdk?.connected === true);
+    expect(manager.getSessionState().sdk?.network).toBe('unverified');
+
+    client.send(v16Spans!);
+    client.send(v16Stats!);
+    client.send(v16Screen!);
+    await waitUntil(() => manager.getScreenVisits().length === 1);
+    expect(manager.getSpans()).toEqual([]);
+    expect(manager.getMethodStats()).toEqual([]);
+    client.close();
+  });
 });

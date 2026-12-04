@@ -49,12 +49,22 @@ Protocol 12 adds original Storage values and primary-key row edits; protocol 13 
 app-owned Room connection. The dashboard Query console and MCP/CLI SQL tools share the same Storage service,
 validation and consent checks; the agent entry points add no wire messages. Protocol 14 preserves original captured Network values
 and reports request completeness for Copy cURL. Protocol 15 adds in-app `appStartup` milestone and phase-breakdown
-messages (replayed on cold connect); older negotiated links skip it and continue with ADB-only startup capture. Protocol 16 adds
-`spans` and `methodStats` (with `truncated` and optional `calls`, `probeNsPerCall` and `untracked`) under the 64 KiB line cap,
-optional `visit` and `monoNs` on `screen`, optional `{monoNs, wallMs}` clock `anchor` pairs on `hello` (sent by v16 SDKs; older
-servers strip unknown `hello` keys), `heartbeat` (v16 negotiated links only) and `spans`, optional `lib` and `startup` on
-`httpRequest` and HTTP listings, and Storage library metadata (`lib` and `auto` on databases, `untracked` on listings, a 32-database
-cap on v16 links vs 16 below v16, and `library` as a table read-only reason on v16 vs `unsupported:library` on older links). Older negotiated links retain their earlier behavior. See
+messages (replayed on cold connect); older negotiated links skip it and continue with ADB-only startup capture. Protocol 16 adds `spans` and `methodStats` (with `truncated` and optional `calls`, `probeNsPerCall` and
+`untracked`) under the 64 KiB line cap, optional `visit` and `monoNs` on `screen`, optional `{monoNs, wallMs}`
+clock `anchor` pairs on `hello` (sent by v16 SDKs; older servers strip unknown `hello` keys), `heartbeat` (v16
+negotiated links only) and `spans`, optional `lib` and `startup` on `httpRequest` and HTTP listings, and Storage
+library metadata (`lib` and `auto` on databases, `untracked` on listings, a 32-database cap on v16 links vs 16
+below v16, and `library` as a table read-only reason on v16 vs `unsupported:library` on older links). On the
+server, each profiling session keeps `SpanStore` (50 000 spans, 16 MB), `MethodStatsStore` (500 visits × top 200
+rows, 4 MB, replaced per visit) and screen-visit records inside the 10-minute window, with reference-counted
+interned label and library tables so repeated span names, method labels and `lib` coordinates are charged once
+against the byte caps and classified for display (app vs AndroidX vs third-party). `ClockAnchorMapper` maps
+`CLOCK_MONOTONIC` nanosecond timestamps through each link's `{monoNs, wallMs}` anchor to device wall time and
+laptop time; messages without `monoNs` (or without an anchor) keep wall-ms placement and are flagged
+`approximate`. Both `spans` and `methodStats` require a verified v16 profiling session link (same link-proof gate
+as Network capture) and are sheddable under the device gateway's shared 100 lines/s budget. Network (`NetworkStore`,
+`get_network`, `get_network_request`) and Storage (`StorageService`, `list_storage`) forward the v16 library
+labels, startup flags and `untracked` count while older negotiated links retain their earlier behavior. See
 [Storage](features/storage.md), [Network](features/network.md) and [App startup](features/startup.md) for bounds and contracts.
 
 Stall origins use device protocol 9 (SDK and server 0.9.0): its stalls may carry the stack's outermost frames, the

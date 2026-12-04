@@ -1,6 +1,7 @@
 import { isValidPackageName, isValidSerial } from '@lionscope/protocol';
 import type {
   AppStartupRun,
+  ClockAnchor,
   StorageConsent,
   CpuSample,
   HttpExchange,
@@ -35,7 +36,11 @@ import { parseUptime } from '../parsers/shellValues.ts';
 import { CrashLog } from '../store/crashLog.ts';
 import type { AppCrash } from '../store/crashLog.ts';
 import type { AmStartLaunchInput } from '../store/appStartups.ts';
+import type { LibraryEntry } from '../store/labelTable.ts';
+import type { StoredMethodStats } from '../store/methodStatsStore.ts';
+import type { ScreenVisitRecord } from '../store/screenVisits.ts';
 import { SessionStore } from '../store/sessionStore.ts';
+import type { StoredSpan } from '../store/spanStore.ts';
 import { CollectorErrorReporter } from './collectorErrors.ts';
 import { AppPidResolver } from './appPids.ts';
 import { CollectorScheduler } from './collectorScheduler.ts';
@@ -285,6 +290,46 @@ export class ProfilingSession {
   /** Currently active SDK screen (open span) without rebuilding the full snapshot. */
   currentScreen(): ScreenRef | null {
     return this.store.currentScreen();
+  }
+
+  /** Screen visits kept within the retention window, oldest first. */
+  screenVisits(): ScreenVisitRecord[] {
+    return this.store.visits.list();
+  }
+
+  /** One screen visit by its server-assigned `id`, or null when not kept. */
+  screenVisit(id: number): ScreenVisitRecord | null {
+    return this.store.visits.get(id);
+  }
+
+  /** Protocol 16 spans kept within the retention window, in arrival order. */
+  spans(): StoredSpan[] {
+    return this.store.spans.list();
+  }
+
+  /** Protocol 16 spans attributed to screen visit `visitId`. */
+  spansForVisit(visitId: number): StoredSpan[] {
+    return this.store.spans.forVisit(visitId);
+  }
+
+  /** Protocol 16 per-visit method statistics kept within the retention window. */
+  methodStats(): StoredMethodStats[] {
+    return this.store.methodStats.list();
+  }
+
+  /** Protocol 16 method statistics for screen visit `visitId`, or null when absent. */
+  methodStatsForVisit(visitId: number): StoredMethodStats | null {
+    return this.store.methodStats.getByVisitId(visitId);
+  }
+
+  /** Derived library entries observed in spans, method statistics and HTTP traffic for this session. */
+  libraries(): LibraryEntry[] {
+    return this.store.libraries.list();
+  }
+
+  /** Latest Protocol 16 `{monoNs, wallMs}` clock anchor, or null when none has arrived. */
+  clockAnchor(): ClockAnchor | null {
+    return this.sdk.clockAnchor;
   }
 
   /** The session's mock rules (empty once it stopped). */

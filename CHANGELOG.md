@@ -27,6 +27,11 @@ All notable changes to Lionscope are documented here. The format is based on
   main-thread span self time, network by library with third-party marking, DB, inflation, jank (with API 29–30
   and emulator notes), optional Perfetto GC/thread-state enrichment, and instrumentation overhead lower-bound
   notes, working on both protocol 16 and pre-protocol-16 SDK streams without requiring Perfetto.
+- Server stores and clock mapping for Protocol 16 timelines (ADR 0005): `SpanStore` (50 000 spans, 16 MB),
+  `MethodStatsStore` (500 visits × top 200 rows, 4 MB, replaced per visit), screen-visit records inside the
+  10-minute window, reference-counted interned label and library tables (app vs AndroidX vs third-party display
+  classification), `{monoNs, wallMs}` clock-anchor mapping (flagging messages without `monoNs` as `approximate`),
+  and Protocol 16 library labels (`lib`, `startup`, `auto`, `untracked`) surfaced through Network and Storage.
 
 ## [0.14.0] - 2026-12-03
 

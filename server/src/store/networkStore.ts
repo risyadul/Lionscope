@@ -1,4 +1,9 @@
-import { DEVICE_PROTOCOL_V7, DEVICE_PROTOCOL_V14, MAX_HTTP_SUMMARY_URL_CHARS } from '@lionscope/protocol';
+import {
+  DEVICE_PROTOCOL_V7,
+  DEVICE_PROTOCOL_V14,
+  DEVICE_PROTOCOL_V16,
+  MAX_HTTP_SUMMARY_URL_CHARS,
+} from '@lionscope/protocol';
 import { redactBodyText, redactFreeText, redactHeaders, redactUrl } from '@lionscope/protocol/insights';
 import type {
   DeviceMessage,
@@ -39,6 +44,8 @@ export interface NetworkStoreOptions {
   topScreenAt: (ts: number) => string | null;
   maxExchanges?: number;
   maxBytes?: number;
+  /** Called whenever a v16 exchange carries a `lib` label so the session library table can record it. */
+  onLibrary?: (lib: string) => void;
 }
 
 const utf8Bytes = (text: string | null | undefined): number => (text ? Buffer.byteLength(text) : 0);
@@ -50,6 +57,7 @@ function headersBytes(headers: readonly HttpHeader[]): number {
 function sizeOf(detail: HttpExchangeDetail): number {
   return (
     utf8Bytes(detail.url) +
+    utf8Bytes(detail.lib) +
     headersBytes(detail.requestHeaders) +
     headersBytes(detail.responseHeaders) +
     utf8Bytes(detail.requestBody?.text) +
@@ -161,6 +169,7 @@ export class NetworkStore {
     if (ids?.has(message.id)) return this.duplicate('httpRequest');
     this.seen += 1;
     const originalValues = protocolVersion >= DEVICE_PROTOCOL_V14;
+    const protocol16 = protocolVersion >= DEVICE_PROTOCOL_V16;
     const detail: HttpExchangeDetail = {
       id: ++lastExchangeId,
       ts,
@@ -185,7 +194,10 @@ export class NetworkStore {
       ...(originalValues
         ? { originalValues: true as const, requestComplete: message.requestComplete === true }
         : {}),
+      ...(protocol16 && message.lib !== undefined ? { lib: message.lib } : {}),
+      ...(protocol16 && message.startup === true ? { startup: true as const } : {}),
     };
+    if (protocol16 && message.lib !== undefined) this.options.onLibrary?.(message.lib);
     if (!ids) {
       ids = new Map();
       this.links.set(link, ids);
@@ -259,6 +271,11 @@ export class NetworkStore {
   detail(id: number): HttpExchangeDetail | null {
     this.prune();
     return this.entries.get(id)?.detail ?? null;
+  }
+
+  /** Resolve an SDK exchange id on `link` to its server-assigned exchange id, or null when not kept. */
+  serverIdFor(link: object, sdkId: number): number | null {
+    return this.links.get(link)?.get(sdkId) ?? null;
   }
 
   private lose(entry: Entry): void {
