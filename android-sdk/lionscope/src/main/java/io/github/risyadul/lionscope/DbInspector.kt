@@ -96,10 +96,11 @@ internal class DbInspector(
         val result = if (plan.readOnly) {
             QueryResult(conn.queryConsole("SELECT * FROM (\n${plan.sql}\n) LIMIT ${limit + 1} OFFSET $offset", limit))
         } else {
+            if (db.lib != null) throw StorageAbort("read_only:library")
             val table = plan.table ?: throw StorageAbort("invalid_identifier")
             val shadow = conn.query("SELECT name FROM sqlite_temp_master WHERE type IN ('table','view') AND name = ? COLLATE NOCASE", listOf(plan.table))
             if (shadow.rows.isNotEmpty()) throw StorageAbort("unsupported:temporary_shadow")
-            editableTable(conn, table)
+            editableTable(conn, table, library = db.lib != null)
             // A ROLLBACK conflict action can end Room's outer transaction behind its back, including via triggers.
             val rollback = conn.query("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL UNION ALL SELECT sql FROM sqlite_temp_master WHERE sql IS NOT NULL").rows.any { row ->
                 (row[0] as? String)?.let { Regex("\\bROLLBACK\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) } == true
@@ -121,8 +122,9 @@ internal class DbInspector(
         val virtuals = virtualNames(master)
         val deferred = deferredFkTables(conn)
         budget.check()
+        val library = db.lib != null
         val tables = master.rows.take(MAX_STORAGE_TABLES).map { row ->
-            tableInfo(conn, row[0] as String, row[1] as String, row[2] as? String, virtuals, deferred).also { budget.check() }
+            tableInfo(conn, row[0] as String, row[1] as String, row[2] as? String, virtuals, deferred, library).also { budget.check() }
         }
         tables to (master.rows.size > MAX_STORAGE_TABLES)
     }
@@ -131,10 +133,11 @@ internal class DbInspector(
     fun pages(db: TrackedDatabase, requests: List<PageRequest>): Timed<List<RawPage>> = transaction(db) { conn, budget ->
         val virtuals = virtualNames(conn.query("$MASTER_SQL AND sql LIKE 'CREATE VIRTUAL TABLE%'"))
         val deferred = deferredFkTables(conn)
+        val library = db.lib != null
         requests.mapIndexed { index, request ->
             if (index > 0) StorageTestHooks.betweenPages?.run()
             budget.check()
-            page(conn, budget, request, virtuals, deferred)
+            page(conn, budget, request, virtuals, deferred, library)
         }
     }
 
@@ -168,7 +171,7 @@ internal class DbInspector(
             )
         }
         return transaction(db) { conn, budget ->
-            val info = editableTable(conn, table)
+            val info = editableTable(conn, table, library = db.lib != null)
             val target = info.columns.firstOrNull { it.name == column } ?: throw StorageAbort("invalid_identifier")
             if (target.pk > 0) throw StorageAbort("read_only:pk_column")
             val row = rowByPk(conn, info, pk) ?: throw StorageAbort("not_found")
@@ -211,7 +214,7 @@ internal class DbInspector(
         edits: List<FieldEdit>,
     ): Timed<WriteOutcome> =
         transaction(db) { conn, budget ->
-            val info = editableTable(conn, table)
+            val info = editableTable(conn, table, library = db.lib != null)
             val row = rowByPk(conn, info, pk) ?: throw StorageAbort("not_found")
             val targets = edits.map { edit ->
                 info.columns.firstOrNull { it.name == edit.column } ?: throw StorageAbort("invalid_identifier")
@@ -253,7 +256,7 @@ internal class DbInspector(
     /** Delete one row, compare-and-set on its digest; a row already gone is `already_applied_or_concurrent`. */
     fun delete(db: TrackedDatabase, table: String, pk: List<StorageValue>, rowDigest: String): Timed<WriteOutcome> =
         transaction(db) { conn, budget ->
-            val info = editableTable(conn, table)
+            val info = editableTable(conn, table, library = db.lib != null)
             val row = rowByPk(conn, info, pk) ?: throw StorageAbort("already_applied_or_concurrent")
             budget.check()
             if (RowDigest.of(row) != rowDigest) throw StorageAbort("conflict")
@@ -295,10 +298,11 @@ internal class DbInspector(
         request: PageRequest,
         virtuals: Set<String>,
         deferred: Set<String>,
+        library: Boolean = false,
     ): RawPage {
         val master = conn.query("$MASTER_SQL AND name = ?", listOf(request.table))
         val row = master.rows.firstOrNull { it[1] == request.table } ?: throw StorageAbort("not_found")
-        val info = tableInfo(conn, row[0] as String, row[1] as String, row[2] as? String, virtuals, deferred)
+        val info = tableInfo(conn, row[0] as String, row[1] as String, row[2] as? String, virtuals, deferred, library)
         // Every column is read (a row's digest covers all of them); the ones sent are those asked, or the first
         // MAX_STORAGE_COLUMNS.
         val names = info.columns.map { it.name }
@@ -375,12 +379,13 @@ internal class DbInspector(
         }
 
     /** The table [name] if its rows may be edited, else the matching `read_only:` / `not_found` abort. */
-    private fun editableTable(conn: SqlConnection, name: String): TableInfo {
+    private fun editableTable(conn: SqlConnection, name: String, library: Boolean = false): TableInfo {
+        if (library) throw StorageAbort("read_only:library")
         requireImmediateKeys(conn)
         val master = conn.query("$MASTER_SQL AND name = ?", listOf(name))
         val row = master.rows.firstOrNull { it[1] == name } ?: throw StorageAbort("not_found")
         val virtuals = virtualNames(conn.query("$MASTER_SQL AND sql LIKE 'CREATE VIRTUAL TABLE%'"))
-        val info = tableInfo(conn, row[0] as String, row[1] as String, row[2] as? String, virtuals, deferredFkTables(conn))
+        val info = tableInfo(conn, row[0] as String, row[1] as String, row[2] as? String, virtuals, deferredFkTables(conn), library)
         info.readOnly?.let { throw StorageAbort(if (it.startsWith("unsupported:")) it else "read_only:$it") }
         return info
     }
@@ -461,6 +466,7 @@ internal class DbInspector(
         sql: String?,
         virtuals: Set<String>,
         deferred: Set<String>,
+        library: Boolean = false,
     ): TableInfo {
         // All columns: a row's digest and compares cover each of them, sent or not (wireColumns).
         val columns = conn.query("PRAGMA table_info(${quote(name)})").rows.map { row ->
@@ -487,6 +493,7 @@ internal class DbInspector(
             kind == "view" -> "view"
             kind == "internal" -> "internal"
             kind == "virtual" -> "virtual"
+            library -> "library"
             columns.none { it.pk > 0 } -> "no_explicit_pk"
             // Wider than what is sent: a client can't see (nor name) every cell of a row.
             columns.size > MAX_STORAGE_COLUMNS -> "truncated"

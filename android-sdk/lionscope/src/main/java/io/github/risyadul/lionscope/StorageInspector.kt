@@ -22,13 +22,25 @@ internal class StorageInspector(
     /** v12 only: older negotiated links retain the v11 redaction policy. Set on the storage worker. */
     var originalValues: Boolean = false
 
+    /**
+     * v16 only: 32-database cap with `lib`, `auto` and `untracked`, and `library` as a table read-only reason.
+     * Older links cap at 16 (app-first), omit the v16 listing fields, and send `unsupported:library`.
+     */
+    var protocol16: Boolean = false
+
+    private fun wireReadOnly(reason: String?): String? =
+        if (!protocol16 && reason == "library") "unsupported:library" else reason
+
+    private fun wireWriteCode(code: String): String =
+        if (!protocol16 && code == "read_only:library") "unsupported:library" else code
+
     private fun redact(name: String, value: StorageValue): StorageValue =
         if (originalValues) value else StorageRedaction.redact(name, value)
 
     /** Forgets every cursor (the link connection changed: tokens of the last one mean nothing now). */
     fun resetCursors() = cursors.clear()
 
-    fun query(message: GatewayMessage.StorageQuery): String = StorageQuery(databases, db).run(message)
+    fun query(message: GatewayMessage.StorageQuery): String = StorageQuery(databases, db, protocol16).run(message)
 
     /** Never throws, as read: an unexpected failure is answered `failed`, not left to time out. */
     fun list(requestId: Int): String = guarded(requestId, "storageListResult") { listing(requestId) }
@@ -41,13 +53,33 @@ internal class StorageInspector(
             emptyList()
         }
         // Measured in bytes as sent: names that need escaping can make a listing of allowed counts larger than the cap.
-        // The databases (at most MAX_STORAGE_DATABASES, names up to MAX_STORAGE_NAME_CHARS) always go whole; prefs
-        // files are added while they fit, `prefsTruncated` when one did not (or there were more than the limit).
-        val dbs = databases.all().map { (name, database) ->
-            JsonWriter().beginObject().name("name").value(name).name("status").value(database.status()).endObject().toString()
+        // App databases come first; v16 links list up to MAX_STORAGE_DATABASES_V16 with optional `lib`/`auto` and
+        // `untracked`, while older links cap at MAX_STORAGE_DATABASES without those fields. Prefs files are added while
+        // they fit, `prefsTruncated` when one did not (or there were more than the limit).
+        val ordered = databases.all().let { all ->
+            all.filter { it.second.lib == null } + all.filter { it.second.lib != null }
+        }
+        val cap = if (protocol16) MAX_STORAGE_DATABASES_V16 else MAX_STORAGE_DATABASES
+        val listed = ordered.take(cap)
+        val untracked = if (protocol16) {
+            (databases.untracked().toLong() + (ordered.size - listed.size).coerceAtLeast(0))
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+        } else {
+            0
+        }
+        val dbs = listed.map { (name, database) ->
+            val json = JsonWriter().beginObject()
+                .name("name").value(name)
+                .name("status").value(database.status())
+            if (protocol16) {
+                WireText.clean(database.lib, MAX_LIB_NAME_CHARS)?.let { json.name("lib").value(it) }
+                if (database.auto) json.name("auto").value(true)
+            }
+            json.endObject().toString()
         }
         // The shell is measured with its longer flag (`false`): what is admitted fits whichever the answer carries.
-        val shell = utf8Bytes(listLine(requestId, "ok", emptyList(), false, dbs))
+        val shell = utf8Bytes(listLine(requestId, "ok", emptyList(), false, dbs, untracked))
         if (shell > maxReplyBytes) return listLine(requestId, "invalid_value:too_large", emptyList(), true, emptyList())
         var bytes = shell
         val entries = ArrayList<String>()
@@ -63,12 +95,19 @@ internal class StorageInspector(
             bytes += size
             entries += text
         }
-        val line = listLine(requestId, "ok", entries, cut, dbs)
+        val line = listLine(requestId, "ok", entries, cut, dbs, untracked)
         check(utf8Bytes(line) <= maxReplyBytes) { "storage answer over its cap" }
         return line
     }
 
-    private fun listLine(requestId: Int, code: String, prefs: List<String>, truncated: Boolean, dbs: List<String>): String {
+    private fun listLine(
+        requestId: Int,
+        code: String,
+        prefs: List<String>,
+        truncated: Boolean,
+        dbs: List<String>,
+        untracked: Int = 0,
+    ): String {
         val json = JsonWriter().beginObject()
             .name("type").value("storageListResult")
             .name("requestId").value(requestId)
@@ -77,7 +116,9 @@ internal class StorageInspector(
         prefs.forEach { json.rawValue(it) }
         json.endArray().name("prefsTruncated").value(truncated).name("databases").beginArray()
         dbs.forEach { json.rawValue(it) }
-        return json.endArray().endObject().toString()
+        json.endArray()
+        if (protocol16 && untracked > 0) json.name("untracked").value(untracked)
+        return json.endObject().toString()
     }
 
     fun read(message: GatewayMessage.StorageRead): String = guarded(message.requestId, "storageReadResult") {
@@ -95,7 +136,7 @@ internal class StorageInspector(
         val answer = try {
             if (message.store == "prefs") writePrefs(message, send) else writeDb(message)
         } catch (abort: StorageAbort) {
-            WriteAnswer(abort.code, current = abort.current)
+            WriteAnswer(wireWriteCode(abort.code), current = abort.current)
         } catch (t: Throwable) {
             if (isFatal(t)) throw t
             WriteAnswer("failed")
@@ -429,7 +470,7 @@ internal class StorageInspector(
         for (column in page.columns) json.value(column)
         json.endArray().name("pk").beginArray()
         for (key in page.table.pk) json.value(key)
-        json.endArray().name("readOnly").value(page.table.readOnly).name("rows").beginArray()
+        json.endArray().name("readOnly").value(wireReadOnly(page.table.readOnly)).name("rows").beginArray()
         for (row in rows) json.rawValue(row)
         json.endArray().name("nextCursor").value(next)
         return json.name("truncated").value(truncated).endObject().toString()
@@ -453,7 +494,7 @@ internal class StorageInspector(
             }
             entry.endArray().name("pk").beginArray()
             for (key in table.pk) entry.value(key)
-            val text = entry.endArray().name("readOnly").value(table.readOnly).endObject().toString()
+            val text = entry.endArray().name("readOnly").value(wireReadOnly(table.readOnly)).endObject().toString()
             val size = utf8Bytes(text) + (if (entries.isEmpty()) 0 else 1)
             if (bytes + size > maxReplyBytes) {
                 cut = true
@@ -483,6 +524,7 @@ internal class StorageInspector(
             ?: throw StorageAbort("invalid_value")
         if (pk.any { it.wireType !in StorageValue.SQLITE_TYPES }) throw StorageAbort("type_mismatch")
         val database = database(message.name)
+        if (database.lib != null) throw StorageAbort("read_only:library")
         // A constraint refusing the UPDATE / DELETE (NOT NULL, UNIQUE, CHECK, an immediate foreign key), at the
         // statement or at COMMIT: the transaction is rolled back, nothing changed.
         val timed = try {

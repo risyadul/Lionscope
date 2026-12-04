@@ -66,7 +66,11 @@ internal class FakePrefsAccess(val files: MutableMap<String, FakePrefs> = Linked
  * A [TrackedDatabase] over a real SQLite (sqlite-jdbc, in memory): one connection, each [inTransaction] one
  * transaction, rolled back when the block throws, as `runInTransaction` does.
  */
-internal class JdbcDatabase(var status: String = "ok") : TrackedDatabase, AutoCloseable {
+internal class JdbcDatabase(
+    var status: String = "ok",
+    override val lib: String? = null,
+    override val auto: Boolean = false,
+) : TrackedDatabase, AutoCloseable {
     val connection: Connection = DriverManager.getConnection("jdbc:sqlite::memory:")
     var transactions = 0
 

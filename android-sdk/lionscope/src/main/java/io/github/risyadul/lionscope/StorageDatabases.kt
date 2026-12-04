@@ -3,6 +3,7 @@ package io.github.risyadul.lionscope
 import android.database.Cursor
 import android.database.sqlite.SQLiteConstraintException
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -10,18 +11,52 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.Callable
 
 /**
- * The databases the app registered (`Lionscope.trackDatabase`), by name: at most [max]; registering a name again
- * replaces its database. Thread-safe.
+ * The databases the app registered (`Lionscope.trackDatabase`), by name: at most [max] (32 on protocol 16 links;
+ * [StorageInspector] caps listings at 16 on older links); registering a name again replaces its database while keeping
+ * its insertion position. When full, a new app database (`lib == null`) replaces the most recently first-registered
+ * library database (insertion order). Distinct names that could not be kept are counted in [untracked] (bounded in
+ * memory). Thread-safe.
  */
-internal class DatabaseRegistry(private val max: Int = MAX_STORAGE_DATABASES) {
+internal class DatabaseRegistry(private val max: Int = MAX_STORAGE_DATABASES_V16) {
     private val databases = LinkedHashMap<String, TrackedDatabase>()
+    private val untrackedNames = LinkedHashSet<String>()
+    private var untrackedOverflow = 0
 
-    /** False when [max] other names are registered already (nothing changes). */
+    /** False when [max] other databases are registered and none could be evicted (counts distinct names in [untracked]). */
     @Synchronized
     fun register(name: String, database: TrackedDatabase): Boolean {
-        if (!databases.containsKey(name) && databases.size >= max) return false
-        databases[name] = database
-        return true
+        if (databases.containsKey(name)) {
+            databases[name] = database
+            untrackedNames.remove(name)
+            return true
+        }
+        if (databases.size < max) {
+            databases[name] = database
+            untrackedNames.remove(name)
+            return true
+        }
+        // When full, a new app database replaces the most recently registered library database.
+        if (database.lib == null) {
+            val evicted = databases.entries.lastOrNull { it.value.lib != null }?.key
+            if (evicted != null) {
+                databases.remove(evicted)
+                recordUntracked(evicted)
+                databases[name] = database
+                untrackedNames.remove(name)
+                return true
+            }
+        }
+        recordUntracked(name)
+        return false
+    }
+
+    private fun recordUntracked(name: String) {
+        if (name in untrackedNames) return
+        if (untrackedNames.size < MAX_UNTRACKED_NAMES) {
+            untrackedNames += name
+        } else if (untrackedOverflow < Int.MAX_VALUE) {
+            untrackedOverflow++
+        }
     }
 
     @Synchronized
@@ -30,7 +65,22 @@ internal class DatabaseRegistry(private val max: Int = MAX_STORAGE_DATABASES) {
     @Synchronized
     fun all(): List<Pair<String, TrackedDatabase>> = databases.map { it.key to it.value }
 
+    @Synchronized
+    fun untracked(): Int =
+        (untrackedNames.size.toLong() + untrackedOverflow.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
+    /** Test-only reset for [shared]. */
+    @VisibleForTesting
+    @Synchronized
+    internal fun clear() {
+        databases.clear()
+        untrackedNames.clear()
+        untrackedOverflow = 0
+    }
+
     companion object {
+        private const val MAX_UNTRACKED_NAMES = 1024
+
         /** The process's registry ([Lionscope.trackDatabase] works before the SDK is installed, too). */
         val shared = DatabaseRegistry()
 
@@ -41,7 +91,7 @@ internal class DatabaseRegistry(private val max: Int = MAX_STORAGE_DATABASES) {
                     return
                 }
                 if (!shared.register(name, RoomTrackedDatabase(database))) {
-                    Log.w(LOG_TAG, "Lionscope.trackDatabase ignored: $MAX_STORAGE_DATABASES databases are tracked already")
+                    Log.w(LOG_TAG, "Lionscope.trackDatabase ignored: $MAX_STORAGE_DATABASES_V16 databases are tracked already")
                 }
             } catch (t: Throwable) {
                 if (isFatal(t)) throw t

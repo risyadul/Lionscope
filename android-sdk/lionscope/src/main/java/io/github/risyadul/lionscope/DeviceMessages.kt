@@ -38,6 +38,7 @@ internal object DeviceMessages {
     private const val MAX_LAYOUT_PX = 999_999
     /** v8 text sizes as read (sp): the server's MAX_VIEW_TEXT_SIZE_SP. */
     private const val MAX_TEXT_SIZE_SP = 10_000.0
+    private const val MAX_JSON_SAFE_INTEGER = 9_007_199_254_740_991L
     private const val MATCH_PARENT = "match_parent"
     private const val WRAP_CONTENT = "wrap_content"
     private val LAYOUT_PX = Regex("-?\\d{1,6}px")
@@ -53,6 +54,7 @@ internal object DeviceMessages {
         protocolVersion: Int = DEVICE_PROTOCOL_VERSION,
         sdkVersion: String = Lionscope.VERSION,
         nonce: String? = null,
+        anchor: ClockAnchor? = null,
     ): String {
         val json = JsonWriter().beginObject()
             .name("type").value("hello")
@@ -66,11 +68,22 @@ internal object DeviceMessages {
             .name("refreshRateHz").value(refreshRateHz)
         // v7: the link proof's challenge (a fresh one per connection, see LinkProof).
         if (nonce != null && protocolVersion >= DEVICE_PROTOCOL_V7) json.name("nonce").value(nonce)
+        // v16: back-to-back clock anchor; older servers strip unknown hello fields.
+        if (anchor != null && protocolVersion >= DEVICE_PROTOCOL_V16) writeAnchor(json, anchor)
         return json.endObject().toString()
     }
 
-    /** A [ScreenKind.DESTINATION] is sent as `fragment` unless [negotiatedVersion] is v6 or later. */
-    fun screen(ts: Long, screen: ScreenRef?, negotiatedVersion: Int? = DEVICE_PROTOCOL_VERSION): String {
+    /**
+     * A [ScreenKind.DESTINATION] is sent as `fragment` unless [negotiatedVersion] is v6 or later.
+     * v16 adds optional [visit] and [monoNs], omitted on links below v16.
+     */
+    fun screen(
+        ts: Long,
+        screen: ScreenRef?,
+        negotiatedVersion: Int? = DEVICE_PROTOCOL_VERSION,
+        visit: Int? = null,
+        monoNs: Long? = null,
+    ): String {
         val json = JsonWriter().beginObject()
             .name("type").value("screen")
             .name("ts").value(ts)
@@ -83,6 +96,10 @@ internal object DeviceMessages {
                 .name("className").value(WireText.required(screen.className, MAX_NAME_LENGTH))
                 .name("kind").value(screenKind(screen.kind, negotiatedVersion))
                 .endObject()
+        }
+        if (DeviceLink.speaks(negotiatedVersion, DEVICE_PROTOCOL_V16)) {
+            if (visit != null && visit >= 1) json.name("visit").value(visit)
+            if (monoNs != null && monoNs >= 0L) json.name("monoNs").value(monoNs.toString())
         }
         return json.endObject().toString()
     }
@@ -100,11 +117,20 @@ internal object DeviceMessages {
         return json.endObject().toString()
     }
 
-    fun heartbeat(ts: Long, droppedMessages: Int): String = JsonWriter().beginObject()
-        .name("type").value("heartbeat")
-        .name("ts").value(ts)
-        .name("droppedMessages").value(droppedMessages)
-        .endObject().toString()
+    /** v16 adds an optional [anchor] pair, written only when [negotiatedVersion] is v16 or later. */
+    fun heartbeat(
+        ts: Long,
+        droppedMessages: Int,
+        anchor: ClockAnchor? = null,
+        negotiatedVersion: Int? = DEVICE_PROTOCOL_VERSION,
+    ): String {
+        val json = JsonWriter().beginObject()
+            .name("type").value("heartbeat")
+            .name("ts").value(ts)
+            .name("droppedMessages").value(droppedMessages)
+        if (anchor != null && DeviceLink.speaks(negotiatedVersion, DEVICE_PROTOCOL_V16)) writeAnchor(json, anchor)
+        return json.endObject().toString()
+    }
 
     /** v2. */
     fun stall(
@@ -400,6 +426,118 @@ internal object DeviceMessages {
             json.name("revision").value(revision)
         }
         return json.endObject().toString()
+    }
+
+    /**
+     * v16. One batch of spans within [maxLineBytes] UTF-8 bytes and at most [MAX_SPANS_PER_BATCH] entries.
+     * Trailing spans that do not fit are dropped and added to `dropped`.
+     */
+    fun spans(
+        anchor: ClockAnchor,
+        seq: Int,
+        dropped: Int,
+        spans: List<SdkSpan>,
+        maxLineBytes: Int = MAX_DEVICE_LINE_BYTES,
+    ): String {
+        val baseDropped = dropped.coerceAtLeast(0)
+        var kept = spans.take(MAX_SPANS_PER_BATCH)
+        while (true) {
+            val overflow = (spans.size - kept.size).coerceAtLeast(0)
+            val totalDropped = (baseDropped.toLong() + overflow.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            val line = spansLine(anchor, seq, totalDropped, kept)
+            if (kept.isEmpty() || StackFrames.utf8Length(line) <= maxLineBytes) return line
+            kept = kept.take(kept.size / 2)
+        }
+    }
+
+    private fun spansLine(anchor: ClockAnchor, seq: Int, dropped: Int, spans: List<SdkSpan>): String {
+        val json = JsonWriter().beginObject()
+            .name("type").value("spans")
+        writeAnchor(json, anchor)
+        json.name("seq").value(seq.coerceAtLeast(0))
+            .name("dropped").value(dropped.coerceAtLeast(0))
+            .name("spans").beginArray()
+        for (span in spans) {
+            json.beginObject()
+                .name("id").value(span.id.coerceAtLeast(1))
+            span.parent?.takeIf { it >= 1 }?.let { json.name("parent").value(it) }
+            span.visit?.takeIf { it >= 1 }?.let { json.name("visit").value(it) }
+            if (span.sectioned) json.name("sectioned").value(true)
+            if (span.startup) json.name("startup").value(true)
+            json.name("kind").value(span.kind.wire)
+                .name("name").value(WireText.required(span.name, MAX_SPAN_NAME_CHARS))
+            WireText.clean(span.lib, MAX_LIB_NAME_CHARS)?.let { json.name("lib").value(it) }
+            json.name("thread")
+            val tid = span.threadId
+            if (tid == null || tid < 1) json.value("main") else json.value(tid)
+            json.name("startNs").value(span.startNs.coerceAtLeast(0L).toString())
+                .name("durNs").value(span.durNs.coerceAtLeast(0L).toString())
+            span.ref?.http?.takeIf { it >= 1 }?.let { httpId ->
+                json.name("ref").beginObject().name("http").value(httpId).endObject()
+            }
+            json.endObject()
+        }
+        return json.endArray().endObject().toString()
+    }
+
+    /**
+     * v16. Per-visit inclusive method aggregates (at most [MAX_METHOD_STATS_ROWS] rows, fitting [maxLineBytes]).
+     * Trailing rows dropped to fit mark `truncated: true`.
+     */
+    fun methodStats(
+        visit: Int,
+        truncated: Boolean,
+        rows: List<MethodStatsRow>,
+        calls: Long? = null,
+        probeNsPerCall: Double? = null,
+        untracked: Long? = null,
+        maxLineBytes: Int = MAX_DEVICE_LINE_BYTES,
+    ): String {
+        var kept = rows.take(MAX_METHOD_STATS_ROWS)
+        while (true) {
+            val cut = truncated || kept.size < rows.size
+            val line = methodStatsLine(visit, cut, kept, calls, probeNsPerCall, untracked)
+            if (kept.isEmpty() || StackFrames.utf8Length(line) <= maxLineBytes) return line
+            kept = kept.take(kept.size / 2)
+        }
+    }
+
+    private fun methodStatsLine(
+        visit: Int,
+        truncated: Boolean,
+        rows: List<MethodStatsRow>,
+        calls: Long?,
+        probeNsPerCall: Double?,
+        untracked: Long?,
+    ): String {
+        val json = JsonWriter().beginObject()
+            .name("type").value("methodStats")
+            .name("visit").value(visit.coerceAtLeast(1))
+            .name("truncated").value(truncated)
+            .name("rows").beginArray()
+        for (row in rows) {
+            json.beginObject()
+                .name("lib").value(WireText.required(row.lib, MAX_LIB_NAME_CHARS))
+            WireText.clean(row.method, MAX_METHOD_NAME_CHARS)?.let { json.name("method").value(it) }
+            json.name("count").value(row.count.coerceIn(1L, MAX_JSON_SAFE_INTEGER))
+                .name("totalNs").value(row.totalNs.coerceAtLeast(0L).toString())
+                .name("maxNs").value(row.maxNs.coerceAtLeast(0L).toString())
+                .endObject()
+        }
+        json.endArray()
+        if (calls != null && calls >= 0L) json.name("calls").value(calls.coerceAtMost(MAX_JSON_SAFE_INTEGER))
+        if (probeNsPerCall != null && !probeNsPerCall.isNaN()) {
+            json.name("probeNsPerCall").value(probeNsPerCall.coerceIn(0.0, MAX_PROBE_NS_PER_CALL))
+        }
+        if (untracked != null && untracked >= 0L) json.name("untracked").value(untracked.coerceAtMost(MAX_JSON_SAFE_INTEGER))
+        return json.endObject().toString()
+    }
+
+    private fun writeAnchor(json: JsonWriter, anchor: ClockAnchor) {
+        json.name("anchor").beginObject()
+            .name("monoNs").value(anchor.monoNs.coerceAtLeast(0L).toString())
+            .name("wallMs").value(anchor.wallMs)
+            .endObject()
     }
 
     /**

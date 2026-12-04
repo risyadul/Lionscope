@@ -33,7 +33,7 @@ class DeviceMessagesTest {
             setOf(
                 "hello", "screen", "frames", "heartbeat", "stall", "strictmode", "inflate", "viewtree",
                 "inspectBegin", "inspectNodes", "inspectError", "httpRequest", "httpResponse", "mocksApplied", "viewPropertyResult",
-                "savedState", "liveActivities", "appStartup",
+                "savedState", "liveActivities", "appStartup", "spans", "methodStats",
             ),
             types,
         )
@@ -63,9 +63,9 @@ class DeviceMessagesTest {
     }
 
     @Test
-    fun helloAnnouncesProtocolVersionFifteen() {
-        assertEquals(15, DEVICE_PROTOCOL_VERSION)
-        assertEquals(DEVICE_PROTOCOL_V15, DEVICE_PROTOCOL_VERSION)
+    fun helloAnnouncesProtocolVersionSixteen() {
+        assertEquals(16, DEVICE_PROTOCOL_VERSION)
+        assertEquals(DEVICE_PROTOCOL_V16, DEVICE_PROTOCOL_VERSION)
     }
 
     @Test
@@ -556,15 +556,25 @@ class DeviceMessagesTest {
             protocolVersion = message.num("protocolVersion").toInt(),
             sdkVersion = message.str("sdkVersion"),
             nonce = message["nonce"] as String?,
+            anchor = (message["anchor"] as Map<*, *>?)?.toClockAnchor(),
         )
-        "screen" -> DeviceMessages.screen(message.num("ts").toLong(), (message["screen"] as Map<*, *>?)?.toScreenRef())
+        "screen" -> DeviceMessages.screen(
+            ts = message.num("ts").toLong(),
+            screen = (message["screen"] as Map<*, *>?)?.toScreenRef(),
+            visit = (message["visit"] as Double?)?.toInt(),
+            monoNs = (message["monoNs"] as String?)?.toLong(),
+        )
         "frames" -> DeviceMessages.frames(
             window = message.str("window"),
             intervalMs = message.num("intervalMs"),
             frames = (message["frames"] as List<*>).map { (it as Map<*, *>).toFrame() },
             droppedFrames = (message["droppedFrames"] as Double?)?.toInt() ?: 0,
         )
-        "heartbeat" -> DeviceMessages.heartbeat(message.num("ts").toLong(), message.num("droppedMessages").toInt())
+        "heartbeat" -> DeviceMessages.heartbeat(
+            ts = message.num("ts").toLong(),
+            droppedMessages = message.num("droppedMessages").toInt(),
+            anchor = (message["anchor"] as Map<*, *>?)?.toClockAnchor(),
+        )
         "stall" -> DeviceMessages.stall(
             ts = message.num("ts").toLong(),
             durationMs = message.num("durationMs"),
@@ -653,6 +663,9 @@ class DeviceMessagesTest {
                 dropped = message.num("dropped").toInt(),
                 originalValues = message.containsKey("requestComplete"),
                 bodyComplete = message["requestComplete"] != false,
+                lib = message["lib"] as String?,
+                startup = message["startup"] == true,
+                protocol16 = message.containsKey("lib") || message.containsKey("startup"),
             ),
         )
         "httpResponse" -> HttpMessages.httpResponse(
@@ -730,6 +743,20 @@ class DeviceMessagesTest {
             processInstanceId = message["processInstanceId"] as String?,
             revision = (message["revision"] as Double?)?.toInt(),
         )
+        "spans" -> DeviceMessages.spans(
+            anchor = (message["anchor"] as Map<*, *>).toClockAnchor(),
+            seq = message.num("seq").toInt(),
+            dropped = message.num("dropped").toInt(),
+            spans = (message["spans"] as List<*>).map { (it as Map<*, *>).toSdkSpan() },
+        )
+        "methodStats" -> DeviceMessages.methodStats(
+            visit = message.num("visit").toInt(),
+            truncated = message["truncated"] as Boolean,
+            rows = (message["rows"] as List<*>).map { (it as Map<*, *>).toMethodStatsRow() },
+            calls = (message["calls"] as Double?)?.toLong(),
+            probeNsPerCall = message["probeNsPerCall"] as Double?,
+            untracked = (message["untracked"] as Double?)?.toLong(),
+        )
         else -> error("Unknown type in golden line: $message")
     }
 
@@ -777,6 +804,34 @@ class DeviceMessagesTest {
         gpuMs = this["gpuMs"] as Double?,
         deadlineMs = this["deadlineMs"] as Double?,
         firstDraw = this["firstDraw"] as Boolean,
+    )
+
+    private fun Map<*, *>.toClockAnchor() = ClockAnchor(
+        monoNs = str("monoNs").toLong(),
+        wallMs = num("wallMs").toLong(),
+    )
+
+    private fun Map<*, *>.toSdkSpan() = SdkSpan(
+        id = num("id").toInt(),
+        kind = SpanKind.values().single { it.wire == str("kind") },
+        name = str("name"),
+        threadId = (this["thread"] as? Double)?.toInt(),
+        startNs = str("startNs").toLong(),
+        durNs = str("durNs").toLong(),
+        parent = (this["parent"] as Double?)?.toInt(),
+        visit = (this["visit"] as Double?)?.toInt(),
+        sectioned = this["sectioned"] == true,
+        startup = this["startup"] == true,
+        lib = this["lib"] as String?,
+        ref = (this["ref"] as Map<*, *>?)?.let { SpanRef(http = (it["http"] as Double?)?.toInt()) },
+    )
+
+    private fun Map<*, *>.toMethodStatsRow() = MethodStatsRow(
+        lib = str("lib"),
+        method = this["method"] as String?,
+        count = num("count").toLong(),
+        totalNs = str("totalNs").toLong(),
+        maxNs = str("maxNs").toLong(),
     )
 
     private fun Map<*, *>.str(key: String) = this[key] as String

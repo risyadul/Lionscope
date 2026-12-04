@@ -24,6 +24,8 @@ internal class HttpRequestRecord(
     val body: RawBody?,
     val mockId: String?,
     val dropped: Int,
+    val lib: String? = null,
+    val startup: Boolean = false,
 ) {
     fun sizeHint(): Int = RECORD_OVERHEAD + url.length + headersSize(headers) + bodySize(body)
 }
@@ -68,7 +70,12 @@ internal object HttpMessages {
     private val URL_SCHEME = Regex("^https?://", RegexOption.IGNORE_CASE)
 
     /** Null when the method is not an HTTP token of at most [MAX_HTTP_METHOD_CHARS] or the URL is not http(s). */
-    fun httpRequest(record: HttpRequestRecord, maxLineBytes: Int = MAX_HTTP_LINE_BYTES, originalValues: Boolean = false): String? {
+    fun httpRequest(
+        record: HttpRequestRecord,
+        maxLineBytes: Int = MAX_HTTP_LINE_BYTES,
+        originalValues: Boolean = false,
+        protocol16: Boolean = false,
+    ): String? {
         val body = record.body?.let { HttpBodies.decode(it, originalValues) }
         val raw = record.body
         val bodyComplete = raw == null || (
@@ -87,6 +94,9 @@ internal object HttpMessages {
             maxLineBytes = maxLineBytes,
             originalValues = originalValues,
             bodyComplete = bodyComplete,
+            lib = record.lib,
+            startup = record.startup,
+            protocol16 = protocol16,
         )
     }
 
@@ -102,10 +112,14 @@ internal object HttpMessages {
         maxLineBytes: Int = MAX_HTTP_LINE_BYTES,
         originalValues: Boolean = false,
         bodyComplete: Boolean = true,
+        lib: String? = null,
+        startup: Boolean = false,
+        protocol16: Boolean = false,
     ): String? {
         if (method.length > MAX_HTTP_METHOD_CHARS || !HttpText.isToken(method)) return null
         val wireUrl = wireUrl(url, originalValues) ?: return null
         val wireHeaders = wireHeaders(headers, originalValues)
+        val wireLib = if (protocol16) WireText.clean(lib, MAX_LIB_NAME_CHARS) else null
         return fitted(body, maxLineBytes) { fittedBody ->
             val json = JsonWriter().beginObject()
                 .name("type").value("httpRequest")
@@ -125,6 +139,10 @@ internal object HttpMessages {
                         HttpText.contentType(fittedBody.contentType) == fittedBody.contentType &&
                         StackFrames.utf8Length(fittedBody.text) <= MAX_HTTP_BODY_BYTES))
                 json.name("requestComplete").value(complete)
+            }
+            if (protocol16) {
+                wireLib?.let { json.name("lib").value(it) }
+                if (startup) json.name("startup").value(true)
             }
             json.endObject().toString()
         }
