@@ -10,5 +10,6 @@ export * from './network.ts';
 export * from './origins.ts';
 export * from './savedstates.ts';
 export * from './screens.ts';
+export * from './screenSummary.ts';
 export * from './stalls.ts';
 export * from './startup.ts';
