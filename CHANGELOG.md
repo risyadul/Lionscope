@@ -21,6 +21,12 @@ All notable changes to Lionscope are documented here. The format is based on
   `lionscopeCheck<Variant>Bundle` (AAB) release safety verification on `assemble<Variant>` and `bundle<Variant>`, the
   `lionscope {}` DSL with `-Plionscope.enabled=false` per-build off switch, and Gradle Plugin Portal publishing
   configuration (no bytecode transformations yet). See [The SDK](docs/sdk.md).
+- Per-screen-visit summary engine (`protocol/src/insights/screenSummary.ts`, ADR 0005): pure, dependency-free
+  summary helper shared by the dashboard and MCP covering time to ready (`Lionscope.reportFullyDrawn()`,
+  `Activity.reportFullyDrawn`, and an approximate settle heuristic), main-thread blocking, top libraries by
+  main-thread span self time, network by library with third-party marking, DB, inflation, jank (with API 29–30
+  and emulator notes), optional Perfetto GC/thread-state enrichment, and instrumentation overhead lower-bound
+  notes, working on both protocol 16 and pre-protocol-16 SDK streams without requiring Perfetto.
 
 ## [0.14.0] - 2026-12-03
 
