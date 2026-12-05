@@ -1,17 +1,27 @@
 package io.github.risyadul.lionscope
 
+import io.github.risyadul.lionscope.hooks.NavHooks
+import io.github.risyadul.lionscope.hooks.OkHttpHooks
+import io.github.risyadul.lionscope.hooks.RoomHooks
+import io.github.risyadul.lionscope.hooks.UrlHooks
+import io.github.risyadul.lionscope.probe.Probe
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.InputStream
 import java.lang.reflect.Modifier
 import java.net.InetAddress
+import java.net.Proxy
+import java.net.URL
 import java.net.URLClassLoader
+import java.net.URLConnection
 
 /**
  * `lionscope-noop` must keep the debug artifact's public API, so release builds compile against it unchanged. Its
@@ -21,10 +31,15 @@ import java.net.URLClassLoader
 class NoopParityTest {
 
     private val noopLoader: ClassLoader by lazy {
-        val dir = File(checkNotNull(System.getProperty("lionscope.noopClasses")) { "run via Gradle" })
-        assertTrue("no-op classes missing: $dir", File(dir, "io/github/risyadul/lionscope/Lionscope.class").isFile)
+        val raw = checkNotNull(System.getProperty("lionscope.noopClasses")) { "run via Gradle" }
+        val dirs = raw.split(File.pathSeparator).filter { it.isNotBlank() }.map(::File)
+        assertTrue(
+            "no-op classes missing in $dirs",
+            dirs.any { File(it, "io/github/risyadul/lionscope/Lionscope.class").isFile },
+        )
+        val urls = dirs.map { it.toURI().toURL() }.toTypedArray()
         val parent = javaClass.classLoader
-        object : URLClassLoader(arrayOf(dir.toURI().toURL()), parent) {
+        object : URLClassLoader(urls, parent) {
             override fun loadClass(name: String, resolve: Boolean): Class<*> = synchronized(this) {
                 if (!name.startsWith(PACKAGE)) return super.loadClass(name, resolve)
                 findLoadedClass(name) ?: findClass(name)
@@ -51,6 +66,103 @@ class NoopParityTest {
         assertTrue(api.contains("fun reportFullyDrawn(): void"))
         assertTrue(api.contains("fun markStartupMilestone(java.lang.String): void"))
         assertEquals(api, publicApi(noop))
+    }
+
+    @Test
+    fun theNoopArtifactHasTheSameProbeAndHookAbi() {
+        val abiClasses = listOf(
+            Probe::class.java to "$PACKAGE.probe.Probe",
+            OkHttpHooks::class.java to "$PACKAGE.hooks.OkHttpHooks",
+            UrlHooks::class.java to "$PACKAGE.hooks.UrlHooks",
+            RoomHooks::class.java to "$PACKAGE.hooks.RoomHooks",
+            NavHooks::class.java to "$PACKAGE.hooks.NavHooks",
+        )
+        for ((debugClass, className) in abiClasses) {
+            val noopClass = noopLoader.loadClass(className)
+            assertTrue("expected noop class loader for $className", noopClass.classLoader === noopLoader)
+            assertEquals("ABI mismatch for $className", publicApi(debugClass), publicApi(noopClass))
+        }
+
+        val probeApi = publicApi(Probe::class.java)
+        assertEquals(
+            setOf(
+                "val OFF: long",
+                "fun i(): long",
+                "fun o(long, int): void",
+                "fun ci(): long",
+                "fun co(long, int): void",
+            ),
+            probeApi,
+        )
+        assertEquals(
+            setOf("fun interceptors(java.lang.Object, java.util.List): java.util.List"),
+            publicApi(OkHttpHooks::class.java),
+        )
+        assertEquals(
+            setOf(
+                "fun openConnection(java.net.URL): java.net.URLConnection",
+                "fun openConnection(java.net.URL, java.net.Proxy): java.net.URLConnection",
+                "fun openStream(java.net.URL): java.io.InputStream",
+            ),
+            publicApi(UrlHooks::class.java),
+        )
+        assertEquals(
+            setOf("fun built(java.lang.Object): void"),
+            publicApi(RoomHooks::class.java),
+        )
+        assertEquals(
+            setOf("fun created(java.lang.Object): void"),
+            publicApi(NavHooks::class.java),
+        )
+    }
+
+    @Test
+    fun theNoopProbeAndHookStubsDegradeSafely() {
+        val noopProbe = noopLoader.loadClass("$PACKAGE.probe.Probe")
+        assertEquals(Probe.OFF, noopProbe.getField("OFF").getLong(null))
+        assertEquals(Probe.OFF, noopProbe.getMethod("i").invoke(null))
+        assertEquals(Probe.OFF, noopProbe.getMethod("ci").invoke(null))
+        noopProbe.getMethod("o", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(null, Probe.OFF, 42)
+        noopProbe.getMethod("co", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(null, Probe.OFF, 42)
+
+        val noopOkHttp = noopLoader.loadClass("$PACKAGE.hooks.OkHttpHooks")
+        val list = listOf("a", "b")
+        assertSame(list, noopOkHttp.getMethod("interceptors", Any::class.java, List::class.java).invoke(null, Any(), list))
+        assertSame(list, OkHttpHooks.interceptors(Any(), list))
+
+        val noopRoom = noopLoader.loadClass("$PACKAGE.hooks.RoomHooks")
+        noopRoom.getMethod("built", Any::class.java).invoke(null, Any())
+        RoomHooks.built(Any())
+
+        val noopNav = noopLoader.loadClass("$PACKAGE.hooks.NavHooks")
+        noopNav.getMethod("created", Any::class.java).invoke(null, Any())
+        NavHooks.created(Any())
+
+        val server = MockWebServer().apply { start(InetAddress.getByName("127.0.0.1"), 0) }
+        try {
+            server.enqueue(MockResponse().setBody("noop-url"))
+            server.enqueue(MockResponse().setBody("noop-proxy"))
+            server.enqueue(MockResponse().setBody("noop-stream"))
+            server.enqueue(MockResponse().setBody("debug-url"))
+            server.enqueue(MockResponse().setBody("debug-stream"))
+
+            val url = server.url("/ping").toUrl()
+            val noopUrl = noopLoader.loadClass("$PACKAGE.hooks.UrlHooks")
+            val conn1 = noopUrl.getMethod("openConnection", URL::class.java).invoke(null, url) as URLConnection
+            assertEquals("noop-url", conn1.getInputStream().bufferedReader().use { it.readText() })
+
+            val conn2 = noopUrl.getMethod("openConnection", URL::class.java, Proxy::class.java)
+                .invoke(null, url, Proxy.NO_PROXY) as URLConnection
+            assertEquals("noop-proxy", conn2.getInputStream().bufferedReader().use { it.readText() })
+
+            val stream1 = noopUrl.getMethod("openStream", URL::class.java).invoke(null, url) as InputStream
+            assertEquals("noop-stream", stream1.bufferedReader().use { it.readText() })
+
+            assertEquals("debug-url", UrlHooks.openConnection(url).getInputStream().bufferedReader().use { it.readText() })
+            assertEquals("debug-stream", UrlHooks.openStream(url).bufferedReader().use { it.readText() })
+        } finally {
+            server.shutdown()
+        }
     }
 
     @Test

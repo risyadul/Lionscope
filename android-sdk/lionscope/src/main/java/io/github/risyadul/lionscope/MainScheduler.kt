@@ -36,7 +36,10 @@ internal interface LinkPort {
     /** Counts welcomed connections (the current one's number): an answer must go out on its request's connection. */
     val connection: Int
 
-    fun onScreen(ts: Long, screen: ScreenRef?)
+    fun onScreen(ts: Long, screen: ScreenRef?, visit: Int? = null, monoNs: Long? = null)
+
+    /** Re-enqueues the latest non-null screen on an already-welcomed link (used if deferred startup replay is skipped). */
+    fun resendCurrentScreen() = Unit
 
     fun setForeground(foreground: Boolean)
 

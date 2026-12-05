@@ -3,15 +3,17 @@ package io.github.risyadul.lionscope
 /**
  * `StackTraceElement`s → wire [StackFrame]s (innermost first; text is cleaned and capped by the encoders, see
  * [WireText]). Each run of the SDK's own frames collapses into one [SDK_FRAME], so a block caused by the SDK stays
- * visible without its internals; at most [MAX_STACK_FRAMES] are kept. Only classes directly in the SDK package count
- * as the SDK's own, so an app that lives below it (like the sample, `io.github.risyadul.lionscope.sample`) keeps its
- * frames.
+ * visible without its internals; at most [MAX_STACK_FRAMES] are kept. Only classes directly in the SDK package or its
+ * own runtime subpackages (`probe`, `hooks`, `internal`) count as the SDK's own, so an app that lives below it (like
+ * the sample, `io.github.risyadul.lionscope.sample`) keeps its frames.
  */
 internal object StackFrames {
     /** [consumed]: how many of the stack's elements [frames] stand for (the rest were cut). */
     class Mapped(val frames: List<StackFrame>, val truncated: Boolean, val consumed: Int = frames.size)
 
     private const val SDK_PACKAGE_PREFIX = "io.github.risyadul.lionscope."
+    /** SDK-owned subpackages matching `LionscopePackages` in the Gradle plugin (never sibling app packages like `sample`). */
+    private val SDK_SUBPACKAGES = setOf("probe", "hooks", "internal")
     /** `StackTraceElement.lineNumber` of a native method; other negative values mean unknown. */
     private const val NATIVE_LINE = -2
 
@@ -38,8 +40,12 @@ internal object StackFrames {
         return Mapped(frames, truncated = longer, consumed = stack.size)
     }
 
-    fun isSdkClass(className: String): Boolean =
-        className.startsWith(SDK_PACKAGE_PREFIX) && className.indexOf('.', SDK_PACKAGE_PREFIX.length) < 0
+    fun isSdkClass(className: String): Boolean {
+        if (!className.startsWith(SDK_PACKAGE_PREFIX)) return false
+        val nextDot = className.indexOf('.', SDK_PACKAGE_PREFIX.length)
+        if (nextDot < 0) return true
+        return className.substring(SDK_PACKAGE_PREFIX.length, nextDot) in SDK_SUBPACKAGES
+    }
 
     /**
      * Encodes the line with [encode]; while it is longer than [MAX_DEVICE_LINE_BYTES] (only possible with very long

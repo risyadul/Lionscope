@@ -29,6 +29,7 @@ internal class DeviceLink(
     private val newNonce: () -> String = LinkProof::newNonce,
     private val withheld: WithheldMessages = WithheldMessages(),
     private val nanoTime: () -> Long = System::nanoTime,
+    private val suppressV16ScreenResend: () -> Boolean = { false },
 ) : LinkPort {
     /** True while a socket is open; items sent while disconnected are discarded (not counted as drops). */
     @Volatile
@@ -62,7 +63,7 @@ internal class DeviceLink(
         private set
 
     @Volatile
-    private var currentScreen: ScreenRef? = null
+    private var currentScreen: ScreenEvent? = null
 
     @Volatile
     private var loggedState = LinkState.DISCONNECTED
@@ -139,10 +140,21 @@ internal class DeviceLink(
     }
 
     /** Records the top screen (re-sent after every reconnect); encoding happens on the link thread. */
-    override fun onScreen(ts: Long, screen: ScreenRef?) {
-        currentScreen = screen
-        if (isConnected) queue.offer(ScreenEvent(ts, screen))
+    override fun onScreen(ts: Long, screen: ScreenRef?, visit: Int?, monoNs: Long?) {
+        val event = ScreenEvent(ts, screen, visit, monoNs)
+        currentScreen = event
+        if (isConnected) queue.offer(event)
     }
+
+    override fun resendCurrentScreen() {
+        val event = currentScreen ?: return
+        if (event.screen != null && isConnected && isWelcomed) {
+            queue.offer(stampedScreenResend(event))
+        }
+    }
+
+    private fun stampedScreenResend(event: ScreenEvent): ScreenEvent =
+        ScreenEvent(clock(), event.screen, event.visit, nanoTime())
 
     override fun setForeground(foreground: Boolean) = stateLock.withLock {
         policy.onForeground(foreground, clock())
@@ -246,17 +258,26 @@ internal class DeviceLink(
     private fun pump(session: Session, out: BufferedWriter) {
         out.writeLine(helloLine(session.nonce))
         // Before `welcome` no version is agreed: a destination waits for it, so a v6 server gets its real kind.
-        currentScreen?.takeIf { it.kind != ScreenKind.DESTINATION }?.let {
+        // Non-destination screens still go out stamped at `clock()` so links older than v16 keep their pre-#76 wire
+        // order; v16 servers upgrade this open pre-welcome visit in place when the post-welcome visit id arrives.
+        currentScreen?.screen?.takeIf { it.kind != ScreenKind.DESTINATION }?.let {
             out.writeLine(DeviceMessages.screen(clock(), it, negotiatedVersion = null))
         }
         out.flush()
         val batch = ArrayList<Any>(DRAIN_BATCH)
         var nextHeartbeat = clock() + heartbeatIntervalMs
         val onWithheld = { withheld.add(connection) }
+        var lastSentScreenEvent: ScreenEvent? = null
         while (!session.closed) {
             queue.drainTo(batch, DRAIN_BATCH, (nextHeartbeat - clock()).coerceAtLeast(0))
             if (session.closed) return
-            for (item in batch) encode(item, negotiatedVersion, isServerVerified, onWithheld)?.let { out.writeLine(it) }
+            for (item in batch) {
+                if (item is ScreenEvent && item === lastSentScreenEvent) continue
+                encode(item, negotiatedVersion, isServerVerified, onWithheld)?.let {
+                    if (item is ScreenEvent) lastSentScreenEvent = item
+                    out.writeLine(it)
+                }
+            }
             batch.clear()
             val now = clock()
             if (now >= nextHeartbeat) {
@@ -378,12 +399,28 @@ internal class DeviceLink(
             // `mode` exists from v5 on; below it every welcome is a session.
             val session = !(welcome.inspectOnly && speaks(version, DEVICE_PROTOCOL_V5))
             stateLock.withLock { policy.onWelcome(clock()) }
-            currentScreen?.takeIf { it.kind == ScreenKind.DESTINATION }?.let { queue.offer(ScreenEvent(clock(), it)) }
+            val latestScreen = currentScreen
+            if (!speaks(version, DEVICE_PROTOCOL_V16)) {
+                latestScreen?.screen?.takeIf { it.kind == ScreenKind.DESTINATION }?.let {
+                    queue.offer(ScreenEvent(clock(), it))
+                }
+            }
             logState(LinkState.CONNECTED)
             setWelcomed(true)
-            if (!session) return
-            // Before the session listeners run: network capture follows this.
+            if (!session) {
+                if (speaks(version, DEVICE_PROTOCOL_V16) && latestScreen?.screen != null) {
+                    queue.offer(stampedScreenResend(latestScreen))
+                }
+                return
+            }
+            // Before the session listeners run: network capture and timeline recorder follow this.
             isServerVerified = speaks(version, DEVICE_PROTOCOL_V7) && isProven(welcome)
+            if (speaks(version, DEVICE_PROTOCOL_V16) && latestScreen?.screen != null) {
+                val deferToStartupReplay = isServerVerified && suppressV16ScreenResend()
+                if (!deferToStartupReplay) {
+                    queue.offer(stampedScreenResend(latestScreen))
+                }
+            }
             setSession(true)
         }
 
@@ -409,7 +446,14 @@ internal class DeviceLink(
     }
 
     /** A screen change waiting to be encoded on the link thread. */
-    private class ScreenEvent(val ts: Long, val screen: ScreenRef?)
+    private class ScreenEvent(
+        val ts: Long,
+        val screen: ScreenRef?,
+        val visit: Int? = null,
+        val monoNs: Long? = null,
+    ) {
+        constructor(ts: Long, screen: ScreenRef?) : this(ts, screen, null, null)
+    }
 
     /**
      * A message of v2 or later ([minVersion]), encoded on the link thread only if the connection it ends up on
@@ -452,7 +496,7 @@ internal class DeviceLink(
             is ScreenEvent -> if (item.screen?.kind == ScreenKind.DESTINATION && negotiatedVersion == null) {
                 null
             } else {
-                DeviceMessages.screen(item.ts, item.screen, negotiatedVersion)
+                DeviceMessages.screen(item.ts, item.screen, negotiatedVersion, item.visit, item.monoNs)
             }
             is V2Item -> when {
                 !speaks(negotiatedVersion, item.minVersion) -> null
