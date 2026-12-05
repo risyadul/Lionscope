@@ -2057,6 +2057,11 @@ export type ServerMessage =
    * previous open span at `span.start` and append. Snapshots hold the authoritative list.
    */
   | { type: 'screen'; span: ScreenSpan }
+  /**
+   * Authoritative replacement of the session's `screens` span list without touching other live metric buffers
+   * (emitted when a Protocol 16 startup replay discards or lowers an open pre-welcome placeholder span).
+   */
+  | { type: 'screens'; screens: ScreenSpan[] }
   | { type: 'breakdown'; sample: FrameBreakdownSample }
   | { type: 'stall'; sample: StallSample }
   | { type: 'strictmode'; sample: StrictModeSample }
