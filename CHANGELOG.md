@@ -18,10 +18,10 @@ All notable changes to Lionscope are documented here. The format is based on
   untouched, tee bodies up to 64 KiB under the existing body/redaction/original-values policy, record failures
   behind non-throwing header accessors, finalize unclosed streams and headers-only exchanges cleanly via a bounded
   pending tracker (keeping late body reads open for up to 15 s while a lazy daemon `ReferenceQueue` reaper drains
-  GC'd wrappers/streams without further traffic, still-reachable headers-only exchanges finalize after 15 s with
-  headers timing and `text = null`, cap eviction prioritizes idle exchanges first, abandoned opened streams end at
-  their last-read timestamp, and graceful session end flushes pending responses before the link closes so `api` spans
-  never leak), attribute `lib` and emit linked `api` semantic
+  GC'd wrappers/streams without further traffic and still-reachable headers-only exchanges finalize after 15 s with
+  headers timing and `text = null` while the session is live, cap eviction prioritizes idle exchanges first, abandoned
+  opened streams end at their last-read timestamp, and session end clears remaining pending exchanges locally so `api`
+  spans never leak, though exchanges still pending when the session stops may not reach the server), attribute `lib` and emit linked `api` semantic
   spans on Protocol 16, and enforce `lionscope { network { excludePackages(...); excludeHosts(...) } }` across
   both `HttpURLConnection` and OkHttp (builder-site client marking for OkHttp package exclusions, call-site
   skipping for `HttpURLConnection`, and metadata-only host exclusions with request bodies gated on the original

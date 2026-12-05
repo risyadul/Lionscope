@@ -56,14 +56,14 @@ untouched. Request and response streams are teed with the same 64 KB text-body c
 calling library's `lib` label and emits a linked `api` span. Unclosed response streams finish when read to EOF,
 when exact `Content-Length` bytes are read, when `disconnect()` is called, or when reclaimed; exchanges stay open
 until stream close or `disconnect()` so late body reads after reading `responseCode`/headers are still captured.
-For headers-only exchanges where no stream is ever opened: a lazily started daemon reaper thread drains garbage-collected
-wrappers on its own (requiring no further `HttpURLConnection` activity), and any still-reachable headers-only exchange
-finalizes automatically after a 15 s idle timeout with headers timing and a body-not-captured marker (`text = null`;
-late reads opened within 15 s cancel the timeout and capture the full body, while streams opened after 15 s pass
-through uncaptured). A 64-entry pending cap (evicting idle exchanges before active streams) and graceful session-end
-flushing before the link closes finalize remaining exchanges so `api` spans never leak; abandoned opened streams use
-their last-read timestamp rather than reap time. Mocks apply to OkHttp requests only, not
-`HttpURLConnection`.
+For headers-only exchanges where no stream is ever opened: while the session is live, a lazily started daemon reaper
+thread drains garbage-collected wrappers on its own (requiring no further `HttpURLConnection` activity), and any
+still-reachable headers-only exchange finalizes automatically after a 15 s idle timeout with headers timing and a
+body-not-captured marker (`text = null`; late reads opened within 15 s cancel the timeout and capture the full body,
+while streams opened after 15 s pass through uncaptured). A 64-entry pending cap evicts idle exchanges before active
+streams, and abandoned opened streams use their last-read timestamp rather than reap time. Session end clears any
+remaining pending exchanges locally so `api` spans never leak, though exchanges still pending when the session stops
+may not reach the server and appear as `lost`. Mocks apply to OkHttp requests only, not `HttpURLConnection`.
 
 **Third-party traffic and exclusions.** Automatic capture includes third-party SDK HTTP(S) traffic. Configure
 exclusions or per-call-site switches under `lionscope { network { ... } }`:

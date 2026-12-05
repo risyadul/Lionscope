@@ -94,12 +94,14 @@ excludeHosts(...) } }`. On protocol 16 links `lib` attribution uses Retrofit's `
   up to 64 KB. Bodies are captured up to 64 KB and only for text types; Brotli and zstd bodies are not decoded. A
   response the app closes before its end is shown as truncated. For OkHttp, a response whose body the app never
   reads to the end or closes stays pending; `HttpURLConnection` exchanges stay open until stream close or
-  `disconnect()` so late body reads after reading `responseCode`/headers are still captured within 15 s, while a
-  lazily started daemon `ReferenceQueue` reaper finalizes garbage-collected wrappers/streams without further traffic,
-  still-reachable headers-only exchanges finalize after a 15 s idle timeout with headers timing and `text = null`
-  (streams opened later pass through uncaptured), pending `HttpURLConnection` exchanges are capped at 64, and
-  graceful session end flushes remaining exchanges before the link closes so abandoned connections do not leak memory
-  or open `api` spans. Abandoned opened streams record the timestamp of their last read rather than reap time. When
+  `disconnect()` so late body reads after reading `responseCode`/headers are still captured within 15 s. While the
+  session is live, a lazily started daemon `ReferenceQueue` reaper finalizes garbage-collected wrappers/streams without
+  further traffic, and still-reachable headers-only exchanges finalize after a 15 s idle timeout with headers timing and
+  `text = null` (streams opened later pass through uncaptured). Pending `HttpURLConnection` exchanges are capped at 64,
+  and session end clears remaining pending exchanges locally so abandoned connections do not leak memory or open `api`
+  spans; exchanges still pending when the session stops may not reach the server (the server stops accepting lines after
+  sending `bye` and ends the network store before closing the link, marking them `lost`). Abandoned opened streams
+  record the timestamp of their last read rather than reap time. When
   the 64-entry cap is exceeded, finished and oldest idle (unopened) exchanges are finalized first; only when more
   than 64 active open streams run concurrently is the oldest active stream finalized early with its partial body
   marked truncated. For `excludeHosts`, request bodies are gated on the original request host (because `httpRequest`
