@@ -2,6 +2,7 @@ package io.github.risyadul.lionscope.gradle.hooks;
 
 import com.android.build.api.instrumentation.ClassContext;
 import com.android.build.api.instrumentation.ClassData;
+import io.github.risyadul.lionscope.gradle.LionscopeExtension;
 import org.objectweb.asm.ClassVisitor;
 
 /**
@@ -18,6 +19,19 @@ public interface ClassHook {
      * @return hook identifier
      */
     String id();
+
+    /**
+     * Returns {@code true} if this hook's DSL switch in {@code extension} allows it to run.
+     *
+     * <p>Used at variant configuration time so {@code LionscopeGradlePlugin} can skip registering AGP's ASM
+     * transform pass entirely when every registered hook is disabled via DSL.
+     *
+     * @param extension Lionscope Gradle extension
+     * @return {@code true} if the hook is enabled in the DSL
+     */
+    default boolean isDslEnabled(LionscopeExtension extension) {
+        return true;
+    }
 
     /**
      * Returns {@code true} if this hook is enabled for the current build's {@link HookConfig} and resolved

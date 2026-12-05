@@ -1,5 +1,6 @@
 package io.github.risyadul.lionscope.gradle.compat;
 
+import io.github.risyadul.lionscope.gradle.hooks.HookClassVisitorFactory;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -118,7 +119,15 @@ public final class CompatHarness {
                 d8Warnings,
                 durationMs);
 
-        // Verify Lionscope's order-probe visitor ran and AGP preserved plugin application order.
+        // Verify both Lionscope's real HookClassVisitorFactory and order-probe visitor ran in plugin apply order.
+        int hookIndex = visitors.indexOf(HookClassVisitorFactory.class.getName());
+        if (hookIndex < 0) {
+            throw new AssertionError(
+                    "Expected HookClassVisitorFactory in AGP visitorsList for "
+                            + scenario.id()
+                            + ", got: "
+                            + visitors);
+        }
         int probeIndex = visitors.indexOf(LionscopeOrderProbeVisitorFactory.class.getName());
         if (probeIndex < 0) {
             throw new AssertionError(
@@ -127,7 +136,19 @@ public final class CompatHarness {
                             + ", got: "
                             + visitors);
         }
+        assertVisitorOrderMatchesApplyOrder(scenario, visitors, hookIndex, runtimeObs, executedTasks);
         assertVisitorOrderMatchesApplyOrder(scenario, visitors, probeIndex, runtimeObs, executedTasks);
+
+        // Verify Lionscope's OkHttp exit hook survived D8 and every third-party plugin transform.
+        if (!dex.invocationsFrom("okhttp3.OkHttpClient")
+                .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors")) {
+            throw new AssertionError(
+                    "Expected okhttp3.OkHttpClient to invoke io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors "
+                            + "in "
+                            + scenario.id()
+                            + ", invocations were: "
+                            + dex.invocationsFrom("okhttp3.OkHttpClient"));
+        }
 
         // Verify each third-party plugin in the scenario actually applied its transformation.
         for (CompatPluginSpec spec : scenario.plugins()) {
@@ -699,6 +720,21 @@ public final class CompatHarness {
                     || inv.contains("jacoco")
                     || inv.contains("lionscope")) {
                 sb.append("  ").append(inv).append("\n");
+            }
+        }
+        sb.append("okHttpClientDexInvocations:\n");
+        for (String inv : result.dex().invocationsFrom("okhttp3.OkHttpClient")) {
+            if (inv.contains("lionscope") || inv.contains("sentry") || inv.contains("newrelic") || inv.contains("FirebasePerf")) {
+                sb.append("  ").append(inv).append("\n");
+            }
+        }
+        sb.append("realCallGetResponseWithInterceptorChainDexInvocations:\n");
+        for (Map.Entry<String, List<String>> entry : result.dex()
+                .methodInvocationsMatching("okhttp3.internal.connection.RealCall", "getResponseWithInterceptorChain")
+                .entrySet()) {
+            sb.append("  method=").append(entry.getKey()).append("\n");
+            for (String call : entry.getValue()) {
+                sb.append("    ").append(call).append("\n");
             }
         }
         Files.writeString(

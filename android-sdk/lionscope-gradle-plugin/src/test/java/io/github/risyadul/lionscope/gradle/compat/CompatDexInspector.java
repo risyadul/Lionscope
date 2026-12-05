@@ -5,11 +5,13 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
@@ -29,16 +31,19 @@ public final class CompatDexInspector {
     private final Map<String, String> classToSuperclass;
     private final Map<String, Set<String>> classMethods;
     private final Map<String, Set<String>> classInvocations;
+    private final Map<String, Map<String, List<String>>> methodInvocations;
     private final int dexFileCount;
 
     private CompatDexInspector(
             Map<String, String> classToSuperclass,
             Map<String, Set<String>> classMethods,
             Map<String, Set<String>> classInvocations,
+            Map<String, Map<String, List<String>>> methodInvocations,
             int dexFileCount) {
         this.classToSuperclass = Collections.unmodifiableMap(classToSuperclass);
         this.classMethods = Collections.unmodifiableMap(classMethods);
         this.classInvocations = Collections.unmodifiableMap(classInvocations);
+        this.methodInvocations = Collections.unmodifiableMap(methodInvocations);
         this.dexFileCount = dexFileCount;
     }
 
@@ -46,6 +51,7 @@ public final class CompatDexInspector {
         Map<String, String> superclasses = new LinkedHashMap<>();
         Map<String, Set<String>> methods = new LinkedHashMap<>();
         Map<String, Set<String>> invocations = new LinkedHashMap<>();
+        Map<String, Map<String, List<String>>> perMethodInvocations = new LinkedHashMap<>();
         int dexCount = 0;
 
         try (ZipFile zip = new ZipFile(apkFile.toFile())) {
@@ -55,7 +61,13 @@ public final class CompatDexInspector {
                 if (!entry.isDirectory() && isPackagedDexEntry(entry.getName())) {
                     dexCount++;
                     try (InputStream in = zip.getInputStream(entry)) {
-                        parseDex(entry.getName(), in.readAllBytes(), superclasses, methods, invocations);
+                        parseDex(
+                                entry.getName(),
+                                in.readAllBytes(),
+                                superclasses,
+                                methods,
+                                invocations,
+                                perMethodInvocations);
                     }
                 }
             }
@@ -63,15 +75,16 @@ public final class CompatDexInspector {
         if (dexCount == 0) {
             throw new IOException("No classes*.dex entries found in APK: " + apkFile);
         }
-        return new CompatDexInspector(superclasses, methods, invocations, dexCount);
+        return new CompatDexInspector(superclasses, methods, invocations, perMethodInvocations, dexCount);
     }
 
     public static CompatDexInspector inspectDexBytes(String label, byte[] dex) throws IOException {
         Map<String, String> superclasses = new LinkedHashMap<>();
         Map<String, Set<String>> methods = new LinkedHashMap<>();
         Map<String, Set<String>> invocations = new LinkedHashMap<>();
-        parseDex(label, dex, superclasses, methods, invocations);
-        return new CompatDexInspector(superclasses, methods, invocations, 1);
+        Map<String, Map<String, List<String>>> perMethodInvocations = new LinkedHashMap<>();
+        parseDex(label, dex, superclasses, methods, invocations, perMethodInvocations);
+        return new CompatDexInspector(superclasses, methods, invocations, perMethodInvocations, 1);
     }
 
     public int dexFileCount() {
@@ -95,6 +108,24 @@ public final class CompatDexInspector {
      */
     public Set<String> invocationsFrom(String callerFqcn) {
         return classInvocations.getOrDefault(callerFqcn, Collections.emptySet());
+    }
+
+    /**
+     * Returns invoked method signatures ({@code fqcn.methodName}) in bytecode instruction order for every method
+     * on {@code callerFqcn} whose name starts with {@code methodNamePrefix}.
+     */
+    public Map<String, List<String>> methodInvocationsMatching(String callerFqcn, String methodNamePrefix) {
+        Map<String, List<String>> byMethod = methodInvocations.get(callerFqcn);
+        if (byMethod == null || byMethod.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, List<String>> matched = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> entry : byMethod.entrySet()) {
+            if (entry.getKey().startsWith(methodNamePrefix)) {
+                matched.put(entry.getKey(), Collections.unmodifiableList(entry.getValue()));
+            }
+        }
+        return matched;
     }
 
     /** Returns {@code true} if any class matching {@code callerPrefix} invokes a target matching {@code targetPrefix}. */
@@ -153,7 +184,8 @@ public final class CompatDexInspector {
             byte[] dex,
             Map<String, String> superclasses,
             Map<String, Set<String>> methods,
-            Map<String, Set<String>> invocations)
+            Map<String, Set<String>> invocations,
+            Map<String, Map<String, List<String>>> perMethodInvocations)
             throws IOException {
         if (dex.length < 112 || dex[0] != 'd' || dex[1] != 'e' || dex[2] != 'x' || dex[3] != '\n') {
             throw new IOException("Invalid DEX header in " + sourceName);
@@ -195,7 +227,17 @@ public final class CompatDexInspector {
             }
             Set<String> classMethodSet = methods.computeIfAbsent(className, k -> new LinkedHashSet<>());
             Set<String> classInvokeSet = invocations.computeIfAbsent(className, k -> new LinkedHashSet<>());
-            scanClassData(dex, buf, classDataOff, methodNames, methodFullNames, classMethodSet, classInvokeSet);
+            Map<String, List<String>> classMethodInvokeMap =
+                    perMethodInvocations.computeIfAbsent(className, k -> new LinkedHashMap<>());
+            scanClassData(
+                    dex,
+                    buf,
+                    classDataOff,
+                    methodNames,
+                    methodFullNames,
+                    classMethodSet,
+                    classInvokeSet,
+                    classMethodInvokeMap);
         }
     }
 
@@ -206,7 +248,8 @@ public final class CompatDexInspector {
             String[] methodNames,
             String[] methodFullNames,
             Set<String> classMethodSet,
-            Set<String> classInvokeSet) {
+            Set<String> classInvokeSet,
+            Map<String, List<String>> classMethodInvokeMap) {
         int[] cursor = new int[] {classDataOff};
         int staticFieldsSize = readUleb128(dex, cursor);
         int instanceFieldsSize = readUleb128(dex, cursor);
@@ -217,8 +260,26 @@ public final class CompatDexInspector {
             readUleb128(dex, cursor);
             readUleb128(dex, cursor);
         }
-        scanEncodedMethods(dex, buf, cursor, directMethodsSize, methodNames, methodFullNames, classMethodSet, classInvokeSet);
-        scanEncodedMethods(dex, buf, cursor, virtualMethodsSize, methodNames, methodFullNames, classMethodSet, classInvokeSet);
+        scanEncodedMethods(
+                dex,
+                buf,
+                cursor,
+                directMethodsSize,
+                methodNames,
+                methodFullNames,
+                classMethodSet,
+                classInvokeSet,
+                classMethodInvokeMap);
+        scanEncodedMethods(
+                dex,
+                buf,
+                cursor,
+                virtualMethodsSize,
+                methodNames,
+                methodFullNames,
+                classMethodSet,
+                classInvokeSet,
+                classMethodInvokeMap);
     }
 
     private static void scanEncodedMethods(
@@ -229,26 +290,37 @@ public final class CompatDexInspector {
             String[] methodNames,
             String[] methodFullNames,
             Set<String> classMethodSet,
-            Set<String> classInvokeSet) {
+            Set<String> classInvokeSet,
+            Map<String, List<String>> classMethodInvokeMap) {
         int methodIdx = 0;
         for (int i = 0; i < count; i++) {
             methodIdx += readUleb128(dex, cursor);
             readUleb128(dex, cursor); // access_flags
             int codeOff = readUleb128(dex, cursor);
+            String currentMethodName = null;
             if (methodIdx >= 0 && methodIdx < methodNames.length) {
-                classMethodSet.add(methodNames[methodIdx]);
+                currentMethodName = methodNames[methodIdx];
+                classMethodSet.add(currentMethodName);
             }
             if (codeOff == 0) {
                 continue;
             }
+            List<String> methodCalls = currentMethodName != null
+                    ? classMethodInvokeMap.computeIfAbsent(currentMethodName, k -> new ArrayList<>())
+                    : null;
             int insnsSize = buf.getInt(codeOff + 12);
             int insnsByteOff = codeOff + 16;
-            scanInstructions(buf, insnsByteOff, insnsSize, methodFullNames, classInvokeSet);
+            scanInstructions(buf, insnsByteOff, insnsSize, methodFullNames, classInvokeSet, methodCalls);
         }
     }
 
     private static void scanInstructions(
-            ByteBuffer buf, int insnsByteOff, int insnsSize, String[] methodFullNames, Set<String> classInvokeSet) {
+            ByteBuffer buf,
+            int insnsByteOff,
+            int insnsSize,
+            String[] methodFullNames,
+            Set<String> classInvokeSet,
+            List<String> methodCalls) {
         int pc = 0;
         while (pc < insnsSize) {
             int firstUnit = buf.getShort(insnsByteOff + pc * 2) & 0xFFFF;
@@ -263,7 +335,11 @@ public final class CompatDexInspector {
             if (isMethodInvokeOpcode(opcode) && pc + 1 < insnsSize) {
                 int targetMethodIdx = buf.getShort(insnsByteOff + (pc + 1) * 2) & 0xFFFF;
                 if (targetMethodIdx < methodFullNames.length) {
-                    classInvokeSet.add(methodFullNames[targetMethodIdx]);
+                    String target = methodFullNames[targetMethodIdx];
+                    classInvokeSet.add(target);
+                    if (methodCalls != null) {
+                        methodCalls.add(target);
+                    }
                 }
             }
 

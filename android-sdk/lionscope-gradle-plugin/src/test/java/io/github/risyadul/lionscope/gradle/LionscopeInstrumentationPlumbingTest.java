@@ -134,9 +134,10 @@ public class LionscopeInstrumentationPlumbingTest {
         assertEquals(TaskOutcome.SUCCESS, cold.task(":app:lionscopeBuildInfoDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, cold.task(":app:lionscopeMethodLabelsDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, cold.task(":app:lionscopeReportDebug").getOutcome());
-        assertNull(
-                "Empty HookRegistry should skip transformDebugClassesWithAsm",
-                cold.task(":app:transformDebugClassesWithAsm"));
+        assertEquals(
+                "Active HookRegistry with OkHttp 4+ should run transformDebugClassesWithAsm",
+                TaskOutcome.SUCCESS,
+                cold.task(":app:transformDebugClassesWithAsm").getOutcome());
 
         Path librariesJson = projectDir.resolve("app/build/intermediates/lionscope/debug/libraries.json");
         Path methodLabelsTsv = projectDir.resolve("app/build/outputs/lionscope/debug/method-labels.tsv");
@@ -144,6 +145,10 @@ public class LionscopeInstrumentationPlumbingTest {
         assertTrue(Files.isRegularFile(librariesJson));
         assertTrue(Files.isRegularFile(methodLabelsTsv));
         assertTrue(Files.isRegularFile(reportTxt));
+        String coldReportText = Files.readString(reportTxt, StandardCharsets.UTF_8);
+        assertTrue(
+                "Expected OkHttpHooks.interceptors count in report:\n" + coldReportText,
+                coldReportText.contains("OkHttpHooks.interceptors: 1"));
 
         LibraryTable table = LibraryTable.readJson(librariesJson);
         LibraryInfo okhttp = table.lookupClass("okhttp3.OkHttpClient");
@@ -208,6 +213,7 @@ public class LionscopeInstrumentationPlumbingTest {
                 .build();
         assertEquals(TaskOutcome.FROM_CACHE, warmCache.task(":app:lionscopeLibrariesDebug").getOutcome());
         assertEquals(TaskOutcome.FROM_CACHE, warmCache.task(":app:lionscopeBuildInfoDebug").getOutcome());
+        assertEquals(TaskOutcome.FROM_CACHE, warmCache.task(":app:transformDebugClassesWithAsm").getOutcome());
         assertEquals(TaskOutcome.FROM_CACHE, warmCache.task(":app:lionscopeMethodLabelsDebug").getOutcome());
         assertEquals(TaskOutcome.FROM_CACHE, warmCache.task(":app:lionscopeReportDebug").getOutcome());
         assertArrayEquals(
@@ -372,6 +378,9 @@ public class LionscopeInstrumentationPlumbingTest {
                         + "com.google.firebase.perf.network.FirebasePerfUrlConnection.openConnection "
                         + "[Firebase Performance, URL.openConnection] (x1)"));
         assertTrue("Expected OkHttp 3 unhooked entry in report:\n" + text, text.contains("com.squareup.okhttp3:okhttp:3.14.9"));
+        assertFalse(
+                "OkHttp 3.x must not be hooked by OkHttpInterceptorsHook:\n" + text,
+                text.contains("OkHttpHooks.interceptors"));
         assertTrue("Expected Room 3 unhooked entry in report:\n" + text, text.contains("androidx.room3:room-runtime:3.0.0-alpha01"));
 
         assertTrue("Expected JSON totalHookSites=1:\n" + json, json.contains("\"totalHookSites\": 1"));
@@ -477,6 +486,121 @@ public class LionscopeInstrumentationPlumbingTest {
                 "Expected artifact/transform failure warning naming broken-aar in:\n" + result.getOutput(),
                 result.getOutput().contains("skipped library artifact that failed to resolve or transform")
                         && result.getOutput().contains("broken-aar"));
+    }
+
+    @Test
+    public void okHttpHookRespectsDslDisableSwitchAndSupportsOkHttp5KmpArtifact() throws Exception {
+        // 1. Disabling lionscope.network.okhttp skips hooking OkHttp 4 and records the reason in the report.
+        Path disabledDir = newProjectDir("okhttp-disabled-by-dsl");
+        TestProjectBuilder.writeSettings(disabledDir, sdkRepo, null, ":app");
+        TestProjectBuilder.writeRootBuild(disabledDir, TestProjectBuilder.DEFAULT_AGP);
+        TestProjectBuilder.writeMinimalAppModule(
+                disabledDir,
+                "app",
+                """
+                lionscope {
+                    network {
+                        okhttp.set(false)
+                    }
+                }
+                dependencies {
+                    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+                }
+                """,
+                null,
+                """
+                package com.example.testapp;
+
+                import android.app.Activity;
+                import android.os.Bundle;
+                import okhttp3.OkHttpClient;
+
+                public class MainActivity extends Activity {
+                    @Override
+                    protected void onCreate(Bundle savedInstanceState) {
+                        super.onCreate(savedInstanceState);
+                        new OkHttpClient().interceptors();
+                    }
+                }
+                """);
+
+        BuildResult disabledResult = runner(disabledDir, ":app:assembleDebug").build();
+        assertEquals(TaskOutcome.SUCCESS, disabledResult.task(":app:assembleDebug").getOutcome());
+        assertNull(
+                "Expected AGP ASM transform to be skipped when all registered hooks are disabled via DSL",
+                disabledResult.task(":app:transformDebugClassesWithAsm"));
+        String disabledReport = Files.readString(
+                disabledDir.resolve("app/build/reports/lionscope/instrumentation-report-debug.txt"),
+                StandardCharsets.UTF_8);
+        assertFalse(
+                "Disabled OkHttp hook must not inject OkHttpHooks.interceptors:\n" + disabledReport,
+                disabledReport.contains("OkHttpHooks.interceptors"));
+        assertTrue(
+                "Disabled OkHttp hook should be reported as unhooked:\n" + disabledReport,
+                disabledReport.contains("Disabled by lionscope.network.okhttp = false"));
+
+        Path disabledApk = disabledDir.resolve("app/build/outputs/apk/debug/app-debug.apk");
+        io.github.risyadul.lionscope.gradle.compat.CompatDexInspector disabledDex =
+                io.github.risyadul.lionscope.gradle.compat.CompatDexInspector.inspectApk(disabledApk);
+        assertFalse(
+                "Expected okhttp3.OkHttpClient to stay unhooked when lionscope.network.okhttp = false",
+                disabledDex
+                        .invocationsFrom("okhttp3.OkHttpClient")
+                        .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
+
+        // 2. OkHttp 5 Android coordinate (com.squareup.okhttp3:okhttp:5.4.0, resolving via Gradle Module Metadata
+        //    to okhttp-android / okhttp-jvm) IS hooked cleanly.
+        Path okhttp5Dir = newProjectDir("okhttp5-hook");
+        TestProjectBuilder.writeSettings(okhttp5Dir, sdkRepo, null, ":app");
+        TestProjectBuilder.writeRootBuild(okhttp5Dir, TestProjectBuilder.DEFAULT_AGP);
+        TestProjectBuilder.writeMinimalAppModule(
+                okhttp5Dir,
+                "app",
+                """
+                dependencies {
+                    implementation("com.squareup.okhttp3:okhttp:5.4.0")
+                }
+                """,
+                null,
+                """
+                package com.example.testapp;
+
+                import android.app.Activity;
+                import android.os.Bundle;
+                import okhttp3.OkHttpClient;
+
+                public class MainActivity extends Activity {
+                    @Override
+                    protected void onCreate(Bundle savedInstanceState) {
+                        super.onCreate(savedInstanceState);
+                        new OkHttpClient().interceptors();
+                    }
+                }
+                """);
+
+        BuildResult okhttp5Result = runner(okhttp5Dir, ":app:assembleDebug").build();
+        assertEquals(TaskOutcome.SUCCESS, okhttp5Result.task(":app:assembleDebug").getOutcome());
+        LibraryTable okhttp5Table = LibraryTable.readJson(
+                okhttp5Dir.resolve("app/build/intermediates/lionscope/debug/libraries.json"));
+        LibraryInfo okhttp5Lib = okhttp5Table.lookupClass("okhttp3.OkHttpClient");
+        assertNotNull("Expected okhttp3.OkHttpClient in OkHttp 5 libraries.json", okhttp5Lib);
+        assertEquals("5.4.0", okhttp5Lib.getVersion());
+        String okhttp5Report = Files.readString(
+                okhttp5Dir.resolve("app/build/reports/lionscope/instrumentation-report-debug.txt"),
+                StandardCharsets.UTF_8);
+        assertTrue(
+                "Expected OkHttpHooks.interceptors: 1 for OkHttp 5:\n" + okhttp5Report,
+                okhttp5Report.contains("OkHttpHooks.interceptors: 1"));
+
+        Path okhttp5Apk = okhttp5Dir.resolve("app/build/outputs/apk/debug/app-debug.apk");
+        io.github.risyadul.lionscope.gradle.compat.CompatDexInspector okhttp5Dex =
+                io.github.risyadul.lionscope.gradle.compat.CompatDexInspector.inspectApk(okhttp5Apk);
+        assertTrue(
+                "Expected okhttp3.OkHttpClient in OkHttp 5 debug APK to invoke OkHttpHooks.interceptors, got: "
+                        + okhttp5Dex.invocationsFrom("okhttp3.OkHttpClient"),
+                okhttp5Dex
+                        .invocationsFrom("okhttp3.OkHttpClient")
+                        .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
     }
 
     private Path newProjectDir(String name) throws Exception {
