@@ -27,7 +27,7 @@ import {
   type ThreadFilter,
   type TimelineCursor,
 } from '../agent/screenSummaryService.ts';
-import type { AgentEmulators, AgentSessions } from '../agent/tool.ts';
+import type { AgentEmulators, AgentSessions, AgentSystemTrace } from '../agent/tool.ts';
 import type { WindowLabel } from '../agent/views.ts';
 import { isAllowedOrigin } from './wsGateway.ts';
 
@@ -153,6 +153,7 @@ export interface ScreenVisitsHttpOptions {
   permissions: () => Readonly<Permissions>;
   sessions: ScreenSummaryDeps['sessions'];
   emulators: Pick<AgentEmulators, 'getEmulators'>;
+  systemTrace?: Pick<AgentSystemTrace, 'listCaptures'>;
   now: () => number;
 }
 
@@ -203,6 +204,7 @@ export function handleScreenVisitsHttp(
       | 'getHttpExchange'
     >,
     emulators: options.emulators,
+    ...(options.systemTrace ? { systemTrace: options.systemTrace } : {}),
     now: options.now,
     networkBodies: perms.networkBodies && req.headers[NETWORK_BODIES_HEADER] !== '0',
     storageRead: perms.storageRead && req.headers[STORAGE_READ_HEADER] !== '0',

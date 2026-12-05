@@ -172,8 +172,10 @@ export interface PerfettoCpuFramesSummary {
   totalFrames: number;
   /** Frames whose CPU time (`Choreographer#doFrame`..`DrawFrame`) exceeded `vsyncPeriodMs`. */
   slowCpuFrames: number;
-  /** Measured device vsync period (ms). */
+  /** Measured device vsync period (ms), or 16.67 ms default when `vsyncPeriodEstimated` is true. */
   vsyncPeriodMs: number;
+  /** True when HW_VSYNC was not captured and `vsyncPeriodMs` defaulted to 16.67 ms (60 Hz). */
+  vsyncPeriodEstimated?: boolean;
   /** Slow-frame phase explanations from Perfetto. */
   phases?: readonly PerfettoSlowFramePhase[];
 }
@@ -193,6 +195,22 @@ export interface PerfettoGcEvent {
   freedBytes?: number;
 }
 
+/** Per-section Perfetto truncation flags scoped to one visit's `[start, end)` window. */
+export interface PerfettoTruncationFlags {
+  /** Capture hit the 8 MB in-memory cap (`memory_cap`), affecting all sections. */
+  memoryCap?: boolean;
+  /** Main-thread `thread_state` rows hit SQL LIMIT before this visit ended. */
+  threadState?: boolean;
+  /** `actual_frame_timeline_slice` rows hit SQL LIMIT before this visit ended. */
+  frameTimeline?: boolean;
+  /** `android_frames` rows hit SQL LIMIT before this visit ended. */
+  cpuFrames?: boolean;
+  /** `thread_slice` rows hit SQL LIMIT before this visit ended (slow-frame phase explanations). */
+  slices?: boolean;
+  /** ART GC or GC-wait rows hit SQL LIMIT before this visit ended. */
+  gc?: boolean;
+}
+
 /** Optional Perfetto system-trace inputs overlapping this visit (populated by #90). */
 export interface PerfettoVisitInput {
   threadState?: PerfettoThreadState;
@@ -202,6 +220,15 @@ export interface PerfettoVisitInput {
   cpuFrames?: PerfettoCpuFramesSummary;
   /** ART GC events from `android_garbage_collection_events`. */
   gcEvents?: readonly PerfettoGcEvent[];
+  /** True when visit bounds were mapped onto Perfetto via wall-clock fallback rather than both monotonic bounds. */
+  approximate?: boolean;
+  /**
+   * True when the capture hit its 8 MB memory cap (affecting all sections), or shorthand when
+   * per-section `truncatedSections` is not provided.
+   */
+  truncated?: boolean;
+  /** Per-section truncation flags scoped to this visit's `[start, end)` window. */
+  truncatedSections?: PerfettoTruncationFlags;
 }
 
 export interface SummaryEnvironment {
@@ -452,7 +479,8 @@ export type SummaryNoteCode =
   | 'spans_carried_over'
   | 'legacy_sdk'
   | 'api_29_30_perfetto_jank'
-  | 'no_sdk_cpu_frames';
+  | 'no_sdk_cpu_frames'
+  | 'perfetto_trace_truncated';
 
 export interface SummaryNote {
   code: SummaryNoteCode;
@@ -1009,6 +1037,8 @@ function evaluateMainThreadBlocked(
   appPackageName: string | null | undefined,
   threadState: PerfettoThreadState | undefined,
   noSdkLinked: boolean,
+  perfettoApproximate = false,
+  perfettoTruncated = false,
 ): MainThreadBlockedFinding {
   let blockedMs = 0;
   let worstStall: StallSample | null = null;
@@ -1047,7 +1077,7 @@ function evaluateMainThreadBlocked(
 
   let confidence: FindingConfidence;
   if (threadState !== undefined) {
-    confidence = 'measured';
+    confidence = perfettoApproximate || perfettoTruncated ? 'approximate' : 'measured';
   } else if (visitStalls.length > 0) {
     confidence = 'sampled';
   } else if (mainThreadSpans.length > 0) {
@@ -1069,6 +1099,12 @@ function evaluateMainThreadBlocked(
     notes.push(
       `Main thread states during this visit: Running ${formatMs(threadState.runningMs)}, Runnable ${formatMs(threadState.runnableMs)}, Sleeping ${formatMs(threadState.sleepingMs)}, IO ${formatMs(threadState.ioWaitMs)}.`,
     );
+    if (perfettoApproximate) {
+      notes.push('Perfetto thread states were mapped using wall-clock visit bounds (approximate).');
+    }
+    if (perfettoTruncated) {
+      notes.push('Perfetto trace hit row or memory limits; thread-state totals are lower bounds.');
+    }
   }
 
   let headline: string;
@@ -1804,6 +1840,38 @@ function aggregateVisitBreakdown(samples: readonly FrameBreakdownSample[]): {
   };
 }
 
+interface ResolvedPerfettoTruncation {
+  readonly any: boolean;
+  readonly memoryCap: boolean;
+  readonly threadState: boolean;
+  readonly frameTimeline: boolean;
+  readonly cpuFrames: boolean;
+  readonly slices: boolean;
+  readonly gc: boolean;
+}
+
+function resolvePerfettoTruncation(
+  perfetto: PerfettoVisitInput | null | undefined,
+): ResolvedPerfettoTruncation {
+  const sections = perfetto?.truncatedSections;
+  const legacyAll = perfetto?.truncated === true && sections === undefined;
+  const memoryCap = sections?.memoryCap === true || legacyAll;
+  const threadState = memoryCap || sections?.threadState === true;
+  const frameTimeline = memoryCap || sections?.frameTimeline === true;
+  const cpuFrames = memoryCap || sections?.cpuFrames === true;
+  const slices = memoryCap || sections?.slices === true;
+  const gc = memoryCap || sections?.gc === true;
+  return {
+    any: memoryCap || threadState || frameTimeline || cpuFrames || slices || gc,
+    memoryCap,
+    threadState,
+    frameTimeline,
+    cpuFrames,
+    slices,
+    gc,
+  };
+}
+
 function evaluateJank(
   visitBreakdown: readonly FrameBreakdownSample[],
   visitFrames: readonly FrameSample[],
@@ -1815,6 +1883,32 @@ function evaluateJank(
   const apiLevel = env?.apiLevel ?? null;
   const isEmulator = env?.isEmulator === true;
   const isApi29Or30 = apiLevel === 29 || apiLevel === 30;
+  const perfettoApproximate = perfetto?.approximate === true;
+  const trunc = resolvePerfettoTruncation(perfetto);
+
+  const appendCpuPhaseNotes = (
+    target: string[],
+    cpu: PerfettoCpuFramesSummary | undefined,
+    countsFromSdk: boolean,
+  ): void => {
+    if (perfettoApproximate) {
+      target.push(
+        countsFromSdk
+          ? 'Perfetto slow-frame phases were mapped using wall-clock visit bounds (approximate).'
+          : 'Perfetto frame data was mapped using wall-clock visit bounds (approximate).',
+      );
+    }
+    if (trunc.cpuFrames || trunc.slices) {
+      target.push(
+        countsFromSdk
+          ? 'Perfetto CPU frame or slice query hit row or memory limits before this visit ended; slow-frame phase explanations may be incomplete.'
+          : 'Perfetto CPU frame or slice query hit row or memory limits before this visit ended; slow-frame counts or phase explanations may be incomplete.',
+      );
+    }
+    if (cpu?.vsyncPeriodEstimated) {
+      target.push('Device vsync period was not captured (no HW_VSYNC counter); defaulted to 16.67 ms.');
+    }
+  };
 
   const breakdownAgg = aggregateVisitBreakdown(visitBreakdown);
   const frameAgg = summarizeFrames(visitFrames, enterTs, endTs);
@@ -1859,6 +1953,22 @@ function evaluateJank(
       );
     }
 
+    if (perfettoApproximate) {
+      findingNotes.push('Perfetto frame data was mapped using wall-clock visit bounds (approximate).');
+    }
+    if (trunc.frameTimeline) {
+      findingNotes.push(
+        'Perfetto FrameTimeline query hit row or memory limits before this visit ended; frame counts are lower bounds.',
+      );
+    } else if ((trunc.cpuFrames || trunc.slices) && perfetto?.cpuFrames !== undefined) {
+      findingNotes.push(
+        'Perfetto CPU frame or slice query hit row or memory limits before this visit ended; slow-frame phase explanations may be incomplete.',
+      );
+    }
+    if (perfetto?.cpuFrames?.vsyncPeriodEstimated) {
+      findingNotes.push('Device vsync period was not captured (no HW_VSYNC counter); defaulted to 16.67 ms.');
+    }
+
     const headline =
       ft.totalFrames === 0
         ? 'No frames rendered during this visit'
@@ -1879,7 +1989,7 @@ function evaluateJank(
         vsyncPeriodMs: ft.vsyncPeriodMs ?? breakdownAgg.vsyncPeriodMs ?? frameAgg.frameIntervalMs,
         dominantStage: breakdownAgg.dominant,
         slowFramePhases: [...(perfetto?.cpuFrames?.phases ?? [])],
-        confidence: 'measured',
+        confidence: perfettoApproximate || trunc.frameTimeline ? 'approximate' : 'measured',
         sources: dedupeSources(sources),
         headline,
         notes: findingNotes,
@@ -1901,6 +2011,7 @@ function evaluateJank(
       findingNotes.push(msg);
       topNotes.push({ code: 'emulator_jank_caveat', message: msg });
     }
+    appendCpuPhaseNotes(findingNotes, cpuFrames, false);
 
     const headline = `${cpuFrames.slowCpuFrames} of ${cpuFrames.totalFrames} frames with ${label} during this visit`;
     return {
@@ -1941,6 +2052,7 @@ function evaluateJank(
         findingNotes.push(msg);
         topNotes.push({ code: 'api_29_30_perfetto_jank', message: msg });
       }
+      appendCpuPhaseNotes(findingNotes, cpuFrames, true);
     }
     if (isEmulator) {
       const msg = 'emulator: jank figures are not meaningful on emulators';
@@ -1969,6 +2081,7 @@ function evaluateJank(
         vsyncPeriodMs: breakdownAgg.vsyncPeriodMs ?? cpuFrames?.vsyncPeriodMs ?? null,
         dominantStage: breakdownAgg.dominant,
         slowFramePhases: [...(cpuFrames?.phases ?? [])],
+        // Jank counts come from SDK FrameMetrics; Perfetto only explains slow frames, so counts stay measured.
         confidence: 'measured',
         sources: dedupeSources(sources),
         headline,
@@ -1993,6 +2106,7 @@ function evaluateJank(
         findingNotes.push(msg);
         topNotes.push({ code: 'api_29_30_perfetto_jank', message: msg });
       }
+      appendCpuPhaseNotes(findingNotes, cpuFrames, true);
     }
     if (isEmulator) {
       const msg = 'emulator: jank figures are not meaningful on emulators';
@@ -2057,6 +2171,8 @@ function evaluateGc(
   enterMono: bigint | null,
   exitMono: bigint | null,
   gcEvents: readonly PerfettoGcEvent[] | undefined,
+  perfettoApproximate = false,
+  perfettoTruncated = false,
 ): GcFinding {
   if (gcEvents === undefined) {
     return {
@@ -2114,6 +2230,13 @@ function evaluateGc(
         ],
       };
     }
+    const zeroNotes: string[] = [];
+    if (perfettoApproximate) {
+      zeroNotes.push('Perfetto GC events were mapped using wall-clock visit bounds (approximate).');
+    }
+    if (perfettoTruncated) {
+      zeroNotes.push('Perfetto trace hit row or memory limits; GC counts and totals are lower bounds.');
+    }
     return {
       available: true,
       count: 0,
@@ -2121,10 +2244,10 @@ function evaluateGc(
       maxMs: null,
       pauseMs: null,
       freedBytes: null,
-      confidence: 'measured',
+      confidence: perfettoApproximate || perfettoTruncated ? 'approximate' : 'measured',
       sources: ['perfetto_gc'],
       headline: 'No GC events observed during this visit',
-      notes: [],
+      notes: zeroNotes,
     };
   }
 
@@ -2148,6 +2271,14 @@ function evaluateGc(
     }
   }
 
+  const gcNotes: string[] = [];
+  if (matchedWallOnly || perfettoApproximate) {
+    gcNotes.push('Perfetto GC events were mapped using wall-clock visit bounds (approximate).');
+  }
+  if (perfettoTruncated) {
+    gcNotes.push('Perfetto trace hit row or memory limits; GC counts and totals are lower bounds.');
+  }
+
   const pauseSuffix = hasPause ? `, ${formatMs(pauseMsTotal)} pause` : '';
   return {
     available: true,
@@ -2156,10 +2287,10 @@ function evaluateGc(
     maxMs,
     pauseMs: hasPause ? pauseMsTotal : null,
     freedBytes: hasFreed ? freedBytesTotal : null,
-    confidence: matchedWallOnly ? 'approximate' : 'measured',
+    confidence: matchedWallOnly || perfettoApproximate || perfettoTruncated ? 'approximate' : 'measured',
     sources: ['perfetto_gc'],
     headline: `${inVisit.length} GC ${inVisit.length === 1 ? 'event' : 'events'} during this visit (${formatMs(totalMs)} total, ${formatMs(maxMs)} max${pauseSuffix})`,
-    notes: [],
+    notes: gcNotes,
   };
 }
 
@@ -2329,6 +2460,9 @@ export function summarizeScreenVisit(input: ScreenSummaryInput): ScreenSummary {
     visitFrames,
   );
 
+  const perfettoApproximate = input.perfetto?.approximate === true;
+  const perfettoTrunc = resolvePerfettoTruncation(input.perfetto);
+
   const mainThreadBlocked = evaluateMainThreadBlocked(
     visitStalls,
     debuggerStallCount,
@@ -2337,6 +2471,8 @@ export function summarizeScreenVisit(input: ScreenSummaryInput): ScreenSummary {
     appPackageName,
     input.perfetto?.threadState,
     noSdkLinked,
+    perfettoApproximate,
+    perfettoTrunc.threadState,
   );
 
   const topLibraries = evaluateTopLibraries(
@@ -2357,7 +2493,14 @@ export function summarizeScreenVisit(input: ScreenSummaryInput): ScreenSummary {
     input.perfetto,
     env,
   );
-  const gc = evaluateGc(visit, enterMono, exitMono, input.perfetto?.gcEvents);
+  const gc = evaluateGc(
+    visit,
+    enterMono,
+    exitMono,
+    input.perfetto?.gcEvents,
+    perfettoApproximate,
+    perfettoTrunc.gc,
+  );
   const backgroundWork = evaluateBackgroundWork(attributedSpans, selfNsById, appPackageName);
 
   // Carried-over spans (started in this visit, finished after exitMonoNs).
@@ -2430,6 +2573,13 @@ export function summarizeScreenVisit(input: ScreenSummaryInput): ScreenSummary {
     notes.push({
       code: 'spans_carried_over',
       message: `${carriedOverSpans.count} ${carriedOverSpans.count === 1 ? 'span' : 'spans'} carried over past screen exit (${formatMs(carriedOverSpans.totalMs)} total).`,
+    });
+  }
+  if (perfettoTrunc.any) {
+    notes.push({
+      code: 'perfetto_trace_truncated',
+      message:
+        'Perfetto capture reached query row or memory limits during this visit; affected Perfetto totals are lower bounds.',
     });
   }
   if (legacySdk) {

@@ -1759,4 +1759,108 @@ describe('review regression tests (bugs 1-6 and nits 7-10)', () => {
     expect(summary.gc.confidence).toBe('approximate');
     expect(summary.gc.sources).toEqual(['perfetto_gc']);
   });
+
+  it('downgrades Perfetto-derived findings to approximate when perfetto.approximate or perfetto.truncated is set', () => {
+    const basePerfetto = {
+      threadState: { runningMs: 40, runnableMs: 10, sleepingMs: 120, ioWaitMs: 5 },
+      frameTimeline: { totalFrames: 60, appJankFrames: 3, surfaceFlingerJankFrames: 1 },
+      gcEvents: [{ startNs: (MONO_0 + 200n * MS).toString(), durationMs: 18, pauseMs: 2 }],
+    };
+
+    const exact = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { apiLevel: 34, protocolVersion: 16 },
+      perfetto: basePerfetto,
+    });
+    assertSummaryInvariants(exact);
+    expect(exact.mainThreadBlocked.confidence).toBe('measured');
+    expect(exact.jank.confidence).toBe('measured');
+    expect(exact.gc.confidence).toBe('measured');
+    expect(exact.notes.some((n) => n.code === 'perfetto_trace_truncated')).toBe(false);
+
+    // Wall-clock fallback mapping (`approximate: true`) downgrades every Perfetto finding, including 0-GC.
+    const approx = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { apiLevel: 34, protocolVersion: 16 },
+      perfetto: { ...basePerfetto, approximate: true },
+    });
+    assertSummaryInvariants(approx);
+    expect(approx.mainThreadBlocked.confidence).toBe('approximate');
+    expect(approx.jank.confidence).toBe('approximate');
+    expect(approx.gc.confidence).toBe('approximate');
+
+    const approxZeroGc = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { apiLevel: 34, protocolVersion: 16 },
+      perfetto: { gcEvents: [], approximate: true },
+    });
+    expect(approxZeroGc.gc.available).toBe(true);
+    expect(approxZeroGc.gc.count).toBe(0);
+    expect(approxZeroGc.gc.confidence).toBe('approximate');
+
+    // Truncated Perfetto capture (`truncated: true`) downgrades Perfetto findings and adds summary note.
+    const truncated = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { apiLevel: 34, protocolVersion: 16 },
+      perfetto: { ...basePerfetto, truncated: true },
+    });
+    assertSummaryInvariants(truncated);
+    expect(truncated.mainThreadBlocked.confidence).toBe('approximate');
+    expect(truncated.jank.confidence).toBe('approximate');
+    expect(truncated.gc.confidence).toBe('approximate');
+    expect(truncated.notes.some((n) => n.code === 'perfetto_trace_truncated')).toBe(true);
+
+    // Scoped per-section truncation only downgrades the affected section; unrelated findings stay measured.
+    const threadOnlyTrunc = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { apiLevel: 34, protocolVersion: 16 },
+      perfetto: { ...basePerfetto, truncated: true, truncatedSections: { threadState: true } },
+    });
+    assertSummaryInvariants(threadOnlyTrunc);
+    expect(threadOnlyTrunc.mainThreadBlocked.confidence).toBe('approximate');
+    expect(threadOnlyTrunc.jank.confidence).toBe('measured');
+    expect(threadOnlyTrunc.gc.confidence).toBe('measured');
+    expect(threadOnlyTrunc.notes.some((n) => n.code === 'perfetto_trace_truncated')).toBe(true);
+
+    // SDK FrameMetrics jank counts (Case 3) stay `measured` even when Perfetto is approximate or truncated (R1b).
+    const sdkBreakdownCase3 = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { apiLevel: 29, protocolVersion: 16 },
+      breakdown: [
+        makeBreakdown({
+          ts: T0 + 200,
+          screen: 'Catalog',
+          frameCount: 40,
+          jankCount: 4,
+        }),
+      ],
+      perfetto: {
+        approximate: true,
+        truncated: true,
+        truncatedSections: { memoryCap: true, slices: true, threadState: true },
+        cpuFrames: { totalFrames: 20, slowCpuFrames: 3, vsyncPeriodMs: 16.67, vsyncPeriodEstimated: true },
+        threadState: { runningMs: 40, runnableMs: 10, sleepingMs: 120, ioWaitMs: 5 },
+      },
+    });
+    assertSummaryInvariants(sdkBreakdownCase3);
+    expect(sdkBreakdownCase3.jank.jankFrames).toBe(4);
+    expect(sdkBreakdownCase3.jank.totalFrames).toBe(40);
+    expect(sdkBreakdownCase3.jank.confidence).toBe('measured');
+    expect(sdkBreakdownCase3.jank.notes.some((n) => n.includes('wall-clock'))).toBe(true);
+    expect(sdkBreakdownCase3.jank.notes.some((n) => n.includes('slow-frame phase explanations'))).toBe(true);
+    expect(sdkBreakdownCase3.jank.notes.some((n) => n.includes('HW_VSYNC') && n.includes('16.67 ms'))).toBe(
+      true,
+    );
+    expect(sdkBreakdownCase3.mainThreadBlocked.confidence).toBe('approximate');
+
+    // Estimated vsync period surfaces a note on CPU frame findings.
+    const estVsync = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { apiLevel: 29, protocolVersion: 16 },
+      perfetto: {
+        cpuFrames: { totalFrames: 20, slowCpuFrames: 2, vsyncPeriodMs: 16.67, vsyncPeriodEstimated: true },
+      },
+    });
+    expect(estVsync.jank.notes.some((n) => n.includes('HW_VSYNC') && n.includes('16.67 ms'))).toBe(true);
+  });
 });
