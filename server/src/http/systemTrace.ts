@@ -1,7 +1,9 @@
+import { createReadStream } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { isValidPackageName, isValidSerial } from '@lionscope/protocol';
-import { isAgentHost, isJsonContentType } from '../agent/http.ts';
+import type { Permissions } from '@lionscope/protocol';
+import { isAgentHost, isJsonContentType, STORAGE_READ_HEADER } from '../agent/http.ts';
 import { SETTINGS_HEADER } from './permissions.ts';
 import { PerfettoError } from '../perfetto/errors.ts';
 import type { PerfettoErrorCode } from '../perfetto/errors.ts';
@@ -14,6 +16,8 @@ export const SYSTEM_TRACE_PATH = '/api/system-trace';
 export const SYSTEM_TRACE_START_PATH = '/api/system-trace/start';
 export const SYSTEM_TRACE_STOP_PATH = '/api/system-trace/stop';
 export const SYSTEM_TRACE_DOWNLOAD_PATH = '/api/system-trace/trace-processor/download';
+export const EXPORT_NOTICE_HEADER = 'X-Lionscope-Export-Notice';
+const SYSTEM_TRACE_EXPORT_PATTERN = /^\/api\/system-trace\/([A-Za-z0-9_-]{1,128})\/export\.pftrace$/;
 
 const MAX_BODY_BYTES = 4096;
 
@@ -22,6 +26,7 @@ const ERROR_STATUS: Readonly<Record<PerfettoErrorCode, number>> = {
   unsupported_api: 422,
   capture_in_progress: 409,
   no_active_capture: 404,
+  capture_not_found: 404,
   trace_processor_unconfirmed: 428,
   trace_processor_unavailable: 503,
   trace_too_large: 413,
@@ -91,7 +96,8 @@ export function handlesSystemTracePath(pathname: string): boolean {
     pathname === SYSTEM_TRACE_PATH ||
     pathname === SYSTEM_TRACE_START_PATH ||
     pathname === SYSTEM_TRACE_STOP_PATH ||
-    pathname === SYSTEM_TRACE_DOWNLOAD_PATH
+    pathname === SYSTEM_TRACE_DOWNLOAD_PATH ||
+    SYSTEM_TRACE_EXPORT_PATTERN.test(pathname)
   );
 }
 
@@ -104,10 +110,13 @@ export async function handleSystemTrace(
     allowedOrigins: ReadonlySet<string>;
     systemTrace: SystemTraceService;
     sessions: SessionManager;
+    permissions?: () => Readonly<Permissions>;
   },
 ): Promise<void> {
+  const crossSite = req.headers['sec-fetch-site'] === 'cross-site';
   if (
     !isAgentHost(req.headers.host, options.port) ||
+    crossSite ||
     (req.headers.origin !== undefined && !options.allowedOrigins.has(req.headers.origin))
   ) {
     sendJson(res, 403, { ok: false, error: 'Forbidden' });
@@ -115,6 +124,73 @@ export async function handleSystemTrace(
   }
 
   try {
+    const exportMatch = SYSTEM_TRACE_EXPORT_PATTERN.exec(pathname);
+    if (exportMatch?.[1]) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.setHeader('Allow', 'GET, HEAD');
+        sendJson(res, 405, { ok: false, error: 'Use GET' });
+        return;
+      }
+      const captureId = exportMatch[1];
+      const session = options.sessions.getSessionState();
+      const capture = options.systemTrace.getCapture(captureId);
+      const sameTarget =
+        capture !== null &&
+        (session.serial === null || capture.serial === session.serial) &&
+        (session.packageName === null || capture.packageName === session.packageName);
+      const storageRead =
+        (options.permissions?.().storageRead ?? true) && req.headers[STORAGE_READ_HEADER] !== '0';
+      const prepared = await options.systemTrace.prepareExportCapture(captureId, {
+        spans: sameTarget ? options.sessions.getSpans() : [],
+        visits: sameTarget ? options.sessions.getScreenVisits() : [],
+        sessionPid: sameTarget ? session.pid : null,
+        clockAnchor: sameTarget ? options.sessions.getClockAnchor() : null,
+        clockOffsetMs: sameTarget ? options.sessions.getClockOffsetMs() : 0,
+        storageRead,
+      });
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${prepared.fileName}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      res.setHeader(EXPORT_NOTICE_HEADER, prepared.notice);
+      res.setHeader('Content-Length', prepared.totalBytes);
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+
+      await new Promise<void>((resolve) => {
+        const stream = createReadStream(prepared.filePath);
+        const finish = () => resolve();
+        res.once('close', () => {
+          if (!stream.destroyed) stream.destroy();
+          finish();
+        });
+        res.once('error', () => {
+          if (!stream.destroyed) stream.destroy();
+          finish();
+        });
+        stream.once('error', () => {
+          if (!res.destroyed) res.destroy();
+          finish();
+        });
+        stream.once('end', () => {
+          if (res.writableEnded || res.destroyed) {
+            finish();
+            return;
+          }
+          if (prepared.overlayBytes.byteLength > 0) {
+            res.end(prepared.overlayBytes, finish);
+          } else {
+            res.end(finish);
+          }
+        });
+        stream.pipe(res, { end: false });
+      });
+      return;
+    }
     if (pathname === SYSTEM_TRACE_PATH) {
       if (req.method !== 'GET') {
         res.setHeader('Allow', 'GET');

@@ -1,0 +1,47 @@
+/*
+ * Copyright (C) 2019 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Vendored subset of Perfetto v59.1
+// Source: protos/perfetto/trace/track_event/track_descriptor.proto (tag v59.1)
+
+syntax = "proto2";
+
+package perfetto.protos;
+
+import "process_descriptor.proto";
+import "thread_descriptor.proto";
+
+message TrackDescriptor {
+  optional uint64 uuid = 1;
+  optional uint64 parent_uuid = 5;
+
+  oneof static_or_dynamic_name {
+    string name = 2;
+    string static_name = 10;
+  }
+
+  optional ProcessDescriptor process = 3;
+  optional ThreadDescriptor thread = 4;
+
+  enum ChildTracksOrdering {
+    UNKNOWN = 0;
+    LEXICOGRAPHICAL = 1;
+    CHRONOLOGICAL = 2;
+    EXPLICIT = 3;
+  }
+  optional ChildTracksOrdering child_ordering = 11;
+  optional int32 sibling_order_rank = 12;
+}

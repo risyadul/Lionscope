@@ -337,6 +337,11 @@ export class ProfilingSession {
     return this.sdk.clockAnchor;
   }
 
+  /** Measured laptop-minus-device wall clock offset (ms) for this session. */
+  clockOffsetMs(): number {
+    return this.device.clockOffsetMs;
+  }
+
   /** The session's mock rules (empty once it stopped). */
   get networkMocks(): NetworkMocksState {
     return this.mocks.state;

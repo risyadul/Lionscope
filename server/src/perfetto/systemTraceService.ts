@@ -1,12 +1,17 @@
 import { rm, stat } from 'node:fs/promises';
 import { isValidPackageName, isValidSerial } from '@lionscope/protocol';
+import type { ClockAnchor } from '@lionscope/protocol';
 import { adbShell } from '../adb/adb.ts';
 import type { Adb } from '../adb/adb.ts';
 import { errorMessage, log } from '../log.ts';
 import { parsePositiveInt } from '../parsers/shellValues.ts';
+import type { ScreenVisitRecord } from '../store/screenVisits.ts';
+import type { StoredSpan } from '../store/spanStore.ts';
 import { evaluatePerfettoApiSupport } from './apiSupport.ts';
 import type { PerfettoApiSupport } from './apiSupport.ts';
 import { PerfettoError, tracedDisabledError, unsupportedApiError } from './errors.ts';
+import { encodeLionscopeOverlay, PERFETTO_EXPORT_NOTICE } from './export.ts';
+import type { PerfettoExportStats } from './export.ts';
 import {
   encodeMinimalShrinkTraceConfig,
   encodeTraceConfig,
@@ -234,6 +239,85 @@ export class SystemTraceService {
 
   getCapture(id: string): StoredSystemTrace | null {
     return this.store.get(id);
+  }
+
+  /**
+   * Validates capture `id`, stats its on-device `.pftrace` file without buffering it, and encodes
+   * the Lionscope TrackEvent overlay (screens + non-sectioned SDK spans on per-thread "Lionscope"
+   * child tracks, builtin MONOTONIC clock, own sequence id) so HTTP handlers can answer `HEAD`
+   * without reading the file and stream `GET` directly from disk (ADR 0005).
+   */
+  async prepareExportCapture(
+    id: string,
+    overlay: {
+      readonly spans: readonly StoredSpan[];
+      readonly visits: readonly ScreenVisitRecord[];
+      readonly sessionPid?: number | null;
+      readonly clockAnchor?: ClockAnchor | null;
+      readonly clockOffsetMs?: number;
+      readonly storageRead?: boolean;
+    },
+  ): Promise<{
+    readonly filePath: string;
+    readonly deviceBytesLength: number;
+    readonly overlayBytes: Buffer;
+    readonly totalBytes: number;
+    readonly capture: StoredSystemTrace;
+    readonly stats: PerfettoExportStats;
+    readonly fileName: string;
+    readonly notice: string;
+  }> {
+    const capture = this.store.get(id);
+    if (!capture) {
+      throw new PerfettoError(
+        'capture_not_found',
+        `No stored system trace capture with id "${id}". It may have been evicted (max 3 captures / 256 MB).`,
+        { id },
+      );
+    }
+
+    let info;
+    try {
+      info = await stat(capture.filePath);
+    } catch {
+      throw new PerfettoError(
+        'capture_failed',
+        `Stored trace file for capture "${id}" is no longer available.`,
+      );
+    }
+    if (!info.isFile() || info.size === 0) {
+      throw new PerfettoError('capture_failed', `Stored trace file for capture "${id}" is empty or invalid.`);
+    }
+    if (info.size > this.maxTraceBytes) {
+      throw new PerfettoError(
+        'trace_too_large',
+        `Stored trace file for capture "${id}" is ${info.size} bytes, exceeding the ${this.maxTraceBytes}-byte cap.`,
+        { sizeBytes: info.size, maxTraceBytes: this.maxTraceBytes },
+      );
+    }
+
+    const encoded = encodeLionscopeOverlay({
+      capture,
+      spans: overlay.spans,
+      visits: overlay.visits,
+      ...(overlay.sessionPid !== undefined ? { sessionPid: overlay.sessionPid } : {}),
+      ...(overlay.clockAnchor !== undefined ? { clockAnchor: overlay.clockAnchor } : {}),
+      ...(overlay.clockOffsetMs !== undefined ? { clockOffsetMs: overlay.clockOffsetMs } : {}),
+      ...(overlay.storageRead !== undefined ? { storageRead: overlay.storageRead } : {}),
+      ...(this.protosDir ? { protosDir: this.protosDir } : {}),
+    });
+
+    const safeId = capture.id.replace(/[^A-Za-z0-9_-]/g, '_');
+    return {
+      filePath: capture.filePath,
+      deviceBytesLength: info.size,
+      overlayBytes: encoded.bytes,
+      totalBytes: info.size + encoded.bytes.byteLength,
+      capture,
+      stats: encoded.stats,
+      fileName: `lionscope-${safeId}.pftrace`,
+      notice: PERFETTO_EXPORT_NOTICE,
+    };
   }
 
   traceProcessorStatus(): Promise<TraceProcessorResolution> {
