@@ -52,6 +52,65 @@ cd android-sdk
 The published version comes from the `lionscopeVersion` Gradle property (default `0.14.0`); on JitPack it is
 the git tag. See [CONTRIBUTING.md](../CONTRIBUTING.md) for how to contribute.
 
+## Overhead harness
+
+The build-time instrumentation overhead gate from
+[ADR 0005](adr/0005-record-per-screen-timelines-with-build-time-instrumentation.md#risks) lives under
+`scripts/overhead/`. It drives interleaved, nonce-tagged cold starts of `android-sdk/sample` across `MainActivity`
+(XML Views) and `ComposeShopActivity` (Jetpack Compose) and evaluates the gate thresholds as its exit code.
+
+Sample build types in `android-sdk/sample/build.gradle.kts` (all debuggable, installed side-by-side via distinct
+`applicationIdSuffix`es):
+
+- `overheadPlain`: uninstrumented control outside `lionscope.variants`, linked against `:lionscope-noop` (verified by
+  `lionscopeCheckOverheadPlain`).
+- `overheadExtended`, `overheadBoundary`, `overheadAll`: forward-wired candidate build types selected in
+  `lionscope.variants` and linked against `:lionscope`, passing `-PsampleLionscopeScope=extended|boundary|all`.
+  Note: the Gradle plugin does not emit method-timing probe bytecode transforms yet (probe injection lands in later
+  ADR 0005 issues), so until then all three candidate build types produce identical method-probe bytecode and
+  comparing one against `overheadPlain` measures `:lionscope` vs `:lionscope-noop` runtime cost rather than
+  probe-scope cost.
+
+Because those four build types live on `:sample`, running `:sample:assemble` builds them alongside `debug` and
+`release`; CI invokes `:sample:assembleDebug` and `:sample:bundleRelease` specifically so they stay opt-in.
+
+Run a full gate benchmark on a quiet API 36 emulator (no other emulators or Gradle builds running):
+
+```bash
+# Default: plain vs extended, 80 interleaved rounds per screen/build on API 36 (32 report-only on API 28).
+node scripts/overhead/run.mjs --serial emulator-5554 --scope extended --no-daemon --out /tmp/overhead-extended
+
+# Plain-against-plain A/A dry run (builds only overheadPlain, interleaves two control labels on the same APK).
+node scripts/overhead/run.mjs --serial emulator-5554 --dry-run --no-daemon --out /tmp/overhead-dry-run
+
+# Optional: remove the installed overhead APK(s) after the batch finishes.
+node scripts/overhead/run.mjs --serial emulator-5554 --dry-run --uninstall --no-daemon --out /tmp/overhead-dry-run
+```
+
+Standalone scripts (compatible with the spike's `runs-*.jsonl` format under `docs/verification/data/`):
+
+```bash
+node scripts/overhead/measure.mjs --serial emulator-5554 --variants plain,extended --rounds 80 --out runs.jsonl --hostwatch hostwatch.txt
+node scripts/overhead/analyze.mjs runs.jsonl --gate --baseline plain --candidate extended --min-samples 80
+node scripts/overhead/phases.mjs runs.jsonl
+```
+
+Gate exit codes (Confirmed Decision 12 of ADR 0005, evaluated on `totalTime` and `ready` for both screens):
+
+- `0`: **PASS** — median change `< +5%` and 95 % bootstrap upper bound `< +10%` on every gated metric (or report-only
+  on API 28 unless `--gate` is passed).
+- `1`: **FAIL** — any 95 % lower bound `> +5%`, missing required metric, insufficient samples, or launch errors.
+- `2`: **REVIEW** — inconclusive (median `>= +5%` or 95 % upper `>= +10%` while all lower bounds `<= +5%`); escalate
+  with the numbers.
+- `3`: CLI usage, Gradle build, or runtime error.
+
+A manual GitHub Actions workflow (`.github/workflows/overhead.yml`, `workflow_dispatch` only — never a required PR
+check) runs the same harness and uploads `runs.jsonl`, `stats.txt`, `phases.txt`, `hostwatch.txt`, and `gate.json`.
+GitHub-hosted `swiftshader` emulators are indicative only; official ADR 0005 gate runs use the API 36 host-GPU
+reference emulator on a quiet machine. See
+[Overhead harness verification](verification/overhead-harness-2026-12-05.md) for the spike parity check and
+emulator dry-run record.
+
 ## Local CLI installation
 
 To use the checkout's CLI from any terminal directory, build it and create a global npm link:

@@ -65,6 +65,13 @@ All notable changes to Lionscope are documented here. The format is based on
   non-routable dummy configs, runs the all-together smoke suite in the `Android SDK` CI job and the full 14-row
   matrix plus `:sample` builds in a manual workflow (`.github/workflows/plugin-compat.yml`), and records baseline
   results in [Bytecode-plugin compatibility harness, 5 December 2026](docs/verification/plugin-compat-harness-2026-12-05.md).
+- Overhead harness under `scripts/overhead/` (`measure.mjs`, `analyze.mjs`, `phases.mjs`, `run.mjs`), porting the
+  ADR 0005 spike measurement loop, bootstrap/permutation/Mann-Whitney U statistics (with the `[0, 1]` p-value clamp),
+  phase split, and Confirmed Decision 12 gate rule (`0` pass, `1` fail, `2` review) to Node, along with
+  forward-wired `overheadPlain`/`overheadExtended`/`overheadBoundary`/`overheadAll` sample build types (no
+  method-timing probe bytecode transforms yet until the probe-injection issues land), nonce-tagged sample readiness
+  marks, and a manual-trigger `.github/workflows/overhead.yml` workflow. See
+  [Development](docs/development.md#overhead-harness).
 
 ## [0.14.0] - 2026-12-03
 
