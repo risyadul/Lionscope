@@ -187,9 +187,19 @@ tasks.withType<Test>().configureEach {
 }
 
 tasks.named<Test>("test") {
-    // Keep the default plugin test task fast; compatibility matrix tests run via compatSmokeTest / compatTest.
+    // Keep the default plugin test task fast; compatibility matrix and large third-party corpus DEX tests run via dedicated tasks.
     exclude("**/BytecodePluginCompatSmokeTest.class")
     exclude("**/BytecodePluginCompatMatrixTest.class")
+    exclude("**/MethodProbeCorpusDexTest.class")
+}
+
+tasks.register<Test>("corpusTest") {
+    description = "Runs the ADR 0005 corpus DEX test on the sample classpath and third-party SDK set under scope=all."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    include("**/MethodProbeCorpusDexTest.class")
+    shouldRunAfter(tasks.named("test"))
 }
 
 tasks.register<Test>("compatSmokeTest") {

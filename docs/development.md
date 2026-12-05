@@ -47,7 +47,14 @@ Android SDK (JDK 17 and the Android SDK required):
 cd android-sdk
 ./gradlew :lionscope:test :lionscope-noop:assemble :sample:assembleDebug
 ./gradlew :lionscope:publishToMavenLocal :lionscope-noop:publishToMavenLocal   # same coordinates as JitPack
+./gradlew :lionscope-gradle-plugin:corpusTest                                   # opt-in third-party DEX corpus check
 ```
+
+`:lionscope-gradle-plugin:corpusTest` (excluded from default `:lionscope-gradle-plugin:test` and not run in CI)
+instruments and dexes the sample classpath and a third-party SDK set (Firebase Analytics & Crashlytics, Google Mobile
+Ads, Sentry, AppsFlyer, Braze, and Contentsquare) on both AGP 8.9.1 and AGP 9.5.3 under `methods { scope("all") }`,
+asserting zero unexpected D8 warnings. Run it locally under JDK 17 whenever changing method-probe ASM rules, class
+filters, or supported AGP versions.
 
 The published version comes from the `lionscopeVersion` Gradle property (default `0.14.0`); on JitPack it is
 the git tag. See [CONTRIBUTING.md](../CONTRIBUTING.md) for how to contribute.

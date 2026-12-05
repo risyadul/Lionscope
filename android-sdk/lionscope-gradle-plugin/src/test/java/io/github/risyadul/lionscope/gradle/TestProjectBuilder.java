@@ -116,8 +116,11 @@ public final class TestProjectBuilder {
                 """
                 package io.github.risyadul.lionscope.probe;
                 public final class Probe {
-                    public static long i() { return 0L; }
+                    public static final long OFF = Long.MIN_VALUE;
+                    public static long i() { return OFF; }
                     public static void o(long t, int id) {}
+                    public static long ci() { return OFF; }
+                    public static void co(long t, int id) {}
                 }
                 """);
         sources.put(

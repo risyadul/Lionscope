@@ -1,0 +1,63 @@
+// access flags 0x601
+public abstract interface fixture/DefaultComputable {
+
+  // access flags 0x19
+  public final static INNERCLASS java/lang/invoke/MethodHandles$Lookup java/lang/invoke/MethodHandles Lookup
+
+  // access flags 0x401
+  public abstract baseValue()I
+
+  // access flags 0x1
+  public default computeWithLambda(I)I
+    TRYCATCHBLOCK L0 L1 L1 null
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
+    LSTORE 2
+   L0
+    ILOAD 1
+    INVOKEDYNAMIC applyAsInt(I)Ljava/util/function/IntUnaryOperator; [
+      // handle kind 0x6 : INVOKESTATIC
+      java/lang/invoke/LambdaMetafactory.metafactory(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;
+      // arguments:
+      (I)I,
+      // handle kind 0x6 : INVOKESTATIC
+      fixture/DefaultComputable.lambda$computeWithLambda$0(II)I itf,
+      (I)I
+    ]
+    ASTORE 4
+    ALOAD 4
+    ALOAD 0
+    INVOKEINTERFACE fixture/DefaultComputable.baseValue ()I (itf)
+    INVOKEINTERFACE java/util/function/IntUnaryOperator.applyAsInt (I)I (itf)
+    LLOAD 2
+    LDC -1250984198
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    IRETURN
+   L1
+    LLOAD 2
+    LDC -1250984198
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    ATHROW
+    MAXSTACK = 4
+    MAXLOCALS = 5
+
+  // access flags 0x100A
+  private static synthetic lambda$computeWithLambda$0(II)I
+    TRYCATCHBLOCK L0 L1 L1 null
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
+    LSTORE 2
+   L0
+    ILOAD 1
+    ILOAD 0
+    INVOKESTATIC java/lang/Math.multiplyExact (II)I
+    LLOAD 2
+    LDC 2105959498
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    IRETURN
+   L1
+    LLOAD 2
+    LDC 2105959498
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    ATHROW
+    MAXSTACK = 4
+    MAXLOCALS = 4
+}

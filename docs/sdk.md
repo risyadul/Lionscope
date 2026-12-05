@@ -88,8 +88,8 @@ plugins {
 }
 ```
 
-What the plugin does today (automatic OkHttp 4.x/5.x capture is active; remaining library hooks and method probes
-follow in later issues):
+What the plugin does today (automatic OkHttp 4.x/5.x capture and opt-in `scope("all")` method probes are active;
+remaining library hooks and the `extended`/`boundary` default probe scopes follow in later issues):
 
 - **Variant selection and debuggable check.** Defaults to the `debug` build type. Every configured name in
   `lionscope { variants }` is validated against actual build types and variants (typos fail configuration), and every
@@ -118,8 +118,34 @@ follow in later issues):
   eligibility without a `Context` or I/O.
 - **Cache-safe method id → label table (`lionscopeMethodLabels<Variant>`).** A cacheable task scans the variant's
   classes directly (`ScopedArtifact.CLASSES`, `Scope.ALL`) together with `libraries.json` and writes the deterministic
-  id → label table to `build/outputs/lionscope/<variant>/method-labels.tsv`, avoiding visitor side effects so the table
-  stays complete when ASM transforms come from Gradle's build cache.
+  id → label table to `build/outputs/lionscope/<variant>/method-labels.tsv`. When method probes are active
+  (`scope("all")`), the task records the exact set of post-transform methods carrying `Probe.o` / `Probe.co` exit
+  calls AND packages it into instrumented debug APKs as the generated Android asset `assets/lionscope/method-labels.tsv`
+  (DEFLATE-compressed by AGP inside the APK; never packaged into default `extended`/`boundary` builds or release
+  builds), avoiding visitor side effects so the table stays complete and identical when ASM transforms come from
+  Gradle's build cache.
+- **Method probe pass (`ProbeClassVisitorFactory`, opt-in via `scope("all")` for now).** Registered as a separate AGP
+  `AsmClassVisitorFactory` pass (`InstrumentationScope.ALL`, `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`), independent
+  of hooks. With the default `extended` scope (and `boundary`), method probes remain a no-op until the `extended` /
+  `boundary` scopes and overhead gate land in `#84`. Setting `methods { scope("all") }` activates probe injection:
+  - **Clock selection & package rules:** Lionscope's own SDK packages are never probed; `exclude` prefixes always skip;
+    `deep` opts skipped packages into full coarse-clock (`Probe.ci()` / `Probe.co(long, int)`) probing (never
+    Lionscope's own); the base skip list (`java.`, `javax.`, `sun.`, `kotlin.`, `kotlinx.coroutines.`,
+    `androidx.compose.runtime.`, `androidx.collection.`) skips matching classes unless opted into `deep`; `include`
+    probes non-skipped packages on the precise clock (`Probe.i()` / `Probe.o(long, int)`); remaining app and local
+    module classes use `Probe.i()` / `Probe.o(long, int)`, and external libraries use `Probe.ci()` / `Probe.co(long, int)`.
+  - **ASM safety and filter rules:** non-constructors wrap their body in a catch-all handler appended **after** the
+    method's own `catch` / `finally` handlers so existing handlers keep precedence and `Probe.o` / `Probe.co` runs once
+    on both normal returns and uncaught exceptions; constructors start timing after `super()` / `this()` and record
+    normal exits only (no catch-all handler, and constructors with pre-`super()` branches where `AdviceAdapter` loses
+    track or sees multiple `super()` calls stay uninstrumented); explicit monitor methods (`MONITORENTER` /
+    `MONITOREXIT`) are skipped while `ACC_SYNCHRONIZED` methods remain probed; optimiser-only shapes (stores into an
+    argument or `this` slot — including ordinary parameter reassignments such as `s = s.trim()` — or `NEW` without an
+    immediate `DUP` / stored uninitialised in a local) and legacy
+    `JSR` / `RET` are skipped; abstract, native, bridge, `@Composable` (descriptor containing `Composer`), trivial
+    invoke-free methods (`<= trivialMaxInstructions`, default 12), and methods over 8 000 instructions are skipped.
+    Contributors changing method-probe ASM rules, filters, or supported AGP versions should also run
+    `./gradlew :lionscope-gradle-plugin:corpusTest` (with JDK 17; see [Development](development.md#android-sdk)).
 - **Shared hook pass (`HookClassVisitorFactory`) and OkHttp auto-capture.** Provides the hook `AsmClassVisitorFactory`
   (`InstrumentationScope.ALL`, `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`) separately from the later method-probe pass,
   always excluding Lionscope's own SDK packages (`io.github.risyadul.lionscope` root classes plus `probe`, `hooks`,
@@ -143,11 +169,14 @@ follow in later issues):
   class (`LionscopeRuntime`, `LionscopeInitializer`), or a `LionscopeInitializer` manifest entry. `lionscope-noop`
   classes in Lionscope's SDK packages are allowed.
 
-The `lionscope {}` block also declares the `network`, `storage`, `navigation`, `semantic`, and `methods` options now.
-`network.okhttp` controls the OkHttp exit hook; the remaining hook and method options are accepted, validated (for
-example, rejecting Lionscope's own package in `methods.deep` or `methods.include`), wired into the shared hook pass
-parameters and build report, and take bytecode effect as their instrumentation issues land. Passing `-Plionscope.enabled=false` turns off debug instrumentation (the shared
-hook pass, `lionscopeLibraries<Variant>`, `lionscopeBuildInfo<Variant>`, `lionscopeMethodLabels<Variant>`,
+The `lionscope {}` block declares the `network`, `storage`, `navigation`, `semantic`, and `methods` options.
+`network.okhttp` controls the OkHttp exit hook and `methods { scope("all") }` activates opt-in method probe injection
+with `include`, `exclude`, `deep`, and `trivialMaxInstructions` (while default `extended` and `boundary` scopes stay
+no-ops until `#84`). The remaining hook options are accepted, validated (for example, rejecting Lionscope's own package
+in `methods.deep` or `methods.include`), wired into the shared hook pass parameters and build report, and take bytecode
+effect as their instrumentation issues land. Passing `-Plionscope.enabled=false` turns off debug instrumentation (the
+shared hook pass, the method-probe pass, `lionscopeLibraries<Variant>`, `lionscopeBuildInfo<Variant>`,
+`lionscopeMethodLabels<Variant>`,
 `lionscopeReport<Variant>`), the debug merged-manifest initializer warning, and the `lionscopeVerifySdk<Variant>`
 repository check (normal Gradle dependency resolution errors still surface) for one build while keeping debuggable
 variant validation, SDK dependency wiring, strict version checks, and release safety checks active:
@@ -173,9 +202,10 @@ lionscope {
         images.set(true)
     }
     methods {
-        scope("extended") // "extended" (default), "boundary", or "all"
+        scope("extended") // "extended" (default, no-op until #84), "boundary" (no-op until #84), or "all" (opt-in probes)
+        include.add("com.example.partner")
         exclude.add("com.example.noisy")
-        deep.add("androidx.work")
+        deep.add("androidx.collection")
         appThresholdMs.set(2L)
         deepThresholdMs.set(16L)
         semanticThresholdMs.set(1L)
@@ -186,9 +216,10 @@ lionscope {
 
 ## SDK recorder (Protocol 16)
 
-> **Unreleased:** The debug SDK includes the in-process timeline recorder and runtime ABI for build-time probes and
-> hooks (`io.github.risyadul.lionscope.probe.*` and `io.github.risyadul.lionscope.hooks.*`); concrete bytecode hook
-> and probe passes follow in later issues.
+> **Unreleased:** The debug SDK includes the in-process timeline recorder, runtime ABI for build-time probes and hooks
+> (`io.github.risyadul.lionscope.probe.*` and `io.github.risyadul.lionscope.hooks.*`), and lazy on-device method-label
+> resolution from `assets/lionscope/method-labels.tsv`; concrete library hooks and default probe scopes follow in later
+> issues.
 
 - **Probe and hook ABI with no-op parity.** `io.github.risyadul.lionscope.probe.Probe` exposes a static,
   allocation-free, lock-free ABI with two clock pairs: `Probe.i()` / `Probe.o(start, id)` on the precise
@@ -205,8 +236,10 @@ lionscope {
   new methods into `untracked` and marking `methodStats` as `truncated: true`. At each screen-visit boundary the main
   thread publishes only the new visit id (one volatile write); the recorder's background sender thread walks only used
   slots, diffs against the previous snapshot (~1 MB), resets per-slot maxes, resolves the top 200 rows at encode time
-  via an internal `MethodLabelResolver` (falling back to `"#<signed-int>"` with `lib: "unknown"` when no resolver is
-  registered), and sends `methodStats`.
+  via `AssetMethodLabelResolver` (loading `assets/lionscope/method-labels.tsv` lazily on the sender thread from the
+  app `Context`, never on the main thread or probe path; attributing app methods to the app package and library methods
+  to their Maven coordinate, and falling back to `"#<signed-int>"` with `lib: "unknown"` in `methodStats` and `lib`
+  omitted on spans if the asset is missing, corrupt, or an id is absent), and sends `methodStats`.
 - **Span ring and Trace sections.** Calls at or above their span threshold (configurable in one place; defaults 2 ms
   app/boundary, 16 ms deep, 1 ms semantic) record into an 8 192-entry ring buffer with a `dropped` counter, batched on
   the sender thread into 64 KiB-bounded Protocol 16 `spans` messages with `{monoNs, wallMs}` clock anchors and

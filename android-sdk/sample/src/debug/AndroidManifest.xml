@@ -7,5 +7,9 @@
             android:name=".RecorderBenchActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true" />
+        <activity
+            android:name=".ProbeAsmChecksActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="true" />
     </application>
 </manifest>

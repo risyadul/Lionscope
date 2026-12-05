@@ -1,5 +1,6 @@
 package io.github.risyadul.lionscope.gradle;
 
+import io.github.risyadul.lionscope.gradle.probes.ProbeMethodAdapter;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -48,12 +49,45 @@ public final class MethodLabelCollector {
 
         for (File jar : jars) {
             if (jar != null && jar.isFile()) {
-                scanJar(jar, effectiveLibs, effectiveFilter, entries);
+                scanJar(jar, effectiveLibs, effectiveFilter, false, entries);
             }
         }
         for (File dir : directories) {
             if (dir != null && dir.isDirectory()) {
-                scanDirectory(dir.toPath(), effectiveLibs, effectiveFilter, entries);
+                scanDirectory(dir.toPath(), effectiveLibs, effectiveFilter, false, entries);
+            }
+        }
+        return new MethodLabelTable(entries);
+    }
+
+    /**
+     * Scans post-transform {@code .class} files in the given JARs and class directories and produces a
+     * deterministic {@link MethodLabelTable} containing every method that actually received a Lionscope
+     * method probe exit call ({@code Probe.o(long, int)} or {@code Probe.co(long, int)}).
+     *
+     * <p>Scanning the post-transform class artifacts guarantees an exact 1:1 table with what was probed even
+     * when ASM transforms come from Gradle's build cache.
+     *
+     * @param jars post-transform class JAR files (from {@code ScopedArtifact.CLASSES})
+     * @param directories post-transform class directories (from {@code ScopedArtifact.CLASSES})
+     * @param libraryTable resolved package → library table for attributing each class
+     * @return deterministic method label table for all probed methods
+     * @throws IOException if any class container cannot be read
+     */
+    public static MethodLabelTable collectProbed(
+            Collection<File> jars, Collection<File> directories, LibraryTable libraryTable)
+            throws IOException {
+        LibraryTable effectiveLibs = libraryTable == null ? LibraryTable.empty() : libraryTable;
+        List<MethodLabelEntry> entries = new ArrayList<>();
+
+        for (File jar : jars) {
+            if (jar != null && jar.isFile()) {
+                scanJar(jar, effectiveLibs, MethodLabelFilter.ALL_CONCRETE, true, entries);
+            }
+        }
+        for (File dir : directories) {
+            if (dir != null && dir.isDirectory()) {
+                scanDirectory(dir.toPath(), effectiveLibs, MethodLabelFilter.ALL_CONCRETE, true, entries);
             }
         }
         return new MethodLabelTable(entries);
@@ -63,6 +97,7 @@ public final class MethodLabelCollector {
             File jarFile,
             LibraryTable libraryTable,
             MethodLabelFilter filter,
+            boolean probedOnly,
             List<MethodLabelEntry> out)
             throws IOException {
         try (ZipFile zip = new ZipFile(jarFile)) {
@@ -78,7 +113,7 @@ public final class MethodLabelCollector {
                     continue;
                 }
                 try (InputStream in = zip.getInputStream(entry)) {
-                    scanClassBytes(in.readAllBytes(), libraryTable, filter, out);
+                    scanClassBytes(in.readAllBytes(), libraryTable, filter, probedOnly, out);
                 }
             }
         }
@@ -88,6 +123,7 @@ public final class MethodLabelCollector {
             Path dir,
             LibraryTable libraryTable,
             MethodLabelFilter filter,
+            boolean probedOnly,
             List<MethodLabelEntry> out)
             throws IOException {
         List<Path> classFiles;
@@ -104,7 +140,7 @@ public final class MethodLabelCollector {
                     || !filter.shouldIncludeClass(internalName)) {
                 continue;
             }
-            scanClassBytes(Files.readAllBytes(classFile), libraryTable, filter, out);
+            scanClassBytes(Files.readAllBytes(classFile), libraryTable, filter, probedOnly, out);
         }
     }
 
@@ -113,7 +149,19 @@ public final class MethodLabelCollector {
             LibraryTable libraryTable,
             MethodLabelFilter filter,
             List<MethodLabelEntry> out) {
+        scanClassBytes(classBytes, libraryTable, filter, false, out);
+    }
+
+    static void scanClassBytes(
+            byte[] classBytes,
+            LibraryTable libraryTable,
+            MethodLabelFilter filter,
+            boolean probedOnly,
+            List<MethodLabelEntry> out) {
         ClassReader reader = new ClassReader(classBytes);
+        int parseFlags = probedOnly
+                ? (ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
+                : (ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         reader.accept(
                 new ClassVisitor(Opcodes.ASM9) {
                     private String owner = "";
@@ -153,13 +201,45 @@ public final class MethodLabelCollector {
                         if (!filter.shouldIncludeMethod(owner, access, name, descriptor)) {
                             return null;
                         }
-                        int id = MethodIdHash.computeId(owner, name, descriptor);
-                        String label = MethodIdHash.formatLabel(owner, name, descriptor);
-                        out.add(new MethodLabelEntry(id, label, library));
-                        return null;
+                        if (!probedOnly) {
+                            int id = MethodIdHash.computeId(owner, name, descriptor);
+                            String label = MethodIdHash.formatLabel(owner, name, descriptor);
+                            out.add(new MethodLabelEntry(id, label, library));
+                            return null;
+                        }
+                        final String methodOwner = owner;
+                        final String methodLibrary = library;
+                        return new MethodVisitor(Opcodes.ASM9) {
+                            private boolean sawProbeExit = false;
+
+                            @Override
+                            public void visitMethodInsn(
+                                    int opcode,
+                                    String targetOwner,
+                                    String targetName,
+                                    String targetDescriptor,
+                                    boolean isInterface) {
+                                if (!sawProbeExit
+                                        && opcode == Opcodes.INVOKESTATIC
+                                        && ProbeMethodAdapter.PROBE_OWNER.equals(targetOwner)
+                                        && ProbeMethodAdapter.EXIT_DESCRIPTOR.equals(targetDescriptor)
+                                        && ("o".equals(targetName) || "co".equals(targetName))) {
+                                    sawProbeExit = true;
+                                }
+                            }
+
+                            @Override
+                            public void visitEnd() {
+                                if (sawProbeExit) {
+                                    int id = MethodIdHash.computeId(methodOwner, name, descriptor);
+                                    String label = MethodIdHash.formatLabel(methodOwner, name, descriptor);
+                                    out.add(new MethodLabelEntry(id, label, methodLibrary));
+                                }
+                            }
+                        };
                     }
                 },
-                ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                parseFlags);
     }
 
     private static boolean isScannableClassEntry(String entryName) {

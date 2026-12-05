@@ -1,0 +1,104 @@
+// access flags 0x21
+public class fixture/CtorTarget extends fixture/BaseHolder {
+
+  // access flags 0x11
+  public final I tag
+
+  // access flags 0x1
+  public <init>(ZI)V
+    ALOAD 0
+    ILOAD 1
+    IFEQ L0
+    LDC "yes"
+    INVOKESTATIC fixture/CtorTarget.compute (Ljava/lang/String;)Ljava/lang/String;
+    GOTO L1
+   L0
+    LDC "no"
+    INVOKESTATIC fixture/CtorTarget.compute (Ljava/lang/String;)Ljava/lang/String;
+   L1
+    INVOKESPECIAL fixture/BaseHolder.<init> (Ljava/lang/String;)V
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
+    LSTORE 3
+    ALOAD 0
+    ILOAD 2
+    LDC "done"
+    INVOKESTATIC fixture/CtorTarget.compute (Ljava/lang/String;)Ljava/lang/String;
+    INVOKEVIRTUAL java/lang/String.length ()I
+    IADD
+    PUTFIELD fixture/CtorTarget.tag : I
+    LLOAD 3
+    LDC -882051857
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    RETURN
+    MAXSTACK = 3
+    MAXLOCALS = 5
+
+  // access flags 0x1
+  public <init>(I)V
+    ALOAD 0
+    ILOAD 1
+    IFLE L0
+    ICONST_1
+    GOTO L1
+   L0
+    ICONST_0
+   L1
+    ILOAD 1
+    INVOKESPECIAL fixture/CtorTarget.<init> (ZI)V
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
+    LSTORE 2
+    LLOAD 2
+    LDC -582659901
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    RETURN
+    MAXSTACK = 3
+    MAXLOCALS = 4
+
+  // access flags 0x1
+  public <init>(Ljava/lang/String;)V
+    ALOAD 0
+    ALOAD 1
+    INVOKESPECIAL fixture/BaseHolder.<init> (Ljava/lang/String;)V
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
+    LSTORE 2
+    LDC "boom"
+    ALOAD 1
+    INVOKEVIRTUAL java/lang/String.equals (Ljava/lang/Object;)Z
+    IFEQ L0
+    NEW java/lang/IllegalArgumentException
+    DUP
+    LDC "ctor boom"
+    INVOKESPECIAL java/lang/IllegalArgumentException.<init> (Ljava/lang/String;)V
+    ATHROW
+   L0
+    ALOAD 0
+    ALOAD 1
+    INVOKEVIRTUAL java/lang/String.length ()I
+    PUTFIELD fixture/CtorTarget.tag : I
+    LLOAD 2
+    LDC -1281391606
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    RETURN
+    MAXSTACK = 3
+    MAXLOCALS = 4
+
+  // access flags 0xA
+  private static compute(Ljava/lang/String;)Ljava/lang/String;
+    TRYCATCHBLOCK L0 L1 L1 null
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
+    LSTORE 1
+   L0
+    ALOAD 0
+    INVOKEVIRTUAL java/lang/String.trim ()Ljava/lang/String;
+    LLOAD 1
+    LDC -1193686155
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    ARETURN
+   L1
+    LLOAD 1
+    LDC -1193686155
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    ATHROW
+    MAXSTACK = 4
+    MAXLOCALS = 3
+}
