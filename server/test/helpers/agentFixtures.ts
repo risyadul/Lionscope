@@ -23,7 +23,10 @@ import { PublicError } from '../../src/errors.ts';
 import { MockRules, NO_SESSION_MOCKS_MESSAGE } from '../../src/session/mockRules.ts';
 import { NO_SESSION_MARKERS_MESSAGE, RunMarkers } from '../../src/session/runMarkers.ts';
 import type { AppCrash } from '../../src/store/crashLog.ts';
+import type { StoredMethodStats } from '../../src/store/methodStatsStore.ts';
+import type { ScreenVisitRecord } from '../../src/store/screenVisits.ts';
 import { emptySnapshot } from '../../src/store/sessionStore.ts';
+import type { StoredSpan } from '../../src/store/spanStore.ts';
 import { FakeAdb } from './fakes.ts';
 
 export const T0 = Date.UTC(2026, 9, 20, 12, 0, 0);
@@ -198,6 +201,14 @@ export interface FakeAgent {
   markers: RunMarkers;
   /** What getLogsDroppedThrough answers (null: no line dropped). */
   logsDroppedThrough: number | null;
+  /** Explicit screen visits (when empty, synthesized from non-null `snapshot.screens`). */
+  screenVisits: ScreenVisitRecord[];
+  /** Stored protocol 16 spans. */
+  spans: StoredSpan[];
+  /** Dropped spans reported by the device. */
+  spansDropped: number;
+  /** Per-visit method statistics keyed by server `visitId`. */
+  methodStats: Map<number, StoredMethodStats>;
 }
 
 /** A context over a fixed snapshot; the clock stands at `now`. */
@@ -218,7 +229,31 @@ export function fakeAgent(
     transactionFailures: [],
     markers: new RunMarkers(),
     logsDroppedThrough: null,
+    screenVisits: [],
+    spans: [],
+    spansDropped: 0,
+    methodStats: new Map(),
     ctx: undefined as unknown as FakeAgent['ctx'],
+  };
+  const visitsList = (): ScreenVisitRecord[] => {
+    if (agent.screenVisits.length > 0) return agent.screenVisits;
+    const out: ScreenVisitRecord[] = [];
+    let id = 1;
+    for (const span of agent.snapshot.screens) {
+      if (span.screen === null) continue;
+      out.push({
+        id: id++,
+        sdkVisitId: null,
+        linkId: null,
+        screen: span.screen,
+        start: span.start,
+        end: span.end,
+        startMonoNs: null,
+        endMonoNs: null,
+        approximate: true,
+      });
+    }
+    return out;
   };
   const running = () => agent.session.status !== 'idle' && agent.session.status !== 'error';
   agent.ctx = {
@@ -235,6 +270,12 @@ export function fakeAgent(
         }
         return null;
       },
+      getScreenVisits: () => visitsList(),
+      getScreenVisit: (id) => visitsList().find((visit) => visit.id === id) ?? null,
+      getSpans: () => agent.spans,
+      getSpansForVisit: (visitId) => agent.spans.filter((span) => span.visitId === visitId),
+      getSpansDropped: () => agent.spansDropped,
+      getMethodStatsForVisit: (visitId) => agent.methodStats.get(visitId) ?? null,
       getLogsDroppedThrough: () => agent.logsDroppedThrough,
       refreshDevices: async () => DEVICES,
       listApps: async () => [

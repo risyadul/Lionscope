@@ -225,6 +225,11 @@ export class SessionManager implements SdkLinkTarget {
     return this.session?.spansForVisit(visitId) ?? [];
   }
 
+  /** Protocol 16 spans reported dropped by the device across the current (or last) session. */
+  getSpansDropped(): number {
+    return this.session?.spansDropped() ?? 0;
+  }
+
   /** Protocol 16 per-visit method statistics of the current (or last) session. */
   getMethodStats(): StoredMethodStats[] {
     return this.session?.methodStats() ?? [];

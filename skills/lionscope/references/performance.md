@@ -6,11 +6,21 @@ without it.
 
 # "This screen is slow / janky"
 
-1. `get_summary --window 5m`: jank %, p90 frame time, stalls, the worst screens and layouts.
-2. `get_screens --window 5m`: per-screen jank and the dominant frame stage (layout, draw, sync, GPU…).
-3. If stalls show up: the stalls playbook. If inflation is high: `get_layouts --window 5m` (count × time; a
+1. `get_summary --window 5m`: jank %, p90 frame time, stalls, the worst screens and layouts, and `recentVisits`
+   (one headline and `id` per recent screen visit, with `recentVisitsTotal` and `recentVisitsTruncated`).
+2. `get_screen_summary` (or `get_screen_summary --visitId <id>` / `get_screen_summary --screen <name>`):
+   per-visit summary with time to ready, main-thread blocking, top libraries by main-thread span self time, HTTP
+   by library (marking third-party SDK traffic), DB queries, inflation, jank, unlinked background work,
+   carried-over spans, and warm-JIT overhead lower bound. Each finding carries `confidence`
+   (`measured` / `sampled` / `approximate`) and `sources`; treat overlaps as "during", not "caused by".
+3. `get_screen_timeline --visitId <id> --limit 100` to drill down into keyset-paged chronological spans
+   (`--kind api,db`, `--thread main`, `--lib app`, `--thirdParty true`, `--minDurationMs 10`,
+   `--includeBackground false`, `--cursor <nextCursor>`). Reads need no new permission; `--includeBodies true`
+   follows the Network bodies permission, and database query labels follow the Storage read permission.
+4. `get_screens --window 5m`: per-screen jank and the dominant frame stage (layout, draw, sync, GPU…).
+5. If stalls show up: the stalls playbook. If inflation is high: `get_layouts --window 5m` (count × time; a
    row's `nested` count is time already inside its parent's).
-4. Answer with the screen, the number, the stage or line, and one concrete change to try. Numbers from a debug
+6. Answer with the screen, the number, the stage or line, and one concrete change to try. Numbers from a debug
    build are slower than release; compare before and after, don't quote them as absolute.
 
 # "What blocks the main thread?"

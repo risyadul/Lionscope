@@ -30,6 +30,7 @@ import { revertViewPropertiesTool, setViewPropertyTool } from './viewEditTools.t
 import { layoutsTool, viewTreeTool } from './layoutTools.ts';
 import { crashesTool, logcatTool, markTool } from './logTools.ts';
 import { screensTool, summaryTool } from './metricTools.ts';
+import { screenSummaryTool, screenTimelineTool } from './screenTools.ts';
 import {
   clearNetworkMocksTool,
   networkRequestTool,
@@ -68,6 +69,8 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   listAppPermissionsTool,
   summaryTool,
   screensTool,
+  screenSummaryTool,
+  screenTimelineTool,
   stallsTool,
   strictModeTool,
   layoutsTool,
@@ -206,6 +209,8 @@ function invalidArguments(error: z.ZodError): string {
 export interface CallOptions {
   /** --allow-network-bodies: get_network_request returns body texts. */
   networkBodies?: boolean;
+  /** --disable-storage-read: restricts storage reads and hides database labels for this call. */
+  storageRead?: boolean;
   /** Optional caller abort signal propagated into polling/wait tools. */
   signal?: AbortSignal | undefined;
 }
@@ -225,12 +230,14 @@ export async function callTool(
     return { ok: false, code: 'forbidden', error: DEVICE_CONTROL_DISABLED };
   }
   // The server's own flags decide, whatever the caller listed (an attached `lionscope mcp` lists by its own).
-  if (!storageAllows(tool.access, ctx.storage?.consent ?? 'off')) {
+  const effectiveStorageConsent: StorageConsent =
+    options.storageRead === false ? 'off' : (ctx.storage?.consent ?? 'off');
+  if (!storageAllows(tool.access, effectiveStorageConsent)) {
     return {
       ok: false,
       code: 'forbidden',
       error:
-        tool.access === 'storage_write' && ctx.storage?.consent === 'read'
+        tool.access === 'storage_write' && effectiveStorageConsent === 'read'
           ? STORAGE_WRITE_DISABLED
           : STORAGE_READ_DISABLED,
     };
@@ -256,10 +263,16 @@ export async function callTool(
     ctx.deviceCalls.set(key, running + 1);
   }
   try {
+    const serverStorageRead = ctx.permissions
+      ? ctx.permissions().storageRead
+      : ctx.storage
+        ? ctx.storage.consent !== 'off'
+        : true;
     const { data, image } = await tool.run(parsed.data, {
       ...ctx,
       deviceControl,
       networkBodies: (options.networkBodies ?? false) && (ctx.permissions?.().networkBodies ?? true),
+      storageRead: (options.storageRead ?? true) && serverStorageRead,
       ...(options.signal ? { signal: options.signal } : {}),
     });
     return image

@@ -312,6 +312,11 @@ export class ProfilingSession {
     return this.store.spans.forVisit(visitId);
   }
 
+  /** Protocol 16 spans reported dropped by the device across this session. */
+  spansDropped(): number {
+    return this.store.spans.dropped;
+  }
+
   /** Protocol 16 per-visit method statistics kept within the retention window. */
   methodStats(): StoredMethodStats[] {
     return this.store.methodStats.list();

@@ -15,6 +15,13 @@
   Typed text never appears in errors or logs. Device-control tools follow the enabled-by-default device permission and client restrictions; disabled server
   permissions cannot be overridden by legacy allow headers. These settings are not a security boundary against
   local processes (which can already run adb). App data in tool results is marked as untrusted.
+- The screen visit read endpoints (`GET /api/screens/visits`, `/api/screens/visits/:id/summary`, and
+  `/api/screens/visits/:id/timeline`) require an exact loopback Host/port, refuse cross-site fetches
+  (`Sec-Fetch-Site: cross-site`) and foreign `Origin` headers, and respond with `Cache-Control: no-store` and
+  `Cross-Origin-Resource-Policy: same-origin`. Like `get_screen_summary` and `get_screen_timeline`, they need no
+  new permission; optional HTTP request/response bodies inside them follow the Network bodies permission (and
+  respect `X-Lionscope-Network-Bodies: 0`), and database query labels follow the Storage read permission (and
+  respect `X-Lionscope-Storage-Read: 0`).
 - Device serials, package names, permission names, deep-link URIs, and host APK paths are checked against strict
   patterns and passed to `adb` as argument arrays, never through a host shell (with POSIX single-quoting for remote
   device shell metacharacters). Failed ADB calls sanitize `-d` intent URIs and redact credentials in stderr before

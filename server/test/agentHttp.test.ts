@@ -120,7 +120,9 @@ describe('agent HTTP endpoints', () => {
     ).toMatchObject({ ok: false, code: 'forbidden' });
     const client = await mcpClient(port);
     const names = (await client.listTools()).tools.map((tool) => tool.name);
-    expect(names).toContain('get_summary');
+    expect(names).toEqual(
+      expect.arrayContaining(['get_summary', 'get_screen_summary', 'get_screen_timeline']),
+    );
     expect(names).not.toContain('tap');
     await client.close();
   });

@@ -25,7 +25,8 @@ Options:
   --port <port>           Dashboard port (LIONSCOPE_PORT, default 8701)
   --disable-device-control  Restrict this call to read tools
   --disable-network-bodies  Hide HTTP body texts for this call
-  --allow-device-control / --allow-network-bodies are compatibility aliases; server permissions still apply.
+  --disable-storage-read    Disable storage reads and hide database labels for this call
+  --allow-device-control / --allow-network-bodies / --allow-storage-read are compatibility aliases; server permissions still apply.
   --out <file>            Write a screenshot's PNG to this file instead of printing it as base64
 `;
 
@@ -38,6 +39,7 @@ interface QueryArgs {
   port: number;
   deviceControl: boolean;
   networkBodies: boolean;
+  storageRead: boolean;
   out: string | null;
   json: string | null;
   /** Tool argument flags as given (name → raw value, or true for a bare flag). */
@@ -82,6 +84,7 @@ function parseQueryArgs(argv: readonly string[], env: NodeJS.ProcessEnv): QueryA
     port: parsePort(env.LIONSCOPE_PORT),
     deviceControl: true,
     networkBodies: true,
+    storageRead: true,
     out: null,
     json: null,
     flags: new Map(),
@@ -108,8 +111,10 @@ function parseQueryArgs(argv: readonly string[], env: NodeJS.ProcessEnv): QueryA
     else if (name === 'help' || name === 'h') args.help = true;
     else if (name === 'allow-device-control') args.deviceControl = true;
     else if (name === 'allow-network-bodies') args.networkBodies = true;
+    else if (name === 'allow-storage-read') args.storageRead = true;
     else if (name === 'disable-device-control') args.deviceControl = false;
     else if (name === 'disable-network-bodies') args.networkBodies = false;
+    else if (name === 'disable-storage-read') args.storageRead = false;
     else if (name === 'port') args.port = parsePort(value(), '--port');
     else if (name === 'out') args.out = value();
     else if (name === 'json') args.json = value();
@@ -222,6 +227,7 @@ export async function runQueryCommand(argv: readonly string[], env = process.env
     const outcome = await callRemoteTool(args.port, tool.name, toolArguments(tool, args), {
       deviceControl: args.deviceControl,
       networkBodies: args.networkBodies,
+      storageRead: args.storageRead,
     });
     if (!outcome.ok) {
       print({ ok: false, error: outcome.error });

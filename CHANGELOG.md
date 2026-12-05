@@ -40,6 +40,11 @@ All notable changes to Lionscope are documented here. The format is based on
   10-minute window, reference-counted interned label and library tables (app vs AndroidX vs third-party display
   classification), `{monoNs, wallMs}` clock-anchor mapping (flagging messages without `monoNs` as `approximate`),
   and Protocol 16 library labels (`lib`, `startup`, `auto`, `untracked`) surfaced through Network and Storage.
+- MCP, CLI, and HTTP reads for per-screen summaries and timelines (ADR 0005): `GET /api/screens/visits`,
+  `GET /api/screens/visits/:id/summary`, and paged `GET /api/screens/visits/:id/timeline`; MCP/CLI read tools
+  `get_screen_summary` and `get_screen_timeline` (usable via `lionscope query screen-summary` /
+  `screen-timeline`); and `recentVisits` headlines in `get_summary`. Reads need no new permission; optional HTTP
+  bodies inside them follow the Network bodies permission and database span labels follow Storage read.
 - Perfetto system trace capture on Android 10+ (API 29+, ADR 0005): server-owned binary `TraceConfig` encoded with
   `protobufjs` (7.6.6) from vendored Perfetto v59.1 config protos, pre-flight `traced` check with typed
   `traced_disabled` error (never setting `persist.traced.enable`), API gating (API 31+ with FrameTimeline; API

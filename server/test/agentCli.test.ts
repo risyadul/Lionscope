@@ -59,6 +59,8 @@ describe('lionscope query and lionscope mcp against a running server', () => {
       expect(resolveTool('logcat')?.name).toBe('search_logcat');
       expect(resolveTool('list-apps')?.name).toBe('list_apps');
       expect(resolveTool('summary')?.name).toBe('get_summary');
+      expect(resolveTool('screen-summary')?.name).toBe('get_screen_summary');
+      expect(resolveTool('screen-timeline')?.name).toBe('get_screen_timeline');
       expect(resolveTool('nope')).toBeUndefined();
     });
 

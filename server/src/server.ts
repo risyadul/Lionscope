@@ -42,6 +42,7 @@ import type { CollectorIntervals } from './session/profilingSession.ts';
 import type { Permissions } from '@lionscope/protocol';
 import { PermissionSettings } from './permissions.ts';
 import { handlePermissions, PERMISSIONS_PATH } from './http/permissions.ts';
+import { handleScreenVisitsHttp, SCREENS_API_PREFIX } from './http/screenVisits.ts';
 import { handlesSystemTracePath, handleSystemTrace } from './http/systemTrace.ts';
 import { SystemTraceService } from './perfetto/systemTraceService.ts';
 import type { SystemTraceServiceOptions } from './perfetto/systemTraceService.ts';
@@ -335,6 +336,17 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     }
     if (agentHttp.handles(pathname)) {
       await agentHttp.handle(req, res, pathname);
+      return;
+    }
+    if (pathname.startsWith(SCREENS_API_PREFIX)) {
+      handleScreenVisitsHttp(req, res, pathname, {
+        port: address?.port ?? 0,
+        allowedOrigins: () => allowedOrigins,
+        permissions: () => permissions.value,
+        sessions: manager,
+        emulators,
+        now: Date.now,
+      });
       return;
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {

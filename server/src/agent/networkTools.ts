@@ -35,7 +35,7 @@ import { iso, round, timeWindow, truncate, windowView } from './views.ts';
 
 const MAX_LIMIT = 500;
 /** URLs and paths in the list are cut to this (get_network_request has the whole URL). */
-const MAX_LISTED_URL_CHARS = 1000;
+export const MAX_LISTED_URL_CHARS = 1000;
 
 export const BODIES_HIDDEN =
   'Body texts are hidden from AI agents: enable Network bodies in Permissions or run `lionscope permissions --allow-network-bodies`, and check client restrictions. Sizes, content types and why a body was not captured are shown.';
@@ -53,7 +53,7 @@ const statusClassInput = z
     'Only this status class; `failed` = no response (timeout, connection error, …), `pending` = in flight.',
   );
 
-function exchangeView(exchange: HttpExchange, maxUrlChars = MAX_LISTED_URL_CHARS) {
+export function exchangeView(exchange: HttpExchange, maxUrlChars = MAX_LISTED_URL_CHARS) {
   const { host, path } = urlParts(exchange.url);
   return {
     id: exchange.id,
@@ -116,7 +116,7 @@ function deliveryView(ctx: AgentContext, mocks: NetworkMocksState) {
   };
 }
 
-function bodyView(body: HttpBody | null, show: boolean) {
+export function bodyView(body: HttpBody | null, show: boolean) {
   if (!body) return null;
   const { size, contentType, text, truncated, omitted } = body;
   return show
