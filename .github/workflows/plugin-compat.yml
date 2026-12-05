@@ -1,0 +1,62 @@
+name: Plugin Compatibility Matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Compatibility suite to run (all, matrix, or sample)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - matrix
+          - sample
+
+permissions:
+  contents: read
+
+jobs:
+  plugin-compat:
+    name: Bytecode Plugin Compatibility Matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Cache Gradle TestKit home
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/lionscope-testkit
+          key: ${{ runner.os }}-testkit-compat-${{ hashFiles('android-sdk/lionscope-gradle-plugin/build.gradle.kts', 'android-sdk/lionscope-gradle-plugin/src/test/**', 'android-sdk/gradle/compat-versions.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-testkit-compat-
+            ${{ runner.os }}-testkit-
+      - name: Install Android SDK components
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "platforms;android-36" > /dev/null
+      - name: Run full 14-row TestKit compatibility matrix
+        if: ${{ inputs.suite == 'all' || inputs.suite == 'matrix' || inputs.suite == '' }}
+        working-directory: android-sdk
+        run: LIONSCOPE_TESTKIT_DIR="$HOME/.gradle/lionscope-testkit" ./gradlew :lionscope-gradle-plugin:compatTest --no-daemon
+      - name: Build sample with all compatibility plugins (lionscope-first)
+        if: ${{ inputs.suite == 'all' || inputs.suite == 'sample' || inputs.suite == '' }}
+        working-directory: android-sdk
+        run: ./gradlew :sample:assembleDebug -PsampleCompatPlugins=all -PsampleCompatOrder=lionscope-first --no-daemon
+      - name: Build sample with all compatibility plugins (other-first)
+        if: ${{ inputs.suite == 'all' || inputs.suite == 'sample' || inputs.suite == '' }}
+        working-directory: android-sdk
+        run: ./gradlew :sample:assembleDebug -PsampleCompatPlugins=all -PsampleCompatOrder=other-first --no-daemon
+      - name: Upload compatibility reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-compat-reports
+          path: |
+            android-sdk/lionscope-gradle-plugin/build/reports/lionscope-compat/
+            android-sdk/sample/build/reports/lionscope-compat/
+          if-no-files-found: ignore
+          retention-days: 14

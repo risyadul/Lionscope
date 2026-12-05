@@ -89,9 +89,9 @@ dependencies {
     compileOnly("org.ow2.asm:asm-commons:9.2")
 
     testImplementation("com.android.tools.build:gradle-api:8.0.0")
-    testImplementation("org.ow2.asm:asm:9.2")
-    testImplementation("org.ow2.asm:asm-commons:9.2")
-    testImplementation("org.ow2.asm:asm-util:9.2")
+    testImplementation("org.ow2.asm:asm:9.7")
+    testImplementation("org.ow2.asm:asm-commons:9.7")
+    testImplementation("org.ow2.asm:asm-util:9.7")
     testImplementation("junit:junit:4.13.2")
     testImplementation(gradleTestKit())
 }
@@ -157,14 +157,18 @@ val androidSdkDir: Provider<String> = provider {
 }
 
 val localDryRunRepoDir = layout.buildDirectory.dir("plugin-portal-dry-run")
+val compatVersionsFile = file("../gradle/compat-versions.properties")
+val compatReportDir = layout.buildDirectory.dir("reports/lionscope-compat")
 
-tasks.withType<Test>().configureEach {
+fun Test.configureLionscopeTestDefaults() {
     useJUnit()
     dependsOn("publishAllPublicationsToLocalDryRunRepository")
     systemProperty("lionscope.pluginVersion", lionscopeVersion)
     systemProperty("lionscope.androidSdkDir", androidSdkDir.get())
     systemProperty("lionscope.pluginRepoDir", localDryRunRepoDir.get().asFile.absolutePath)
     systemProperty("lionscope.testKitDir", System.getenv("LIONSCOPE_TESTKIT_DIR") ?: "")
+    systemProperty("lionscope.compatVersionsFile", compatVersionsFile.absolutePath)
+    systemProperty("lionscope.compatReportDir", compatReportDir.get().asFile.absolutePath)
     systemProperty("lionscope.updateGoldens", System.getProperty("lionscope.updateGoldens", "false"))
     val javaHome = javaToolchains.launcherFor {
         languageVersion.set(JavaLanguageVersion.of(17))
@@ -176,4 +180,32 @@ tasks.withType<Test>().configureEach {
         events("passed", "skipped", "failed")
         showStandardStreams = false
     }
+}
+
+tasks.withType<Test>().configureEach {
+    configureLionscopeTestDefaults()
+}
+
+tasks.named<Test>("test") {
+    // Keep the default plugin test task fast; compatibility matrix tests run via compatSmokeTest / compatTest.
+    exclude("**/BytecodePluginCompatSmokeTest.class")
+    exclude("**/BytecodePluginCompatMatrixTest.class")
+}
+
+tasks.register<Test>("compatSmokeTest") {
+    description = "Runs the PR smoke subset of the bytecode-plugin compatibility harness (all plugins together in both apply orders)."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    include("**/BytecodePluginCompatSmokeTest.class")
+    shouldRunAfter(tasks.named("test"))
+}
+
+tasks.register<Test>("compatTest") {
+    description = "Runs the full bytecode-plugin compatibility TestKit matrix (each plugin alone and all together in both apply orders)."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    include("**/BytecodePluginCompatMatrixTest.class")
+    shouldRunAfter(tasks.named("test"))
 }

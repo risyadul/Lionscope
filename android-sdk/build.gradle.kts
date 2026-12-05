@@ -1,11 +1,29 @@
 import com.android.build.api.variant.LibraryAndroidComponentsExtension
 
+buildscript {
+    val rawCompat = (
+        gradle.startParameter.projectProperties["sampleCompatPlugins"]
+            ?: System.getenv("ORG_GRADLE_PROJECT_sampleCompatPlugins")
+            ?: ""
+        ).trim()
+    if (rawCompat.equals("all", ignoreCase = true) || rawCompat.split(",").any { it.trim().equals("hilt", ignoreCase = true) }) {
+        repositories {
+            mavenCentral()
+        }
+        dependencies {
+            // Hilt's AggregateDepsTask requires JavaPoet 1.13.0; AGP on the root buildscript brings an older version.
+            classpath("com.squareup:javapoet:1.13.0")
+        }
+    }
+}
+
 plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.ksp) apply false
+    id("io.github.risyadul.lionscope") apply false
 }
 
 // JitPack's multi-module scheme (com.github.<user>.<repo>), so local and JitPack artifacts are identical.
