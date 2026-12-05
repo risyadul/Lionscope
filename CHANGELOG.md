@@ -8,6 +8,13 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Dashboard per-screen Visit Summary and Wide Span Timeline inside Profiler (`#88`, ADR 0005): opens **Screens**
+  on **Visits** when protocol 16 data exists (with **By screen** one click away), renders Visit Summary (headline,
+  time to ready, main-thread blocking, top libraries by self time, network by library, DB, inflation, jank,
+  unlinked background work, and truncated/untracked/dropped/overhead notices) in the side panel, and expands a
+  reversible **Wide Span Timeline** (thread swimlanes, synchronized span table with keyset paging, kind/thread/3P/
+  duration/library/background filters, and docked Span/HTTP inspector linking to contextual Network detail and the
+  Network workspace) over Profiler's centre canvas while recording continues.
 - Device and dashboard wire protocol 16 (ADR 0005, wire contract, validators, Kotlin encoders/negotiation, and
   golden fixtures; server stores and dashboard/MCP views follow in later changes): adds `spans` and `methodStats`
   (with `truncated` and optional `calls`, `probeNsPerCall`, `untracked`), `screen.visit` and `screen.monoNs`,

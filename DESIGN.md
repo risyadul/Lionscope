@@ -83,6 +83,12 @@ because navigation, the emulator and a row editor are visible together.
 - Permissions live in one top-bar action, with four labeled switches in a native modal dialog. Keep it within
   the viewport with internal scrolling. Show server-confirmed state, pending/offline/error feedback and the
   Storage read/write dependency; Escape closes and returns focus. Permission changes do not add workspace tabs.
+- Profiler's **Screens** tab opens on **Visits** when protocol 16 visit data exists (with **By screen** one click
+  away) and keeps the Visit Summary inside the side panel alongside live charts. Drilling into **Open Span
+  Timeline** activates a reversible focus view (`data-focus="timeline"`) across Profiler's centre column so
+  multi-thread Gantt swimlanes and a synchronized span table have horizontal width beside the Span/Summary
+  inspector; `← Live charts` or `Escape` restores the live charts and focus without stopping the session. Below
+  `1024 px` the timeline and inspector stack vertically; touch and narrow viewports use `44 px` targets.
 
 ## Themes and interaction
 
@@ -109,6 +115,9 @@ For changes to the components below, keep the matching browser checks meaningful
 - **Device mirror:** initially shown in Storage/Network, independently hideable, with a closable narrow overlay.
 - **Permissions:** top-bar fit, four switches, live dependency updates, failure without optimistic state,
   keyboard opening/closing and focus restoration. Cover the full app header at each existing viewport.
+- **Screen Summary & Timeline:** Visits default on v16 data with By screen toggle, Visit Summary with notices,
+  Wide Span Timeline with thread swimlanes, dashed background spans, keyset paging (`Load next 100`), Span
+  Inspector with HTTP detail and Open in Network actions, Escape unwind, and empty state without overflow.
 
 Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
 screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.

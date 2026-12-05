@@ -16,6 +16,7 @@ import { useDeviceColumn } from '../../src/hooks/useDeviceColumn.ts';
 import { createFixtureServices, stats } from './data.ts';
 import { NetworkFixture } from './NetworkFixture.tsx';
 import { PermissionsFixture } from './PermissionsFixture.tsx';
+import { ScreenTimelineFixture } from './ScreenTimelineFixture.tsx';
 import { StartupFixture } from './StartupFixture.tsx';
 import { WirelessFixture } from './WirelessFixture.tsx';
 
@@ -111,6 +112,8 @@ function Fixture() {
       return <StatsFixture />;
     case 'startup':
       return <StartupFixture />;
+    case 'screen-timeline':
+      return <ScreenTimelineFixture stateParam={query.get('state')} />;
     default:
       return <StorageFixture />;
   }

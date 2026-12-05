@@ -25,6 +25,15 @@
   grid-template-columns: minmax(0, 2fr) minmax(360px, 1fr);
 }
 
+/* Option A Visit Span Timeline focus view inside Profiler: give swimlanes and span table room alongside the inspector. */
+.workspace[data-focus='timeline'] {
+  grid-template-columns: auto minmax(0, 2.25fr) minmax(330px, 390px);
+}
+
+.workspace[data-device='overlay'][data-focus='timeline'] {
+  grid-template-columns: minmax(0, 2.25fr) minmax(330px, 390px);
+}
+
 /* The Inspector and Device views: the (pinned) device column, then one panel taking the rest. */
 .workspace[data-view='inspect'],
 .workspace[data-view='device'] {
@@ -76,6 +85,8 @@
 
   .workspace,
   .workspace[data-device='overlay'],
+  .workspace[data-focus='timeline'],
+  .workspace[data-device='overlay'][data-focus='timeline'],
   .workspace[data-view] {
     grid-template-columns: minmax(0, 1fr);
   }
