@@ -70,6 +70,8 @@ internal class DeviceLink(
 
     private val stateLock = ReentrantLock()
     private val stateChanged = stateLock.newCondition()
+    private val sessionFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private val welcomeListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
     private val sessionListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
     private val configListeners = CopyOnWriteArrayList<(SdkOptions) -> Unit>()
@@ -235,7 +237,7 @@ internal class DeviceLink(
             queue.clear()
             withheld.startConnection()
             isConnected = true
-            GatewayReader(socket.getInputStream(), onMessage = session::onMessage, onClosed = session::close).start()
+            GatewayReader(socket.getInputStream(), onMessage = session::onMessage, onClosed = session::onReaderClosed).start()
             pump(session, BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8), WRITE_BUFFER))
         } catch (e: IOException) {
             // Connection refused / reset / closed: handled by the retry loop.
@@ -269,7 +271,8 @@ internal class DeviceLink(
         val onWithheld = { withheld.add(connection) }
         var lastSentScreenEvent: ScreenEvent? = null
         while (!session.closed) {
-            queue.drainTo(batch, DRAIN_BATCH, (nextHeartbeat - clock()).coerceAtLeast(0))
+            val waitMs = if (session.draining) 0L else (nextHeartbeat - clock()).coerceAtLeast(0)
+            queue.drainTo(batch, DRAIN_BATCH, waitMs)
             if (session.closed) return
             for (item in batch) {
                 if (item is ScreenEvent && item === lastSentScreenEvent) continue
@@ -278,7 +281,16 @@ internal class DeviceLink(
                     out.writeLine(it)
                 }
             }
+            val drained = batch.size
             batch.clear()
+            if (session.draining) {
+                out.flush()
+                if (drained < DRAIN_BATCH) {
+                    session.close()
+                    return
+                }
+                continue
+            }
             val now = clock()
             if (now >= nextHeartbeat) {
                 val anchor = if (speaks(negotiatedVersion, DEVICE_PROTOCOL_V16)) ClockAnchor(nanoTime(), now) else null
@@ -301,6 +313,7 @@ internal class DeviceLink(
     }
 
     private fun setSession(active: Boolean) {
+        if (!sessionFlag.compareAndSet(!active, active)) return
         isSession = active
         dispatch(sessionListeners, active)
     }
@@ -336,12 +349,19 @@ internal class DeviceLink(
         var byeReason: String? = null
             private set
 
+        @Volatile
+        var draining = false
+            private set
+
         fun onMessage(message: GatewayMessage) {
             when (message) {
                 is GatewayMessage.Welcome -> onWelcome(message)
                 is GatewayMessage.Bye -> {
                     byeReason = message.reason
-                    close()
+                    // Flush session-end listeners (e.g. pending HttpURLConnection responses) while the link can still
+                    // enqueue frames, then drain the outbound queue before closing the socket.
+                    if (isSession) setSession(false)
+                    requestGracefulClose()
                 }
                 is GatewayMessage.Config -> onConfig(message.options)
                 is GatewayMessage.Inspect -> onInspect(message.requestId)
@@ -430,6 +450,21 @@ internal class DeviceLink(
         } catch (e: Exception) {
             // No HMAC on this device, or a key it refuses: network stays off.
             false
+        }
+
+        @Synchronized
+        fun requestGracefulClose() {
+            if (closed || draining) return
+            draining = true
+            queue.wake()
+        }
+
+        fun onReaderClosed() {
+            if (draining) {
+                queue.wake()
+                return
+            }
+            close()
         }
 
         @Synchronized

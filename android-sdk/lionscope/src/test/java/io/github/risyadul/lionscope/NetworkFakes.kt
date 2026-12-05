@@ -69,6 +69,7 @@ internal class NetworkHarness(nanoTime: () -> Long = System::nanoTime) : Closeab
     }
 
     override fun close() {
+        capture.closePendingReaper()
         server.shutdown()
     }
 }

@@ -5,6 +5,8 @@ import com.example.shop.FakeAppCatalogApi
 import com.example.shop.FakeAppCatalogCaller
 import com.vendor.analytics.FakeAnalyticsClient
 import com.vendor.analytics.VendorAnalyticsInterceptor
+import com.vendor.analytics.VendorAnalyticsOkHttpClient
+import com.vendor.analytics2.SiblingAnalyticsOkHttpClient
 import com.vendor.payments.FakeVendorPaymentsApi
 import com.vendor.payments.VendorNestedCallInterceptor
 import com.vendor.payments.VendorPaymentInterceptor
@@ -828,5 +830,224 @@ class OkHttpAutoCaptureTest {
         val catalogReq = allRequests.first { (it["url"] as String).endsWith("/catalog") }
         assertEquals("com.vendor.payments:sdk", payCheckReq["lib"])
         assertFalse("Outer app catalog request must stay unattributed", catalogReq.containsKey("lib"))
+    }
+
+    @Test
+    fun excludedPackageClientSkipsHookForSyncAsyncEnqueueAndExplicitRetrofitWhileAppAndDefaultRetrofitCapture() {
+        net.session(version = DEVICE_PROTOCOL_V16)
+        LibraryLookup.resolverForTest = { cls ->
+            if (cls.startsWith("com.vendor.payments.")) "com.vendor.payments:sdk" else null
+        }
+
+        // 1. Marked excluded client (simulating call-site OkHttpHooks.markExcluded inside excluded package):
+        //    interceptors() returns the original list unchanged without appending auto.
+        val vendorInterceptor = VendorAnalyticsInterceptor("excluded")
+        val excludedClient = OkHttpClient.Builder().addInterceptor(vendorInterceptor).build()
+        OkHttpHooks.markExcluded(excludedClient)
+        val excludedInterceptors = OkHttpHooks.interceptors(excludedClient, excludedClient.interceptors)
+        assertSame(excludedClient.interceptors, excludedInterceptors)
+        assertEquals(listOf<Interceptor>(vendorInterceptor), excludedInterceptors)
+
+        // Sync call on excluded client -> zero captured requests.
+        net.server.enqueue(MockResponse().setBody("excluded-sync"))
+        hookedClient(excludedClient).newCall(Request.Builder().url(net.url("/excluded-sync")).build()).execute().use {
+            assertEquals("excluded-sync", it.body!!.string())
+        }
+        assertEquals(0, net.messages("httpRequest").size)
+
+        // Async enqueue() on excluded client -> zero captured requests (identity mark does not rely on thread stack).
+        net.server.enqueue(MockResponse().setBody("excluded-async"))
+        val latch = CountDownLatch(1)
+        var asyncBody: String? = null
+        var asyncError: Throwable? = null
+        hookedClient(excludedClient).newCall(Request.Builder().url(net.url("/excluded-async")).build())
+            .enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    asyncError = e
+                    latch.countDown()
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        asyncBody = response.use { it.body!!.string() }
+                    } catch (t: Throwable) {
+                        asyncError = t
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+            })
+        assertTrue(latch.await(5, TimeUnit.SECONDS))
+        assertNull(asyncError)
+        assertEquals("excluded-async", asyncBody)
+        assertEquals(0, net.messages("httpRequest").size)
+
+        // Retrofit with explicit excluded OkHttpClient (Invocation tag present) -> zero captured requests.
+        val vendorMethod = FakeVendorPaymentsApi::class.java.getMethod("charge")
+        net.server.enqueue(MockResponse().setBody("retrofit-excluded"))
+        val retrofitExcludedReq = Request.Builder()
+            .url(net.url("/retrofit-excluded"))
+            .tag(Invocation::class.java, Invocation(vendorMethod))
+            .build()
+        hookedClient(excludedClient).newCall(retrofitExcludedReq).execute().use {
+            assertEquals("retrofit-excluded", it.body!!.string())
+        }
+        assertEquals(0, net.messages("httpRequest").size)
+
+        // Retrofit default client (created inside retrofit2, NOT marked excluded) -> captured (documented gap).
+        val retrofitDefaultClient = OkHttpClient()
+        net.server.enqueue(MockResponse().setBody("retrofit-default"))
+        val retrofitDefaultReq = Request.Builder()
+            .url(net.url("/retrofit-default"))
+            .tag(Invocation::class.java, Invocation(vendorMethod))
+            .build()
+        hookedClient(retrofitDefaultClient).newCall(retrofitDefaultReq).execute().use {
+            assertEquals("retrofit-default", it.body!!.string())
+        }
+        assertEquals(1, net.messages("httpRequest").size)
+        assertEquals("com.vendor.payments:sdk", net.messages("httpRequest").last()["lib"])
+
+        // Normal app client stays hooked and captured.
+        val appClient = OkHttpClient.Builder().build()
+        net.server.enqueue(MockResponse().setBody("app-ok"))
+        hookedClient(appClient).newCall(Request.Builder().url(net.url("/app-ok")).build()).execute().use {
+            assertEquals("app-ok", it.body!!.string())
+        }
+        assertEquals(2, net.messages("httpRequest").size)
+
+        // Exclusion check runs BEFORE ClientListCache lookup: marking an already-cached client excludes it immediately.
+        OkHttpHooks.markExcluded(appClient)
+        assertSame(appClient.interceptors, OkHttpHooks.interceptors(appClient, appClient.interceptors))
+    }
+
+    @Test
+    fun newBuilderPropagationPreservesExclusionFromAppAndReverseStripsCopiedAutoInterceptor() {
+        net.session(version = DEVICE_PROTOCOL_V16)
+        val auth = Interceptor { chain -> chain.proceed(chain.request()) }
+
+        // Direction 1: excludedClient.newBuilder().build() called from app code stays excluded.
+        val excludedBase = OkHttpClient.Builder().addInterceptor(auth).build()
+        OkHttpHooks.markExcluded(excludedBase)
+
+        val derivedBuilder = excludedBase.newBuilder()
+        OkHttpHooks.onNewBuilder(excludedBase, derivedBuilder)
+        val derivedFromExcluded = derivedBuilder.build()
+        OkHttpHooks.onBuild(derivedBuilder, derivedFromExcluded)
+
+        assertSame(
+            derivedFromExcluded.interceptors,
+            OkHttpHooks.interceptors(derivedFromExcluded, derivedFromExcluded.interceptors),
+        )
+        net.server.enqueue(MockResponse().setBody("derived-excluded"))
+        hookedClient(derivedFromExcluded).newCall(Request.Builder().url(net.url("/derived-excluded")).build()).execute().use {
+            assertEquals("derived-excluded", it.body!!.string())
+        }
+        assertEquals(0, net.messages("httpRequest").size)
+
+        // Direction 2 (reverse): appClient.newBuilder().build() called inside an excluded package.
+        // OkHttp's newBuilder() copies appClient.interceptors() which includes `auto`; call-site markExcluded
+        // marks the derived client, and interceptors() strips the copied `auto` while keeping appClient captured.
+        val appClient = OkHttpClient.Builder().addInterceptor(auth).build()
+        val appHookedList = OkHttpHooks.interceptors(appClient, appClient.interceptors)
+        assertEquals(listOf<Interceptor>(auth, auto), appHookedList)
+
+        val reverseBuilder = OkHttpClient.Builder()
+        appHookedList.forEach(reverseBuilder::addInterceptor)
+        OkHttpHooks.onNewBuilder(appClient, reverseBuilder) // appClient is NOT excluded, so builder is unmarked
+        val derivedInExcludedPkg = reverseBuilder.build()
+        OkHttpHooks.onBuild(reverseBuilder, derivedInExcludedPkg)
+        OkHttpHooks.markExcluded(derivedInExcludedPkg) // Call-site mark inside excluded package
+
+        val resolvedReverse = OkHttpHooks.interceptors(derivedInExcludedPkg, derivedInExcludedPkg.interceptors)
+        assertEquals(listOf<Interceptor>(auth), resolvedReverse)
+
+        net.server.enqueue(MockResponse().setBody("reverse-excluded"))
+        hookedClient(derivedInExcludedPkg).newCall(Request.Builder().url(net.url("/reverse-excluded")).build()).execute().use {
+            assertEquals("reverse-excluded", it.body!!.string())
+        }
+        assertEquals(0, net.messages("httpRequest").size)
+
+        // Original appClient still captures normally.
+        net.server.enqueue(MockResponse().setBody("app-still-captured"))
+        hookedClient(appClient).newCall(Request.Builder().url(net.url("/app-still-captured")).build()).execute().use {
+            assertEquals("app-still-captured", it.body!!.string())
+        }
+        assertEquals(1, net.messages("httpRequest").size)
+    }
+
+    @Test
+    fun excludedPackageOkHttpSubclassRespectsPrefixBoundaryAndPropagatesAcrossNewBuilder() {
+        net.session(version = DEVICE_PROTOCOL_V16)
+        ExcludedOkHttpClients.excludedPackagesOverride = setOf("com.vendor.analytics")
+
+        // Subclass inside com.vendor.analytics is excluded without rewriting super().
+        val excludedSub = VendorAnalyticsOkHttpClient()
+        assertSame(excludedSub.interceptors, OkHttpHooks.interceptors(excludedSub, excludedSub.interceptors))
+
+        // Derived plain OkHttpClient from excludedSub.newBuilder().build() stays excluded too!
+        val subBuilder = excludedSub.newBuilder()
+        OkHttpHooks.onNewBuilder(excludedSub, subBuilder)
+        val derivedFromSub = subBuilder.build()
+        OkHttpHooks.onBuild(subBuilder, derivedFromSub)
+        assertSame(derivedFromSub.interceptors, OkHttpHooks.interceptors(derivedFromSub, derivedFromSub.interceptors))
+
+        // Prefix boundary: com.vendor.analytics2 is NOT excluded.
+        val siblingSub = SiblingAnalyticsOkHttpClient()
+        assertEquals(listOf<Interceptor>(auto), OkHttpHooks.interceptors(siblingSub, siblingSub.interceptors))
+    }
+
+    @Test
+    fun excludedRegistryDoesNotRetainClientsAndHooksContainFailures() {
+        val clientRef = markEphemeralClientForGc()
+        var collected = false
+        for (attempt in 0 until 40) {
+            if (clientRef.get() == null) {
+                collected = true
+                break
+            }
+            @Suppress("UNUSED_VARIABLE")
+            val pressure = ByteArray(1024 * 1024)
+            System.gc()
+            System.runFinalization()
+            Thread.sleep(25)
+        }
+        assertTrue("ExcludedOkHttpClients must not strongly retain marked OkHttpClient instances", collected)
+
+        // Null safety and failure containment.
+        OkHttpHooks.markExcluded(null)
+        OkHttpHooks.onNewBuilder(null, null)
+        OkHttpHooks.onBuild(null, null)
+
+        val client = OkHttpClient()
+        val builder = client.newBuilder()
+        ExcludedOkHttpClients.failureForTest = IllegalStateException("simulated exclusion bug")
+        OkHttpHooks.markExcluded(client)
+        OkHttpHooks.onNewBuilder(client, builder)
+        OkHttpHooks.onBuild(builder, client)
+        assertFalse(ExcludedOkHttpClients.isMarkedForTest(client))
+
+        // VirtualMachineError must propagate.
+        ExcludedOkHttpClients.failureForTest = StackOverflowError("simulated vm error")
+        try {
+            OkHttpHooks.markExcluded(client)
+            fail("Expected VirtualMachineError to propagate from markExcluded")
+        } catch (e: StackOverflowError) {
+            assertEquals("simulated vm error", e.message)
+        } finally {
+            ExcludedOkHttpClients.failureForTest = null
+        }
+
+        // Verify NetworkExclusions delegates library resolution to shared LibraryLookup.
+        LibraryLookup.resolverForTest = { cls ->
+            if (cls == "com.vendor.analytics.Test") "com.vendor.analytics:sdk" else null
+        }
+        assertEquals("com.vendor.analytics:sdk", NetworkExclusions.resolveLibraryForClass("com.vendor.analytics.Test"))
+    }
+
+    private fun markEphemeralClientForGc(): WeakReference<OkHttpClient> {
+        val client = OkHttpClient.Builder().build()
+        OkHttpHooks.markExcluded(client)
+        assertTrue(ExcludedOkHttpClients.isMarkedForTest(client))
+        return WeakReference(client)
     }
 }

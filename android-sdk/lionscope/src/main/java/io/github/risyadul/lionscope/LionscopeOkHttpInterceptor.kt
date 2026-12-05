@@ -21,10 +21,7 @@ import okio.buffer
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
-import java.net.NoRouteToHostException
-import java.net.PortUnreachableException
 import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -79,6 +76,7 @@ private class OkHttpExchange(
     private val request: Request,
     private val rule: MockRule?,
     private val mockResponse: Response?,
+    private val hostExcluded: Boolean,
 ) {
     fun run(chain: Interceptor.Chain): Response {
         val prepared = mockResponse
@@ -209,7 +207,11 @@ private class OkHttpExchange(
         val bodiless = request.method == HEAD || status == NO_CONTENT || status == NOT_MODIFIED ||
             status in INFORMATIONAL || length == 0L
         if (bodiless) return atHeaders(RawBody(0, contentType, null, false, null))
-        val tap = BodyTap(capture, recording, status, protocol, headers, headersMs, contentType, encoding, length)
+        val responseHostExcluded = hostExcluded || anyResponseHopHostExcluded(capture, response)
+        val tap = BodyTap(
+            capture, recording, status, protocol, headers, headersMs, contentType, encoding, length,
+            captureBody = !responseHostExcluded,
+        )
         return response.newBuilder().body(TappedResponseBody(body, tap)).build()
     }
 
@@ -227,8 +229,20 @@ private class OkHttpExchange(
         private const val MAX_SNAPSHOT_HEADERS = 2 * MAX_HTTP_HEADERS
         /** A request body is written once more for the capture only when it is known to be at most this long. */
         private const val MAX_REWRITTEN_REQUEST_BYTES = 1024L * 1024
-        /** Snapshot a bounded message; the link-thread encoder applies the negotiated policy and wire limit. */
-        private const val MAX_RAW_FAILURE_CHARS = 1024
+
+        /** Maximum redirect hops inspected in `response.priorResponse` for host exclusions. */
+        private const val MAX_REDIRECT_HOPS = 32
+
+        private fun anyResponseHopHostExcluded(capture: NetworkCapture, response: Response): Boolean {
+            var hop: Response? = response
+            var hops = 0
+            while (hop != null && hops < MAX_REDIRECT_HOPS) {
+                if (capture.isHostExcluded(hop.request.url.host)) return true
+                hop = hop.priorResponse
+                hops++
+            }
+            return false
+        }
 
         /** Null when there is nothing to do: not recorded (rate cap) and no mock answers it. */
         fun begin(
@@ -256,6 +270,7 @@ private class OkHttpExchange(
             if (rule?.action == MockAction.RESPOND && mockResponse == null) rule = null
             val recording = capture.begin()
             if (recording == null && rule == null) return null
+            val hostExcluded = capture.isHostExcluded(request.url.host)
             if (recording != null) {
                 val lib = if (capture.isProtocol16) {
                     capture.guarded("lib", null) { libResolver(request) }
@@ -270,14 +285,14 @@ private class OkHttpExchange(
                         method = request.method,
                         url = url,
                         headers = snapshot(request.headers),
-                        body = request.body?.let { requestBody(request, it) },
+                        body = request.body?.let { requestBody(request, it, hostExcluded) },
                         mockId = rule?.id,
                         dropped = capture.takeDropped(),
                         lib = lib,
                     ),
                 )
             }
-            return OkHttpExchange(capture, recording, request, rule, mockResponse)
+            return OkHttpExchange(capture, recording, request, rule, mockResponse, hostExcluded)
         }
 
         private fun mockResponse(request: Request, rule: MockRule): Response {
@@ -307,7 +322,7 @@ private class OkHttpExchange(
          * of unknown length may be a stream that a second write would drain or block on, a large one costs memory and
          * time on the app's thread). Otherwise → one_shot, with the length when known. A failing write → error.
          */
-        private fun requestBody(request: Request, body: RequestBody): RawBody {
+        private fun requestBody(request: Request, body: RequestBody, hostExcluded: Boolean): RawBody {
             val contentType = body.contentType()?.toString() ?: request.header(CONTENT_TYPE)
             val encoding = HttpBodies.encoding(request.header(CONTENT_ENCODING))
             val size = try {
@@ -315,6 +330,7 @@ private class OkHttpExchange(
             } catch (e: IOException) {
                 null
             }
+            if (hostExcluded) return RawBody(size, contentType, null, false, null)
             if (body.isDuplex()) return RawBody(size, contentType, null, false, HttpBodyOmission.STREAMING)
             HttpBodies.omission(contentType, encoding)?.let { return RawBody(size, contentType, null, false, it) }
             if (body.isOneShot() || size == null || size > MAX_REWRITTEN_REQUEST_BYTES) {
@@ -343,20 +359,7 @@ private class OkHttpExchange(
          * A timeout (also OkHttp's call timeout, which cancels the
          * call) is `timeout` even when the call reads as canceled.
          */
-        fun failureOf(e: Throwable, canceled: Boolean): HttpFailure {
-            val kind = when {
-                e is SocketTimeoutException || (e is InterruptedIOException && e.message == "timeout") ->
-                    HttpFailureKind.TIMEOUT
-                canceled || (e is IOException && e.message == "Canceled") -> HttpFailureKind.CANCELED
-                e is ConnectException || e is UnknownHostException || e is NoRouteToHostException ||
-                    e is PortUnreachableException -> HttpFailureKind.CONNECTION
-                else -> HttpFailureKind.IO
-            }
-            val name = e.javaClass.simpleName.ifEmpty { e.javaClass.name }
-            val text = e.message?.let { capLength(it, MAX_RAW_FAILURE_CHARS) }
-            val message = text?.let { "$name: $it" } ?: name
-            return HttpFailure(kind, capLength(message, MAX_RAW_FAILURE_CHARS))
-        }
+        fun failureOf(e: Throwable, canceled: Boolean): HttpFailure = HttpFailures.failureOf(e, canceled)
 
         private fun reasonPhrase(status: Int): String = REASONS[status] ?: ""
 
@@ -448,8 +451,9 @@ private class BodyTap(
     private val contentType: String?,
     private val encoding: String?,
     private val contentLength: Long,
+    private val captureBody: Boolean = true,
 ) {
-    private val omission = HttpBodies.omission(contentType, encoding)
+    private val omission = if (captureBody) HttpBodies.omission(contentType, encoding) else null
     private val kept = Buffer()
     private var total = 0L
     private val finished = AtomicBoolean(false)
@@ -466,7 +470,7 @@ private class BodyTap(
             }
             synchronized(this) {
                 total += read
-                val keep = if (omission == null) minOf(read, MAX_HTTP_BODY_BYTES - kept.size) else 0L
+                val keep = if (captureBody && omission == null) minOf(read, MAX_HTTP_BODY_BYTES - kept.size) else 0L
                 if (keep > 0) sink.copyTo(kept, sink.size - read, keep)
             }
         }
@@ -481,10 +485,10 @@ private class BodyTap(
         capture.guarded("body", Unit) {
             val durationMs = capture.elapsedMs(recording)
             val raw = synchronized(this) {
-                val bytes = if (omission == null) kept.readByteArray() else null
+                val bytes = if (captureBody && omission == null) kept.readByteArray() else null
                 val complete = atEof || (contentLength >= 0 && total >= contentLength)
                 if (complete) {
-                    RawBody(total, contentType, bytes, total > (bytes?.size ?: 0), omission, encoding)
+                    RawBody(total, contentType, bytes, bytes != null && total > bytes.size, omission, encoding)
                 } else {
                     RawBody(contentLength.takeIf { it >= 0 }, contentType, bytes, bytes != null, omission, encoding)
                 }

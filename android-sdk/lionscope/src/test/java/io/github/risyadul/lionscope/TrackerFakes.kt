@@ -220,12 +220,20 @@ internal class FakeLink : LinkPort {
         inspectOnly: Boolean = false,
         proven: Boolean = true,
     ) {
-        isWelcomed = welcomed
-        negotiatedVersion = if (welcomed) version else null
-        isServerVerified = welcomed && !inspectOnly && proven && version >= DEVICE_PROTOCOL_V7
-        if (welcomed) connection++
-        listeners.forEach { it(welcomed) }
-        if (!inspectOnly) sessionListeners.forEach { it(welcomed) }
+        if (!welcomed) {
+            if (!inspectOnly) sessionListeners.forEach { it(false) }
+            isWelcomed = false
+            negotiatedVersion = null
+            isServerVerified = false
+            listeners.forEach { it(false) }
+            return
+        }
+        isWelcomed = true
+        negotiatedVersion = version
+        isServerVerified = !inspectOnly && proven && version >= DEVICE_PROTOCOL_V7
+        connection++
+        listeners.forEach { it(true) }
+        if (!inspectOnly) sessionListeners.forEach { it(true) }
     }
 
     /** Simulates a link losing verification before [welcome](false) fires `sessionListeners`. */
