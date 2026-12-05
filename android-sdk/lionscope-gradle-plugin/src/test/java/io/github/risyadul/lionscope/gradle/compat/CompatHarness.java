@@ -432,18 +432,24 @@ public final class CompatHarness {
                 import android.database.sqlite.SQLiteOpenHelper
                 import java.io.InputStream
                 import java.net.HttpURLConnection
+                import java.net.Proxy
                 import java.net.URL
                 import okhttp3.OkHttpClient
                 import okhttp3.Request
 
                 /**
                  * Exercises the bytecode shapes transformed by Firebase Performance, Sentry, New Relic, JaCoCo,
-                 * and Lionscope's upcoming network/SQLite hooks. Never called against real external endpoints.
+                 * and Lionscope's network/SQLite hooks. Never called against real external endpoints.
                  */
                 object CompatNetworkFixtures {
                     fun openUrlConnection(urlText: String): HttpURLConnection {
                         val url = URL(urlText)
                         return url.openConnection() as HttpURLConnection
+                    }
+
+                    fun openUrlConnectionWithProxy(urlText: String): HttpURLConnection {
+                        val url = URL(urlText)
+                        return url.openConnection(Proxy.NO_PROXY) as HttpURLConnection
                     }
 
                     fun openUrlStream(urlText: String): InputStream {
@@ -535,11 +541,17 @@ public final class CompatHarness {
             boolean sawFirebaseOpenStream = runtimeObs.stream()
                     .anyMatch(l -> l.contains("CompatNetworkFixtures.openUrlStream -> ")
                             && l.contains("FirebasePerfUrlConnection.openStream"));
-            boolean sawRawOpenStream = runtimeObs.stream()
-                    .anyMatch(l -> l.contains("CompatNetworkFixtures.openUrlStream -> java/net/URL.openStream"));
-            if (scenario.applyOrder() == ApplyOrder.LIONSCOPE_FIRST && !sawRawOpenStream) {
+            boolean sawLionscopeOrRawOpenStream = runtimeObs.stream()
+                    .anyMatch(l -> l.contains("CompatNetworkFixtures.openUrlStream -> java/net/URL.openStream")
+                            || l.contains("CompatNetworkFixtures.openUrlStream -> io/github/risyadul/lionscope/hooks/UrlHooks.openStream"));
+            if (scenario.applyOrder() == ApplyOrder.LIONSCOPE_FIRST && !sawLionscopeOrRawOpenStream) {
                 throw new AssertionError(
-                        "Expected LIONSCOPE_FIRST observer to see raw URL.openStream before Firebase Perf; obs="
+                        "Expected LIONSCOPE_FIRST observer to see Lionscope UrlHooks.openStream (or raw URL.openStream) before Firebase Perf; obs="
+                                + runtimeObs);
+            }
+            if (scenario.applyOrder() == ApplyOrder.LIONSCOPE_FIRST && sawFirebaseOpenStream) {
+                throw new AssertionError(
+                        "Expected LIONSCOPE_FIRST observer to run before Firebase Perf rewrites URL.openStream; obs="
                                 + runtimeObs);
             }
             if (scenario.applyOrder() == ApplyOrder.OTHER_FIRST && !sawFirebaseOpenStream) {
@@ -721,6 +733,10 @@ public final class CompatHarness {
                     || inv.contains("lionscope")) {
                 sb.append("  ").append(inv).append("\n");
             }
+        }
+        sb.append("urlHooksDexInvocations:\n");
+        for (String inv : result.dex().invocationsFrom("io.github.risyadul.lionscope.hooks.UrlHooks")) {
+            sb.append("  ").append(inv).append("\n");
         }
         sb.append("okHttpClientDexInvocations:\n");
         for (String inv : result.dex().invocationsFrom("okhttp3.OkHttpClient")) {

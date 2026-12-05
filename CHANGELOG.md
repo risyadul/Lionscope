@@ -8,6 +8,25 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Automatic `HttpURLConnection` / `HttpsURLConnection` network capture and network exclusions (`#78`, ADR 0005):
+  `UrlConnectionHook` in `io.github.risyadul.lionscope` rewrites `URL.openConnection()`, `URL.openConnection(Proxy)`
+  and `URL.openStream()` call sites (including `kotlin.io`, with per-method switches and a 1-instruction lookahead
+  that avoids double-wrapping sites already instrumented by Firebase Performance or other APM plugins) to
+  `io.github.risyadul.lionscope.hooks.UrlHooks` (`openStream` routed through `openConnection` + wrapper +
+  `getInputStream`); delegating `HttpURLConnection` / `HttpsURLConnection` wrappers in `lionscope` preserve
+  HTTPS-only methods, fixed-length and chunked streaming modes, leave non-HTTP URLs (`file:`, `jar:`, `content:`)
+  untouched, tee bodies up to 64 KiB under the existing body/redaction/original-values policy, record failures
+  behind non-throwing header accessors, finalize unclosed streams and headers-only exchanges cleanly via a bounded
+  pending tracker (keeping late body reads open for up to 15 s while a lazy daemon `ReferenceQueue` reaper drains
+  GC'd wrappers/streams without further traffic and still-reachable headers-only exchanges finalize after 15 s with
+  headers timing and `text = null` while the session is live, cap eviction prioritizes idle exchanges first, abandoned
+  opened streams end at their last-read timestamp, and session end clears remaining pending exchanges locally so `api`
+  spans never leak, though exchanges still pending when the session stops may not reach the server), attribute `lib` and emit linked `api` semantic
+  spans on Protocol 16, and enforce `lionscope { network { excludePackages(...); excludeHosts(...) } }` across
+  both `HttpURLConnection` and OkHttp (builder-site client marking for OkHttp package exclusions, call-site
+  skipping for `HttpURLConnection`, and metadata-only host exclusions with request bodies gated on the original
+  host and response bodies gated across redirected hops). See [Network](docs/features/network.md),
+  [Security model](docs/security.md), and [Known limitations](docs/limitations.md).
 - Method probe injection, ASM safety rules, and on-device method-label resolution (`#83`, ADR 0005): adds a separate
   `ProbeClassVisitorFactory` pass (`InstrumentationScope.ALL`, `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`) activated
   opt-in via `lionscope { methods { scope("all") } }` (leaving default `extended` and `boundary` scopes as no-ops

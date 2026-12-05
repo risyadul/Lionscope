@@ -1,6 +1,9 @@
 package io.github.risyadul.lionscope
 
 import android.util.Log
+import io.github.risyadul.lionscope.probe.SemanticSpanRecorder
+import io.github.risyadul.lionscope.probe.TimelineRecorder
+import java.net.URI
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -18,6 +21,14 @@ internal class NetworkCapture(
     private val nanoTime: () -> Long = System::nanoTime,
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (priority: Int, message: String) -> Unit = { priority, message -> Log.println(priority, LOG_TAG, message) },
+    private val excludedHostsProvider: () -> Set<String> = NetworkExclusions::buildExcludedHosts,
+    private val excludedPackagesProvider: () -> Set<String> = NetworkExclusions::buildExcludedPackages,
+    private val libraryResolver: (String?) -> String? = NetworkExclusions::resolveLibraryForClass,
+    private val semanticSpansProvider: () -> SemanticSpanRecorder? = { TimelineRecorder.shared.semanticSpans },
+    maxPendingUrlExchanges: Int = PendingUrlExchanges.DEFAULT_MAX_PENDING,
+    idleHeadersTimeoutMs: Long = PendingUrlExchanges.DEFAULT_IDLE_HEADERS_TIMEOUT_MS,
+    private val onRawRequest: ((HttpRequestRecord) -> Unit)? = null,
+    private val onRawResponse: ((HttpResponseRecord) -> Unit)? = null,
 ) {
     /** True while exchanges are recorded and mocks apply. */
     @Volatile
@@ -47,8 +58,21 @@ internal class NetworkCapture(
     private val dropped = AtomicInteger(0)
     private val bucket = TokenBucket(HTTP_EXCHANGES_PER_SECOND, HTTP_EXCHANGE_BURST, nanoTime)
     // ConcurrentHashMap.newKeySet is API 24.
+    private class NormalizedSetCache(val raw: Set<String>, val normalized: Set<String>)
+
     private val loggedFailures: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val loggedNotices: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+    private val pendingUrlExchanges = PendingUrlExchanges(
+        maxPending = maxPendingUrlExchanges,
+        idleHeadersTimeoutMs = idleHeadersTimeoutMs,
+        nanoTime = nanoTime,
+    )
+
+    @Volatile
+    private var cachedHosts: NormalizedSetCache? = null
+
+    @Volatile
+    private var cachedPackages: NormalizedSetCache? = null
 
     /** Follows [link]'s sessions and mock rule sets; called once, before the link starts. */
     fun attach(link: LinkPort) {
@@ -73,10 +97,13 @@ internal class NetworkCapture(
     /** The `dropped` count for the next `httpRequest`, reset by the call. */
     fun takeDropped(): Int = dropped.getAndSet(0).coerceIn(0, MAX_HTTP_DROPPED)
 
+    fun nowNanos(): Long = nanoTime()
+
     fun elapsedMs(recording: Recording): Double = (nanoTime() - recording.startNanos) / NANOS_PER_MS
 
     fun sendRequest(recording: Recording, record: HttpRequestRecord) {
         val link = linkFor(recording) ?: return
+        onRawRequest?.invoke(record)
         val originalValues = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V14)
         val protocol16 = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V16)
         link.sendV7(record.sizeHint()) {
@@ -86,8 +113,84 @@ internal class NetworkCapture(
 
     fun sendResponse(recording: Recording, record: HttpResponseRecord) {
         val link = linkFor(recording) ?: return
+        onRawResponse?.invoke(record)
         val originalValues = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V14)
         link.sendV7(record.sizeHint()) { HttpMessages.httpResponse(record, originalValues = originalValues) }
+    }
+
+    /** True when [host] is configured under `lionscope { network { excludeHosts(...) } }` (metadata only, no bodies). */
+    fun isHostExcluded(host: String?): Boolean {
+        val hosts = normalizedExcludedHosts()
+        return hosts.isNotEmpty() && NetworkExclusions.isHostExcluded(host, hosts)
+    }
+
+    /** True when [className] is configured under `lionscope { network { excludePackages(...) } }` (not hooked). */
+    fun isPackageExcluded(className: String?): Boolean {
+        val packages = normalizedExcludedPackages()
+        return packages.isNotEmpty() && NetworkExclusions.isPackageExcluded(className, packages)
+    }
+
+    private fun normalizedExcludedHosts(): Set<String> {
+        val raw = excludedHostsProvider()
+        if (raw.isEmpty()) return emptySet()
+        val cached = cachedHosts
+        if (cached != null && cached.raw === raw) return cached.normalized
+        val normalized = NetworkExclusions.normalizeHostPatterns(raw)
+        cachedHosts = NormalizedSetCache(raw, normalized)
+        return normalized
+    }
+
+    private fun normalizedExcludedPackages(): Set<String> {
+        val raw = excludedPackagesProvider()
+        if (raw.isEmpty()) return emptySet()
+        val cached = cachedPackages
+        if (cached != null && cached.raw === raw) return cached.normalized
+        val normalized = NetworkExclusions.normalizePackagePrefixes(raw)
+        cachedPackages = NormalizedSetCache(raw, normalized)
+        return normalized
+    }
+
+    internal fun trackPendingExchange(exchange: UrlConnectionExchange, wrapper: Any?) {
+        pendingUrlExchanges.track(exchange, wrapper)
+    }
+
+    internal fun markPendingHeadersRead(exchange: UrlConnectionExchange) {
+        pendingUrlExchanges.onHeadersRead(exchange)
+    }
+
+    internal fun markPendingStreamOpened(exchange: UrlConnectionExchange, stream: Any) {
+        pendingUrlExchanges.onStreamOpened(exchange, stream)
+    }
+
+    internal fun untrackPendingExchange(exchange: UrlConnectionExchange) {
+        pendingUrlExchanges.untrack(exchange)
+    }
+
+    internal fun pendingUrlExchangeCount(): Int = pendingUrlExchanges.pendingCount()
+
+    internal fun reapPendingUrlExchanges() = pendingUrlExchanges.reapCollected()
+
+    internal fun closePendingReaper() = pendingUrlExchanges.close()
+
+    /** Resolves the third-party library coordinate owning [className], or null when app-owned or unknown. */
+    fun resolveCallerLibrary(className: String?): String? = libraryResolver(className)
+
+    /** Begins an async `api` semantic span linked to [httpRef] (returns null immediately when timeline recording is off). */
+    fun beginApiSpan(method: String, url: String, lib: String?, httpRef: Int): SemanticSpanRecorder.Token? {
+        val recorder = semanticSpansProvider() ?: return null
+        return recorder.beginSpan(
+            kind = SpanKind.API,
+            name = apiSpanName(method, url),
+            lib = lib,
+            async = true,
+            httpRef = httpRef,
+        )
+    }
+
+    /** Finishes an async `api` semantic span started by [beginApiSpan]. */
+    fun endApiSpan(token: SemanticSpanRecorder.Token?, endNsOverride: Long? = null) {
+        if (token == null) return
+        semanticSpansProvider()?.endSpan(token, endNsOverride = endNsOverride)
     }
 
     /** The first active rule that matches, or null. */
@@ -129,12 +232,17 @@ internal class NetworkCapture(
         }
     }
 
-    private fun onSession(link: LinkPort, active: Boolean) = synchronized(lock) {
-        generation++
-        assembler.reset()
-        mocks = emptyList()
-        isActive = active && link.isServerVerified && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V7)
-        isProtocol16 = isActive && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V16)
+    private fun onSession(link: LinkPort, active: Boolean) {
+        if (!active || isActive) {
+            pendingUrlExchanges.finishAll()
+        }
+        synchronized(lock) {
+            generation++
+            assembler.reset()
+            mocks = emptyList()
+            isActive = active && link.isServerVerified && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V7)
+            isProtocol16 = isActive && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V16)
+        }
     }
 
     private fun onMocksMessage(message: GatewayMessage) {
@@ -163,6 +271,25 @@ internal class NetworkCapture(
 
         /** The process-wide instance behind `Lionscope.okHttpInterceptor()`; attached when the SDK installs. */
         val shared = NetworkCapture()
+
+        /** Span name `"METHOD /path"` without query string so sensitive parameters never enter Trace section names. */
+        internal fun apiSpanName(method: String, url: String): String {
+            val path = try {
+                URI(url).rawPath?.takeIf { it.isNotEmpty() } ?: "/"
+            } catch (_: Exception) {
+                val schemeEnd = url.indexOf("://")
+                val pathStart = if (schemeEnd >= 0) url.indexOf('/', schemeEnd + 3) else -1
+                if (pathStart < 0) {
+                    "/"
+                } else {
+                    val query = url.indexOf('?', pathStart)
+                    val hash = url.indexOf('#', pathStart)
+                    val end = listOf(query, hash).filter { it >= 0 }.minOrNull() ?: url.length
+                    url.substring(pathStart, end).ifEmpty { "/" }
+                }
+            }
+            return "$method $path"
+        }
 
         /** Logs a contained runtime hook failure once per place and exception class without touching OkHttp types. */
         @JvmStatic

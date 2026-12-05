@@ -43,6 +43,9 @@ internal object OkHttpAutoCapture {
     fun <T> interceptors(client: Any, interceptors: List<T>): List<T> {
         failureForTest?.let { throw it }
         if (client !is OkHttpClient) return interceptors
+        if (ExcludedOkHttpClients.isClientExcluded(client)) {
+            return stripAutoInterceptors(interceptors)
+        }
         val auto = autoInterceptorOverride ?: LionscopeOkHttpInterceptor.auto
         cache.get(client, interceptors, auto)?.let { cached ->
             @Suppress("UNCHECKED_CAST")
@@ -52,6 +55,26 @@ internal object OkHttpAutoCapture {
         val materialized = materialize(interceptors, auto, plan)
         cache.put(client, interceptors, auto, plan, materialized)
         return materialized
+    }
+
+    private fun <T> stripAutoInterceptors(interceptors: List<T>): List<T> {
+        var hasAuto = false
+        for (i in 0 until interceptors.size) {
+            val item = interceptors[i]
+            if (item is LionscopeOkHttpInterceptor && item.isAuto) {
+                hasAuto = true
+                break
+            }
+        }
+        if (!hasAuto) return interceptors
+        val out = ArrayList<T>(interceptors.size)
+        for (i in 0 until interceptors.size) {
+            val item = interceptors[i]
+            if (item !is LionscopeOkHttpInterceptor || !item.isAuto) {
+                out.add(item)
+            }
+        }
+        return Collections.unmodifiableList(out)
     }
 
     internal fun <T> computeInterceptors(
@@ -139,6 +162,7 @@ internal object OkHttpAutoCapture {
 
     internal fun clearCache() {
         cache.clear()
+        ExcludedOkHttpClients.clear()
         autoInterceptorOverride = null
         failureForTest = null
     }

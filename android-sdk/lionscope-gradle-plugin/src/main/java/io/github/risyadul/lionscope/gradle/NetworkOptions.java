@@ -10,8 +10,9 @@ import org.gradle.api.provider.SetProperty;
  * Network auto-capture configuration under {@code lionscope { network { ... } }}.
  *
  * <p>{@link #getOkhttp()} controls automatic OkHttp capture through the {@code OkHttpClient.interceptors()}
- * exit hook. {@code HttpURLConnection} switches and package/host exclusions take effect once the
- * {@code HttpURLConnection} instrumentation issue lands.
+ * exit hook, {@link #getHttpUrlConnection()} and its per-method switches control {@code HttpURLConnection}
+ * call-site capture, and {@link #getExcludePackages()} / {@link #getExcludeHosts()} configure exclusions
+ * across both clients.
  */
 public abstract class NetworkOptions {
 
@@ -49,8 +50,7 @@ public abstract class NetworkOptions {
     }
 
     /**
-     * Planned master toggle for automatic {@code HttpURLConnection} call-site capture (takes effect in the
-     * {@code HttpURLConnection} instrumentation issue).
+     * Master toggle for automatic {@code HttpURLConnection} call-site capture.
      *
      * @return HttpURLConnection capture toggle
      */
@@ -59,8 +59,7 @@ public abstract class NetworkOptions {
     }
 
     /**
-     * Planned switch for {@code URL.openConnection()} call-site capture (takes effect in the
-     * {@code HttpURLConnection} instrumentation issue).
+     * Switch for {@code URL.openConnection()} call-site capture.
      *
      * @return {@code URL.openConnection()} call-site switch
      */
@@ -69,8 +68,7 @@ public abstract class NetworkOptions {
     }
 
     /**
-     * Planned switch for {@code URL.openConnection(Proxy)} call-site capture (takes effect in the
-     * {@code HttpURLConnection} instrumentation issue).
+     * Switch for {@code URL.openConnection(Proxy)} call-site capture.
      *
      * @return {@code URL.openConnection(Proxy)} call-site switch
      */
@@ -79,8 +77,7 @@ public abstract class NetworkOptions {
     }
 
     /**
-     * Planned switch for {@code URL.openStream()} call-site capture (takes effect in the
-     * {@code HttpURLConnection} instrumentation issue).
+     * Switch for {@code URL.openStream()} call-site capture.
      *
      * @return {@code URL.openStream()} call-site switch
      */
@@ -89,8 +86,9 @@ public abstract class NetworkOptions {
     }
 
     /**
-     * Planned package prefixes whose network clients are excluded from automatic capture (takes effect in
-     * the network instrumentation issues).
+     * Package prefixes excluded from automatic capture: skips {@code HttpURLConnection} call-site rewrites and
+     * marks {@code OkHttpClient} instances constructed inside those packages (plus clients derived from them via
+     * {@code newBuilder().build()}) so {@code OkHttpHooks.interceptors()} leaves them unhooked.
      *
      * @return excluded package prefixes
      */
@@ -99,8 +97,9 @@ public abstract class NetworkOptions {
     }
 
     /**
-     * Planned hosts excluded from request body capture and recorded as metadata only (takes effect in
-     * the network instrumentation issues).
+     * Host-only patterns (exact or {@code *.domain}, without scheme or port) recorded as metadata only for both
+     * {@code HttpURLConnection} and OkHttp (request bodies gated on the original host; response bodies omitted
+     * across redirected hops).
      *
      * @return excluded host names
      */

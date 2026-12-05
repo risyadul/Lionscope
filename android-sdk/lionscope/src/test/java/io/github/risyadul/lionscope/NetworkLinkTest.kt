@@ -132,4 +132,59 @@ class NetworkLinkTest {
         // Queued for a proven connection, written on one that is not: dropped.
         assertEquals(null, DeviceLink.encode(item, negotiatedVersion = 7))
     }
+
+    @Test(timeout = 30_000)
+    fun gracefulByeFlushesPendingHeadersOnlyHttpUrlConnectionResponseBeforeClosingSocket() {
+        val web = MockWebServer().apply { start(loopback, 0) }
+        val gateway = ServerSocket(0, 4, loopback).apply { soTimeout = 10_000 }
+        val capture = NetworkCapture(log = { _, _ -> }, idleHeadersTimeoutMs = 60_000L)
+        try {
+            val link = DeviceLink(
+                helloLine = { hello },
+                port = gateway.localPort,
+                policy = ReconnectPolicy(System.currentTimeMillis(), Backoff(longArrayOf(50))),
+                heartbeatIntervalMs = 200,
+                linkKey = { TEST_LINK_KEY },
+                newNonce = { GOLDEN_NONCE },
+            )
+            capture.attach(link)
+            link.start()
+
+            gateway.accept().use { socket ->
+                val input = socket.getInputStream().bufferedReader(Charsets.UTF_8)
+                assertEquals(hello, input.readLine())
+                socket.reply(GOLDEN_WELCOME)
+                waitFor { capture.isActive }
+
+                // Open a headers-only HttpURLConnection (keep strong ref so it stays pending).
+                web.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("{\"ok\":true}"))
+                val conn = UrlConnectionCapture.wrap(
+                    web.url("/bye-flush").toUrl().openConnection(),
+                    capture,
+                ) as java.net.HttpURLConnection
+                assertEquals(200, conn.responseCode)
+                val req = input.next("httpRequest")
+                assertEquals("GET", req["method"])
+                assertEquals(1, capture.pendingUrlExchangeCount())
+
+                // Server initiates graceful session end with Bye (half-closing its write side while still reading).
+                socket.reply("{\"type\":\"bye\",\"reason\":\"session_ended\"}")
+                socket.shutdownOutput()
+
+                // SDK must flush the pending httpResponse onto the wire BEFORE closing its socket!
+                val res = input.next("httpResponse")
+                assertEquals(req["id"], res["id"])
+                assertEquals(200.0, res["status"])
+                assertEquals(res["headersMs"], res["durationMs"])
+                assertEquals(null, (res["body"] as Map<*, *>)["text"])
+                conn.disconnect()
+            }
+            waitFor { !capture.isActive }
+            assertEquals(0, capture.pendingUrlExchangeCount())
+        } finally {
+            capture.closePendingReaper()
+            gateway.close()
+            web.shutdown()
+        }
+    }
 }

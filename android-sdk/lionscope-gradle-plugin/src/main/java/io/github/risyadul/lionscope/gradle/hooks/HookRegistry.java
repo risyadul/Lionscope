@@ -7,12 +7,13 @@ import java.util.List;
 /**
  * Ordered registry of {@link ClassHook}s executed by {@link HookClassVisitorFactory}.
  *
- * <p>Feature PRs register their hooks here without duplicating AGP factory wiring or package-exclusion
- * guards.
+ * <p>Concrete feature hooks (OkHttp, HttpURLConnection, Room, Navigation, and semantic hooks) register here
+ * without duplicating AGP factory wiring or package-exclusion guards.
  */
 public final class HookRegistry {
 
-    private static final HookRegistry DEFAULT = new HookRegistry(List.of(new OkHttpInterceptorsHook()));
+    private static final HookRegistry DEFAULT = new HookRegistry(
+            List.of(new OkHttpInterceptorsHook(), new OkHttpExclusionHook(), new UrlConnectionHook()));
 
     private final List<ClassHook> hooks;
 

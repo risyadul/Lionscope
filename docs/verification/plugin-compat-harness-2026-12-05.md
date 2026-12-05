@@ -234,3 +234,57 @@ LIONSCOPE_TESTKIT_DIR="$HOME/.gradle/lionscope-testkit" ./gradlew :lionscope-gra
      custom `lionscope {}` DSL configurations or conflict opt-outs).
 - **Not yet run in `#74`:** Emulator startup / `VerifyError` / lock-verification and network-dedupe runtime
   checks are deferred until hook PRs (`#77`, `#78`, `#82`, `#84`) inject Lionscope bytecode.
+
+## `#78` (`HttpURLConnection` call-site hook) compatibility verification
+
+Added `UrlConnectionHook` to `HookRegistry.defaultRegistry()` and attached `CompatHookCheck` assertions to
+`CompatPluginSpec.FIREBASE_PERF` and `CompatPluginSpec.NEW_RELIC`, plus `openUrlConnectionWithProxy` in
+`CompatNetworkFixtures`.
+
+Command:
+
+```sh
+cd android-sdk/lionscope-gradle-plugin
+LIONSCOPE_TESTKIT_DIR="$HOME/.gradle/lionscope-testkit" ../gradlew compatTest --tests '*Firebase*' --tests '*New Relic*' compatSmokeTest
+```
+
+Outcome: **BUILD SUCCESSFUL** in 1m 46s (6 passed, 0 failed, 0 D8 warnings, 0 upload tasks executed):
+
+| Scenario                                   | Apply order       | Duration | D8 warnings | Verified `#78` hook outcome                                                                                                                                                                                                                                       |
+| ------------------------------------------ | ----------------- | -------: | ----------: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Firebase Performance Monitoring            | `lionscope-first` |   21.5 s |           0 | `HookClassVisitorFactory` ran at index 0; `CompatNetworkFixtures` calls `UrlHooks.openConnection`/`openStream` (no double-wrap); Firebase Perf instruments `UrlHooks.openConnection` once                                                                         |
+| Firebase Performance Monitoring            | `other-first`     |    4.9 s |           0 | `FirebasePerfClassVisitorFactory` ran at index 0; `UrlConnectionHook` detected adjacent `FirebasePerfUrlConnection.instrument` and skipped rewrite (no double-wrap); `lionscopeReportDebug` listed missed `FirebasePerfUrlConnection.instrument` and `openStream` |
+| New Relic Android Agent (APM)              | `lionscope-first` |   13.5 s |           0 | `CompatNetworkFixtures` calls `UrlHooks.openConnection`/`openStream` (no double-wrap); post-ASM `newrelicTransformClassesForDebug` instruments `UrlHooks.openConnection` once                                                                                     |
+| New Relic Android Agent (APM)              | `other-first`     |    6.1 s |           0 | Same as `lionscope-first` on AGP 8.9.1 (New Relic runs in `ScopedArtifacts` after ASM)                                                                                                                                                                            |
+| All 6 plugins together (`compatSmokeTest`) | `lionscope-first` |   41.2 s |           0 | `HookClassVisitorFactory` at index 0 before all third-party ASM visitors; clean D8 dexing                                                                                                                                                                         |
+| All 6 plugins together (`compatSmokeTest`) | `other-first`     |   15.2 s |           0 | `HookClassVisitorFactory` after all third-party ASM visitors; no double-wrapping; clean D8 dexing                                                                                                                                                                 |
+
+### Emulator runtime checks (`#78`, API 28 and API 36)
+
+Tested on dedicated temporary `arm64-v8a` AVDs (`android-28/default/arm64-v8a` and
+`android-36/google_apis_ps16k/arm64-v8a`; no API 23 system image is installed on this host, matching ADR 0005's
+"when an image is available" note). Both AVDs were deleted and all emulator `adb reverse`/`forward` rules removed
+after the runs.
+
+- **Unmodified `:sample` launch & ART verification (`default`, `all/lionscope-first`, `all/other-first`) on API 28 and API 36:**
+  - Every APK installed and launched `MainActivity` cleanly with `0` `VerifyError`, `0` `ClassFormatError`,
+    `0` `NoSuchMethodError`, `0` `FATAL EXCEPTION`, and `0` ANRs.
+  - Default `:sample` (with `UrlConnectionHook` active) logged `0` lock-verification warnings on both API 28 and
+    API 36.
+  - All-6-plugin APKs logged ART `failed lock verification` warnings exclusively on Google Play Services' own
+    pre-obfuscated classes (`com.google.android.gms.common.api.internal.BackgroundDetector`,
+    `com.google.android.gms.tasks.zz*`), confirmed identical in a `-Plionscope.enabled=false` control build (no
+    Lionscope ASM visitor registered). Zero Lionscope, app, or `UrlConnectionHook`-instrumented classes failed
+    lock verification.
+- **Live ART `HttpURLConnection` runtime & network-dedupe check (`all/lionscope-first` and `all/other-first`) on API 28 and API 36:**
+  - Executed `CompatSampleNetworkFixtures.openUrlConnection`, `openUrlStream`, `executeOkHttp`, and `executeSqlite`
+    on both emulators against a local HTTP endpoint (`http://10.0.2.2:18745`) while connected to a live verified
+    Protocol 16 Lionscope server session.
+  - **`lionscope-first` (API 28 & API 36):** `openUrlConnection` returned `LionscopeHttpURLConnection` (`200`,
+    expected JSON body); `openUrlStream` returned the expected JSON body; `executeOkHttp` returned `200`;
+    `executeSqlite` returned `1`. Local server received exactly `1` hit per path and Lionscope recorded exactly
+    `1` exchange for `/open-conn` and `1` for `/open-stream` (zero double-recording, zero double-wrapping).
+  - **`other-first` (API 28 & API 36):** `openUrlConnection` returned Firebase Performance's
+    `InstrHttpURLConnection` (`200`, expected JSON body); `openUrlStream`, `executeOkHttp`, and `executeSqlite`
+    all succeeded. Lionscope recorded `0` duplicate entries for the Firebase-instrumented call sites (skipped by
+    `UrlConnectionHook`'s APM lookahead and listed in `lionscopeReportDebug`).

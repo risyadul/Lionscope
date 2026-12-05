@@ -193,7 +193,7 @@ internal class SemanticSpanRecorder(
      * Completes a span started by [beginSpan]. Always closes any open `Trace` section and pops the active stack
      * even if recording stopped or the duration is below [thresholdNs].
      */
-    fun endSpan(token: Token?, httpRefOverride: Int = 0) {
+    fun endSpan(token: Token?, httpRefOverride: Int = 0, endNsOverride: Long? = null) {
         if (token == null) return
         if (!token.async) {
             activeStacks.get()?.pop(token.id)
@@ -207,7 +207,8 @@ internal class SemanticSpanRecorder(
         }
         if (!isRecording()) return
         val ring = ringProvider() ?: return
-        val dur = (nanoTime() - token.startNs).coerceAtLeast(0L)
+        val endNs = endNsOverride ?: nanoTime()
+        val dur = (endNs - token.startNs).coerceAtLeast(0L)
         if (dur < thresholdNs()) return
         val ref = if (httpRefOverride >= 1) httpRefOverride else token.httpRef
         ring.recordSemanticSpan(

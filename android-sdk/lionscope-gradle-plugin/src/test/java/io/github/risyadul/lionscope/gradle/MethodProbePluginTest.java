@@ -94,12 +94,12 @@ public class MethodProbePluginTest {
                 hasZipEntry(debugApk, ASSET_ENTRY));
         assertFalse("Release APK must NOT contain method-labels.tsv asset", hasZipEntry(releaseApk, ASSET_ENTRY));
 
-        // Explicit boundary scope (with OkHttp hook disabled) must register neither ASM transform nor label asset.
+        // Explicit boundary scope (with network hooks disabled) must register neither ASM transform nor label asset.
         Path appBuild = projectDir.resolve("app/build.gradle.kts");
         Files.writeString(
                 appBuild,
                 Files.readString(appBuild, StandardCharsets.UTF_8)
-                        + "\nlionscope { network { okhttp.set(false) }; methods { scope(\"boundary\") } }\n",
+                        + "\nlionscope { network { okhttp.set(false); httpUrlConnection.set(false) }; methods { scope(\"boundary\") } }\n",
                 StandardCharsets.UTF_8);
         BuildResult boundaryBuild = runner(projectDir, ":app:assembleDebug").build();
         assertEquals(TaskOutcome.SUCCESS, boundaryBuild.task(":app:assembleDebug").getOutcome());

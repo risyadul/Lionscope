@@ -172,7 +172,7 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                     registerManifestCheckTask(project, variant);
                     TaskProvider<LionscopeLibrariesTask> librariesTask =
                             registerLibrariesTask(project, variant, verifySdkTask);
-                    registerBuildInfoTask(project, variant, pluginVersion);
+                    registerBuildInfoTask(project, variant, extension, pluginVersion);
                     registerHookPass(variant, extension, librariesTask);
                     registerProbePass(variant, extension, librariesTask);
                     registerMethodLabelsTask(project, variant, extension, librariesTask);
@@ -504,19 +504,22 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
     }
 
     private static void registerBuildInfoTask(
-            Project project, ApplicationVariant variant, String pluginVersion) {
+            Project project, ApplicationVariant variant, LionscopeExtension extension, String pluginVersion) {
         String capVariant = capitalize(variant.getName());
+        NetworkOptions network = extension.getNetwork();
         TaskProvider<LionscopeBuildInfoTask> buildInfoTask =
                 project.getTasks().register("lionscopeBuildInfo" + capVariant, LionscopeBuildInfoTask.class, task -> {
                     task.setGroup("lionscope");
                     task.setDescription(
-                            "Generates LionscopeBuildInfo (main process name) for variant '"
+                            "Generates LionscopeBuildInfo (main process name and network exclusions) for variant '"
                                     + variant.getName()
                                     + "'.");
                     task.getMergedManifest().set(variant.getArtifacts().get(SingleArtifact.MERGED_MANIFEST.INSTANCE));
                     task.getApplicationId().set(variant.getApplicationId());
                     task.getVariantName().set(variant.getName());
                     task.getPluginVersion().set(pluginVersion);
+                    task.getNetworkExcludePackages().set(network.getExcludePackages());
+                    task.getNetworkExcludeHosts().set(network.getExcludeHosts());
                 });
 
         SourceDirectories.Flat javaSources = variant.getSources().getJava();

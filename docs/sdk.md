@@ -88,8 +88,9 @@ plugins {
 }
 ```
 
-What the plugin does today (automatic OkHttp 4.x/5.x capture and opt-in `scope("all")` method probes are active;
-remaining library hooks and the `extended`/`boundary` default probe scopes follow in later issues):
+What the plugin does today (automatic OkHttp 4.x/5.x and `HttpURLConnection` capture, network exclusions, and opt-in
+`scope("all")` method probes are active; remaining library hooks and the `extended`/`boundary` default probe scopes
+follow in later issues):
 
 - **Variant selection and debuggable check.** Defaults to the `debug` build type. Every configured name in
   `lionscope { variants }` is validated against actual build types and variants (typos fail configuration), and every
@@ -114,8 +115,9 @@ remaining library hooks and the `extended`/`boundary` default probe scopes follo
   reporting. Local project modules and Lionscope's own SDK are excluded from third-party library attribution.
 - **Build info (`lionscopeBuildInfo<Variant>`).** A cacheable task reads the variant's merged manifest and generates
   `io.github.risyadul.lionscope.internal.LionscopeBuildInfo` holding the resolved main process name
-  (`MAIN_PROCESS_NAME`), application ID, variant name, and plugin version so the debug SDK recorder can check process
-  eligibility without a `Context` or I/O.
+  (`MAIN_PROCESS_NAME`), application ID, variant name, plugin version, and normalized network exclusions
+  (`NETWORK_EXCLUDE_PACKAGES`, `NETWORK_EXCLUDE_HOSTS`) so the debug SDK recorder and network hooks can check
+  eligibility and exclusions without a `Context` or I/O.
 - **Cache-safe method id → label table (`lionscopeMethodLabels<Variant>`).** A cacheable task scans the variant's
   classes directly (`ScopedArtifact.CLASSES`, `Scope.ALL`) together with `libraries.json` and writes the deterministic
   id → label table to `build/outputs/lionscope/<variant>/method-labels.tsv`. When method probes are active
@@ -146,13 +148,19 @@ remaining library hooks and the `extended`/`boundary` default probe scopes follo
     invoke-free methods (`<= trivialMaxInstructions`, default 12), and methods over 8 000 instructions are skipped.
     Contributors changing method-probe ASM rules, filters, or supported AGP versions should also run
     `./gradlew :lionscope-gradle-plugin:corpusTest` (with JDK 17; see [Development](development.md#android-sdk)).
-- **Shared hook pass (`HookClassVisitorFactory`) and OkHttp auto-capture.** Provides the hook `AsmClassVisitorFactory`
-  (`InstrumentationScope.ALL`, `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`) separately from the later method-probe pass,
-  always excluding Lionscope's own SDK packages (`io.github.risyadul.lionscope` root classes plus `probe`, `hooks`,
-  `internal`, and `gradle`) while still allowing sibling packages such as the sample app, together with the reusable
-  exit-hook and call-site ASM helpers. Registers `OkHttpInterceptorsHook` to inject an exit hook on
-  `okhttp3.OkHttpClient.interceptors()` (calling `OkHttpHooks.interceptors(Object, List)`), gated by
-  `lionscope.network.okhttp` and a resolved OkHttp 4.x or newer library in `libraries.json` (OkHttp 3.x is skipped).
+- **Shared hook pass (`HookClassVisitorFactory`) and automatic network capture.** Provides the hook
+  `AsmClassVisitorFactory` (`InstrumentationScope.ALL`, `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`) separately from
+  the method-probe pass, always excluding Lionscope's own SDK packages (`io.github.risyadul.lionscope` root
+  classes plus `probe`, `hooks`, `internal`, and `gradle`) while still allowing sibling packages such as the sample
+  app, together with the reusable exit-hook and call-site ASM helpers. Registers `OkHttpInterceptorsHook` to inject
+  an exit hook on `okhttp3.OkHttpClient.interceptors()` (calling `OkHttpHooks.interceptors(Object, List)`, gated by
+  `lionscope.network.okhttp` and a resolved OkHttp 4.x or newer library in `libraries.json`, skipping OkHttp 3.x),
+  `OkHttpExclusionHook` to mark `OkHttpClient` instances constructed inside `lionscope.network.excludePackages`,
+  and `UrlConnectionHook` to rewrite `URL.openConnection()`, `URL.openConnection(Proxy)` and `URL.openStream()`
+  call sites (including `kotlin.io`) to `io.github.risyadul.lionscope.hooks.UrlHooks` while respecting
+  `lionscope.network.httpUrlConnection`, the three per-method switches, `lionscope.network.excludePackages`, known
+  APM SDK own packages, and a 1-instruction lookahead that avoids double-wrapping sites already instrumented by
+  another APM plugin.
 - **Instrumentation build report (`lionscopeReport<Variant>`).** A cacheable task inspects post-transform classes and
   `libraries.json` and writes `build/reports/lionscope/instrumentation-report-<variant>.txt` and `.json` listing
   injected hook counts, missed call sites rewritten by other bytecode plugins (such as Firebase Performance, New Relic,
@@ -170,13 +178,14 @@ remaining library hooks and the `extended`/`boundary` default probe scopes follo
   classes in Lionscope's SDK packages are allowed.
 
 The `lionscope {}` block declares the `network`, `storage`, `navigation`, `semantic`, and `methods` options.
-`network.okhttp` controls the OkHttp exit hook and `methods { scope("all") }` activates opt-in method probe injection
-with `include`, `exclude`, `deep`, and `trivialMaxInstructions` (while default `extended` and `boundary` scopes stay
-no-ops until `#84`). The remaining hook options are accepted, validated (for example, rejecting Lionscope's own package
-in `methods.deep` or `methods.include`), wired into the shared hook pass parameters and build report, and take bytecode
-effect as their instrumentation issues land. Passing `-Plionscope.enabled=false` turns off debug instrumentation (the
-shared hook pass, the method-probe pass, `lionscopeLibraries<Variant>`, `lionscopeBuildInfo<Variant>`,
-`lionscopeMethodLabels<Variant>`,
+`network.okhttp`, `network.httpUrlConnection`, `network.urlOpenConnection`, `network.urlOpenConnectionProxy`,
+`network.urlOpenStream`, `network.excludePackages`, and `network.excludeHosts` take effect now, and
+`methods { scope("all") }` activates opt-in method probe injection with `include`, `exclude`, `deep`, and
+`trivialMaxInstructions` (while default `extended` and `boundary` scopes stay no-ops until `#84`). The remaining hook
+options are accepted, validated (for example, rejecting Lionscope's own package in `methods.deep` or `methods.include`),
+wired into the shared hook pass parameters and build report, and take bytecode effect as their sibling instrumentation
+issues land. Passing `-Plionscope.enabled=false` turns off debug instrumentation (the shared hook pass, the method-probe
+pass, `lionscopeLibraries<Variant>`, `lionscopeBuildInfo<Variant>`, `lionscopeMethodLabels<Variant>`,
 `lionscopeReport<Variant>`), the debug merged-manifest initializer warning, and the `lionscopeVerifySdk<Variant>`
 repository check (normal Gradle dependency resolution errors still surface) for one build while keeping debuggable
 variant validation, SDK dependency wiring, strict version checks, and release safety checks active:

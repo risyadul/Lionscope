@@ -16,3 +16,6 @@ class VendorAnalyticsInterceptor(private val tag: String = "analytics") : Interc
     override fun intercept(chain: Interceptor.Chain): Response =
         chain.proceed(chain.request().newBuilder().header("X-Vendor-Tag", tag).build())
 }
+
+/** Subclass of `OkHttpClient` declared in an excluded package (`super()` must never be rewritten). */
+class VendorAnalyticsOkHttpClient : OkHttpClient()

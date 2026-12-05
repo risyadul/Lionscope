@@ -134,10 +134,10 @@ public class LionscopeInstrumentationPlumbingTest {
         assertEquals(TaskOutcome.SUCCESS, cold.task(":app:lionscopeBuildInfoDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, cold.task(":app:lionscopeMethodLabelsDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, cold.task(":app:lionscopeReportDebug").getOutcome());
-        assertEquals(
-                "Active HookRegistry with OkHttp 4+ should run transformDebugClassesWithAsm",
-                TaskOutcome.SUCCESS,
-                cold.task(":app:transformDebugClassesWithAsm").getOutcome());
+        assertNotNull(
+                "Active HookRegistry (OkHttp + UrlConnection) should run transformDebugClassesWithAsm",
+                cold.task(":app:transformDebugClassesWithAsm"));
+        assertEquals(TaskOutcome.SUCCESS, cold.task(":app:transformDebugClassesWithAsm").getOutcome());
 
         Path librariesJson = projectDir.resolve("app/build/intermediates/lionscope/debug/libraries.json");
         Path methodLabelsTsv = projectDir.resolve("app/build/outputs/lionscope/debug/method-labels.tsv");
@@ -334,15 +334,18 @@ public class LionscopeInstrumentationPlumbingTest {
                 import android.app.Activity;
                 import android.os.Bundle;
                 import com.google.firebase.perf.network.FirebasePerfUrlConnection;
-                import io.github.risyadul.lionscope.hooks.UrlHooks;
+                import java.net.URL;
                 import okhttp3.OkHttpClient;
 
                 public class MainActivity extends Activity {
                     @Override
                     protected void onCreate(Bundle savedInstanceState) {
                         super.onCreate(savedInstanceState);
-                        Object wrapped = UrlHooks.openConnection("https://example.test");
-                        FirebasePerfUrlConnection.openConnection(wrapped);
+                        try {
+                            Object wrapped = new URL("https://example.test").openConnection();
+                            FirebasePerfUrlConnection.openConnection(wrapped);
+                        } catch (Exception ignored) {
+                        }
                         new OkHttpClient().ping();
                     }
                 }
@@ -501,6 +504,7 @@ public class LionscopeInstrumentationPlumbingTest {
                 lionscope {
                     network {
                         okhttp.set(false)
+                        httpUrlConnection.set(false)
                     }
                 }
                 dependencies {
@@ -601,6 +605,174 @@ public class LionscopeInstrumentationPlumbingTest {
                 okhttp5Dex
                         .invocationsFrom("okhttp3.OkHttpClient")
                         .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
+    }
+
+    @Test
+    public void okHttpExcludePackagesInvalidatesConfigAndBuildCacheAndInstrumentsOnlyExcludedPrefix()
+            throws Exception {
+        Path projectDir = newProjectDir("okhttp-exclude-cache");
+        Path cacheDir = tmp.newFolder("okhttp-exclude-build-cache").toPath();
+        TestProjectBuilder.writeSettings(projectDir, sdkRepo, cacheDir, ":app");
+        TestProjectBuilder.writeRootBuild(projectDir, TestProjectBuilder.DEFAULT_AGP);
+
+        String extraBuild = """
+                lionscope {
+                    network {
+                        val extra = providers.gradleProperty("testExclude").orNull
+                        if (!extra.isNullOrEmpty()) {
+                            excludePackages(extra)
+                        }
+                    }
+                }
+                dependencies {
+                    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+                }
+                """;
+        String mainActivity = """
+                package com.example.testapp;
+
+                import android.app.Activity;
+                import android.os.Bundle;
+                import com.example.analytics.AnalyticsClients;
+                import com.example.analytics.AnalyticsSubClient;
+                import com.example.analytics2.SiblingClients;
+                import okhttp3.OkHttpClient;
+
+                public class MainActivity extends Activity {
+                    @Override
+                    protected void onCreate(Bundle savedInstanceState) {
+                        super.onCreate(savedInstanceState);
+                        new OkHttpClient.Builder().build().interceptors();
+                        AnalyticsClients.buildClient().interceptors();
+                        new AnalyticsSubClient().interceptors();
+                        SiblingClients.buildClient().interceptors();
+                    }
+                }
+                """;
+        TestProjectBuilder.writeMinimalAppModule(projectDir, "app", extraBuild, null, mainActivity);
+
+        Path analyticsDir = projectDir.resolve("app/src/main/java/com/example/analytics");
+        Files.createDirectories(analyticsDir);
+        Files.writeString(
+                analyticsDir.resolve("AnalyticsClients.java"),
+                """
+                package com.example.analytics;
+
+                import okhttp3.OkHttpClient;
+
+                public final class AnalyticsClients {
+                    public static OkHttpClient buildClient() {
+                        return new OkHttpClient.Builder().build();
+                    }
+                    public static OkHttpClient constructClient() {
+                        return new OkHttpClient();
+                    }
+                }
+                """,
+                StandardCharsets.UTF_8);
+        Files.writeString(
+                analyticsDir.resolve("AnalyticsSubClient.java"),
+                """
+                package com.example.analytics;
+
+                import okhttp3.OkHttpClient;
+
+                public class AnalyticsSubClient extends OkHttpClient {
+                    public AnalyticsSubClient() {
+                        super();
+                    }
+                }
+                """,
+                StandardCharsets.UTF_8);
+
+        Path siblingDir = projectDir.resolve("app/src/main/java/com/example/analytics2");
+        Files.createDirectories(siblingDir);
+        Files.writeString(
+                siblingDir.resolve("SiblingClients.java"),
+                """
+                package com.example.analytics2;
+
+                import okhttp3.OkHttpClient;
+
+                public final class SiblingClients {
+                    public static OkHttpClient buildClient() {
+                        return new OkHttpClient.Builder().build();
+                    }
+                }
+                """,
+                StandardCharsets.UTF_8);
+
+        Path apk = projectDir.resolve("app/build/outputs/apk/debug/app-debug.apk");
+
+        // Build 1: no excludePackages -> OkHttpClient has interceptors() only, AnalyticsClients has no markExcluded.
+        BuildResult build1 = runner(
+                        projectDir,
+                        ":app:assembleDebug",
+                        "--configuration-cache",
+                        "--build-cache")
+                .build();
+        assertEquals(TaskOutcome.SUCCESS, build1.task(":app:transformDebugClassesWithAsm").getOutcome());
+        io.github.risyadul.lionscope.gradle.compat.CompatDexInspector dex1 =
+                io.github.risyadul.lionscope.gradle.compat.CompatDexInspector.inspectApk(apk);
+        assertTrue(dex1.invocationsFrom("okhttp3.OkHttpClient")
+                .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
+        assertFalse(dex1.invocationsFrom("okhttp3.OkHttpClient")
+                .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.onNewBuilder"));
+        assertFalse(dex1.invocationsFrom("okhttp3.OkHttpClient$Builder")
+                .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.onBuild"));
+        assertFalse(dex1.invocationsFrom("com.example.analytics.AnalyticsClients")
+                .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.markExcluded"));
+
+        // Build 2: add excludePackages("com.example.analytics") -> transformDebugClassesWithAsm MUST re-run!
+        BuildResult build2 = runner(
+                        projectDir,
+                        ":app:assembleDebug",
+                        "-PtestExclude=com.example.analytics",
+                        "--configuration-cache",
+                        "--build-cache")
+                .build();
+        assertEquals(
+                "Changing excludePackages must invalidate transformDebugClassesWithAsm",
+                TaskOutcome.SUCCESS,
+                build2.task(":app:transformDebugClassesWithAsm").getOutcome());
+        io.github.risyadul.lionscope.gradle.compat.CompatDexInspector dex2 =
+                io.github.risyadul.lionscope.gradle.compat.CompatDexInspector.inspectApk(apk);
+        assertTrue(dex2.invocationsFrom("okhttp3.OkHttpClient")
+                .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
+        assertTrue(dex2.invocationsFrom("okhttp3.OkHttpClient")
+                .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.onNewBuilder"));
+        assertTrue(dex2.invocationsFrom("okhttp3.OkHttpClient$Builder")
+                .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.onBuild"));
+        assertTrue(dex2.invocationsFrom("com.example.analytics.AnalyticsClients")
+                .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.markExcluded"));
+        assertFalse(
+                "Subclass super() must not be rewritten to markExcluded",
+                dex2.invocationsFrom("com.example.analytics.AnalyticsSubClient")
+                        .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.markExcluded"));
+        assertFalse(
+                "Prefix boundary: com.example.analytics2 must NOT be marked excluded",
+                dex2.invocationsFrom("com.example.analytics2.SiblingClients")
+                        .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.markExcluded"));
+        assertFalse(
+                "App package must NOT be marked excluded",
+                dex2.invocationsFrom("com.example.testapp.MainActivity")
+                        .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.markExcluded"));
+
+        // Build 3: remove excludePackages again -> hits FROM_CACHE from Build 1 and restores clean DEX!
+        BuildResult build3 = runner(
+                        projectDir,
+                        ":app:assembleDebug",
+                        "--configuration-cache",
+                        "--build-cache")
+                .build();
+        assertEquals(
+                "Restoring empty excludePackages should reuse Build 1's cached ASM transform",
+                TaskOutcome.FROM_CACHE,
+                build3.task(":app:transformDebugClassesWithAsm").getOutcome());
+        io.github.risyadul.lionscope.gradle.compat.CompatDexInspector dex3 =
+                io.github.risyadul.lionscope.gradle.compat.CompatDexInspector.inspectApk(apk);
+        assertFalse(dex3.invocationsFrom("com.example.analytics.AnalyticsClients")
+                .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.markExcluded"));
     }
 
     private Path newProjectDir(String name) throws Exception {

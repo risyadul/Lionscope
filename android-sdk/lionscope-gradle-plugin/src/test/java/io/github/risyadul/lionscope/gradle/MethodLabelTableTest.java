@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.Rule;
@@ -232,9 +233,14 @@ public class MethodLabelTableTest {
                 "com.example.shared.process",
                 ManifestInspector.resolveMainProcessName(explicitManifest, "fallback.id"));
 
-        // Generated LionscopeBuildInfo compiles cleanly and exposes MAIN_PROCESS_NAME.
+        // Generated LionscopeBuildInfo compiles cleanly and exposes MAIN_PROCESS_NAME and network exclusions.
         String javaSrc = LionscopeBuildInfoTask.generateJavaSource(
-                "com.example.shop:mainproc", "com.example.shop", "debug", "0.14.0");
+                "com.example.shop:mainproc",
+                "com.example.shop",
+                "debug",
+                "0.14.0",
+                Set.of("com.example.analytics.", "com.vendor.ads"),
+                Set.of("Telemetry.Example.COM.", "*.metrics.internal"));
         Map<String, byte[]> compiled = BytecodeGoldenHarness.compileJava8(
                 Map.of("io/github/risyadul/lionscope/internal/LionscopeBuildInfo.java", javaSrc));
         ClassLoader cl = BytecodeGoldenHarness.loadInMemory(compiled);
@@ -242,6 +248,12 @@ public class MethodLabelTableTest {
         assertEquals("com.example.shop:mainproc", infoClass.getField("MAIN_PROCESS_NAME").get(null));
         assertEquals("com.example.shop", infoClass.getField("APPLICATION_ID").get(null));
         assertEquals("debug", infoClass.getField("VARIANT_NAME").get(null));
+        assertEquals(
+                "com.example.analytics\ncom.vendor.ads",
+                infoClass.getField("NETWORK_EXCLUDE_PACKAGES").get(null));
+        assertEquals(
+                "*.metrics.internal\ntelemetry.example.com",
+                infoClass.getField("NETWORK_EXCLUDE_HOSTS").get(null));
         assertTrue(javaSrc.contains("MAIN_PROCESS_NAME"));
     }
 }

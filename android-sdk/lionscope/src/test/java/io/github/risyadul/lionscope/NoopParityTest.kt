@@ -95,7 +95,12 @@ class NoopParityTest {
             probeApi,
         )
         assertEquals(
-            setOf("fun interceptors(java.lang.Object, java.util.List): java.util.List"),
+            setOf(
+                "fun interceptors(java.lang.Object, java.util.List): java.util.List",
+                "fun markExcluded(java.lang.Object): void",
+                "fun onNewBuilder(java.lang.Object, java.lang.Object): void",
+                "fun onBuild(java.lang.Object, java.lang.Object): void",
+            ),
             publicApi(OkHttpHooks::class.java),
         )
         assertEquals(
@@ -128,7 +133,14 @@ class NoopParityTest {
         val noopOkHttp = noopLoader.loadClass("$PACKAGE.hooks.OkHttpHooks")
         val list = listOf("a", "b")
         assertSame(list, noopOkHttp.getMethod("interceptors", Any::class.java, List::class.java).invoke(null, Any(), list))
+        noopOkHttp.getMethod("markExcluded", Any::class.java).invoke(null, Any())
+        noopOkHttp.getMethod("onNewBuilder", Any::class.java, Any::class.java).invoke(null, Any(), Any())
+        noopOkHttp.getMethod("onBuild", Any::class.java, Any::class.java).invoke(null, Any(), Any())
         assertSame(list, OkHttpHooks.interceptors(Any(), list))
+        OkHttpHooks.markExcluded(Any())
+        OkHttpHooks.onNewBuilder(Any(), Any())
+        OkHttpHooks.onBuild(Any(), Any())
+        OkHttpAutoCapture.clearCache()
 
         val noopRoom = noopLoader.loadClass("$PACKAGE.hooks.RoomHooks")
         noopRoom.getMethod("built", Any::class.java).invoke(null, Any())
