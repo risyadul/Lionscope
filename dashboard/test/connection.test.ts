@@ -93,6 +93,7 @@ describe('parseServerMessage', () => {
       event: true,
       eventRemoved: true,
       screen: true,
+      screens: true,
       breakdown: true,
       stall: true,
       strictmode: true,

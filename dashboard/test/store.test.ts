@@ -598,6 +598,76 @@ describe('screens and breakdown', () => {
     ).not.toThrow();
     expect(base.screens[0]?.end).toBeNull();
   });
+
+  it('replaces screens on authoritative screens resync without dropping startup replay or wiping live metric buffers', () => {
+    const home = { name: 'Home', className: 'a.Home', kind: 'activity' as const };
+    const splash = { name: 'Splash', className: 'a.Splash', kind: 'activity' as const };
+    const now = 10_000;
+
+    function seededState() {
+      let s = createInitialState();
+      s = applyServerMessageAt(s, { type: 'cpu', sample: cpu(9_500) }, now);
+      s = applyServerMessageAt(s, { type: 'memory', sample: memory(9_800) }, now);
+      return applyServerMessageAt(
+        s,
+        { type: 'screen', span: { start: 10_000, end: null, screen: home } },
+        now,
+      );
+    }
+
+    // 1. Multi-screen startup replay (3 s / 1.5 s before connect): matches reload, keeps live metrics.
+    let multi = seededState();
+    multi = applyServerMessageAt(
+      multi,
+      { type: 'screens', screens: [{ start: 7_000, end: null, screen: splash }] },
+      now,
+    );
+    multi = applyServerMessageAt(
+      multi,
+      { type: 'screen', span: { start: 8_500, end: null, screen: home } },
+      now,
+    );
+    expect(multi.screens).toEqual([
+      { start: 7_000, end: 8_500, screen: splash },
+      { start: 8_500, end: null, screen: home },
+    ]);
+    expect(multi.screensResyncSeq).toBe(1);
+    expect(multi.cpu).toHaveLength(1);
+    expect(multi.memory).toHaveLength(1);
+
+    // 2. Single-screen startup replay (1.5 s before connect): lowers start in place, keeps live metrics.
+    let single = seededState();
+    single = applyServerMessageAt(
+      single,
+      { type: 'screens', screens: [{ start: 8_500, end: null, screen: home }] },
+      now,
+    );
+    expect(single.screens).toEqual([{ start: 8_500, end: null, screen: home }]);
+    expect(single.screensResyncSeq).toBe(1);
+    expect(single.cpu).toHaveLength(1);
+    expect(single.memory).toHaveLength(1);
+
+    // 3. Multi-screen startup replay 8 s before connect (> CLOCK_STEP_BACK_MS = 5 s): must NOT wipe live metrics.
+    let farBack = seededState();
+    farBack = applyServerMessageAt(
+      farBack,
+      { type: 'screens', screens: [{ start: 2_000, end: null, screen: splash }] },
+      now,
+    );
+    farBack = applyServerMessageAt(
+      farBack,
+      { type: 'screen', span: { start: 4_000, end: null, screen: home } },
+      now,
+    );
+    expect(farBack.screens).toEqual([
+      { start: 2_000, end: 4_000, screen: splash },
+      { start: 4_000, end: null, screen: home },
+    ]);
+    expect(farBack.screensResyncSeq).toBe(1);
+    expect(farBack.cpu).toHaveLength(1);
+    expect(farBack.memory).toHaveLength(1);
+    expect(farBack.latestTs).toBe(10_000);
+  });
 });
 
 describe('span helpers', () => {
