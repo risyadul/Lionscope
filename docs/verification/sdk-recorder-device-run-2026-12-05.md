@@ -100,16 +100,15 @@ Safety checks across all 5 rounds: `enteredWhileOffSentinel=true` (5/5), `syncSe
    `pairNanoTime` (`382.50 ns/op`, `376.86–386.09 ns`) is `9.8×` slower than `pairCoarse` (`39.03 ns/op`,
    `38.82–42.26 ns`), validating the split between `nanoTime()` for low-volume app/boundary methods and the
    coarse clock for high-volume deep scopes. For app and boundary methods (< 3 000 calls per screen),
-   `382.5 ns/call` stays near ~1.1 ms per screen, and `nanoTime()` has sub-microsecond accuracy, so the **2 ms**
-   `nanoTime` threshold is supported.
-3. **16 ms (coarse) threshold and "about 10 ms" coarse-clock claim — supported for lag accuracy, with two
-   caveats for `#84`.**
+   `382.5 ns/call` is an upper bound of about 1.15 ms per screen at 3 000 calls, and `nanoTime()` has
+   sub-microsecond accuracy, so the **2 ms** `nanoTime` threshold is supported.
+3. **16 ms (coarse) threshold and "about 10 ms" coarse-clock claim — 16 ms threshold supported; "about 10 ms"
+   lag holds through `p999` only, with two caveats for `#84`.**
    - **Lag accuracy:** Idle lag stayed tightly bounded (`p50 0.56 ms`, `p99 1.30 ms`, `max 1.65–4.07 ms`).
-     Under 4 busy worker threads, `p50` (`0.57 ms`), `p99` (`3.01 ms`, range `1.25–3.62 ms`), and `p999`
-     (`5.22 ms`, range `1.94–8.83 ms`) all stayed well inside the ADR's "about 10 ms" claim and below the
-     **16 ms** threshold. Single worst-case spikes under load reached `11.84 ms` median (`3.53–13.32 ms`, worst
-     `13.32 ms` across 100 000 samples / 5 rounds) — slightly above 10 ms but still below 16 ms, leaving ~2.7 ms
-     of headroom at the worst observed outlier.
+     Under 4 busy worker threads, lag stayed below 10 ms through `p999` (`p50 0.57 ms`; `p99 3.01 ms`, range
+     `1.25–3.62 ms`; `p999 5.22 ms`, range `1.94–8.83 ms`). However, loaded maxima passed 10 ms in 3 of 5 rounds
+     (`11.84`, `12.42`, and `13.32 ms`; median of maxima `11.84 ms`, up to `13.32 ms` across 100 000 samples /
+     5 rounds), while staying under the **16 ms** threshold (~2.7 ms of headroom at the worst observed outlier).
    - **Ticker CPU cost caveat (does not match the ADR's 0.65–1.2 % emulator estimate):** At ~822–863 ticks/s,
      the 1 ms `Thread.sleep` ticker consumed `5.54–7.10 %` of one core while idle (median `6.42 %`) and
      `4.54–6.32 %` under load (median `5.16 %`). Because the ticker runs only during an active profiling session

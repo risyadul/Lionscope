@@ -302,7 +302,7 @@ injected, so a later agent can call the same bodies.
   time from nested spans, and calls below the threshold count toward their parent span's self time. `selfNs`
   in `methodStats` is dropped from v1. The recorder PR (PR 8) measured the thread read on a physical Xiaomi 12T
   (Android 15, API 35, `arm64-v8a`) at 108.2 ns/op median (105.9–108.9 ns across 5 rounds — 2.8× the coarse
-  probe pair's 39.0 ns/op), confirming that leaving `Thread.currentThread()` off the v1 fast path was necessary
+  probe pair's 39.0 ns/op), supporting leaving `Thread.currentThread()` off the v1 fast path
   (see [SDK recorder physical-device run, 5 December 2026](../verification/sdk-recorder-device-run-2026-12-05.md));
   a later version can add the shadow stack only where it is cheap.
 - **Clock.** Semantic spans use `System.nanoTime()` (CLOCK_MONOTONIC), as the server's clock mapping requires.
