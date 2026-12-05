@@ -74,9 +74,8 @@ public class MethodProbePluginTest {
         BuildResult extendedBuild = runner(projectDir, ":app:assembleDebug", ":app:assembleRelease").build();
         assertEquals(TaskOutcome.SUCCESS, extendedBuild.task(":app:assembleDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, extendedBuild.task(":app:lionscopeCheckRelease").getOutcome());
-        assertNull(
-                "Default extended scope must not register probe ASM transform in #83",
-                extendedBuild.task(":app:transformDebugClassesWithAsm"));
+        // Shared hook pass (#77 OkHttp auto-capture) runs by default, while method probes stay a no-op in #83.
+        assertEquals(TaskOutcome.SUCCESS, extendedBuild.task(":app:transformDebugClassesWithAsm").getOutcome());
 
         Path debugApk = findSingleApk(projectDir.resolve("app/build/outputs/apk/debug"));
         Path releaseApk = findSingleApk(projectDir.resolve("app/build/outputs/apk/release"));
@@ -87,21 +86,25 @@ public class MethodProbePluginTest {
                 debugDex.invocationsFrom("com.example.testapp.MainActivity").stream()
                         .anyMatch(inv -> inv.contains("io.github.risyadul.lionscope.probe.Probe.")));
         assertFalse(
+                "Default extended scope must not inject Probe calls into OkHttpClient",
+                debugDex.invocationsFrom("okhttp3.OkHttpClient").stream()
+                        .anyMatch(inv -> inv.contains("io.github.risyadul.lionscope.probe.Probe.")));
+        assertFalse(
                 "Default extended scope debug APK must NOT package method-labels.tsv asset",
                 hasZipEntry(debugApk, ASSET_ENTRY));
         assertFalse("Release APK must NOT contain method-labels.tsv asset", hasZipEntry(releaseApk, ASSET_ENTRY));
 
-        // Explicit boundary scope must also remain a no-op for probes and package no label asset in #83.
+        // Explicit boundary scope (with OkHttp hook disabled) must register neither ASM transform nor label asset.
         Path appBuild = projectDir.resolve("app/build.gradle.kts");
         Files.writeString(
                 appBuild,
                 Files.readString(appBuild, StandardCharsets.UTF_8)
-                        + "\nlionscope { methods { scope(\"boundary\") } }\n",
+                        + "\nlionscope { network { okhttp.set(false) }; methods { scope(\"boundary\") } }\n",
                 StandardCharsets.UTF_8);
         BuildResult boundaryBuild = runner(projectDir, ":app:assembleDebug").build();
         assertEquals(TaskOutcome.SUCCESS, boundaryBuild.task(":app:assembleDebug").getOutcome());
         assertNull(
-                "Boundary scope must not register probe ASM transform in #83",
+                "Boundary scope with hooks disabled must not register ASM transform in #83",
                 boundaryBuild.task(":app:transformDebugClassesWithAsm"));
         Path boundaryDebugApk = findSingleApk(projectDir.resolve("app/build/outputs/apk/debug"));
         assertFalse(

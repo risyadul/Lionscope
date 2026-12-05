@@ -7,8 +7,10 @@ import {
   type ScreenVisitListItem,
   type TimelineSpanItem,
   type VisitHttpSummary,
+  type VisitTimelinePerfetto,
 } from '../../lib/screenVisits.ts';
 import type { VisitSummaryState } from '../../hooks/useScreenVisits.ts';
+import type { SystemTraceCaptureControl } from '../../hooks/useSystemTraceCapture.ts';
 import { VisitSummaryView } from './VisitSummaryView.tsx';
 
 export type InspectorSubTab = 'span' | 'summary';
@@ -19,6 +21,10 @@ interface Props {
   spans: readonly TimelineSpanItem[];
   selectedSpanId: number | null;
   bodiesAvailable: boolean;
+  deviceApiLevel?: number | null;
+  canCaptureTrace?: boolean;
+  captureControl?: SystemTraceCaptureControl;
+  timelinePerfetto?: VisitTimelinePerfetto | null;
   onSelectSpan: (spanId: number) => void;
   /** Primary API span action (default #3): opens HTTP detail inside Profiler. */
   onInspectHttp: (http: VisitHttpSummary) => void;
@@ -42,6 +48,10 @@ export function SpanInspectorPanel({
   spans,
   selectedSpanId,
   bodiesAvailable,
+  deviceApiLevel = null,
+  canCaptureTrace = false,
+  captureControl,
+  timelinePerfetto = null,
   onSelectSpan,
   onInspectHttp,
   onOpenInNetwork,
@@ -148,6 +158,10 @@ export function SpanInspectorPanel({
             summaryState={summaryState}
             visitIndex={0}
             totalVisits={1}
+            deviceApiLevel={deviceApiLevel}
+            canCaptureTrace={canCaptureTrace}
+            captureControl={captureControl}
+            timelinePerfetto={timelinePerfetto}
             onSelectHttp={onInspectHttp}
             embeddedInInspector
           />

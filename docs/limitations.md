@@ -71,14 +71,18 @@
   (not 24-27): it runs after the save and before the stop is reported. API 23 profiling uses a `ps` fallback for
   process discovery and legacy `threadtime` logcat with a device-clock probe; newer APIs use epoch/PID filtering.
   SDK FrameMetrics and UI-helper tree operations require API 24.
-- **Network capture needs OkHttp.** Only requests made through an `OkHttpClient` with `Lionscope.okHttpInterceptor()`
-  are seen (Retrofit, Ktor's OkHttp engine, Coil/Glide's OkHttp integrations); `HttpURLConnection`, Ktor's CIO
-  engine, WebView, gRPC's own transports and native code are not. OkHttp 4.x and 5.x are supported (tested with
-  4.12 and 5.4), 3.x is not. A request body is captured only when it can safely be written twice (not one-shot or
-  duplex, with a known length up to 1 MB); a response the app closes before its end is shown as truncated.
+- **Network capture needs OkHttp.** With the Lionscope Gradle plugin (`io.github.risyadul.lionscope`, unreleased),
+  OkHttp 4.x and 5.x clients — including clients built inside third-party SDKs, Retrofit, Ktor's OkHttp engine, and
+  Coil/Glide's OkHttp integrations — are captured automatically without adding `Lionscope.okHttpInterceptor()` (without
+  the plugin, only `OkHttpClient` instances with `Lionscope.okHttpInterceptor()` are seen). Shaded OkHttp copies under
+  another package and OkHttp 3.x are not covered (4.12 and 5.4 are tested), and `HttpURLConnection`, Ktor's CIO engine,
+  Cronet, WebView, gRPC's own transports and native code are not. Automatic capture includes third-party SDK OkHttp
+  traffic; on protocol 16 links `lib` attribution uses Retrofit's `Invocation` tag or the synchronous caller stack and
+  stays omitted for unattributed async calls. A request body is captured only when it can safely be written twice (not
+  one-shot or duplex, with a known length up to 1 MB); a response the app closes before its end is shown as truncated.
   Bodies are captured up to 64 KB and only for text types; Brotli and zstd bodies are not decoded. A response whose
   body the app never reads to the end or closes stays pending. Mocks are applied by the interceptor itself, so they
-  answer only requests that go through it, and never when it was added with `addNetworkInterceptor`.
+  answer only requests that go through it, and never when a manual interceptor was added with `addNetworkInterceptor`.
 - **Storage edits are checked on API 28 and Room 2.7.2 only.** Other API levels, physical devices and Room 2.6.x
   have not been tried. Tables in a deferred foreign key are read-only, and edits are refused while the app leaves
   `PRAGMA defer_foreign_keys` on; any Lionscope read or edit switches that pragma off (see

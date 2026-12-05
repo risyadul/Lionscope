@@ -124,6 +124,18 @@ public final class TestProjectBuilder {
                 }
                 """);
         sources.put(
+                "io/github/risyadul/lionscope/hooks/OkHttpHooks.java",
+                """
+                package io.github.risyadul.lionscope.hooks;
+                import java.util.List;
+                public final class OkHttpHooks {
+                    private OkHttpHooks() {}
+                    public static <T> List<T> interceptors(Object client, List<T> interceptors) {
+                        return interceptors;
+                    }
+                }
+                """);
+        sources.put(
                 "io/github/risyadul/lionscope/hooks/UrlHooks.java",
                 """
                 package io.github.risyadul.lionscope.hooks;

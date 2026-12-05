@@ -1,4 +1,18 @@
-import { useEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
+import {
+  DEFAULT_PERFETTO_EXPORT_NOTICE,
+  formatTruncatedSections,
+  isSafeExportUrl,
+} from '../../lib/perfettoTimeline.ts';
 import { screenColor } from '../../lib/screens.ts';
 import {
   buildTimelineLayout,
@@ -16,7 +30,13 @@ import {
   type TimelineSpanItem,
 } from '../../lib/screenVisits.ts';
 import type { VisitTimelineState } from '../../hooks/useScreenVisits.ts';
+import { usePftraceExport } from '../../hooks/usePftraceExport.ts';
 import { Select } from '../ui/Select.tsx';
+import {
+  PerfettoTimelineLegend,
+  PerfettoTimelineStrips,
+  type PerfettoSelectedMarker,
+} from './PerfettoTimelineStrips.tsx';
 
 interface Props {
   visit: ScreenVisitListItem | null;
@@ -33,6 +53,7 @@ interface Props {
   isRecording: boolean;
   onStepVisit: (delta: -1 | 1) => void;
   onCloseTimeline: () => void;
+  onExportPerfetto?: (url: string, captureId: string) => void | Promise<void>;
 }
 
 const MIN_DURATIONS = [0, 1, 5, 16, 50];
@@ -68,6 +89,7 @@ export function VisitTimelineCanvas({
   isRecording,
   onStepVisit,
   onCloseTimeline,
+  onExportPerfetto,
 }: Props) {
   const {
     status,
@@ -85,6 +107,10 @@ export function VisitTimelineCanvas({
   const ganttRef = useRef<HTMLDivElement>(null);
   const tableBodyRef = useRef<HTMLTableSectionElement>(null);
   const pendingLoadMoreFocusRef = useRef<number | null>(null);
+  const [markerState, setMarkerState] = useState<{
+    scope: string;
+    marker: PerfettoSelectedMarker;
+  } | null>(null);
 
   const screenName =
     data?.visit.screen.name ?? summary?.visit.screenName ?? visit?.screen.name ?? 'Screen visit';
@@ -93,6 +119,12 @@ export function VisitTimelineCanvas({
   const visitDurationMs = data?.visit.durationMs ?? summary?.visit.durationMs ?? visit?.durationMs ?? null;
   const enteredAt = data?.visit.enteredAt ?? summary?.visit.enteredAt ?? visit?.enteredAt ?? '';
   const timeToReadyMs = summary?.timeToReady.ms ?? visit?.timeToReadyMs ?? null;
+  const perfetto = data?.perfetto;
+  const markerScope = `${visitId ?? 'none'}|${perfetto?.captureId ?? 'none'}`;
+  const selectedPerfettoMarker = markerState?.scope === markerScope ? markerState.marker : null;
+  const setSelectedPerfettoMarker = (marker: PerfettoSelectedMarker | null) => {
+    setMarkerState(marker ? { scope: markerScope, marker } : null);
+  };
 
   const layout = useMemo(() => buildTimelineLayout(spans, visitDurationMs), [spans, visitDurationMs]);
   const showEndMarker = visitDurationMs !== null && visitDurationMs > 0;
@@ -165,6 +197,39 @@ export function VisitTimelineCanvas({
   if (data && !data.dbLabelsAvailable && data.dbLabelsNote) {
     notices.push('Database labels hidden (Storage read disabled in Permissions)');
   }
+  if (perfetto?.approximate) {
+    notices.push('Perfetto overlay mapped via wall-clock fallback (approximate)');
+  }
+  if (perfetto?.truncated) {
+    const sections = formatTruncatedSections(perfetto.truncatedSections);
+    notices.push(
+      sections
+        ? `Perfetto capture truncated before visit end (${sections}); affected totals are lower bounds`
+        : 'Perfetto capture truncated before visit end; affected totals are lower bounds',
+    );
+  }
+
+  const showApi29FrameMetricsBanner =
+    perfetto !== undefined && perfetto.frameTimeline === null && perfetto.cpuFrames !== null;
+  const hasSdkFrameMetrics =
+    summary !== null &&
+    (summary.jank.sources.includes('sdk_breakdown') || summary.jank.sources.includes('sdk_frames')) &&
+    summary.jank.jankFrames !== null;
+  const exportNoticeId = useId();
+  const canExportPerfetto = perfetto !== undefined && isSafeExportUrl(perfetto.exportUrl);
+  const exportNoticeText = perfetto?.exportNotice || DEFAULT_PERFETTO_EXPORT_NOTICE;
+  const {
+    exporting: exportingPerfetto,
+    error: exportPerfettoError,
+    exportTrace,
+  } = usePftraceExport({
+    resetKey: perfetto?.exportUrl ?? null,
+    onExport: onExportPerfetto,
+  });
+  const handleExportPerfetto = () => {
+    if (!perfetto || !canExportPerfetto || exportingPerfetto) return;
+    void exportTrace(perfetto.exportUrl, perfetto.captureId);
+  };
 
   const handleLoadMore = async () => {
     const firstNewId = await loadMore();
@@ -241,6 +306,30 @@ export function VisitTimelineCanvas({
         </div>
 
         <div className="sv-canvas-right">
+          {perfetto !== undefined && (
+            <>
+              <span
+                className={`sv-tag ${perfetto.jankSource === 'frame_timeline' ? 'sv-tag--startup' : 'sv-tag--3p'}`}
+              >
+                Perfetto · API {perfetto.apiLevel}
+                {perfetto.jankSource !== 'frame_timeline' ? ' (CPU frames)' : ''}
+              </span>
+              {perfetto.approximate && <span className="sv-tag sv-tag--approx">Approx</span>}
+              {perfetto.truncated && <span className="sv-tag sv-tag--3p">Truncated</span>}
+              {canExportPerfetto && (
+                <button
+                  type="button"
+                  className="btn sv-btn-compact sv-export-btn"
+                  aria-describedby={exportNoticeId}
+                  aria-busy={exportingPerfetto || undefined}
+                  disabled={exportingPerfetto}
+                  onClick={handleExportPerfetto}
+                >
+                  {exportingPerfetto ? 'Exporting…' : '↓ Export .pftrace'}
+                </button>
+              )}
+            </>
+          )}
           {totalVisits > 1 && visitIndex >= 0 && (
             <div className="sv-stepper" aria-label="Step between visits">
               <button
@@ -273,6 +362,18 @@ export function VisitTimelineCanvas({
             </span>
           )}
         </div>
+        {canExportPerfetto && (
+          <div className="sv-timeline-export-meta">
+            <p id={exportNoticeId} className="sv-timeline-export-notice">
+              {exportNoticeText}
+            </p>
+            {exportPerfettoError && (
+              <p className="sv-perfetto-error sv-timeline-export-error" role="alert">
+                {exportPerfettoError}
+              </p>
+            )}
+          </div>
+        )}
       </header>
 
       {/* Filter Bar */}
@@ -381,6 +482,19 @@ export function VisitTimelineCanvas({
         </div>
       </div>
 
+      {showApi29FrameMetricsBanner && perfetto.cpuFrames && (
+        <div className="sv-notice-strip sv-notice-strip--api29" role="status">
+          <span>
+            <strong>API {perfetto.apiLevel}:</strong>{' '}
+            {hasSdkFrameMetrics
+              ? 'FrameMetrics counts jank (no app-vs-system attribution before Android 12). Perfetto explains slow CPU frames over '
+              : 'No FrameTimeline or SDK FrameMetrics data for this visit (presentation unknown before Android 12). Perfetto shows slow CPU frames over '}
+            {perfetto.cpuFrames.vsyncPeriodEstimated ? 'default' : 'measured'}{' '}
+            <strong>{perfetto.cpuFrames.vsyncPeriodMs} ms</strong> vsync.
+          </span>
+        </div>
+      )}
+
       {notices.length > 0 && (
         <div className="sv-notice-strip" role="status">
           <strong>Notice:</strong> {notices.join(' · ')}
@@ -461,7 +575,7 @@ export function VisitTimelineCanvas({
           <div ref={ganttRef} className="sv-gantt-scroll" role="region" aria-label="Thread swimlanes">
             <div className="sv-gantt-grid">
               <div className="sv-ruler-row">
-                <div className="sv-ruler-gutter">Thread / Nesting</div>
+                <div className="sv-ruler-gutter">{perfetto ? 'Track / Thread' : 'Thread / Nesting'}</div>
                 <div className="sv-ruler-axis mono">
                   {layout.ticksMs.map((ms) => (
                     <span
@@ -492,6 +606,19 @@ export function VisitTimelineCanvas({
                   )}
                 </div>
               </div>
+
+              {perfetto !== undefined && (
+                <PerfettoTimelineStrips
+                  perfetto={perfetto}
+                  axisDurationMs={layout.axisDurationMs}
+                  ticksMs={layout.ticksMs}
+                  readyPct={readyPct}
+                  exitPct={exitPct}
+                  showEndMarker={showEndMarker}
+                  selectedMarker={selectedPerfettoMarker}
+                  onSelectMarker={setSelectedPerfettoMarker}
+                />
+              )}
 
               {layout.swimlanes.map((lane) => (
                 <div
@@ -587,6 +714,14 @@ export function VisitTimelineCanvas({
               ))}
             </div>
           </div>
+
+          {perfetto !== undefined && (
+            <PerfettoTimelineLegend
+              perfetto={perfetto}
+              selectedMarker={selectedPerfettoMarker}
+              onClearMarker={() => setSelectedPerfettoMarker(null)}
+            />
+          )}
 
           {/* Synchronized Indented Span Table */}
           <div className="sv-table-wrap" role="region" aria-label="Span list">

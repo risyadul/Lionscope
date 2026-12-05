@@ -130,10 +130,17 @@ public final class InstrumentationReportAnalyzer {
             String group = lib.getGroup();
             String artifact = lib.getArtifact();
 
-            // OkHttp 3.x (below 4) is explicitly not hooked; OkHttp 4+/5+ disabled by DSL is reported too.
+            // OkHttp below 4.x or with an unparseable version is not hooked; OkHttp 4+/5+ disabled by DSL is reported too.
             if (matchesBaseArtifact(group, artifact, "com.squareup.okhttp3", "okhttp")) {
                 int major = lib.majorVersion();
-                if (major > 0 && major < 4) {
+                if (major < 0) {
+                    out.add(new InstrumentationReport.UnhookedLibrary(
+                            coord,
+                            lib.getVersion(),
+                            "OkHttp version '"
+                                    + lib.getVersion()
+                                    + "' could not be parsed (OkHttp 4.x or newer is required)"));
+                } else if (major < 4) {
                     out.add(new InstrumentationReport.UnhookedLibrary(
                             coord,
                             lib.getVersion(),

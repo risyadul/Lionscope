@@ -1,10 +1,12 @@
 # Bytecode-plugin compatibility harness, 5 December 2026
 
-Verification record for [ADR 0005](../adr/0005-record-per-screen-timelines-with-build-time-instrumentation.md#compatibility-with-other-bytecode-plugins)
-(issue `#74`, baseline with `io.github.risyadul.lionscope` plugin skeleton applied and no bytecode hooks yet).
+Verification record for [ADR 0005](../adr/0005-record-per-screen-timelines-with-build-time-instrumentation.md#compatibility-with-other-bytecode-plugins).
+Baseline (`#74`) ran with the `io.github.risyadul.lionscope` plugin skeleton before any bytecode hooks were registered;
+updated for `#77` after `#73` (shared hook pass) and `#77` (`OkHttpInterceptorsHook`) activated Lionscope's real
+`HookClassVisitorFactory`.
 
-Later hook PRs (`#77` OkHttp, `#78` `HttpURLConnection`, `#82` semantic hooks, `#84` probe scopes) extend this
-harness with hook-specific assertions and update this record with their results and emulator runtime checks.
+Later hook PRs (`#78` `HttpURLConnection`, `#82` semantic hooks, `#84` probe scopes) extend this harness with
+hook-specific assertions and update this record with their results and emulator runtime checks.
 
 ## Environment and pinned versions
 
@@ -44,13 +46,14 @@ harness with hook-specific assertions and update this record with their results 
 
 ## AGP 8.9.1 bytecode pipeline and visitor order
 
-Because the plugin skeleton (`#72`) does not register an `AsmClassVisitorFactory` yet, the TestKit harness
-publishes a read-only test-only plugin (`LionscopeCompatOrderProbePlugin` / `LionscopeOrderProbeVisitorFactory`)
-and applies it in Lionscope's exact apply-order slot (`lionscope-first` vs `other-first`). That records both
-AGP's static `TransformClassesWithAsmTask.visitorsList` and the actual bytecode (superclasses and method call
-targets) reaching Lionscope's visitor slot. Note that `LionscopeCompatOrderProbePlugin` sets
-`FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS` (matching the future `#73` hook pass rather than
-the `#72` skeleton, which does not set a frames mode yet).
+In the `#74` baseline (before `#73` added `HookClassVisitorFactory` and `#77` registered the first concrete hook),
+the TestKit harness published a read-only test-only plugin (`LionscopeCompatOrderProbePlugin` /
+`LionscopeOrderProbeVisitorFactory`) in Lionscope's exact apply-order slot (`lionscope-first` vs `other-first`) with
+`FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`. That recorded both AGP's static
+`TransformClassesWithAsmTask.visitorsList` and the actual bytecode (superclasses and method call targets) reaching
+Lionscope's visitor slot. With `#73` and `#77` landed, `io.github.risyadul.lionscope` now registers its real
+`HookClassVisitorFactory` directly in that slot, and `CompatHarness` verifies the apply-order position of both
+`HookClassVisitorFactory` and `LionscopeOrderProbeVisitorFactory`.
 
 Observed full debug bytecode pipeline on AGP `8.9.1`:
 
@@ -76,9 +79,13 @@ Observed full debug bytecode pipeline on AGP `8.9.1`:
    `$jacocoInit()` into debug app classes. `CompatHarness` asserts `:app:jacocoDebug` executes after
    `:app:transformDebugClassesWithAsm` (and after `:app:newrelicTransformClassesForDebug` when New Relic is also
    active).
-7. `:app:dexBuilderDebug` -> `:app:mergeDexDebug` — D8 dexing (0 warnings across every scenario).
+7. `:app:dexBuilderDebug` -> `:app:mergeDexDebug` — D8 dexing (0 unexpected D8 warnings across every scenario; the
+   harness ignores only the known benign AGP 8.9.1 / Kotlin 2.2 metadata-parsing warning on `kotlin.*`,
+   `kotlinx.parcelize.*`, and `kotlinx.android.*` classes from `kotlin-parcelize-runtime:2.2.0` /
+   `kotlin-stdlib:2.2.0`, as documented in `CompatHarness.KNOWN_BENIGN_D8_PATTERNS` and
+   `android-sdk/gradle/libs.versions.toml`).
 
-### Implications for upcoming hook PRs
+### Implications for hook PRs
 
 - **PR `#78` (`HttpURLConnection` call-site hooks):**
   - Firebase Performance `2.0.2` replaces `URL.openStream()` with `FirebasePerfUrlConnection.openStream(URL)`
@@ -87,14 +94,25 @@ Observed full debug bytecode pipeline on AGP `8.9.1`:
     both orders, so PR `#78` must guard against double-wrapping Firebase Perf's instrumented connection).
   - New Relic `7.8.6` runs after `transformDebugClassesWithAsm` on AGP 8.9.1, so Lionscope's visitor always sees
     `URL.openConnection()` before New Relic rewrites it to `URLConnectionInstrumentation.openConnection`.
-- **PR `#77` (`OkHttpClient.interceptors()` callee hook):** Firebase Performance rewrites call sites
-  (`FirebasePerfOkHttpClient.execute`), Sentry injects `SentryOkHttpInterceptor` inside `OkHttpClient.Builder`,
-  and New Relic rewrites `OkHttpClient.Builder.build()`/`newCall()` in `ScopedArtifacts`. PR `#77` adds
-  interceptor-order and dedupe assertions to the Sentry, Firebase Performance, and New Relic rows.
+- **PR `#77` (`OkHttpClient.interceptors()` callee hook — implemented):** Firebase Performance rewrites call sites
+  (`FirebasePerfOkHttpClient.execute`), New Relic rewrites `OkHttpClient.Builder.build()`/`newCall()` in
+  `ScopedArtifacts`, and Sentry Android Gradle plugin `6.28.0` instruments two distinct OkHttp sites:
+  `okhttp3.OkHttpClient` (for `SentryOkHttpEventListener`) and
+  `okhttp3.internal.connection.RealCall.getResponseWithInterceptorChain` (`ResponseWithInterceptorChainMethodVisitor`,
+  which appends `SentryOkHttpInterceptor` **after** `client.interceptors()` returns and before
+  `RetryAndFollowUpInterceptor`). Because Lionscope hooks `OkHttpClient.interceptors()`, all four coexist cleanly in
+  DEX in both apply orders without double capture. When SAGP `6.28.0` auto-instruments OkHttp alongside Lionscope,
+  the effective chain order is `[app..., lionscope-auto, SentryOkHttpInterceptor, RetryAndFollowUpInterceptor, ...]`:
+  dedupe holds (each request is recorded once), Lionscope records requests before Sentry appends
+  `sentry-trace`/`baggage`, and Lionscope mocks answer before Sentry runs. When an app instead adds
+  `SentryOkHttpInterceptor` manually on `OkHttpClient.Builder`, Lionscope places `lionscope-auto` after it. PR `#77`
+  attaches `CompatHookCheck` assertions to Sentry (verifying both `OkHttpClient` and the exact DEX call order inside
+  `RealCall.getResponseWithInterceptorChain*`), Firebase Performance, and New Relic in both apply orders (see the
+  `#77` update table below).
 - **PR `#83`/`#84` (Method probes + Hilt):** In `other-first` order, ASM `visit(..., superName, ...)` on
   `@AndroidEntryPoint` Activities/Fragments already receives `Hilt_*` as `superName`.
 
-## TestKit matrix results (14/14 passed)
+## TestKit matrix results — `#74` baseline (14/14 passed)
 
 Command:
 
@@ -103,24 +121,26 @@ cd android-sdk
 LIONSCOPE_TESTKIT_DIR="$HOME/.gradle/lionscope-testkit" ./gradlew :lionscope-gradle-plugin:compatTest --rerun-tasks
 ```
 
-Outcome: **BUILD SUCCESSFUL** in 7m 21s (14 passed, 0 failed, 0 D8 warnings, 0 upload tasks executed).
+Outcome: **BUILD SUCCESSFUL** in 7m 21s (14 passed, 0 failed, 0 unexpected D8 warnings outside the known benign
+AGP 8.9.1 / Kotlin 2.2 metadata warning on `kotlin.*`, `kotlinx.parcelize.*`, and `kotlinx.android.*` classes, 0
+upload tasks executed).
 
-| Scenario                          | Apply order       | Duration | DEX files | D8 warnings | Recorded AGP `visitorsList` (in order)                                                                                     | Verified third-party transform in DEX                                             |
-| --------------------------------- | ----------------- | -------: | --------: | ----------: | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Firebase Performance              | `lionscope-first` |   51.5 s |         4 |           0 | `LionscopeOrderProbe`, `FirebasePerfClassVisitorFactory`                                                                   | `FirebasePerfUrlConnection`, `FirebasePerfOkHttpClient`                           |
-| Firebase Performance              | `other-first`     |    6.6 s |         4 |           0 | `FirebasePerfClassVisitorFactory`, `LionscopeOrderProbe`                                                                   | `FirebasePerfUrlConnection`, `FirebasePerfOkHttpClient`                           |
-| Sentry                            | `lionscope-first` |   18.2 s |         4 |           0 | `LionscopeOrderProbe`, `SentrySdkOptimization`, `SpanAdding`                                                               | `io.sentry.*` bytecode hooks                                                      |
-| Sentry                            | `other-first`     |    3.6 s |         4 |           0 | `SentrySdkOptimization`, `SpanAdding`, `LionscopeOrderProbe`                                                               | `io.sentry.*` bytecode hooks                                                      |
-| Hilt                              | `lionscope-first` |   31.0 s |         5 |           0 | `LionscopeOrderProbe`, `AndroidEntryPointClassVisitor$Factory`                                                             | `CompatHiltActivity` / `Fragment` super -> `Hilt_*`                               |
-| Hilt                              | `other-first`     |    4.5 s |         5 |           0 | `AndroidEntryPointClassVisitor$Factory`, `LionscopeOrderProbe`                                                             | `CompatHiltActivity` / `Fragment` super -> `Hilt_*`                               |
-| kotlinx-serialization & Parcelize | `lionscope-first` |   11.2 s |         3 |           0 | `LionscopeOrderProbe` (compiler plugins run in `compileDebugKotlin`)                                                       | `CompatSerializablePayload$$serializer`, `CompatParcelablePayload$Creator`        |
-| kotlinx-serialization & Parcelize | `other-first`     |    2.7 s |         3 |           0 | `LionscopeOrderProbe` (compiler plugins run in `compileDebugKotlin`)                                                       | `CompatSerializablePayload$$serializer`, `CompatParcelablePayload$Creator`        |
-| JaCoCo                            | `lionscope-first` |   22.7 s |         3 |           0 | `LionscopeOrderProbe` (`jacocoDebug` runs after ASM)                                                                       | `CompatNetworkFixtures.$jacocoInit`                                               |
-| JaCoCo                            | `other-first`     |    2.0 s |         3 |           0 | `LionscopeOrderProbe` (`jacocoDebug` runs after ASM)                                                                       | `CompatNetworkFixtures.$jacocoInit`                                               |
-| New Relic APM                     | `lionscope-first` |   25.1 s |         1 |           0 | `LionscopeOrderProbe` (`newrelicTransformClassesForDebug` runs after ASM)                                                  | `URLConnectionInstrumentation`, `OkHttp3Instrumentation`, `SQLiteInstrumentation` |
-| New Relic APM                     | `other-first`     |   17.0 s |         1 |           0 | `LionscopeOrderProbe` (`newrelicTransformClassesForDebug` runs after ASM)                                                  | `URLConnectionInstrumentation`, `OkHttp3Instrumentation`, `SQLiteInstrumentation` |
-| All 6 plugins together            | `lionscope-first` |  128.8 s |         2 |           0 | `LionscopeOrderProbe`, `FirebasePerf`, `SentrySdkOptimization`, `SpanAdding`, `Hilt` (+ New Relic ScopedArtifacts, JaCoCo) | All 6 transforms verified in DEX                                                  |
-| All 6 plugins together            | `other-first`     |  107.8 s |         2 |           0 | `FirebasePerf`, `SentrySdkOptimization`, `SpanAdding`, `Hilt`, `LionscopeOrderProbe` (+ New Relic ScopedArtifacts, JaCoCo) | All 6 transforms verified in DEX                                                  |
+| Scenario                          | Apply order       | Duration | DEX files | Unexpected D8 warnings\* | Recorded AGP `visitorsList` (in order)                                                                                     | Verified third-party transform in DEX                                             |
+| --------------------------------- | ----------------- | -------: | --------: | -----------------------: | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Firebase Performance              | `lionscope-first` |   51.5 s |         4 |                        0 | `LionscopeOrderProbe`, `FirebasePerfClassVisitorFactory`                                                                   | `FirebasePerfUrlConnection`, `FirebasePerfOkHttpClient`                           |
+| Firebase Performance              | `other-first`     |    6.6 s |         4 |                        0 | `FirebasePerfClassVisitorFactory`, `LionscopeOrderProbe`                                                                   | `FirebasePerfUrlConnection`, `FirebasePerfOkHttpClient`                           |
+| Sentry                            | `lionscope-first` |   18.2 s |         4 |                        0 | `LionscopeOrderProbe`, `SentrySdkOptimization`, `SpanAdding`                                                               | `io.sentry.*` bytecode hooks                                                      |
+| Sentry                            | `other-first`     |    3.6 s |         4 |                        0 | `SentrySdkOptimization`, `SpanAdding`, `LionscopeOrderProbe`                                                               | `io.sentry.*` bytecode hooks                                                      |
+| Hilt                              | `lionscope-first` |   31.0 s |         5 |                        0 | `LionscopeOrderProbe`, `AndroidEntryPointClassVisitor$Factory`                                                             | `CompatHiltActivity` / `Fragment` super -> `Hilt_*`                               |
+| Hilt                              | `other-first`     |    4.5 s |         5 |                        0 | `AndroidEntryPointClassVisitor$Factory`, `LionscopeOrderProbe`                                                             | `CompatHiltActivity` / `Fragment` super -> `Hilt_*`                               |
+| kotlinx-serialization & Parcelize | `lionscope-first` |   11.2 s |         3 |                        0 | `LionscopeOrderProbe` (compiler plugins run in `compileDebugKotlin`)                                                       | `CompatSerializablePayload$$serializer`, `CompatParcelablePayload$Creator`        |
+| kotlinx-serialization & Parcelize | `other-first`     |    2.7 s |         3 |                        0 | `LionscopeOrderProbe` (compiler plugins run in `compileDebugKotlin`)                                                       | `CompatSerializablePayload$$serializer`, `CompatParcelablePayload$Creator`        |
+| JaCoCo                            | `lionscope-first` |   22.7 s |         3 |                        0 | `LionscopeOrderProbe` (`jacocoDebug` runs after ASM)                                                                       | `CompatNetworkFixtures.$jacocoInit`                                               |
+| JaCoCo                            | `other-first`     |    2.0 s |         3 |                        0 | `LionscopeOrderProbe` (`jacocoDebug` runs after ASM)                                                                       | `CompatNetworkFixtures.$jacocoInit`                                               |
+| New Relic APM                     | `lionscope-first` |   25.1 s |         1 |                        0 | `LionscopeOrderProbe` (`newrelicTransformClassesForDebug` runs after ASM)                                                  | `URLConnectionInstrumentation`, `OkHttp3Instrumentation`, `SQLiteInstrumentation` |
+| New Relic APM                     | `other-first`     |   17.0 s |         1 |                        0 | `LionscopeOrderProbe` (`newrelicTransformClassesForDebug` runs after ASM)                                                  | `URLConnectionInstrumentation`, `OkHttp3Instrumentation`, `SQLiteInstrumentation` |
+| All 6 plugins together            | `lionscope-first` |  128.8 s |         2 |                        0 | `LionscopeOrderProbe`, `FirebasePerf`, `SentrySdkOptimization`, `SpanAdding`, `Hilt` (+ New Relic ScopedArtifacts, JaCoCo) | All 6 transforms verified in DEX                                                  |
+| All 6 plugins together            | `other-first`     |  107.8 s |         2 |                        0 | `FirebasePerf`, `SentrySdkOptimization`, `SpanAdding`, `Hilt`, `LionscopeOrderProbe` (+ New Relic ScopedArtifacts, JaCoCo) | All 6 transforms verified in DEX                                                  |
 
 ## Sample app builds with all 6 plugins together
 
@@ -145,22 +165,58 @@ Results:
 
 - **Default `:sample:assembleDebug :sample:lionscopeCheckRelease`:** PASS (0 compat plugins loaded;
   `src/debug/google-services.json` confirmed absent from `sample-debug.apk`).
-- **`:sample` all 6 plugins (`lionscope-first`):** PASS in 5m 30s (0 D8 warnings; `:sample:lionscopeCompatRecordVisitors`
-  recorded `FirebasePerfClassVisitorFactory`, `SentrySdkOptimizationClassVisitorFactory`,
-  `SpanAddingClassVisitorFactory`, `AndroidEntryPointClassVisitor$Factory`, followed by
-  `:sample:newrelicTransformClassesForDebug` and `:sample:jacocoDebug`).
-- **`:sample` all 6 plugins (`other-first`):** PASS in 2 s incremental (same AGP visitor list since the plugin
-  skeleton registers no ASM visitor yet; once `#73` adds Lionscope's visitor, `lionscope-first` and `other-first`
-  will show Lionscope at index 0 vs last).
+- **`:sample` all 6 plugins (`lionscope-first`):** PASS in 5m 30s (0 unexpected D8 warnings — ignoring only the known
+  benign AGP 8.9.1 / Kotlin 2.2 metadata warning on `kotlin.*`, `kotlinx.parcelize.*`, and `kotlinx.android.*` classes;
+  `:sample:lionscopeCompatRecordVisitors` recorded `FirebasePerfClassVisitorFactory`,
+  `SentrySdkOptimizationClassVisitorFactory`, `SpanAddingClassVisitorFactory`,
+  `AndroidEntryPointClassVisitor$Factory`, followed by `:sample:newrelicTransformClassesForDebug` and
+  `:sample:jacocoDebug`).
+- **`:sample` all 6 plugins (`other-first`):** PASS in 2 s incremental (same AGP visitor list in the `#74` baseline
+  before `#73`/`#77` activated `HookClassVisitorFactory`).
 - **Classpath note observed in `:sample`:** Because `:lionscope` declares `androidx.fragment`, `androidx.compose.ui`,
   and `androidx.navigation` as `compileOnly`, AGP printed an informational ASM frame-resolution notice when
   third-party `InstrumentationScope.ALL` visitors transformed `:lionscope` subproject classes; D8 dexing still
-  succeeded cleanly. Worth watching when `#73` adds Lionscope's own `AsmClassVisitorFactory` (which excludes
-  Lionscope's own packages in `isInstrumentable`).
+  succeeded cleanly. Lionscope's own `HookClassVisitorFactory` (added in `#73` and activated in `#77`) excludes
+  Lionscope's own SDK packages in `isInstrumentable`.
 - **Hilt subproject note:** Loading `hilt-android-gradle-plugin` in `:sample`'s `buildscript` alongside AGP in
   the root `buildscript` requires `com.squareup:javapoet:1.13.0` on the root buildscript classpath when `hilt`
   compat mode is enabled (`android-sdk/build.gradle.kts` adds it conditionally only when `sampleCompatPlugins`
   includes `hilt` or `all`).
+
+## Update for `#77` (OkHttp `interceptors()` hook active)
+
+With `HookClassVisitorFactory` and `OkHttpInterceptorsHook` active in `HookRegistry.defaultRegistry()`, the Sentry
+rows and all-6-plugins smoke matrix were re-run with real Lionscope bytecode transformation, including strict
+per-method DEX call-order assertions on `okhttp3.internal.connection.RealCall.getResponseWithInterceptorChain$okhttp`:
+
+Command:
+
+```sh
+cd android-sdk
+LIONSCOPE_TESTKIT_DIR="$HOME/.gradle/lionscope-testkit" ./gradlew :lionscope-gradle-plugin:compatTest --tests '*Sentry*' :lionscope-gradle-plugin:compatSmokeTest --rerun
+```
+
+| Scenario               | Apply order       | Duration | DEX files | Unexpected D8 warnings\* | Recorded AGP `visitorsList` (in order)                                                                                         | Verified DEX hooks & `RealCall.getResponseWithInterceptorChain$okhttp` order                                                                               |
+| ---------------------- | ----------------- | -------: | --------: | -----------------------: | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sentry                 | `lionscope-first` |   19.6 s |         5 |                        0 | `HookClassVisitorFactory`, `LionscopeOrderProbe`, `SentrySdkOptimization`, `SpanAdding`                                        | `OkHttpClient`: `OkHttpHooks.interceptors` (`: 1`), `SentryOkHttpEventListener.<init>`; `RealCall`: `interceptors` -> `SentryOkHttpInterceptor` -> `Retry` |
+| Sentry                 | `other-first`     |    2.8 s |         5 |                        0 | `SentrySdkOptimization`, `SpanAdding`, `HookClassVisitorFactory`, `LionscopeOrderProbe`                                        | `OkHttpClient`: `OkHttpHooks.interceptors` (`: 1`), `SentryOkHttpEventListener.<init>`; `RealCall`: `interceptors` -> `SentryOkHttpInterceptor` -> `Retry` |
+| All 6 plugins together | `lionscope-first` |   36.1 s |         2 |                        0 | `HookClassVisitorFactory`, `LionscopeOrderProbe`, `FirebasePerf`, `SentrySdkOptimization`, `SpanAdding`, `Hilt` (+ NR, JaCoCo) | `OkHttpClient`: `OkHttpHooks.interceptors` (`: 1`), `SentryOkHttpEventListener.<init>`; `RealCall`: `interceptors` -> `SentryOkHttpInterceptor` -> `Retry` |
+| All 6 plugins together | `other-first`     |   14.2 s |         2 |                        0 | `FirebasePerf`, `SentrySdkOptimization`, `SpanAdding`, `Hilt`, `HookClassVisitorFactory`, `LionscopeOrderProbe` (+ NR, JaCoCo) | `OkHttpClient`: `OkHttpHooks.interceptors` (`: 1`), `SentryOkHttpEventListener.<init>`; `RealCall`: `interceptors` -> `SentryOkHttpInterceptor` -> `Retry` |
+
+\*Excludes only the known benign AGP 8.9.1 / Kotlin 2.2 metadata warning on `kotlin.*`, `kotlinx.parcelize.*`, and
+`kotlinx.android.*` classes (`CompatHarness.KNOWN_BENIGN_D8_PATTERNS`). All 4 rows verified 0 upload tasks executed.
+
+### Emulator runtime check (`#77`, API 36)
+
+- **Target:** headless AVD `jvmti_a36` (`sdk_gphone16k_arm64`, API 36), `:sample:assembleDebug` built with
+  `io.github.risyadul.lionscope` active (`OkHttpHooks.interceptors: 1` in `instrumentation-report-debug.txt`),
+  verified Protocol 16 SDK link (`network: "active"`).
+- **Observed:** Triggered 3 real OkHttp calls in `NetworkActivity` (`GET /v1/items`, `POST /v1/cart`,
+  `GET /v1/items/42`) against `sample-api.mjs` through bytecode-transformed `okhttp3.OkHttpClient.interceptors()`.
+  All 3 completed (`200`, `201`, `200`) and were recorded exactly once each (proving ART verification and dedupe with
+  `:sample`'s manual `Lionscope.okHttpInterceptor()`), with zero `VerifyError`, `Verification failed`, or
+  `failed lock verification` lines in logcat. (Pure plain-`OkHttpClient` auto-capture without a manual interceptor and
+  third-party `lib` attribution are verified in `OkHttpAutoCaptureTest` under both OkHttp 4.12 and OkHttp 5.4.)
 
 ## CI split and adding rows in later hook PRs
 

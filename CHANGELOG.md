@@ -22,6 +22,26 @@ All notable changes to Lionscope are documented here. The format is based on
   sender thread with `#<signed-int>` / `unknown` fallback for missing, corrupt, or absent entries; and adds golden
   bytecode, AGP 8.0/8.9/9.5 configuration+build-cache transform matrix, sample + third-party SDK corpus DEX, and API
   28/36 emulator ASM correctness verification. See [The SDK](docs/sdk.md).
+- Automatic OkHttp 4.x/5.x network capture (`#77`, ADR 0005): registers `OkHttpInterceptorsHook` in the Gradle plugin's
+  shared hook pass to inject an exit hook on `okhttp3.OkHttpClient.interceptors()` gated by `lionscope.network.okhttp`
+  and the build-time library table (`com.squareup.okhttp3:okhttp` / `okhttp-android` / `okhttp-jvm` >= 4.x, skipping
+  OkHttp 3.x); implements `OkHttpHooks.interceptors(Object, List)` in the debug SDK (preserving the `lionscope-noop`
+  ABI) with strip-and-append ordering across `newBuilder()`, deduplication against manual `Lionscope.okHttpInterceptor()`
+  application and network interceptors, per-client weak-identity caching (safe with OkHttp 5's shared empty list), and
+  Protocol 16 `httpRequest.lib` attribution via Retrofit's `Invocation` tag and bounded stack walk against
+  `LionscopeLibraries`; adds AGP 8.0/8.9.1/9.5.3 configuration-cache and build-cache transform matrix tests and Sentry /
+  Firebase Performance / New Relic compatibility harness checks. See [Network](docs/features/network.md) and
+  [Known limitations](docs/limitations.md).
+- Dashboard Perfetto overlays and `.pftrace` export in Profiler's Visit Summary and Wide Span Timeline (`#90`,
+  ADR 0005): renders ruler-aligned Perfetto strips above the `main` lane (API 31+ FrameTimeline app vs
+  SurfaceFlinger jank, API 29–30 segmented CPU frames + FrameMetrics note, ART GC pills with pause ticks, and
+  Main thread state ribbon with roving-tabindex keyboard support), adds Visit Summary sections (Perfetto trace
+  card with working **Export `.pftrace`**, loading/error feedback, and visible unfiltered other-process notice on
+  both summary and timeline headers, non-red hatched IO wait in the Main thread state bar/table, GC table, and
+  API 29–30 slow CPU frame phases), visually distinguishes approximate and truncated findings (`~` values,
+  dashed cards, explicit badges — applied consistently across all approximate KPI cards, including SDK-only
+  heuristic Time to Ready), and shows quiet optional/unavailable empty states (on-demand Capture/Stop on
+  API 29+; SDK-only with capture/export hidden on API 28 and below).
 - Perfetto merge into per-screen summaries and timelines plus `.pftrace` export (`#90`, ADR 0005): maps parsed
   Perfetto captures onto screen visits and span timelines via monotonic clock anchors (FrameTimeline
   app-vs-SurfaceFlinger jank on API 31+, CPU frame phase breakdowns next to SDK FrameMetrics on API 29–30,

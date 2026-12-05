@@ -89,12 +89,28 @@ because navigation, the emulator and a row editor are visible together.
   multi-thread Gantt swimlanes and a synchronized span table have horizontal width beside the Span/Summary
   inspector; `← Live charts` or `Escape` restores the live charts and focus without stopping the session. Below
   `1024 px` the timeline and inspector stack vertically; touch and narrow viewports use `44 px` targets.
+- When an overlapping Perfetto capture exists, compact system-trace strips render directly above the `main`
+  swimlane on the same ruler (FrameTimeline app/SF jank on API 31+, segmented CPU frames with a FrameMetrics note
+  on API 29–30, ART GC pills with a non-red pause tick, and a Main thread state ribbon), with roving-tabindex
+  keyboard access (`ArrowLeft`/`ArrowRight`/`Home`/`End`), per-strip `partial` badges when a section hits its
+  query limit, and an inline live detail bar. Both the Visit Summary Perfetto card and the timeline header
+  expose **Export `.pftrace`** paired with a visible unfiltered other-process notice linked via
+  `aria-describedby`, using a `HEAD` availability check for `Exporting…` (`aria-busy`) loading state and
+  `role="alert"` error feedback without buffering trace bytes in JS memory. Visit Summary also adds the Main
+  thread state breakdown, GC table, and API 29–30 slow CPU frame phases. Approximate or truncated findings use
+  dashed card borders, `~` prefixed italic values, and explicit badges (`Wall-clock approx`, `Truncated`,
+  `Lower bound`). Without a trace, strips stay hidden and Visit Summary shows one quiet **System trace ·
+  Optional** card on API 29+ (with Capture/Stop) or **System trace · Unavailable** on API 28 and below (capture
+  and export hidden).
 
 ## Themes and interaction
 
 Use the existing light/dark surface, text and semantic tokens. Brand marks and selected navigation use the
 brand color; performance and errors use their semantic colors. New text pairings need measured contrast of
-at least 4.5:1 for ordinary text. Existing verified colors do not need a second palette.
+at least 4.5:1 for ordinary text. Existing verified colors do not need a second palette. Perfetto thread-state
+segments reserve `--critical` red strictly for jank and errors; IO wait uses the non-red cerulean-teal token
+`--viz-thread-io` (`#0c6e8c` light / `#4cc3e0` dark, >= 5.2:1 on panel surfaces) paired with a diagonal hatch
+pattern and an explicit `IO wait` label so colour is never the only cue.
 
 Retain native semantics, visible focus, pointer/disabled affordances and keyboard activation. Overlays close
 with Escape and restore a useful focus target. New motion must serve state feedback and respect reduced
@@ -117,7 +133,10 @@ For changes to the components below, keep the matching browser checks meaningful
   keyboard opening/closing and focus restoration. Cover the full app header at each existing viewport.
 - **Screen Summary & Timeline:** Visits default on v16 data with By screen toggle, Visit Summary with notices,
   Wide Span Timeline with thread swimlanes, dashed background spans, keyset paging (`Load next 100`), Span
-  Inspector with HTTP detail and Open in Network actions, Escape unwind, and empty state without overflow.
+  Inspector with HTTP detail and Open in Network actions, Escape unwind, empty state without overflow, and
+  Perfetto overlays across API 31+ (FrameTimeline, GC, Main state with non-red IO wait), API 29–30 (CPU frames
+  and FrameMetrics note), no-trace optional card, API 28 SDK-only card (capture/export hidden), approximate/
+  truncated styling, and Export `.pftrace`.
 
 Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
 screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.

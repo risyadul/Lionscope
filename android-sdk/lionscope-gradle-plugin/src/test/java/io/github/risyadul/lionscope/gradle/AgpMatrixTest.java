@@ -9,13 +9,14 @@ import static org.junit.Assert.assertTrue;
 import io.github.risyadul.lionscope.gradle.compat.CompatDexInspector;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import org.gradle.testkit.runner.BuildResult;
@@ -28,7 +29,9 @@ import org.junit.runners.Parameterized;
 
 /**
  * AGP compatibility matrix verified with Gradle TestKit: minimum AGP 8.0, repository AGP 8.9.1, and latest 9.x,
- * including configuration-cache and build-cache runs for both APK and AAB release checks.
+ * exercising both the shared hook pass ({@code OkHttpInterceptorsHook}) and the method-probe pass
+ * ({@code ProbeClassVisitorFactory}) under the configuration cache and build cache (cold and warm) plus both
+ * APK and AAB release safety checks.
  */
 @RunWith(Parameterized.class)
 public class AgpMatrixTest {
@@ -57,7 +60,7 @@ public class AgpMatrixTest {
     }
 
     @Test
-    public void buildsDebugAndChecksReleaseWithConfigurationAndBuildCache() throws Exception {
+    public void buildsDebugWithRealHookTransformAndChecksReleaseWithConfigurationAndBuildCache() throws Exception {
         Path sdkRepo = tmp.newFolder("sdk-repo").toPath();
         TestProjectBuilder.publishSyntheticSdkArtifacts(sdkRepo, TestProjectBuilder.PLUGIN_VERSION);
 
@@ -67,8 +70,35 @@ public class AgpMatrixTest {
         TestProjectBuilder.writeGradleProperties(projectDir, null);
         TestProjectBuilder.writeSettings(projectDir, sdkRepo, cacheDir, ":app");
         TestProjectBuilder.writeRootBuild(projectDir, agpVersion);
-        TestProjectBuilder.writeMinimalAppModule(projectDir, "app", compileSdk, "", null, null);
+        TestProjectBuilder.writeMinimalAppModule(
+                projectDir,
+                "app",
+                compileSdk,
+                """
+                dependencies {
+                    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+                }
+                """,
+                null,
+                """
+                package com.example.testapp;
 
+                import android.app.Activity;
+                import android.os.Bundle;
+                import io.github.risyadul.lionscope.Lionscope;
+                import okhttp3.OkHttpClient;
+
+                public class MainActivity extends Activity {
+                    @Override
+                    protected void onCreate(Bundle savedInstanceState) {
+                        super.onCreate(savedInstanceState);
+                        new OkHttpClient().interceptors();
+                        Lionscope.reportFullyDrawn();
+                    }
+                }
+                """);
+
+        // Cold build: runs the real ASM hook transform on okhttp3.OkHttpClient, builds debug APK and release APK/AAB.
         BuildResult first = TestProjectBuilder.gradleRunner(
                         projectDir,
                         gradleVersion,
@@ -81,12 +111,34 @@ public class AgpMatrixTest {
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:assembleDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeLibrariesDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeBuildInfoDebug").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, first.task(":app:transformDebugClassesWithAsm").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeMethodLabelsDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeReportDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeCheckManifestDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeCheckRelease").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeCheckReleaseBundle").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:bundleRelease").getOutcome());
+
+        Path debugApk = findSingleApk(projectDir.resolve("app/build/outputs/apk/debug"));
+        Path releaseApk = findSingleApk(projectDir.resolve("app/build/outputs/apk/release"));
+        CompatDexInspector coldDex = CompatDexInspector.inspectApk(debugApk);
+        assertTrue(
+                "AGP " + agpVersion + ": expected OkHttpClient to invoke OkHttpHooks.interceptors in debug APK, got: "
+                        + coldDex.invocationsFrom("okhttp3.OkHttpClient"),
+                coldDex.invocationsFrom("okhttp3.OkHttpClient")
+                        .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
+        CompatDexInspector releaseDex = CompatDexInspector.inspectApk(releaseApk);
+        assertFalse(
+                "AGP " + agpVersion + ": release APK must never contain OkHttpHooks.interceptors",
+                releaseDex.invocationsFrom("okhttp3.OkHttpClient")
+                        .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
+
+        String coldReport = Files.readString(
+                projectDir.resolve("app/build/reports/lionscope/instrumentation-report-debug.txt"),
+                StandardCharsets.UTF_8);
+        assertTrue(
+                "AGP " + agpVersion + ": expected OkHttpHooks.interceptors: 1 in report:\n" + coldReport,
+                coldReport.contains("OkHttpHooks.interceptors: 1"));
 
         // Second run with the same task list must reuse configuration cache.
         BuildResult second = TestProjectBuilder.gradleRunner(
@@ -103,28 +155,41 @@ public class AgpMatrixTest {
                 second.getOutput().contains("Reusing configuration cache")
                         || second.getOutput().contains("Configuration cache entry reused"));
 
-        // Clean and rebuild cacheable plugin tasks to confirm build-cache hits across all AGP versions.
+        // Clean and rebuild with warm build cache: both ASM transform and cacheable Lionscope tasks must hit FROM-CACHE.
         TestProjectBuilder.gradleRunner(projectDir, gradleVersion, ":app:clean", "--configuration-cache").build();
         BuildResult fromCache = TestProjectBuilder.gradleRunner(
                         projectDir,
                         gradleVersion,
-                        ":app:lionscopeLibrariesDebug",
-                        ":app:lionscopeBuildInfoDebug",
-                        ":app:lionscopeMethodLabelsDebug",
-                        ":app:lionscopeReportDebug",
+                        ":app:assembleDebug",
                         ":app:lionscopeCheckRelease",
                         ":app:lionscopeCheckReleaseBundle",
-                        ":app:lionscopeCheckManifestDebug",
                         "--configuration-cache",
                         "--build-cache")
                 .build();
         assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeLibrariesDebug").getOutcome());
         assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeBuildInfoDebug").getOutcome());
+        assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:transformDebugClassesWithAsm").getOutcome());
         assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeMethodLabelsDebug").getOutcome());
         assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeReportDebug").getOutcome());
         assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeCheckRelease").getOutcome());
         assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeCheckReleaseBundle").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, fromCache.task(":app:lionscopeCheckManifestDebug").getOutcome());
+
+        // Warm-cached debug APK must still carry the injected OkHttp hook.
+        CompatDexInspector warmDex = CompatDexInspector.inspectApk(debugApk);
+        assertTrue(
+                "AGP " + agpVersion + ": expected warm-cached debug APK to keep OkHttpHooks.interceptors",
+                warmDex.invocationsFrom("okhttp3.OkHttpClient")
+                        .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
+    }
+
+    private static Path findSingleApk(Path apkDir) throws Exception {
+        assertTrue("Expected APK output directory to exist: " + apkDir, Files.isDirectory(apkDir));
+        try (Stream<Path> walk = Files.walk(apkDir)) {
+            return walk.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".apk"))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("Expected an .apk artifact in " + apkDir));
+        }
     }
 
     /**
@@ -166,11 +231,13 @@ public class AgpMatrixTest {
                 import android.os.Bundle;
                 import com.example.dep.DepWorker;
                 import io.github.risyadul.lionscope.Lionscope;
+                import okhttp3.OkHttpClient;
 
                 public class MainActivity extends Activity {
                     @Override
                     protected void onCreate(Bundle savedInstanceState) {
                         super.onCreate(savedInstanceState);
+                        new OkHttpClient().interceptors();
                         if (DepWorker.run("ok") > 0) {
                             Lionscope.reportFullyDrawn();
                         }
@@ -189,6 +256,7 @@ public class AgpMatrixTest {
                 }
                 dependencies {
                     implementation("com.example.dep:sample-dep:1.2.3")
+                    implementation("com.squareup.okhttp3:okhttp:4.12.0")
                 }
                 """,
                 null,
@@ -222,6 +290,13 @@ public class AgpMatrixTest {
                 depInv.contains("io.github.risyadul.lionscope.probe.Probe.ci"));
         assertTrue("AGP " + agpVersion + " missing Probe.co in DepWorker: " + depInv,
                 depInv.contains("io.github.risyadul.lionscope.probe.Probe.co"));
+        Set<String> okhttpInv = dex.invocationsFrom("okhttp3.OkHttpClient");
+        assertTrue(
+                "AGP " + agpVersion + " missing OkHttpHooks.interceptors when hook and probe passes both run: " + okhttpInv,
+                okhttpInv.contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
+        assertTrue(
+                "AGP " + agpVersion + " missing coarse Probe.co on OkHttpClient alongside hook pass: " + okhttpInv,
+                okhttpInv.contains("io.github.risyadul.lionscope.probe.Probe.co"));
 
         byte[] coldAssetBytes = readZipEntry(debugApk, assetEntry);
         assertFalse("Release APK must not contain method-labels asset on AGP " + agpVersion,
@@ -270,14 +345,12 @@ public class AgpMatrixTest {
                         + agpVersion,
                 coldAssetBytes,
                 warmAssetBytes);
-    }
-
-    private static Path findSingleApk(Path apkDir) throws IOException {
-        try (var walk = Files.walk(apkDir)) {
-            return walk.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".apk"))
-                    .findFirst()
-                    .orElseThrow(() -> new IOException("No APK found under " + apkDir));
-        }
+        CompatDexInspector warmDex = CompatDexInspector.inspectApk(
+                findSingleApk(projectDir.resolve("app/build/outputs/apk/debug")));
+        assertTrue(
+                "Warm-cached debug APK must keep OkHttpHooks.interceptors alongside probes on AGP " + agpVersion,
+                warmDex.invocationsFrom("okhttp3.OkHttpClient")
+                        .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
     }
 
     private static boolean hasZipEntry(Path archive, String entryName) throws IOException {

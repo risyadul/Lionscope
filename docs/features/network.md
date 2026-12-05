@@ -1,13 +1,31 @@
 # Network: requests and mocks
 
-With SDK 0.9.0 or later and one line in the app's `OkHttpClient`, the **Network** tab lists the app's HTTP requests
-during a profiling session: method, host and path, status, duration and size, with failed, pending and mocked ones
-marked; filter by text, method and status class (2xx … 5xx, failed). Select one for its overview, request and
-response headers, bodies (JSON pretty-printed) and timing (waiting for the headers, then reading the body). The
-**Network** lane on the timeline shows each request as a bar from start to end, coloured by status; click one to
-open it in the tab.
+With the Lionscope Gradle plugin (`io.github.risyadul.lionscope`, unreleased) or with SDK 0.9.0+ and one line in the
+app's `OkHttpClient`, the **Network** tab lists the app's HTTP requests during a profiling session: method, host and
+path, status, duration and size, with failed, pending and mocked ones marked; filter by text, method and status class
+(2xx … 5xx, failed). Select one for its overview, request and response headers, bodies (JSON pretty-printed) and timing
+(waiting for the headers, then reading the body). The **Network** lane on the timeline shows each request as a bar from
+start to end, coloured by status; click one to open it in the tab.
 
 <img width="363" alt="Network tab: the sample's requests with method, path, host, status and time, a failed one in red, two answered by a mock rule and marked Mocked, and the selected one's overview: URL, status, and the rule that mocked it" src="../images/dashboard-network.png">
+
+**Automatic setup (Gradle plugin, unreleased).** Applying `io.github.risyadul.lionscope` in debug builds injects an
+exit hook on `okhttp3.OkHttpClient.interceptors()` when OkHttp 4.x or 5.x is on the classpath, so apps no longer need
+`Lionscope.okHttpInterceptor()` — including for clients built inside third-party SDKs, Retrofit, and Ktor's OkHttp
+engine. On every call the hook strips any copied auto-interceptor (for example after
+`client.newBuilder().addInterceptor(...)`) and appends it as the **last application interceptor** so it sees what the
+app's interceptors send and mocked responses still flow back through them. With the Sentry Android Gradle plugin's
+OkHttp instrumentation, Sentry adds `SentryOkHttpInterceptor` after the client's interceptors, so it runs after
+Lionscope: recorded requests do not show Sentry's `sentry-trace`/`baggage` headers, and mocked calls never reach
+Sentry. If a client already has
+`Lionscope.okHttpInterceptor()` in its `interceptors()` or `networkInterceptors()`, the hook strips any copied
+auto-interceptor and adds nothing so the app's own placement wins and each request is recorded once. Automatic capture
+records third-party SDK OkHttp traffic too; on negotiated device protocol 16 links each request carries its `lib` label
+from the plugin's build-time library table (via Retrofit's `Invocation` tag or the first non-infrastructure caller
+frame, or omitted for app-owned and unattributed async callers). Turn automatic OkHttp capture off with
+`lionscope { network { okhttp.set(false) } }`; OkHttp 3.x is skipped automatically at build time.
+
+**Manual setup (without the Gradle plugin).** Add `Lionscope.okHttpInterceptor()` to each `OkHttpClient`:
 
 ```kotlin
 // Retrofit (OkHttp 4.x or 5.x): add it last, after the app's own interceptors

@@ -24,6 +24,11 @@ internal class NetworkCapture(
     var isActive = false
         private set
 
+    /** True while active on a negotiated Protocol 16 link (gates request-time `lib` attribution). */
+    @Volatile
+    var isProtocol16 = false
+        private set
+
     /** The active rule set, in the server's precedence order (immutable; replaced as a whole). */
     @Volatile
     var mocks: List<MockRule> = emptyList()
@@ -129,6 +134,7 @@ internal class NetworkCapture(
         assembler.reset()
         mocks = emptyList()
         isActive = active && link.isServerVerified && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V7)
+        isProtocol16 = isActive && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V16)
     }
 
     private fun onMocksMessage(message: GatewayMessage) {
@@ -157,6 +163,12 @@ internal class NetworkCapture(
 
         /** The process-wide instance behind `Lionscope.okHttpInterceptor()`; attached when the SDK installs. */
         val shared = NetworkCapture()
+
+        /** Logs a contained runtime hook failure once per place and exception class without touching OkHttp types. */
+        @JvmStatic
+        fun logHookFailure(where: String, t: Throwable) {
+            shared.onSdkFailure(where, t)
+        }
     }
 }
 

@@ -1,0 +1,82 @@
+// access flags 0x21
+public class okhttp3/OkHttpClient {
+
+  // access flags 0x12
+  // signature Ljava/util/List<Ljava/lang/Object;>;
+  // declaration: interceptors extends java.util.List<java.lang.Object>
+  private final Ljava/util/List; interceptors
+
+  // access flags 0x12
+  // signature Ljava/util/List<Ljava/lang/Object;>;
+  // declaration: networkInterceptors extends java.util.List<java.lang.Object>
+  private final Ljava/util/List; networkInterceptors
+
+  // access flags 0x1
+  // signature (Ljava/util/List<Ljava/lang/Object;>;Ljava/util/List<Ljava/lang/Object;>;)V
+  // declaration: void <init>(java.util.List<java.lang.Object>, java.util.List<java.lang.Object>)
+  public <init>(Ljava/util/List;Ljava/util/List;)V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    ALOAD 0
+    NEW java/util/ArrayList
+    DUP
+    ALOAD 1
+    INVOKESPECIAL java/util/ArrayList.<init> (Ljava/util/Collection;)V
+    INVOKESTATIC java/util/Collections.unmodifiableList (Ljava/util/List;)Ljava/util/List;
+    PUTFIELD okhttp3/OkHttpClient.interceptors : Ljava/util/List;
+    ALOAD 0
+    NEW java/util/ArrayList
+    DUP
+    ALOAD 2
+    INVOKESPECIAL java/util/ArrayList.<init> (Ljava/util/Collection;)V
+    INVOKESTATIC java/util/Collections.unmodifiableList (Ljava/util/List;)Ljava/util/List;
+    PUTFIELD okhttp3/OkHttpClient.networkInterceptors : Ljava/util/List;
+    RETURN
+    MAXSTACK = 4
+    MAXLOCALS = 3
+
+  // access flags 0x11
+  // signature ()Ljava/util/List<Ljava/lang/Object;>;
+  // declaration: java.util.List<java.lang.Object> interceptors()
+  public final interceptors()Ljava/util/List;
+    ALOAD 0
+    GETFIELD okhttp3/OkHttpClient.interceptors : Ljava/util/List;
+    ALOAD 0
+    SWAP
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/OkHttpHooks.interceptors (Ljava/lang/Object;Ljava/util/List;)Ljava/util/List;
+    ARETURN
+    MAXSTACK = 2
+    MAXLOCALS = 1
+
+  // access flags 0x11
+  // signature ()Ljava/util/List<Ljava/lang/Object;>;
+  // declaration: java.util.List<java.lang.Object> networkInterceptors()
+  public final networkInterceptors()Ljava/util/List;
+    ALOAD 0
+    GETFIELD okhttp3/OkHttpClient.networkInterceptors : Ljava/util/List;
+    ARETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  public derivedWith(Ljava/lang/Object;)Lokhttp3/OkHttpClient;
+    NEW java/util/ArrayList
+    DUP
+    ALOAD 0
+    INVOKEVIRTUAL okhttp3/OkHttpClient.interceptors ()Ljava/util/List;
+    INVOKESPECIAL java/util/ArrayList.<init> (Ljava/util/Collection;)V
+    ASTORE 2
+    ALOAD 2
+    ALOAD 1
+    INVOKEINTERFACE java/util/List.add (Ljava/lang/Object;)Z (itf)
+    POP
+    NEW okhttp3/OkHttpClient
+    DUP
+    ALOAD 2
+    ALOAD 0
+    GETFIELD okhttp3/OkHttpClient.networkInterceptors : Ljava/util/List;
+    INVOKESPECIAL okhttp3/OkHttpClient.<init> (Ljava/util/List;Ljava/util/List;)V
+    ARETURN
+    MAXSTACK = 4
+    MAXLOCALS = 3
+}

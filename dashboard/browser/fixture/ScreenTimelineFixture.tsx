@@ -9,6 +9,7 @@ import type {
   ScreenVisitTimelineResponse,
   ScreenVisitsResponse,
   TimelineSpanItem,
+  VisitTimelinePerfetto,
 } from '../../src/lib/screenVisits.ts';
 
 const NOW = Date.now();
@@ -647,17 +648,345 @@ const TIMELINE_PAGE_2: TimelineSpanItem[] = [
   },
 ];
 
+const PERFETTO_EXPORT_NOTICE =
+  'Export appends Lionscope tracks to the device trace and includes unfiltered other-process data (sched, binder, system_server).';
+
+const PERFETTO_TIMELINE_API31: VisitTimelinePerfetto = {
+  captureId: 'cap_api36_1',
+  apiLevel: 36,
+  jankSource: 'frame_timeline',
+  vsyncPeriodMs: 16.67,
+  approximate: false,
+  truncated: false,
+  truncatedSections: [],
+  window: { startOffsetMs: 0, endOffsetMs: 1840 },
+  exportUrl: '/api/system-trace/cap_api36_1/export.pftrace',
+  exportNotice: PERFETTO_EXPORT_NOTICE,
+  frameTimeline: {
+    totalFrames: 118,
+    appJankFrames: 3,
+    surfaceFlingerJankFrames: 2,
+    otherJankFrames: 0,
+    truncated: false,
+    jankFrames: [
+      {
+        token: '4012',
+        monoNs: '1110000000',
+        startOffsetMs: 110,
+        durationMs: 42,
+        jankType: 'App Deadline Missed',
+        presentType: 'Late Present',
+        appJank: true,
+        sfJank: false,
+        category: 'app',
+      },
+      {
+        token: '4038',
+        monoNs: '1760000000',
+        startOffsetMs: 760,
+        durationMs: 88,
+        jankType: 'App Deadline Missed',
+        presentType: 'Late Present',
+        appJank: true,
+        sfJank: false,
+        category: 'app',
+      },
+      {
+        token: '4054',
+        monoNs: '2120000000',
+        startOffsetMs: 1120,
+        durationMs: 34,
+        jankType: 'SurfaceFlinger GPU Deadline Missed',
+        presentType: 'Late Present',
+        appJank: false,
+        sfJank: true,
+        category: 'surfaceflinger',
+      },
+    ],
+  },
+  cpuFrames: null,
+  gcEvents: [
+    {
+      monoNs: '1430000000',
+      startOffsetMs: 430,
+      durationMs: 24,
+      pauseMs: 5.4,
+      kind: 'Young concurrent copying GC',
+      freedBytes: 3_145_728,
+    },
+    {
+      monoNs: '2240000000',
+      startOffsetMs: 1240,
+      durationMs: 18,
+      pauseMs: 2.1,
+      kind: 'Alloc concurrent copying GC',
+      freedBytes: 1_572_864,
+    },
+  ],
+  gcEventsTruncated: false,
+  gcWaits: [],
+  gcWaitsTruncated: false,
+  threadState: {
+    summary: { runningMs: 690, runnableMs: 148, ioWaitMs: 192, sleepingMs: 810 },
+    truncated: false,
+    segments: [
+      { startOffsetMs: 0, durationMs: 220, state: 'running', rawState: 'Running' },
+      {
+        startOffsetMs: 220,
+        durationMs: 96,
+        state: 'io_wait',
+        rawState: 'D',
+        blockedFunction: 'ext4_sync_file',
+      },
+      { startOffsetMs: 316, durationMs: 74, state: 'runnable', rawState: 'R' },
+      { startOffsetMs: 390, durationMs: 320, state: 'sleeping', rawState: 'S' },
+      { startOffsetMs: 710, durationMs: 280, state: 'running', rawState: 'Running' },
+      {
+        startOffsetMs: 990,
+        durationMs: 96,
+        state: 'io_wait',
+        rawState: 'D',
+        blockedFunction: 'ext4_sync_file',
+      },
+      { startOffsetMs: 1086, durationMs: 74, state: 'runnable', rawState: 'R' },
+      { startOffsetMs: 1160, durationMs: 190, state: 'running', rawState: 'Running' },
+      { startOffsetMs: 1350, durationMs: 490, state: 'sleeping', rawState: 'S' },
+    ],
+  },
+};
+
+const PERFETTO_TIMELINE_API29: VisitTimelinePerfetto = {
+  captureId: 'cap_api29_1',
+  apiLevel: 29,
+  jankSource: 'sdk_frame_metrics',
+  vsyncPeriodMs: 16.67,
+  approximate: false,
+  truncated: false,
+  truncatedSections: [],
+  window: { startOffsetMs: 0, endOffsetMs: 1840 },
+  exportUrl: '/api/system-trace/cap_api29_1/export.pftrace',
+  exportNotice: PERFETTO_EXPORT_NOTICE,
+  frameTimeline: null,
+  cpuFrames: {
+    totalFrames: 96,
+    slowCpuFrames: 4,
+    vsyncPeriodMs: 16.67,
+    vsyncPeriodEstimated: true,
+    truncated: false,
+    phases: [
+      { phase: 'Choreographer#doFrame', totalMs: 78, maxMs: 38, count: 4 },
+      { phase: 'LayoutInflater.inflate', totalMs: 54, maxMs: 26, count: 3 },
+      { phase: 'DrawFrame', totalMs: 49, maxMs: 22, count: 4 },
+    ],
+    slowFrames: [
+      {
+        frameId: 301,
+        monoNs: '1080000000',
+        startOffsetMs: 80,
+        durationMs: 56,
+        phases: [
+          {
+            name: 'Choreographer#doFrame 301',
+            normalizedPhase: 'Choreographer#doFrame',
+            thread: 'ui',
+            startOffsetMs: 80,
+            durationMs: 14,
+          },
+          {
+            name: 'LayoutInflater.inflate',
+            normalizedPhase: 'LayoutInflater.inflate',
+            thread: 'ui',
+            startOffsetMs: 94,
+            durationMs: 26,
+          },
+          {
+            name: 'DrawFrame 301',
+            normalizedPhase: 'DrawFrame',
+            thread: 'render',
+            startOffsetMs: 120,
+            durationMs: 16,
+          },
+        ],
+      },
+      {
+        frameId: 318,
+        monoNs: '1740000000',
+        startOffsetMs: 740,
+        durationMs: 72,
+        phases: [
+          {
+            name: 'Choreographer#doFrame 318',
+            normalizedPhase: 'Choreographer#doFrame',
+            thread: 'ui',
+            startOffsetMs: 740,
+            durationMs: 38,
+          },
+          {
+            name: 'LayoutInflater.inflate',
+            normalizedPhase: 'LayoutInflater.inflate',
+            thread: 'ui',
+            startOffsetMs: 778,
+            durationMs: 12,
+          },
+          {
+            name: 'DrawFrame 318',
+            normalizedPhase: 'DrawFrame',
+            thread: 'render',
+            startOffsetMs: 790,
+            durationMs: 22,
+          },
+        ],
+      },
+    ],
+  },
+  gcEvents: PERFETTO_TIMELINE_API31.gcEvents,
+  gcEventsTruncated: false,
+  gcWaits: [],
+  gcWaitsTruncated: false,
+  threadState: PERFETTO_TIMELINE_API31.threadState,
+};
+
+const PERFETTO_TIMELINE_APPROX: VisitTimelinePerfetto = {
+  ...PERFETTO_TIMELINE_API31,
+  captureId: 'cap_approx_1',
+  approximate: true,
+  truncated: true,
+  truncatedSections: ['frame_timeline', 'thread_states', 'gc'],
+  exportUrl: '/api/system-trace/cap_approx_1/export.pftrace',
+};
+
+function buildSummaryForState(stateParam: string | null): ScreenVisitSummaryResponse {
+  if (stateParam === 'perfetto-api31') {
+    return {
+      ...SUMMARY_14,
+      mainThreadBlocked: {
+        ...SUMMARY_14.mainThreadBlocked,
+        threadState: PERFETTO_TIMELINE_API31.threadState!.summary,
+        sources: ['sdk_stalls', 'sdk_spans', 'perfetto_thread_state'],
+      },
+      jank: {
+        ...SUMMARY_14.jank,
+        appJankFrames: 3,
+        surfaceFlingerJankFrames: 2,
+        otherJankFrames: 0,
+        appJankPercent: 2.5,
+        sources: ['perfetto_frame_timeline'],
+        headline: '4.2% jank (3 app, 2 SF)',
+      },
+      gc: {
+        available: true,
+        count: 2,
+        totalMs: 42,
+        maxMs: 24,
+        pauseMs: 7.5,
+        freedBytes: 4_718_592,
+        confidence: 'measured',
+        sources: ['perfetto_gc'],
+        headline: '2 GC events (42 ms)',
+        notes: [],
+      },
+      perfetto: {
+        captureId: PERFETTO_TIMELINE_API31.captureId,
+        apiLevel: 36,
+        jankSource: 'frame_timeline',
+        approximate: false,
+        truncated: false,
+        truncatedSections: [],
+        vsyncPeriodMs: 16.67,
+        window: PERFETTO_TIMELINE_API31.window,
+        exportUrl: PERFETTO_TIMELINE_API31.exportUrl,
+        exportNotice: PERFETTO_EXPORT_NOTICE,
+      },
+    };
+  }
+  if (stateParam === 'perfetto-api29') {
+    return {
+      ...SUMMARY_14,
+      mainThreadBlocked: {
+        ...SUMMARY_14.mainThreadBlocked,
+        threadState: PERFETTO_TIMELINE_API29.threadState!.summary,
+        sources: ['sdk_stalls', 'sdk_spans', 'perfetto_thread_state'],
+      },
+      jank: {
+        ...SUMMARY_14.jank,
+        slowCpuFrames: 4,
+        slowFramePhases: [
+          { phase: 'Choreographer#doFrame', totalMs: 78, maxMs: 38, count: 4 },
+          { phase: 'LayoutInflater.inflate', totalMs: 54, maxMs: 26, count: 3 },
+          { phase: 'DrawFrame', totalMs: 49, maxMs: 22, count: 4 },
+        ],
+        confidence: 'measured',
+        sources: ['sdk_breakdown'],
+        notes: ['HW_VSYNC unavailable on API 29; using default 16.67 ms vsync.'],
+      },
+      gc: {
+        available: true,
+        count: 2,
+        totalMs: 42,
+        maxMs: 24,
+        pauseMs: 7.5,
+        freedBytes: 4_718_592,
+        confidence: 'measured',
+        sources: ['perfetto_gc'],
+        headline: '2 GC events (42 ms)',
+        notes: [],
+      },
+      perfetto: {
+        captureId: PERFETTO_TIMELINE_API29.captureId,
+        apiLevel: 29,
+        jankSource: 'sdk_frame_metrics',
+        approximate: false,
+        truncated: false,
+        truncatedSections: [],
+        vsyncPeriodMs: 16.67,
+        window: PERFETTO_TIMELINE_API29.window,
+        exportUrl: PERFETTO_TIMELINE_API29.exportUrl,
+        exportNotice: PERFETTO_EXPORT_NOTICE,
+      },
+    };
+  }
+  if (stateParam === 'perfetto-approx') {
+    const api31 = buildSummaryForState('perfetto-api31');
+    return {
+      ...api31,
+      timeToReady: { ...api31.timeToReady, method: 'heuristic', confidence: 'approximate' },
+      mainThreadBlocked: { ...api31.mainThreadBlocked, confidence: 'approximate' },
+      jank: { ...api31.jank, confidence: 'approximate' },
+      gc: { ...api31.gc, confidence: 'approximate' },
+      perfetto: {
+        ...api31.perfetto!,
+        captureId: PERFETTO_TIMELINE_APPROX.captureId,
+        approximate: true,
+        truncated: true,
+        truncatedSections: PERFETTO_TIMELINE_APPROX.truncatedSections,
+        exportUrl: PERFETTO_TIMELINE_APPROX.exportUrl,
+      },
+    };
+  }
+  return SUMMARY_14;
+}
+
+function timelinePerfettoForState(stateParam: string | null): VisitTimelinePerfetto | undefined {
+  if (stateParam === 'perfetto-api31') return PERFETTO_TIMELINE_API31;
+  if (stateParam === 'perfetto-api29') return PERFETTO_TIMELINE_API29;
+  if (stateParam === 'perfetto-approx') return PERFETTO_TIMELINE_APPROX;
+  return undefined;
+}
+
 function createScreenTimelineServices(stateParam: string | null): DashboardServices {
   const store = createStore();
   const isEmpty = stateParam === 'empty';
   const isLegacy = stateParam === 'legacy';
+  const apiLevel = stateParam === 'perfetto-api28' ? 28 : stateParam === 'perfetto-api29' ? 29 : 36;
+  const deviceModel =
+    apiLevel === 28 ? 'Pixel 3 API 28' : apiLevel === 29 ? 'Pixel 4 API 29' : 'Pixel 8 API 36';
   const messages: ServerMessage[] = [
     { type: 'hello', protocolVersion: PROTOCOL_VERSION, serverVersion: '0.14.0', bufferWindowMs: 600_000 },
     {
       type: 'permissions',
       permissions: { deviceControl: true, networkBodies: true, storageRead: true, storageWrite: true },
     },
-    { type: 'devices', devices: [{ serial: 'emulator-5554', state: 'device', model: 'Pixel 8 API 36' }] },
+    { type: 'devices', devices: [{ serial: 'emulator-5554', state: 'device', model: deviceModel }] },
     {
       type: 'session',
       session: {
@@ -671,7 +1000,7 @@ function createScreenTimelineServices(stateParam: string | null): DashboardServi
           sdkVersion: isLegacy ? '0.13.0' : '0.14.0',
           protocolVersion: isLegacy ? 15 : DEVICE_PROTOCOL_V16,
           processName: 'io.github.risyadul.lionscope.sample',
-          apiLevel: 36,
+          apiLevel,
           framesActive: !isEmpty,
           network: 'active',
         },
@@ -849,6 +1178,18 @@ const nativeFetch = typeof window !== 'undefined' ? window.fetch.bind(window) : 
 function createMockFetch(stateParam: string | null): typeof window.fetch {
   return async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/api/system-trace/start')) {
+      return new Response(JSON.stringify({ ok: true, recording: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/api/system-trace/stop')) {
+      return new Response(
+        JSON.stringify({ ok: true, capture: { captureId: 'cap_new', parseStatus: 'parsed' } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
     if (!url.includes('/api/screens/')) {
       return nativeFetch ? nativeFetch(input, init) : Promise.reject(new Error('No native fetch'));
     }
@@ -873,7 +1214,7 @@ function createMockFetch(stateParam: string | null): typeof window.fetch {
       });
     }
     if (url.includes('/api/screens/visits/14/summary')) {
-      return new Response(JSON.stringify(SUMMARY_14), {
+      return new Response(JSON.stringify(buildSummaryForState(stateParam)), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -891,6 +1232,7 @@ function createMockFetch(stateParam: string | null): typeof window.fetch {
         if (kind && s.kind !== kind) return false;
         return true;
       });
+      const perfetto = timelinePerfettoForState(stateParam);
       const body: ScreenVisitTimelineResponse = {
         visit: {
           id: 14,
@@ -917,6 +1259,7 @@ function createMockFetch(stateParam: string | null): typeof window.fetch {
         spans: filtered,
         bodiesAvailable: true,
         dbLabelsAvailable: true,
+        ...(perfetto !== undefined ? { perfetto } : {}),
       };
       return new Response(JSON.stringify(body), {
         status: 200,

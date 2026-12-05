@@ -8,7 +8,10 @@ import io.github.risyadul.lionscope.gradle.LionscopePackages;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import org.objectweb.asm.ClassVisitor;
 
 /**
@@ -18,15 +21,19 @@ import org.objectweb.asm.ClassVisitor;
  * <p>Kept strictly separate from the later method-probe pass (ADR 0005): method-probe skip lists and scopes
  * never apply here. Lionscope's own SDK packages are always excluded in {@link #isInstrumentable(ClassData)}
  * and defensively in {@link #createClassVisitor(ClassContext, ClassVisitor)}.
+ *
+ * <p>Declares zero instance fields so Gradle treats the decorated factory as a pure managed type that can
+ * be isolated cleanly by AGP's {@code AsmClassesTransform} and {@code TransformClassesWithAsmTask} workers.
  */
 public abstract class HookClassVisitorFactory implements AsmClassVisitorFactory<HookParameters> {
 
     /**
      * Per-factory-instance cache of the immutable {@code libraries.json} input for the current transform
-     * execution. Marked {@code transient} so it is never serialized and never outlives a single transform
-     * run across Gradle daemon builds.
+     * execution, stored statically via weak identity keys so {@code HookClassVisitorFactory} declares no
+     * instance fields (required for Gradle managed-type isolation across AGP 8.0–9.x) while ensuring a fresh
+     * factory instance always re-reads updated {@code libraries.json} files.
      */
-    private transient volatile CachedLibraryTable cachedLibraryTable;
+    private static final FactoryTableCache TABLE_CACHE = new FactoryTableCache();
 
     /**
      * Returns the {@link HookRegistry} used by this factory. Subclasses in tests may override this to
@@ -103,13 +110,13 @@ public abstract class HookClassVisitorFactory implements AsmClassVisitorFactory<
             return LibraryTable.empty();
         }
         String path = file.getAbsolutePath();
-        CachedLibraryTable cached = cachedLibraryTable;
+        CachedLibraryTable cached = TABLE_CACHE.get(this);
         if (cached != null && cached.path.equals(path)) {
             return cached.table;
         }
         try {
             LibraryTable loaded = LibraryTable.readJson(file.toPath());
-            cachedLibraryTable = new CachedLibraryTable(path, loaded);
+            TABLE_CACHE.put(this, new CachedLibraryTable(path, loaded));
             return loaded;
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to read Lionscope library table: " + file, e);
@@ -123,6 +130,90 @@ public abstract class HookClassVisitorFactory implements AsmClassVisitorFactory<
         CachedLibraryTable(String path, LibraryTable table) {
             this.path = path;
             this.table = table;
+        }
+    }
+
+    private static final class FactoryTableCache {
+        private final ConcurrentHashMap<IdentityKey, CachedLibraryTable> entries = new ConcurrentHashMap<>();
+        private final ReferenceQueue<HookClassVisitorFactory> queue = new ReferenceQueue<>();
+
+        CachedLibraryTable get(HookClassVisitorFactory factory) {
+            return entries.get(new LookupKey(factory));
+        }
+
+        void put(HookClassVisitorFactory factory, CachedLibraryTable value) {
+            expungeStale();
+            entries.put(new WeakFactoryKey(factory, queue), value);
+        }
+
+        private void expungeStale() {
+            Object stale;
+            while ((stale = queue.poll()) != null) {
+                if (stale instanceof WeakFactoryKey key) {
+                    entries.remove(key);
+                }
+            }
+        }
+
+        private interface IdentityKey {
+            HookClassVisitorFactory referent();
+        }
+
+        private static final class LookupKey implements IdentityKey {
+            private final HookClassVisitorFactory target;
+            private final int hash;
+
+            LookupKey(HookClassVisitorFactory target) {
+                this.target = target;
+                this.hash = System.identityHashCode(target);
+            }
+
+            @Override
+            public HookClassVisitorFactory referent() {
+                return target;
+            }
+
+            @Override
+            public int hashCode() {
+                return hash;
+            }
+
+            @Override
+            public boolean equals(Object other) {
+                return this == other || (other instanceof IdentityKey key && key.referent() == target);
+            }
+        }
+
+        private static final class WeakFactoryKey extends WeakReference<HookClassVisitorFactory>
+                implements IdentityKey {
+            private final int hash;
+
+            WeakFactoryKey(HookClassVisitorFactory target, ReferenceQueue<HookClassVisitorFactory> queue) {
+                super(target, queue);
+                this.hash = System.identityHashCode(target);
+            }
+
+            @Override
+            public HookClassVisitorFactory referent() {
+                return get();
+            }
+
+            @Override
+            public int hashCode() {
+                return hash;
+            }
+
+            @Override
+            public boolean equals(Object other) {
+                if (this == other) {
+                    return true;
+                }
+                if (!(other instanceof IdentityKey key)) {
+                    return false;
+                }
+                HookClassVisitorFactory mine = get();
+                return mine != null && mine == key.referent();
+            }
         }
     }
 }

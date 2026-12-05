@@ -7,6 +7,8 @@ import {
   type VisitHttpSummary,
 } from '../../lib/screenVisits.ts';
 import type { ScreenVisitsState, VisitSummaryState } from '../../hooks/useScreenVisits.ts';
+import type { SystemTraceCaptureControl } from '../../hooks/useSystemTraceCapture.ts';
+import type { VisitTimelinePerfetto } from '../../lib/screenVisits.ts';
 import { VisitSummaryView } from './VisitSummaryView.tsx';
 import './screenVisits.css';
 
@@ -19,6 +21,10 @@ interface Props {
   summaryState: VisitSummaryState;
   /** True when the linked SDK speaks protocol 16 or v16 visits are already recorded. */
   hasV16Capability: boolean;
+  deviceApiLevel?: number | null;
+  canCaptureTrace?: boolean;
+  captureControl?: SystemTraceCaptureControl;
+  timelinePerfetto?: VisitTimelinePerfetto | null;
   /** Number of rows in the aggregated "By screen" table. */
   byScreenCount: number;
   selectedVisitId: number | null;
@@ -44,6 +50,10 @@ export function ScreensHub({
   visitsState,
   summaryState,
   hasV16Capability,
+  deviceApiLevel = null,
+  canCaptureTrace = false,
+  captureControl,
+  timelinePerfetto = null,
   byScreenCount,
   selectedVisitId,
   onSelectVisit,
@@ -141,6 +151,10 @@ export function ScreensHub({
           summaryState={summaryState}
           visitIndex={selectedIndex}
           totalVisits={visitsState.visits.length}
+          deviceApiLevel={deviceApiLevel}
+          canCaptureTrace={canCaptureTrace}
+          captureControl={captureControl}
+          timelinePerfetto={timelinePerfetto}
           onBackToVisits={handleBackToVisits}
           onStepVisit={stepVisit}
           onOpenTimeline={onOpenTimeline}
