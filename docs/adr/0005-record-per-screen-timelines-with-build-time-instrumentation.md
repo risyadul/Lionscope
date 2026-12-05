@@ -300,8 +300,11 @@ injected, so a later agent can call the same bodies.
   cost 3.1 ns and the shadow stack 3.8 ns (the thread read took under 1 ns). Physical devices were not
   measured, so v1 leaves both out: main-thread time and self time come from spans, the server derives self
   time from nested spans, and calls below the threshold count toward their parent span's self time. `selfNs`
-  in `methodStats` is dropped from v1. The recorder PR (PR 8) measures the thread read on physical devices; a
-  later version can add the shadow stack where it is cheap.
+  in `methodStats` is dropped from v1. The recorder PR (PR 8) measured the thread read on a physical Xiaomi 12T
+  (Android 15, API 35, `arm64-v8a`) at 108.2 ns/op median (105.9–108.9 ns across 5 rounds — 2.8× the coarse
+  probe pair's 39.0 ns/op), supporting leaving `Thread.currentThread()` off the v1 fast path
+  (see [SDK recorder physical-device run, 5 December 2026](../verification/sdk-recorder-device-run-2026-12-05.md));
+  a later version can add the shadow stack only where it is cheap.
 - **Clock.** Semantic spans use `System.nanoTime()` (CLOCK_MONOTONIC), as the server's clock mapping requires.
   So do probes in app packages and boundary methods: they are few (under 3 000 calls per screen in the
   boundary build), and `nanoTime()` cost 26 ns on the API 36 emulator and 130 ns on API 28. Probes in the deep
@@ -322,8 +325,14 @@ injected, so a later agent can call the same bodies.
   max 12.4 ms, 3.54 % CPU) and 930 ticks/s under load (p50 0.5 ms, p99 1.0 ms, max 6.4 ms, 0.86 % CPU). Caveat: on
   the API 31 emulator (`google_apis;arm64-v8a`), the 1 ms `Thread.sleep` ticker lagged by about 40 ms — reaching
   156 ticks/s idle (p50 12.4 ms, p99 39.8 ms, max 40.8 ms, 0.34 % CPU) and 24 ticks/s under 4 busy threads
-  (p50 24.2 ms, p99 40.0 ms, max 41.9 ms, 0.08 % CPU). Physical-device measurements and any resulting threshold
-  revisions are handled in PR 16 (#84).
+  (p50 24.2 ms, p99 40.0 ms, max 41.9 ms, 0.08 % CPU). On a physical Xiaomi 12T (Android 15, API 35, `arm64-v8a`,
+  5 rounds; [SDK recorder physical-device run, 5 December 2026](../verification/sdk-recorder-device-run-2026-12-05.md)),
+  `pairNanoTime` cost 382.5 ns/op (376.9–386.1 ns) versus 39.0 ns/op (38.8–42.3 ns) for `pairCoarse` (14.0–14.1 ns
+  while off), supporting the two-clock split and the 2 ms / 16 ms thresholds; the ticker reached 863 ticks/s idle
+  (p50 0.56 ms, p99 1.30 ms, max 1.65–4.07 ms) and 822 ticks/s under 4 busy threads (p50 0.57 ms, p99 3.01 ms,
+  p999 5.22 ms, max 3.53–13.32 ms), though ticker CPU was higher than on emulators at 5.54–7.10 % of one core
+  idle (4.54–6.32 % loaded). Any threshold or ticker-cadence revisions based on this data are handled in PR 16
+  (`#84`).
 - **Thresholds.** 2 ms for method spans in app and boundary methods (`nanoTime()`), 16 ms (one frame) for
   deep-scope method spans (coarse clock), and 1 ms for semantic spans. The recorder PR (PR 8) measures both
   clocks on physical devices, and the thresholds are revisited with that data before PR 16, the method-scope
