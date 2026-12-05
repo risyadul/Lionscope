@@ -26,6 +26,13 @@ public final class MethodLabelTable {
     /** First line written to every method-labels TSV file. */
     public static final String HEADER = "# lionscope-method-labels v1";
 
+    /**
+     * Relative path of the method-label asset packaged into instrumented debug APKs (DEFLATE-compressed by
+     * AGP's {@code compressDebugAssets}; {@code .gz} is avoided because AGP's {@code AssetMerger} strips
+     * {@code .gz} extensions and gunzips them).
+     */
+    public static final String PACKAGED_ASSET_RELATIVE_PATH = "lionscope/method-labels.tsv";
+
     private final List<MethodLabelEntry> entries;
     private final Map<Integer, List<MethodLabelEntry>> byId;
     private final int collisionCount;
@@ -105,16 +112,20 @@ public final class MethodLabelTable {
             Files.createDirectories(parent);
         }
         try (BufferedWriter writer = Files.newBufferedWriter(target, StandardCharsets.UTF_8)) {
-            writer.write(HEADER);
-            writer.newLine();
-            for (MethodLabelEntry entry : entries) {
-                writer.write(Integer.toString(entry.getId()));
-                writer.write('\t');
-                writer.write(sanitizeField(entry.getLabel()));
-                writer.write('\t');
-                writer.write(sanitizeField(entry.getLibrary()));
-                writer.newLine();
-            }
+            writeTsvLines(writer);
+        }
+    }
+
+    private void writeTsvLines(BufferedWriter writer) throws IOException {
+        writer.write(HEADER);
+        writer.write('\n');
+        for (MethodLabelEntry entry : entries) {
+            writer.write(Integer.toString(entry.getId()));
+            writer.write('\t');
+            writer.write(sanitizeField(entry.getLabel()));
+            writer.write('\t');
+            writer.write(sanitizeField(entry.getLibrary()));
+            writer.write('\n');
         }
     }
 
@@ -126,32 +137,36 @@ public final class MethodLabelTable {
      * @throws IOException if reading or parsing fails
      */
     public static MethodLabelTable readTsv(Path source) throws IOException {
-        List<MethodLabelEntry> parsed = new ArrayList<>();
         try (BufferedReader reader = Files.newBufferedReader(source, StandardCharsets.UTF_8)) {
-            String line;
-            int lineNumber = 0;
-            while ((line = reader.readLine()) != null) {
-                lineNumber++;
-                if (line.isEmpty() || line.startsWith("#")) {
-                    continue;
-                }
-                int firstTab = line.indexOf('\t');
-                if (firstTab <= 0) {
-                    throw new IOException("Malformed method label row at line " + lineNumber + ": " + line);
-                }
-                int secondTab = line.indexOf('\t', firstTab + 1);
-                int id;
-                try {
-                    id = Integer.parseInt(line.substring(0, firstTab));
-                } catch (NumberFormatException e) {
-                    throw new IOException("Invalid method id at line " + lineNumber + ": " + line, e);
-                }
-                String label = secondTab < 0
-                        ? line.substring(firstTab + 1)
-                        : line.substring(firstTab + 1, secondTab);
-                String library = secondTab < 0 ? "" : line.substring(secondTab + 1);
-                parsed.add(new MethodLabelEntry(id, label, library));
+            return readTsv(reader);
+        }
+    }
+
+    private static MethodLabelTable readTsv(BufferedReader reader) throws IOException {
+        List<MethodLabelEntry> parsed = new ArrayList<>();
+        String line;
+        int lineNumber = 0;
+        while ((line = reader.readLine()) != null) {
+            lineNumber++;
+            if (line.isEmpty() || line.startsWith("#")) {
+                continue;
             }
+            int firstTab = line.indexOf('\t');
+            if (firstTab <= 0) {
+                throw new IOException("Malformed method label row at line " + lineNumber + ": " + line);
+            }
+            int secondTab = line.indexOf('\t', firstTab + 1);
+            int id;
+            try {
+                id = Integer.parseInt(line.substring(0, firstTab));
+            } catch (NumberFormatException e) {
+                throw new IOException("Invalid method id at line " + lineNumber + ": " + line, e);
+            }
+            String label = secondTab < 0
+                    ? line.substring(firstTab + 1)
+                    : line.substring(firstTab + 1, secondTab);
+            String library = secondTab < 0 ? "" : line.substring(secondTab + 1);
+            parsed.add(new MethodLabelEntry(id, label, library));
         }
         return new MethodLabelTable(parsed);
     }

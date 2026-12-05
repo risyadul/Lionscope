@@ -11,6 +11,8 @@ import com.android.build.api.variant.ScopedArtifacts;
 import com.android.build.api.variant.SourceDirectories;
 import io.github.risyadul.lionscope.gradle.hooks.HookClassVisitorFactory;
 import io.github.risyadul.lionscope.gradle.hooks.HookRegistry;
+import io.github.risyadul.lionscope.gradle.probes.ProbeClassVisitorFactory;
+import io.github.risyadul.lionscope.gradle.probes.ProbeConfig;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -171,7 +173,8 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                             registerLibrariesTask(project, variant, verifySdkTask);
                     registerBuildInfoTask(project, variant, pluginVersion);
                     registerHookPass(variant, extension, librariesTask);
-                    registerMethodLabelsTask(project, variant, librariesTask);
+                    registerProbePass(variant, extension, librariesTask);
+                    registerMethodLabelsTask(project, variant, extension, librariesTask);
                     registerBuildReportTask(project, variant, extension, librariesTask, pluginVersion);
                 }
             } else {
@@ -555,11 +558,39 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                 .setAsmFramesComputationMode(FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS);
     }
 
+    private static void registerProbePass(
+            ApplicationVariant variant,
+            LionscopeExtension extension,
+            TaskProvider<LionscopeLibrariesTask> librariesTask) {
+        MethodsOptions methods = extension.getMethods();
+        if (methods.getScope().get() != MethodScope.ALL) {
+            // In issue #83, method probes are opt-in via methods.scope = all. Extended and boundary scopes
+            // and probes-on-by-default follow in issue #84 behind the overhead gate.
+            return;
+        }
+        variant.getInstrumentation()
+                .transformClassesWith(ProbeClassVisitorFactory.class, InstrumentationScope.ALL, params -> {
+                    params.getScope().set(methods.getScope());
+                    params.getInclude().set(methods.getInclude());
+                    params.getExclude().set(methods.getExclude());
+                    params.getDeep().set(methods.getDeep());
+                    params.getTrivialMaxInstructions().set(methods.getTrivialMaxInstructions());
+                    params.getMaxInstructions().set(ProbeConfig.DEFAULT_MAX_INSTRUCTIONS);
+                    params.getSkipComposable().set(true);
+                    params.getLibrariesFile().set(librariesTask.flatMap(LionscopeLibrariesTask::getMetadataFile));
+                    return Unit.INSTANCE;
+                });
+        variant.getInstrumentation()
+                .setAsmFramesComputationMode(FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS);
+    }
+
     private static void registerMethodLabelsTask(
             Project project,
             ApplicationVariant variant,
+            LionscopeExtension extension,
             TaskProvider<LionscopeLibrariesTask> librariesTask) {
         String capVariant = capitalize(variant.getName());
+        boolean probesActive = extension.getMethods().getScope().get() == MethodScope.ALL;
         TaskProvider<LionscopeMethodLabelsTask> labelsTask = project.getTasks()
                 .register("lionscopeMethodLabels" + capVariant, LionscopeMethodLabelsTask.class, task -> {
                     task.setGroup("lionscope");
@@ -568,6 +599,7 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                                     + variant.getName()
                                     + "'.");
                     task.getLibrariesFile().set(librariesTask.flatMap(LionscopeLibrariesTask::getMetadataFile));
+                    task.getProbesOnly().set(probesActive);
                     task.getOutputFile()
                             .set(project.getLayout()
                                     .getBuildDirectory()
@@ -581,6 +613,13 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                         ScopedArtifact.CLASSES.INSTANCE,
                         LionscopeMethodLabelsTask::getAllJars,
                         LionscopeMethodLabelsTask::getAllDirs);
+
+        if (probesActive) {
+            SourceDirectories.Layered assets = variant.getSources().getAssets();
+            if (assets != null) {
+                assets.addGeneratedSourceDirectory(labelsTask, LionscopeMethodLabelsTask::getGeneratedAssetsDir);
+            }
+        }
 
         String assembleName = "assemble" + capVariant;
         String bundleName = "bundle" + capVariant;
