@@ -235,10 +235,14 @@ val navigationCompose = providers.gradleProperty("sampleNavigationCompose").getO
 val sampleFragment = providers.gradleProperty("sampleFragment").orNull
 // Release minification override for release-check verification: `-PsampleReleaseMinify=false` (default: true).
 val sampleReleaseMinify = providers.gradleProperty("sampleReleaseMinify").map { it.toBoolean() }.getOrElse(true)
+// Overhead harness scope override: `-PsampleLionscopeScope=extended|boundary|all` (default: plugin default `extended`).
+val sampleLionscopeScope = providers.gradleProperty("sampleLionscopeScope").orNull
 
 extensions.configure<LionscopeExtension>("lionscope") {
     // The sample consumes local project(:lionscope) / project(:lionscope-noop) modules rather than JitPack.
     addDependencies.set(false)
+    variants.set(setOf("debug", "overheadExtended", "overheadBoundary", "overheadAll"))
+    sampleLionscopeScope?.let { methods { scope(it) } }
 }
 
 android {
@@ -267,6 +271,32 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             // Demo only: lets `assembleRelease` produce an installable APK without a release keystore.
             signingConfig = signingConfigs.getByName("debug")
+        }
+        // Overhead harness build types (ADR 0005): debuggable APKs installed side-by-side by applicationIdSuffix.
+        // `overheadPlain` stays outside `lionscope.variants` and links `lionscope-noop` as the uninstrumented control.
+        create("overheadPlain") {
+            initWith(getByName("debug"))
+            isDebuggable = true
+            applicationIdSuffix = ".overhead.plain"
+            matchingFallbacks += listOf("debug")
+        }
+        create("overheadExtended") {
+            initWith(getByName("debug"))
+            isDebuggable = true
+            applicationIdSuffix = ".overhead.extended"
+            matchingFallbacks += listOf("debug")
+        }
+        create("overheadBoundary") {
+            initWith(getByName("debug"))
+            isDebuggable = true
+            applicationIdSuffix = ".overhead.boundary"
+            matchingFallbacks += listOf("debug")
+        }
+        create("overheadAll") {
+            initWith(getByName("debug"))
+            isDebuggable = true
+            applicationIdSuffix = ".overhead.all"
+            matchingFallbacks += listOf("debug")
         }
     }
 
@@ -461,4 +491,8 @@ dependencies {
 
     debugImplementation(project(":lionscope"))
     releaseImplementation(project(":lionscope-noop"))
+    "overheadPlainImplementation"(project(":lionscope-noop"))
+    "overheadExtendedImplementation"(project(":lionscope"))
+    "overheadBoundaryImplementation"(project(":lionscope"))
+    "overheadAllImplementation"(project(":lionscope"))
 }

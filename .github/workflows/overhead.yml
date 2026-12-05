@@ -1,0 +1,185 @@
+name: Overhead Harness
+
+# Manual trigger only (ADR 0005): never runs on push/PR and is not a required status check.
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Candidate probe scope to benchmark against overheadPlain ('plain' runs a plain-vs-plain dry run)
+        type: choice
+        default: extended
+        options:
+          - extended
+          - boundary
+          - all
+          - plain
+      api_level:
+        description: Android API level for the reference emulator (36 is gated; 28 is report-only)
+        type: choice
+        default: '36'
+        options:
+          - '36'
+          - '28'
+      rounds:
+        description: Counted interleaved rounds per screen/build (blank = 80 on API 36, 32 on API 28)
+        type: string
+        default: ''
+      warmup:
+        description: Discarded warm-up rounds before measurement
+        type: string
+        default: '2'
+      seed:
+        description: PRNG seed for per-round launch shuffling and resampling
+        type: string
+        default: '20261204'
+
+permissions:
+  contents: read
+
+jobs:
+  overhead:
+    name: Overhead benchmark (${{ inputs.scope }}, API ${{ inputs.api_level }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Install Android SDK components and emulator image
+        env:
+          API_LEVEL: ${{ inputs.api_level }}
+        run: |
+          IMAGE="system-images;android-${API_LEVEL};google_apis;x86_64"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" \
+            "emulator" \
+            "build-tools;36.0.0" \
+            "platforms;android-36" \
+            "$IMAGE" > /dev/null
+          echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --force \
+            --name "overhead-api${API_LEVEL}" \
+            --package "$IMAGE" \
+            --device pixel_6
+          sed -i 's/^hw\.gpu\.enabled=.*/hw.gpu.enabled=yes/' "$HOME/.android/avd/overhead-api${API_LEVEL}.avd/config.ini"
+
+      # Build APKs with --no-daemon before launching the emulator so no Gradle daemon runs during timing.
+      - name: Build sample overhead APKs
+        working-directory: android-sdk
+        env:
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          ./gradlew --console=plain --no-daemon :sample:assembleOverheadPlain
+          case "$SCOPE" in
+            extended)
+              ./gradlew --console=plain --no-daemon :sample:assembleOverheadExtended -PsampleLionscopeScope=extended
+              ;;
+            boundary)
+              ./gradlew --console=plain --no-daemon :sample:assembleOverheadBoundary -PsampleLionscopeScope=boundary
+              ;;
+            all)
+              ./gradlew --console=plain --no-daemon :sample:assembleOverheadAll -PsampleLionscopeScope=all
+              ;;
+            plain)
+              echo "Plain-vs-plain dry run: skipping candidate build."
+              ;;
+          esac
+
+      - name: Enable KVM group permissions if available
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          fi
+
+      - name: Start headless emulator
+        env:
+          API_LEVEL: ${{ inputs.api_level }}
+        run: |
+          "$ANDROID_HOME/emulator/emulator" \
+            -avd "overhead-api${API_LEVEL}" \
+            -port 5554 \
+            -no-window \
+            -no-audio \
+            -no-boot-anim \
+            -no-snapshot \
+            -gpu swiftshader_indirect \
+            -wipe-data \
+            > emulator.log 2>&1 &
+          echo "EMU_PID=$!" >> "$GITHUB_ENV"
+          EMU_PID=$!
+          if ! timeout 300 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 wait-for-device; then
+            echo "Timed out waiting for emulator-5554 to come online"
+            tail -n 50 emulator.log || true
+            exit 1
+          fi
+          boot=""
+          for _ in $(seq 1 180); do
+            if ! kill -0 "$EMU_PID" 2>/dev/null; then
+              echo "Emulator exited prematurely"
+              tail -n 50 emulator.log || true
+              exit 1
+            fi
+            boot=$("$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            if [ "$boot" = "1" ]; then break; fi
+            sleep 2
+          done
+          if [ "$boot" != "1" ]; then
+            echo "Emulator failed to finish booting"
+            tail -n 50 emulator.log || true
+            exit 1
+          fi
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell settings put global window_animation_scale 0 || true
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell settings put global transition_animation_scale 0 || true
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell settings put global animator_duration_scale 0 || true
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell wm dismiss-keyguard || true
+
+      - name: Run overhead harness
+        env:
+          SCOPE: ${{ inputs.scope }}
+          ROUNDS: ${{ inputs.rounds }}
+          WARMUP: ${{ inputs.warmup }}
+          SEED: ${{ inputs.seed }}
+        run: |
+          args=(
+            --serial emulator-5554
+            --scope "$SCOPE"
+            --skip-build
+            --out overhead-results
+          )
+          if [ -n "$WARMUP" ]; then
+            args+=(--warmup "$WARMUP")
+          fi
+          if [ -n "$SEED" ]; then
+            args+=(--seed "$SEED")
+          fi
+          if [ -n "$ROUNDS" ]; then
+            args+=(--rounds "$ROUNDS")
+          fi
+          node scripts/overhead/run.mjs "${args[@]}"
+
+      - name: Shut down emulator
+        if: always()
+        run: |
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill || true
+          if [ -n "${EMU_PID:-}" ]; then
+            wait "$EMU_PID" 2>/dev/null || true
+          fi
+
+      - name: Upload overhead results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: overhead-${{ inputs.scope }}-api${{ inputs.api_level }}
+          path: overhead-results/
+          if-no-files-found: ignore
+          retention-days: 14

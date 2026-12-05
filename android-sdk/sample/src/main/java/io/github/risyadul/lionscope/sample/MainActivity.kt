@@ -10,8 +10,10 @@ import io.github.risyadul.lionscope.Lionscope
 class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val overheadRun = OverheadMark.start(intent)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        overheadRun?.mark("content")
         findViewById<TextView>(R.id.status).text =
             getString(R.string.status_format, Lionscope.VERSION, Lionscope.isActive().toString())
 
@@ -28,6 +30,11 @@ class MainActivity : AppCompatActivity() {
             true
         }
         if (savedInstanceState == null) show(HomeFragment())
+        if (overheadRun != null) {
+            supportFragmentManager.executePendingTransactions()
+            overheadRun.mark("fragment")
+            overheadRun.markReadyOnFirstDraw(this)
+        }
     }
 
     private fun show(fragment: Fragment) {
