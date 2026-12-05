@@ -4,9 +4,13 @@ Device/app selection and session Start/Stop controls stay in the top bar. A labe
 workspaces (a drawer on narrow windows):
 
 - **Profiler**: CPU, memory and rendering charts on a shared timeline, logcat below them, and Screens, Stalls,
-  Layouts, Startup and Saved State analysis tabs alongside. The device mirror is collapsible and becomes a drawer below
-  1280 px. Clicking a request on the timeline opens contextual request details without leaving the charts;
-  **Open in Network** continues in the dedicated workspace.
+  Layouts, Startup and Saved State analysis tabs alongside. With a protocol 16 SDK, the Screens tab opens on
+  per-screen **Visits** (with the aggregated **By screen** table one click away): selecting a visit shows its
+  **Summary** in the side panel, and **Open Span Timeline** expands a wide multi-thread span timeline, span
+  table, and span/HTTP inspector in the centre canvas while recording continues (`← Live charts` or `Esc`
+  returns to the live charts). The device mirror is collapsible and becomes a drawer below 1280 px. Clicking a
+  request on the timeline or an API span opens contextual request details without leaving Profiler; **Open in
+  Network** continues in the dedicated workspace.
 - **Layout Inspector**: the device and view hierarchy/property editor, with room for the tree and attributes.
 - **Network**: Requests and Mocks, with the device mirror initially shown and available to hide.
 - **Storage**: preferences and registered databases, with a source list, grid, row editor and SQL Query console;
@@ -32,18 +36,19 @@ viewer remembers the last workspace.
 
 With the SDK installed in the app's debug build, the dashboard also shows:
 
-| Panel                                             | Source (in-app SDK)                                         |
-| ------------------------------------------------- | ----------------------------------------------------------- |
-| Screens lane + tint across all charts             | Activity / Fragment / DialogFragment lifecycle (top screen) |
-| Rendering / Frame time (source `SDK`)             | `Window.OnFrameMetricsAvailableListener` (API 24+)          |
-| Frame breakdown (input … swap, delay, GPU)        | FrameMetrics stages, aggregated per 500 ms                  |
-| Per-screen table (frames, jank %, p90, top stage) | the above, grouped by screen                                |
-| Main thread lane (one bar per stall)              | Main-thread watchdog; StrictMode violations as ticks        |
-| Stalls tab (offenders, events, stack detail)      | Sampled main-thread stacks; StrictMode violations (opt-in)  |
-| Layouts tab, Inflate column, gold lane markers    | XML layout inflation timing (Android 10+)                   |
-| Startup tab + TTID/TTFD timeline markers          | In-app startup milestones (protocol 15) + ADB launch events |
-| Views column (count and depth per screen)         | View hierarchy snapshot after a screen's first frame        |
-| Network tab, Network lane, mocks                  | `Lionscope.okHttpInterceptor()` in the app's `OkHttpClient` |
+| Panel                                             | Source (in-app SDK)                                                             |
+| ------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Screens lane + tint across all charts             | Activity / Fragment / DialogFragment lifecycle (top screen)                     |
+| Rendering / Frame time (source `SDK`)             | `Window.OnFrameMetricsAvailableListener` (API 24+)                              |
+| Frame breakdown (input … swap, delay, GPU)        | FrameMetrics stages, aggregated per 500 ms                                      |
+| Per-screen table (frames, jank %, p90, top stage) | the above, grouped by screen                                                    |
+| Per-screen visit Summary & Span Timeline          | Protocol 16 spans, method stats, HTTP and DB hooks (`GET /api/screens/visits…`) |
+| Main thread lane (one bar per stall)              | Main-thread watchdog; StrictMode violations as ticks                            |
+| Stalls tab (offenders, events, stack detail)      | Sampled main-thread stacks; StrictMode violations (opt-in)                      |
+| Layouts tab, Inflate column, gold lane markers    | XML layout inflation timing (Android 10+)                                       |
+| Startup tab + TTID/TTFD timeline markers          | In-app startup milestones (protocol 15) + ADB launch events                     |
+| Views column (count and depth per screen)         | View hierarchy snapshot after a screen's first frame                            |
+| Network tab, Network lane, mocks                  | `Lionscope.okHttpInterceptor()` in the app's `OkHttpClient`                     |
 
 While SDK frames flow, `gfxinfo` polling pauses (no double observation, no `reset` clash); it resumes 3 s after
 they stop. The dashboard shows whether the SDK is connected (and its version), or how to add it.
