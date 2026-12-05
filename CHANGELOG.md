@@ -8,6 +8,17 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Perfetto merge into per-screen summaries and timelines plus `.pftrace` export (`#90`, ADR 0005): maps parsed
+  Perfetto captures onto screen visits and span timelines via monotonic clock anchors (FrameTimeline
+  app-vs-SurfaceFlinger jank on API 31+, CPU frame phase breakdowns next to SDK FrameMetrics on API 29–30,
+  clipped main-thread Running/Runnable/Sleeping/IO scheduler states, and ART GC events/waits, with
+  `perfetto.approximate`, visit-scoped `truncated`/`truncatedSections` + `perfetto_trace_truncated` note, and
+  `cpuFrames.vsyncPeriodEstimated`) while keeping
+  SDK-only summaries unchanged when no trace is present; adds `GET /api/system-trace/:id/export.pftrace` appending
+  Lionscope `TrackEvent` packets (`BUILTIN_CLOCK_MONOTONIC`, own sequence id, `"Lionscope Screens"` process track,
+  and per-thread `"Lionscope"` child tracks skipping `sectioned: true` spans, with Storage read redaction for DB
+  labels and unfiltered other-process trace disclosure). See [System traces](docs/features/system-trace.md) and
+  [Security model](docs/security.md).
 - Dashboard per-screen Visit Summary and Wide Span Timeline inside Profiler (`#88`, ADR 0005): opens **Screens**
   on **Visits** when protocol 16 data exists (with **By screen** one click away), renders Visit Summary (headline,
   time to ready, main-thread blocking, top libraries by self time, network by library, DB, inflation, jank,
