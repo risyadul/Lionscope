@@ -178,4 +178,25 @@ public final class KnownApmWrappers {
         }
         return null;
     }
+
+    /**
+     * Returns {@code true} if {@code className} (dot or JVM internal slash notation) belongs to a known APM
+     * SDK's own package, so Lionscope call-site hooks do not rewrite internal {@code URL.openConnection()} calls
+     * inside an APM wrapper implementation.
+     *
+     * @param className fully qualified class name in dot or internal slash notation
+     * @return {@code true} if the class belongs to a known APM SDK package
+     */
+    public static boolean isOwnApmPackage(String className) {
+        if (className == null || className.isEmpty()) {
+            return false;
+        }
+        String internal = className.indexOf('.') >= 0 ? className.replace('.', '/') : className;
+        for (WrapperSpec spec : WRAPPERS) {
+            if (internal.startsWith(spec.ownPackagePrefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

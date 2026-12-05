@@ -1,0 +1,36 @@
+// access flags 0x21
+public class fixture/UrlCaller {
+
+  // access flags 0x1
+  public <init>()V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    RETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  public openDirect(Ljava/net/URL;)Ljava/net/URLConnection; throws java/io/IOException
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/UrlHooks.openConnection (Ljava/net/URL;)Ljava/net/URLConnection;
+    ARETURN
+    MAXSTACK = 1
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public openProxied(Ljava/net/URL;Ljava/net/Proxy;)Ljava/net/URLConnection; throws java/io/IOException
+    ALOAD 1
+    ALOAD 2
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/UrlHooks.openConnection (Ljava/net/URL;Ljava/net/Proxy;)Ljava/net/URLConnection;
+    ARETURN
+    MAXSTACK = 2
+    MAXLOCALS = 3
+
+  // access flags 0x1
+  public openStreamDirect(Ljava/net/URL;)Ljava/io/InputStream; throws java/io/IOException
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/UrlHooks.openStream (Ljava/net/URL;)Ljava/io/InputStream;
+    ARETURN
+    MAXSTACK = 1
+    MAXLOCALS = 2
+}

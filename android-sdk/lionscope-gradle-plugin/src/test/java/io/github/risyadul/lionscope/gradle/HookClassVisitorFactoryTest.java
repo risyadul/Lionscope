@@ -83,28 +83,63 @@ public class HookClassVisitorFactoryTest {
     }
 
     @Test
-    public void defaultRegistryRespectsOkHttpVersionGateAndEmptyRegistryLeavesAllUninstrumented() throws Exception {
-        Path emptyLibsFile = tmp.newFile("libraries-empty.json").toPath();
+    public void emptyRegistryLeavesAllClassesUninstrumented() throws Exception {
+        Path libsFile = tmp.newFile("libraries-empty.json").toPath();
+        LibraryTable.empty().writeJson(libsFile);
+
+        TestHookFactory factory = newFactory(libsFile.toFile(), HookRegistry.of());
+        assertFalse(factory.isInstrumentable(classData("com.example.app.MainActivity")));
+        assertFalse(factory.isInstrumentable(classData("okhttp3.OkHttpClient")));
+    }
+
+    @Test
+    public void defaultRegistryIncludesOkHttpAndUrlConnectionHooksAndRespectsGatesExclusionsAndSwitches()
+            throws Exception {
+        Path emptyLibsFile = tmp.newFile("libraries-default-empty.json").toPath();
         LibraryTable.empty().writeJson(emptyLibsFile);
 
-        TestHookFactory emptyRegistryFactory = newFactory(emptyLibsFile.toFile(), HookRegistry.of());
-        assertFalse(emptyRegistryFactory.isInstrumentable(classData("com.example.app.MainActivity")));
-        assertFalse(emptyRegistryFactory.isInstrumentable(classData("okhttp3.OkHttpClient")));
-
-        // Default registry with no OkHttp on classpath leaves all classes uninstrumented.
+        // UrlConnectionHook instruments app/library classes (including kotlin.io) while skipping SDK/APM classes.
         TestHookFactory defaultNoOkHttp = newFactory(emptyLibsFile.toFile(), HookRegistry.defaultRegistry());
+        assertTrue(defaultNoOkHttp.isInstrumentable(classData("com.example.app.MainActivity")));
+        assertTrue(defaultNoOkHttp.isInstrumentable(classData("kotlin.io.TextStreamsKt")));
+        assertFalse(defaultNoOkHttp.isInstrumentable(classData("io.github.risyadul.lionscope.hooks.UrlHooks")));
+        assertFalse(defaultNoOkHttp.isInstrumentable(
+                classData("com.google.firebase.perf.network.FirebasePerfUrlConnection")));
+        assertFalse(defaultNoOkHttp.isInstrumentable(
+                classData("com.newrelic.agent.android.instrumentation.URLConnectionInstrumentation")));
+
+        // Excluded package is skipped by UrlConnectionHook (dot boundary respected).
+        defaultNoOkHttp.getParameters().get().getNetworkExcludePackages().set(Set.of("com.example.analytics"));
+        assertFalse(defaultNoOkHttp.isInstrumentable(classData("com.example.analytics.Tracker")));
+        assertTrue(defaultNoOkHttp.isInstrumentable(classData("com.example.analytics2.Other")));
+
+        // Turning httpUrlConnection off with no OkHttp on classpath leaves all classes uninstrumented.
+        defaultNoOkHttp.getParameters().get().getNetworkHttpUrlConnection().set(false);
         assertFalse(defaultNoOkHttp.isInstrumentable(classData("com.example.app.MainActivity")));
         assertFalse(defaultNoOkHttp.isInstrumentable(classData("okhttp3.OkHttpClient")));
 
-        // Default registry with OkHttp 4+ instruments ONLY okhttp3.OkHttpClient.
+        // With OkHttp 4+ on classpath and httpUrlConnection off, OkHttpInterceptorsHook instruments ONLY OkHttpClient.
         Path okhttp4LibsFile = tmp.newFile("libraries-okhttp4.json").toPath();
         new LibraryTable(
-                        Map.of("com.squareup.okhttp3:okhttp", new LibraryInfo("com.squareup.okhttp3", "okhttp", "4.12.0")),
+                        Map.of(
+                                "com.squareup.okhttp3:okhttp",
+                                new LibraryInfo("com.squareup.okhttp3", "okhttp", "4.12.0")),
                         Map.of("okhttp3", "com.squareup.okhttp3:okhttp"))
                 .writeJson(okhttp4LibsFile);
         TestHookFactory defaultOkHttp4 = newFactory(okhttp4LibsFile.toFile(), HookRegistry.defaultRegistry());
+        defaultOkHttp4.getParameters().get().getNetworkHttpUrlConnection().set(false);
         assertTrue(defaultOkHttp4.isInstrumentable(classData("okhttp3.OkHttpClient")));
         assertFalse(defaultOkHttp4.isInstrumentable(classData("okhttp3.OkHttpClient$Builder")));
+        assertFalse(defaultOkHttp4.isInstrumentable(classData("com.example.app.MainActivity")));
+        assertFalse(defaultOkHttp4.isInstrumentable(classData("io.github.risyadul.lionscope.Lionscope")));
+
+        // Enabling excludePackages activates OkHttpExclusionHook on OkHttpClient, OkHttpClient$Builder,
+        // and excluded packages ONLY (respecting dot boundaries and never touching Lionscope's own SDK).
+        defaultOkHttp4.getParameters().get().getNetworkExcludePackages().set(Set.of("com.example.analytics"));
+        assertTrue(defaultOkHttp4.isInstrumentable(classData("okhttp3.OkHttpClient")));
+        assertTrue(defaultOkHttp4.isInstrumentable(classData("okhttp3.OkHttpClient$Builder")));
+        assertTrue(defaultOkHttp4.isInstrumentable(classData("com.example.analytics.Tracker")));
+        assertFalse(defaultOkHttp4.isInstrumentable(classData("com.example.analytics2.Other")));
         assertFalse(defaultOkHttp4.isInstrumentable(classData("com.example.app.MainActivity")));
         assertFalse(defaultOkHttp4.isInstrumentable(classData("io.github.risyadul.lionscope.Lionscope")));
     }

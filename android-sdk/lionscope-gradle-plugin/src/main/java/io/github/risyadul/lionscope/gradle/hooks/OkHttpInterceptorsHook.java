@@ -63,6 +63,18 @@ public final class OkHttpInterceptorsHook implements ClassHook {
 
     @Override
     public boolean isEnabled(HookConfig config) {
+        return isSupportedOkHttpEnabled(config);
+    }
+
+    /**
+     * Returns {@code true} when automatic OkHttp capture is enabled in {@code config} and the resolved
+     * {@link io.github.risyadul.lionscope.gradle.LibraryTable} contains OkHttp 4.x or newer (supporting
+     * standard {@code okhttp} as well as KMP {@code okhttp-android} / {@code okhttp-jvm} coordinates).
+     *
+     * @param config hook configuration snapshot
+     * @return {@code true} if OkHttp 4+ instrumentation is active
+     */
+    public static boolean isSupportedOkHttpEnabled(HookConfig config) {
         if (!config.isNetworkOkhttp()) {
             return false;
         }

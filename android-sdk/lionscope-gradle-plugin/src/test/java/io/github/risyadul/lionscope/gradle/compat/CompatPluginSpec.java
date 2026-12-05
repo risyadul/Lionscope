@@ -86,7 +86,60 @@ public enum CompatPluginSpec {
         }
         @Override
         public List<CompatHookCheck> hookChecks() {
-            return List.of(CompatPluginSpec::verifyOkHttpHookInDexAndReport);
+            return List.of(CompatPluginSpec::verifyOkHttpHookInDexAndReport, result -> {
+                var fixtureInvocations = result.dex().invocationsFrom("com.example.testapp.CompatNetworkFixtures");
+                var urlHooksInvocations = result.dex().invocationsFrom("io.github.risyadul.lionscope.hooks.UrlHooks");
+                boolean fixtureCallsLionscopeUrl = fixtureInvocations.contains(
+                                "io.github.risyadul.lionscope.hooks.UrlHooks.openConnection")
+                        || fixtureInvocations.contains("io.github.risyadul.lionscope.hooks.UrlHooks.openStream");
+                boolean fixtureCallsFirebaseUrlInstrument = fixtureInvocations.contains(
+                        "com.google.firebase.perf.network.FirebasePerfUrlConnection.instrument");
+                boolean fixtureCallsFirebaseOpenStream = fixtureInvocations.contains(
+                        "com.google.firebase.perf.network.FirebasePerfUrlConnection.openStream");
+
+                if (result.scenario().applyOrder() == ApplyOrder.LIONSCOPE_FIRST) {
+                    if (!fixtureInvocations.contains("io.github.risyadul.lionscope.hooks.UrlHooks.openConnection")
+                            || !fixtureInvocations.contains("io.github.risyadul.lionscope.hooks.UrlHooks.openStream")) {
+                        throw new AssertionError(
+                                "Expected Lionscope UrlHooks calls in CompatNetworkFixtures under lionscope-first, got: "
+                                        + fixtureInvocations);
+                    }
+                    if (fixtureCallsFirebaseUrlInstrument || fixtureCallsFirebaseOpenStream) {
+                        throw new AssertionError(
+                                "Expected no FirebasePerfUrlConnection double-wrap in CompatNetworkFixtures under lionscope-first, got: "
+                                        + fixtureInvocations);
+                    }
+                    if (!urlHooksInvocations.contains(
+                            "com.google.firebase.perf.network.FirebasePerfUrlConnection.instrument")) {
+                        throw new AssertionError(
+                                "Expected Firebase Performance to instrument UrlHooks.openConnection once under lionscope-first, got: "
+                                        + urlHooksInvocations);
+                    }
+                } else {
+                    if (!fixtureCallsFirebaseUrlInstrument || !fixtureCallsFirebaseOpenStream) {
+                        throw new AssertionError(
+                                "Expected FirebasePerfUrlConnection calls in CompatNetworkFixtures under other-first, got: "
+                                        + fixtureInvocations);
+                    }
+                    if (fixtureCallsLionscopeUrl) {
+                        throw new AssertionError(
+                                "Expected Lionscope to skip already-instrumented URL call sites under other-first (no double-wrap), got: "
+                                        + fixtureInvocations);
+                    }
+                    Path reportPath = result.projectDir()
+                            .resolve("app/build/reports/lionscope/instrumentation-report-debug.txt");
+                    if (!Files.isRegularFile(reportPath)) {
+                        throw new AssertionError("Expected Lionscope build report at " + reportPath);
+                    }
+                    String report = Files.readString(reportPath, StandardCharsets.UTF_8);
+                    if (!report.contains("FirebasePerfUrlConnection.instrument")
+                            || !report.contains("FirebasePerfUrlConnection.openStream")) {
+                        throw new AssertionError(
+                                "Expected build report to list missed FirebasePerfUrlConnection call sites under other-first:\n"
+                                        + report);
+                    }
+                }
+            });
         }
     },
 
@@ -550,7 +603,44 @@ public enum CompatPluginSpec {
 
         @Override
         public List<CompatHookCheck> hookChecks() {
-            return List.of(CompatPluginSpec::verifyOkHttpHookInDexAndReport);
+            return List.of(CompatPluginSpec::verifyOkHttpHookInDexAndReport, result -> {
+                var fixtureInvocations = result.dex().invocationsFrom("com.example.testapp.CompatNetworkFixtures");
+                var urlHooksInvocations = result.dex().invocationsFrom("io.github.risyadul.lionscope.hooks.UrlHooks");
+                boolean firebaseRanFirst = result.scenario().plugins().contains(FIREBASE_PERF)
+                        && result.scenario().applyOrder() == ApplyOrder.OTHER_FIRST;
+
+                if (firebaseRanFirst) {
+                    // Firebase Perf already claimed the call sites in ASM; ensure no Lionscope double-wrap.
+                    if (fixtureInvocations.contains("io.github.risyadul.lionscope.hooks.UrlHooks.openConnection")) {
+                        throw new AssertionError(
+                                "Expected no double-wrap with Firebase Perf + New Relic in other-first, got: "
+                                        + fixtureInvocations);
+                    }
+                    return;
+                }
+
+                // On AGP 8.x New Relic runs in ScopedArtifacts after ASM in both apply orders: Lionscope rewrites
+                // CompatNetworkFixtures call sites to UrlHooks, and New Relic instruments the single underlying
+                // URL.openConnection() inside UrlHooks (no double-wrapping at the call site).
+                if (!fixtureInvocations.contains("io.github.risyadul.lionscope.hooks.UrlHooks.openConnection")
+                        || !fixtureInvocations.contains("io.github.risyadul.lionscope.hooks.UrlHooks.openStream")) {
+                    throw new AssertionError(
+                            "Expected Lionscope UrlHooks calls in CompatNetworkFixtures with New Relic, got: "
+                                    + fixtureInvocations);
+                }
+                if (fixtureInvocations.contains(
+                        "com.newrelic.agent.android.instrumentation.URLConnectionInstrumentation.openConnection")) {
+                    throw new AssertionError(
+                            "Expected no New Relic URLConnection double-wrap in CompatNetworkFixtures, got: "
+                                    + fixtureInvocations);
+                }
+                if (!urlHooksInvocations.contains(
+                        "com.newrelic.agent.android.instrumentation.URLConnectionInstrumentation.openConnection")) {
+                    throw new AssertionError(
+                            "Expected New Relic to instrument UrlHooks.openConnection once, got: "
+                                    + urlHooksInvocations);
+                }
+            });
         }
     };
 

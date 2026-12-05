@@ -133,14 +133,30 @@ public final class TestProjectBuilder {
                     public static <T> List<T> interceptors(Object client, List<T> interceptors) {
                         return interceptors;
                     }
+                    public static void markExcluded(Object client) {}
+                    public static void onNewBuilder(Object client, Object builder) {}
+                    public static void onBuild(Object builder, Object client) {}
                 }
                 """);
         sources.put(
                 "io/github/risyadul/lionscope/hooks/UrlHooks.java",
                 """
                 package io.github.risyadul.lionscope.hooks;
+                import java.io.IOException;
+                import java.io.InputStream;
+                import java.net.Proxy;
+                import java.net.URL;
+                import java.net.URLConnection;
                 public final class UrlHooks {
-                    public static Object openConnection(Object url) { return url; }
+                    public static URLConnection openConnection(URL url) throws IOException {
+                        return url.openConnection();
+                    }
+                    public static URLConnection openConnection(URL url, Proxy proxy) throws IOException {
+                        return url.openConnection(proxy);
+                    }
+                    public static InputStream openStream(URL url) throws IOException {
+                        return openConnection(url).getInputStream();
+                    }
                 }
                 """);
         if (debugSdk) {

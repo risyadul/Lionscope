@@ -96,6 +96,7 @@ public abstract class LionscopeOrderProbeVisitorFactory
                 int access, String name, String descriptor, String signature, String[] exceptions) {
             MethodVisitor next = super.visitMethod(access, name, descriptor, signature, exceptions);
             if ("openUrlConnection".equals(name)
+                    || "openUrlConnectionWithProxy".equals(name)
                     || "openUrlStream".equals(name)
                     || "executeOkHttp".equals(name)
                     || "executeSqlite".equals(name)

@@ -1,0 +1,78 @@
+// access flags 0x21
+public class com/example/analytics/AnalyticsFactory {
+
+  // access flags 0x19
+  public final static INNERCLASS okhttp3/OkHttpClient$Builder okhttp3/OkHttpClient Builder
+
+  // access flags 0x1
+  public <init>()V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    RETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  public viaBuilder()Lokhttp3/OkHttpClient;
+    NEW okhttp3/OkHttpClient$Builder
+    DUP
+    INVOKESPECIAL okhttp3/OkHttpClient$Builder.<init> ()V
+    LDC "vendor"
+    INVOKEVIRTUAL okhttp3/OkHttpClient$Builder.addInterceptor (Ljava/lang/Object;)Lokhttp3/OkHttpClient$Builder;
+    INVOKEVIRTUAL okhttp3/OkHttpClient$Builder.build ()Lokhttp3/OkHttpClient;
+    DUP
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/OkHttpHooks.markExcluded (Ljava/lang/Object;)V
+    ARETURN
+    MAXSTACK = 2
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  public viaNoArgCtor()Lokhttp3/OkHttpClient;
+    NEW okhttp3/OkHttpClient
+    DUP
+    DUP
+    INVOKESPECIAL okhttp3/OkHttpClient.<init> ()V
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/OkHttpHooks.markExcluded (Ljava/lang/Object;)V
+    ARETURN
+    MAXSTACK = 3
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  public viaDiscardedNoArgCtor()V
+    NEW okhttp3/OkHttpClient
+    DUP
+    DUP
+    INVOKESPECIAL okhttp3/OkHttpClient.<init> ()V
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/OkHttpHooks.markExcluded (Ljava/lang/Object;)V
+    POP
+    RETURN
+    MAXSTACK = 3
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  public viaBuilderCtor(Lokhttp3/OkHttpClient$Builder;)Lokhttp3/OkHttpClient;
+    NEW okhttp3/OkHttpClient
+    DUP
+    ALOAD 1
+    SWAP
+    DUP_X1
+    SWAP
+    INVOKESPECIAL okhttp3/OkHttpClient.<init> (Lokhttp3/OkHttpClient$Builder;)V
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/OkHttpHooks.markExcluded (Ljava/lang/Object;)V
+    ARETURN
+    MAXSTACK = 4
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public deriveFromApp(Lokhttp3/OkHttpClient;)Lokhttp3/OkHttpClient;
+    ALOAD 1
+    INVOKEVIRTUAL okhttp3/OkHttpClient.newBuilder ()Lokhttp3/OkHttpClient$Builder;
+    LDC "vendor-derived"
+    INVOKEVIRTUAL okhttp3/OkHttpClient$Builder.addInterceptor (Ljava/lang/Object;)Lokhttp3/OkHttpClient$Builder;
+    INVOKEVIRTUAL okhttp3/OkHttpClient$Builder.build ()Lokhttp3/OkHttpClient;
+    DUP
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/OkHttpHooks.markExcluded (Ljava/lang/Object;)V
+    ARETURN
+    MAXSTACK = 2
+    MAXLOCALS = 2
+}
