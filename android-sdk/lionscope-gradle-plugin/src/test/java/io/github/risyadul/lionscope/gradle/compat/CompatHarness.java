@@ -39,6 +39,15 @@ public final class CompatHarness {
             Pattern.compile("DexingNoClasspathTransform.*Warning", Pattern.CASE_INSENSITIVE),
             Pattern.compile("(?:\\bD8\\b.*\\bwarning\\b|\\bwarning\\b.*\\bD8\\b)", Pattern.CASE_INSENSITIVE));
 
+    /**
+     * Known benign AGP 8.9.1 D8 warning when dexing Kotlin 2.2 runtime artifacts (e.g. kotlin-parcelize-runtime:2.2.0
+     * and its transitive kotlin-stdlib:2.2.0); see android-sdk/gradle/libs.versions.toml.
+     */
+    private static final List<Pattern> KNOWN_BENIGN_D8_PATTERNS = List.of(
+            Pattern.compile("WARNING: D8: An error occurred when parsing kotlin metadata\\."),
+            Pattern.compile(
+                    "WARNING: D8: Unexpected error during rewriting of Kotlin metadata for class '(?:kotlin|kotlinx\\.parcelize|kotlinx\\.android)\\."));
+
     /** Task-name fragments that must never execute in compatibility tests (uploads / network publishing). */
     private static final List<String> FORBIDDEN_UPLOAD_TASK_FRAGMENTS = List.of(
             "uploadsentry",
@@ -593,6 +602,9 @@ public final class CompatHarness {
             return matches;
         }
         for (String line : buildOutput.split("\r?\n")) {
+            if (isKnownBenignD8Line(line)) {
+                continue;
+            }
             for (Pattern pattern : D8_WARNING_PATTERNS) {
                 if (pattern.matcher(line).find()) {
                     matches.add(line.trim());
@@ -601,6 +613,15 @@ public final class CompatHarness {
             }
         }
         return matches;
+    }
+
+    private static boolean isKnownBenignD8Line(String line) {
+        for (Pattern pattern : KNOWN_BENIGN_D8_PATTERNS) {
+            if (pattern.matcher(line).find()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static void assertNoUploadTasksExecuted(CompatScenario scenario, List<String> executedTaskPaths) {

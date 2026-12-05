@@ -70,12 +70,18 @@ public class CompatHarnessUnitTest {
 
     @Test
     public void detectsD8WarningsAndForbiddenUploadTasks() {
-        String cleanOutput = "> Task :app:dexBuilderDebug\n> Task :app:assembleDebug\nBUILD SUCCESSFUL\n";
+        String cleanOutput = "> Task :app:dexBuilderDebug\n"
+                + "WARNING: D8: Unexpected error during rewriting of Kotlin metadata for class 'kotlinx.parcelize.Parcelize':\n"
+                + "WARNING: D8: An error occurred when parsing kotlin metadata. This normally happens when using a newer version of kotlin\n"
+                + "> Task :app:assembleDebug\nBUILD SUCCESSFUL\n";
         assertTrue(CompatHarness.findD8Warnings(cleanOutput).isEmpty());
 
-        String badOutput = "Warning in com/example/Foo.class:\nInvalid stack map table\nD8: Warning: missing type\n";
+        String badOutput = "Warning in com/example/Foo.class:\n"
+                + "Invalid stack map table\n"
+                + "D8: Warning: missing type\n"
+                + "WARNING: D8: Unexpected error during rewriting of Kotlin metadata for class 'com.example.App':\n";
         List<String> warnings = CompatHarness.findD8Warnings(badOutput);
-        assertEquals(3, warnings.size());
+        assertEquals(4, warnings.size());
 
         CompatScenario scenario = CompatScenario.forSinglePlugin(CompatPluginSpec.SENTRY, ApplyOrder.LIONSCOPE_FIRST);
         CompatHarness.assertNoUploadTasksExecuted(scenario, List.of(":app:compileDebugKotlin", ":app:assembleDebug"));
