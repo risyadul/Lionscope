@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import androidx.navigation.NavController
+import io.github.risyadul.lionscope.probe.AssetMethodLabelResolver
 import io.github.risyadul.lionscope.probe.TimelineRecorder
 import java.lang.ref.WeakReference
 
@@ -103,7 +104,12 @@ internal object LionscopeRuntime {
     }
 
     @Synchronized
-    private fun install(app: Application, initializerUptimeMs: Long, initializerWallMs: Long) {
+    internal fun install(
+        app: Application,
+        initializerUptimeMs: Long = SystemClock.uptimeMillis(),
+        initializerWallMs: Long = System.currentTimeMillis(),
+        startLink: (DeviceLink) -> Unit = DeviceLink::start,
+    ) {
         if (link != null) return
         // First: a composition can only be inspected if inspection was on when it was first composed.
         ComposeSupport.install(app)
@@ -218,10 +224,36 @@ internal object LionscopeRuntime {
         savedState?.let(app::registerActivityLifecycleCallbacks)
         startup?.let(app::registerActivityLifecycleCallbacks)
         NetworkCapture.shared.attach(deviceLink)
+        installDefaultLabelResolverIfUnset(app)
         TimelineRecorder.shared.attach(deviceLink)
         link = deviceLink // Set before start(): a failed start must not lead to double registration on retry.
-        deviceLink.start()
+        startLink(deviceLink)
         Lionscope.installed = true
+    }
+
+    /** Resets singleton installation state between JVM unit tests. */
+    @Synchronized
+    internal fun resetForTesting() {
+        link = null
+        screenTracker = null
+        mainScheduler = null
+        startupTracker = null
+        navigation = null
+        lastTracked = WeakReference(null)
+        Lionscope.installed = false
+    }
+
+    /**
+     * Installs [AssetMethodLabelResolver] on [recorder] only when no resolver has already been registered
+     * (preserving any host- or test-provided resolver). Performs zero I/O on the calling thread.
+     */
+    internal fun installDefaultLabelResolverIfUnset(
+        context: Context,
+        recorder: TimelineRecorder = TimelineRecorder.shared,
+    ) {
+        if (recorder.labelResolver == null) {
+            recorder.labelResolver = AssetMethodLabelResolver.forContext(context)
+        }
     }
 
     /**
