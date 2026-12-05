@@ -109,6 +109,27 @@ protos):
   `binder`, and `system_server` data from other processes in v1. The response includes an
   `X-Lionscope-Export-Notice` header (and capture views include `exportNotice`) reminding you before sharing.
 
+## Dashboard overlays and export UI
+
+Inside Profiler's **Screens** tab (Visit Summary and Wide Span Timeline):
+
+- **Timeline strips:** when a parsed trace overlaps a visit, compact strips render above the `main` thread lane
+  on the same time ruler — **FrameTimeline** app vs SurfaceFlinger jank on API 31+ (or segmented **CPU frames**
+  UI / inflate / RenderThread phases plus an API 29–30 banner on Android 10–11), **ART GC** pills with pause
+  ticks, and a **Main state** ribbon (`Running`, `Runnable`, non-red teal hatched `IO wait`, `Sleeping`). Strips
+  support roving-tabindex keyboard navigation (`ArrowLeft`/`ArrowRight`/`Home`/`End`), show per-section `partial`
+  badges when a query hits its limit before visit end, and update an inline live detail bar when selected.
+- **Visit Summary & empty states:** adds a Perfetto trace card, Main thread state bar and table (with top IO wait
+  kernel function when available), Garbage collection metrics, and API 29–30 slow CPU frame phases. Approximate
+  and truncated findings use dashed card borders, `~`-prefixed italic values, and explicit badges. Without a
+  trace, strips stay hidden and Visit Summary shows one quiet **System trace · Optional** card on API 29+ (with
+  **Capture trace** / **Stop trace** and one-time `trace_processor_shell` download confirmation) or **System
+  trace · Unavailable** (`SDK-only`) on API 28 and below with capture and export hidden.
+- **Export `.pftrace` button:** available in both the Visit Summary Perfetto card and the Wide Span Timeline
+  header, paired with a visible unfiltered other-process notice linked via `aria-describedby`. Clicking it runs a
+  stat-only `HEAD` availability check (showing `Exporting…` with `aria-busy="true"` while pending and an inline
+  `role="alert"` error if the capture was evicted or unreachable) before triggering the native browser download.
+
 ## HTTP API and agent tools
 
 - HTTP (loopback Host, cross-site refusal, and allowed Origin checks):
