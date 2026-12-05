@@ -8,6 +8,16 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Dashboard Perfetto overlays and `.pftrace` export in Profiler's Visit Summary and Wide Span Timeline (`#90`,
+  ADR 0005): renders ruler-aligned Perfetto strips above the `main` lane (API 31+ FrameTimeline app vs
+  SurfaceFlinger jank, API 29–30 segmented CPU frames + FrameMetrics note, ART GC pills with pause ticks, and
+  Main thread state ribbon with roving-tabindex keyboard support), adds Visit Summary sections (Perfetto trace
+  card with working **Export `.pftrace`**, loading/error feedback, and visible unfiltered other-process notice on
+  both summary and timeline headers, non-red hatched IO wait in the Main thread state bar/table, GC table, and
+  API 29–30 slow CPU frame phases), visually distinguishes approximate and truncated findings (`~` values,
+  dashed cards, explicit badges — applied consistently across all approximate KPI cards, including SDK-only
+  heuristic Time to Ready), and shows quiet optional/unavailable empty states (on-demand Capture/Stop on
+  API 29+; SDK-only with capture/export hidden on API 28 and below).
 - Perfetto merge into per-screen summaries and timelines plus `.pftrace` export (`#90`, ADR 0005): maps parsed
   Perfetto captures onto screen visits and span timelines via monotonic clock anchors (FrameTimeline
   app-vs-SurfaceFlinger jank on API 31+, CPU frame phase breakdowns next to SDK FrameMetrics on API 29–30,
