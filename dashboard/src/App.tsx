@@ -48,6 +48,7 @@ import { useInspectorFocus } from './hooks/useInspectorFocus.ts';
 import { useMockRules } from './hooks/useMockRules.ts';
 import { useNow } from './hooks/useNow.ts';
 import { useScreenVisits, useVisitSummary, useVisitTimeline } from './hooks/useScreenVisits.ts';
+import { useSystemTraceCapture } from './hooks/useSystemTraceCapture.ts';
 import { useSdkOptions } from './hooks/useSdkOptions.ts';
 import { useViewMode } from './hooks/useViewMode.ts';
 import { useWirelessActions } from './hooks/useWirelessActions.ts';
@@ -423,6 +424,14 @@ export function App() {
     enabled: isOpen && viewMode === 'profile' && isVisitTimelineOpen && selectedVisitId !== null,
     filters: timelineFilters,
   });
+  const handlePerfettoCaptured = useCallback(() => {
+    visitsState.reload();
+    visitSummaryState.reload();
+    visitTimelineState.reload();
+  }, [visitsState, visitSummaryState, visitTimelineState]);
+  const systemTraceCapture = useSystemTraceCapture({ onCaptured: handlePerfettoCaptured });
+  const deviceApiLevel = sdk?.apiLevel ?? null;
+  const canCaptureTrace = isActive && isOpen;
   const inspectHttpFromVisit = useCallback(
     (http: VisitHttpSummary) => {
       const fromTimeline = isVisitTimelineOpen;
@@ -893,6 +902,10 @@ export function App() {
                   bodiesAvailable={
                     visitTimelineState.data?.bodiesAvailable ?? state.permissions?.networkBodies ?? true
                   }
+                  deviceApiLevel={deviceApiLevel}
+                  canCaptureTrace={canCaptureTrace}
+                  captureControl={systemTraceCapture}
+                  timelinePerfetto={visitTimelineState.data?.perfetto ?? null}
                   onSelectSpan={setSelectedSpanId}
                   onInspectHttp={inspectHttpFromVisit}
                   onOpenInNetwork={openHttpInNetwork}
@@ -944,6 +957,10 @@ export function App() {
                         visitsState={visitsState}
                         summaryState={visitSummaryState}
                         hasV16Capability={isV16Sdk || visitsState.hasV16Data}
+                        deviceApiLevel={deviceApiLevel}
+                        canCaptureTrace={canCaptureTrace}
+                        captureControl={systemTraceCapture}
+                        timelinePerfetto={visitTimelineState.data?.perfetto ?? null}
                         byScreenCount={screenRows.length}
                         selectedVisitId={selectedVisitId}
                         onSelectVisit={selectVisit}

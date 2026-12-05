@@ -390,17 +390,31 @@
   display: grid;
   gap: 3px;
   min-width: 0;
+  overflow: hidden;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--rule);
   border-radius: var(--radius-m);
   background: var(--surface-raised);
 }
 
+.sv-kpi[data-confidence='approximate'] {
+  border-style: dashed;
+  border-color: var(--rule-strong);
+  background: var(--surface-sunk);
+}
+
 .sv-kpi-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 2px 4px;
+  min-width: 0;
+}
+
+.sv-kpi-head > .overline {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .sv-kpi-val {
@@ -416,6 +430,15 @@
 
 .sv-kpi-val--crit {
   color: var(--critical);
+}
+
+.sv-kpi-val--approx,
+.sv-val--approx {
+  font-style: italic;
+}
+
+.sv-kpi-val--approx:not(.sv-kpi-val--warn):not(.sv-kpi-val--crit) {
+  color: var(--ink-2);
 }
 
 .sv-kpi-sub {
@@ -813,7 +836,7 @@
 .sv-gantt-scroll {
   position: relative;
   flex: none;
-  max-height: 286px;
+  max-height: 340px;
   overflow: auto;
   border-bottom: 1px solid var(--rule-strong);
 }
@@ -1407,11 +1430,557 @@
 }
 
 @media (forced-colors: active) {
-  .sv-span-bar {
+  .sv-span-bar,
+  .sv-jank-bar,
+  .sv-cpu-frame-bar,
+  .sv-gc-pill,
+  .sv-ts-seg {
     border: 1px solid CanvasText;
   }
 
-  .sv-span-bar[aria-pressed='true'] {
+  .sv-span-bar[aria-pressed='true'],
+  .sv-jank-bar[aria-pressed='true'],
+  .sv-cpu-frame-bar[aria-pressed='true'],
+  .sv-gc-pill[aria-pressed='true'],
+  .sv-ts-seg[aria-pressed='true'] {
     outline: 2px solid Highlight;
+  }
+}
+
+/* Perfetto summary cards, sections & timeline overlay strips (#90) --------- */
+
+.sv-perfetto-card {
+  display: grid;
+  gap: 6px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--event) 35%, var(--rule-strong));
+  border-left: 3px solid var(--event);
+  border-radius: var(--radius-m);
+  background: var(--surface-raised);
+}
+
+.sv-perfetto-card[data-approximate='true'] {
+  border-style: dashed;
+  border-left-style: solid;
+}
+
+.sv-perfetto-card--empty {
+  border-color: var(--rule);
+  border-left-color: var(--ink-muted);
+  background: var(--surface-sunk);
+}
+
+.sv-perfetto-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sv-perfetto-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sv-perfetto-card-title {
+  color: var(--event);
+}
+
+.sv-perfetto-window {
+  color: var(--ink-muted);
+  font-size: var(--text-overline);
+  white-space: nowrap;
+}
+
+.sv-perfetto-disclosure {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-overline);
+  line-height: 1.4;
+}
+
+.sv-perfetto-caveat {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-overline);
+  line-height: 1.38;
+}
+
+.sv-perfetto-caveat strong {
+  color: var(--ink);
+}
+
+.sv-perfetto-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-size: var(--text-overline);
+}
+
+.sv-perfetto-error {
+  margin: 0;
+  color: var(--log-e);
+  font-size: var(--text-meta);
+}
+
+.sv-section-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Main thread scheduler state bar & table (IO wait = cerulean-teal + hatch, never red) */
+.sv-state-bar {
+  display: flex;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--viz-thread-sleeping);
+}
+
+.sv-state-bar--approx {
+  outline: 1px dashed var(--rule-strong);
+  outline-offset: 1px;
+}
+
+.sv-state-seg {
+  display: block;
+  height: 100%;
+}
+
+.sv-state-seg--running,
+.sv-swatch--running,
+.sv-ts-seg--running {
+  background: var(--viz-thread-running);
+}
+
+.sv-state-seg--runnable,
+.sv-swatch--runnable,
+.sv-ts-seg--runnable {
+  background: var(--viz-thread-runnable);
+}
+
+.sv-state-seg--io_wait,
+.sv-swatch--io_wait,
+.sv-ts-seg--io_wait {
+  background-color: var(--viz-thread-io);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--viz-thread-io) 0 3px,
+    color-mix(in srgb, var(--viz-thread-io) 45%, var(--surface)) 3px 6px
+  );
+}
+
+.sv-state-seg--sleeping,
+.sv-swatch--sleeping {
+  background: var(--viz-thread-sleeping);
+}
+
+.sv-state-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-meta);
+}
+
+.sv-state-table th,
+.sv-state-table td {
+  padding: 3px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.sv-state-table tr:last-child th,
+.sv-state-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.sv-state-table th {
+  color: var(--ink-2);
+  font-weight: 500;
+  text-align: left;
+}
+
+.sv-state-pct {
+  color: var(--ink-muted);
+  text-align: right;
+  padding-right: var(--space-3);
+}
+
+.sv-state-ms {
+  color: var(--ink);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.sv-state-ms--io strong {
+  color: var(--viz-thread-io);
+}
+
+.sv-state-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sv-swatch {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.sv-swatch--app-jank {
+  border: 1px solid var(--critical);
+  background: color-mix(in srgb, var(--critical) 35%, var(--surface));
+}
+
+.sv-swatch--sf-jank {
+  border: 1px dashed var(--jank);
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--jank) 24%, var(--surface)) 0 2px,
+    var(--surface) 2px 4px
+  );
+}
+
+.sv-swatch--cpu-ui {
+  background: var(--viz-stage-input);
+}
+
+.sv-swatch--cpu-inflate {
+  background: var(--viz-inflate);
+}
+
+.sv-swatch--cpu-render {
+  background: var(--viz-stage-sync);
+}
+
+.sv-swatch--gc {
+  border: 1px solid var(--event);
+  background: var(--event-wash);
+}
+
+/* Slow CPU frame phases (API 29-30) */
+.sv-phase-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sv-phase-row {
+  display: grid;
+  gap: 3px;
+  font-size: var(--text-meta);
+}
+
+.sv-phase-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.sv-phase-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink);
+}
+
+.sv-phase-bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--rule);
+}
+
+.sv-phase-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--viz-stage-input);
+}
+
+.sv-phase-bar[data-group='inflate'] > span {
+  background: var(--viz-inflate);
+}
+
+.sv-phase-bar[data-group='render'] > span {
+  background: var(--viz-stage-sync);
+}
+
+/* Garbage collection summary metrics */
+.sv-gc-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--ink-2);
+  font-size: var(--text-meta);
+}
+
+.sv-gc-metrics strong {
+  color: var(--ink);
+}
+
+/* Perfetto Gantt overlay strips (shared ruler above `main` lane) */
+.sv-perfetto-row {
+  background: color-mix(in srgb, var(--event) 3%, var(--surface));
+}
+
+.sv-perfetto-row[data-approx='true'],
+.sv-perfetto-row[data-truncated='true'] {
+  border-bottom-style: dashed;
+}
+
+.sv-timeline-export-meta {
+  display: grid;
+  flex: 1 0 100%;
+  gap: 3px;
+  padding-top: 2px;
+}
+
+.sv-timeline-export-notice {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-overline);
+  line-height: 1.38;
+}
+
+.sv-timeline-export-error {
+  margin: 0;
+}
+
+.sv-perfetto-gutter {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.sv-perfetto-partial {
+  justify-self: start;
+  margin-top: 2px;
+}
+
+.sv-perfetto-sub-crit {
+  color: var(--critical-text);
+  font-weight: 600;
+}
+
+.sv-perfetto-sub-warn {
+  color: var(--jank-text);
+  font-weight: 600;
+}
+
+.sv-track-area--compact {
+  min-height: 28px;
+  padding: 4px 0;
+}
+
+.sv-perfetto-empty-note {
+  position: relative;
+  z-index: 2;
+  display: inline-block;
+  padding: 2px 8px;
+  color: var(--ink-muted);
+  font-size: var(--text-overline);
+}
+
+.sv-jank-bar {
+  position: absolute;
+  top: 4px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  color: var(--ink);
+  font-size: 0.625rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sv-jank-bar--app {
+  border: 1px solid var(--critical);
+  background: color-mix(in srgb, var(--critical) 22%, var(--surface));
+}
+
+.sv-jank-bar--surfaceflinger {
+  border: 1px dashed var(--jank);
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--jank) 18%, var(--surface)) 0 4px,
+    var(--surface) 4px 8px
+  );
+  color: var(--ink-2);
+}
+
+.sv-jank-bar--other {
+  border: 1px dotted var(--jank);
+  background: var(--jank-wash);
+}
+
+.sv-jank-bar:focus-visible,
+.sv-cpu-frame-bar:focus-visible,
+.sv-gc-pill:focus-visible,
+.sv-ts-seg:focus-visible {
+  z-index: 5;
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.sv-jank-bar[aria-pressed='true'],
+.sv-cpu-frame-bar[aria-pressed='true'],
+.sv-gc-pill[aria-pressed='true'],
+.sv-ts-seg[aria-pressed='true'] {
+  z-index: 4;
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.sv-cpu-frame-bar {
+  position: absolute;
+  top: 4px;
+  z-index: 2;
+  display: flex;
+  align-items: stretch;
+  height: 20px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--jank);
+  border-radius: 2px;
+  background: var(--jank-wash);
+  cursor: pointer;
+}
+
+.sv-cpu-phase {
+  display: block;
+  height: 100%;
+}
+
+.sv-cpu-phase--ui {
+  background: color-mix(in srgb, var(--viz-stage-input) 58%, transparent);
+}
+
+.sv-cpu-phase--inflate {
+  background: color-mix(in srgb, var(--viz-inflate) 65%, transparent);
+}
+
+.sv-cpu-phase--render {
+  background: color-mix(in srgb, var(--viz-stage-sync) 60%, transparent);
+}
+
+.sv-cpu-frame-label {
+  position: absolute;
+  inset: 0 3px;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 0.625rem;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.sv-gc-pill {
+  position: absolute;
+  top: 4px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--event);
+  border-radius: 2px;
+  background: var(--event-wash);
+  color: var(--ink);
+  font-size: 0.625rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sv-gc-pause {
+  display: inline-block;
+  flex: none;
+  width: 3px;
+  height: 11px;
+  border-radius: 1px;
+  background: var(--ink);
+}
+
+.sv-ts-ribbon {
+  position: relative;
+  z-index: 2;
+  height: 14px;
+  margin: 3px 0;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--viz-thread-sleeping);
+}
+
+.sv-ts-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+
+.sv-perfetto-legend-wrap {
+  flex: none;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface-sunk);
+}
+
+.sv-perfetto-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 6px var(--space-4);
+  color: var(--ink-2);
+  font-size: var(--text-overline);
+}
+
+.sv-swatch-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sv-perfetto-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 5px var(--space-4);
+  border-top: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-meta);
+}
+
+@media (max-width: 640px), (any-pointer: coarse) {
+  .sv-export-btn {
+    min-height: 44px;
   }
 }

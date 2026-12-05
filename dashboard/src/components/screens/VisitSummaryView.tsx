@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { formatConfidenceValue } from '../../lib/perfettoTimeline.ts';
 import { screenColor } from '../../lib/screens.ts';
 import {
   formatClockIso,
@@ -8,14 +9,27 @@ import {
   type ScreenVisitListItem,
   type ScreenVisitSummaryResponse,
   type VisitHttpSummary,
+  type VisitTimelinePerfetto,
 } from '../../lib/screenVisits.ts';
 import type { VisitSummaryState } from '../../hooks/useScreenVisits.ts';
+import type { SystemTraceCaptureControl } from '../../hooks/useSystemTraceCapture.ts';
+import {
+  PerfettoGcSection,
+  PerfettoSlowFramePhasesSection,
+  PerfettoThreadStateSection,
+  PerfettoTraceCard,
+} from './PerfettoSummarySections.tsx';
 
 interface Props {
   visit: ScreenVisitListItem | null;
   summaryState: VisitSummaryState;
   visitIndex: number;
   totalVisits: number;
+  deviceApiLevel?: number | null;
+  canCaptureTrace?: boolean;
+  captureControl?: SystemTraceCaptureControl;
+  timelinePerfetto?: VisitTimelinePerfetto | null;
+  onExportPerfetto?: (url: string, captureId: string) => void;
   onBackToVisits?: () => void;
   onStepVisit?: (delta: -1 | 1) => void;
   onOpenTimeline?: () => void;
@@ -47,15 +61,21 @@ function readyMethodLabel(method: ScreenVisitSummaryResponse['timeToReady']['met
 
 /**
  * Per-visit Summary panel (ADR 0005).
- * Shows headline, notices (truncated/untracked/dropped/carried-over/DB hidden/emulator/overhead),
- * key readouts, top libraries by main-thread self time, network by library (linking to HTTP detail),
- * database, and unlinked background work ("during this visit"). GC and thread-state remain hidden until #90.
+ * Shows Perfetto trace card (export / optional / API ≤ 28 unavailable), headline, notices
+ * (truncated/untracked/dropped/carried-over/DB hidden/emulator/overhead), key readouts with
+ * distinct approximate styling, Perfetto slow-frame phases, main-thread scheduler states, ART GC,
+ * top libraries by main-thread self time, network by library, database, and unlinked background work.
  */
 export function VisitSummaryView({
   visit,
   summaryState,
   visitIndex,
   totalVisits,
+  deviceApiLevel = null,
+  canCaptureTrace = false,
+  captureControl,
+  timelinePerfetto = null,
+  onExportPerfetto,
   onBackToVisits,
   onStepVisit,
   onOpenTimeline,
@@ -230,6 +250,34 @@ export function VisitSummaryView({
 
   const jankPct = data.jank.appJankPercent ?? data.jank.jankPercent;
   const mainBlockedMs = data.mainThreadBlocked.blockedMs;
+  const perfetto = data.perfetto;
+  const hasPerfetto = perfetto !== undefined;
+  const effectiveApiLevel = perfetto?.apiLevel ?? deviceApiLevel;
+
+  const jankLabel =
+    data.jank.appJankFrames !== null
+      ? 'Jank · FrameTimeline'
+      : data.jank.jankFrames === null && data.jank.slowCpuFrames !== null
+        ? 'CPU frames'
+        : hasPerfetto && data.jank.slowCpuFrames !== null
+          ? 'Jank · FrameMetrics'
+          : 'Jank';
+
+  const jankValue =
+    jankPct !== null
+      ? formatConfidenceValue(`${jankPct.toFixed(1)}%`, data.jank.confidence)
+      : data.jank.slowCpuFrames !== null
+        ? formatConfidenceValue(`${data.jank.slowCpuFrames} slow`, data.jank.confidence)
+        : 'n/a';
+
+  const jankSub =
+    data.jank.appJankFrames !== null
+      ? `${data.jank.appJankFrames} app · ${data.jank.surfaceFlingerJankFrames ?? 0} SF / ${data.jank.totalFrames} frames`
+      : data.jank.jankFrames === null && data.jank.slowCpuFrames !== null
+        ? `${data.jank.slowCpuFrames} / ${data.jank.totalFrames} frames (no SDK)`
+        : hasPerfetto && data.jank.slowCpuFrames !== null
+          ? `${data.jank.jankFrames ?? 0} / ${data.jank.totalFrames} SDK · ${data.jank.slowCpuFrames} slow CPU`
+          : `${data.jank.jankFrames ?? 0} / ${data.jank.totalFrames} frames`;
 
   return (
     <>
@@ -260,6 +308,14 @@ export function VisitSummaryView({
             </p>
           </div>
 
+          <PerfettoTraceCard
+            perfetto={perfetto}
+            deviceApiLevel={effectiveApiLevel}
+            canCaptureTrace={canCaptureTrace}
+            captureControl={captureControl}
+            onExport={onExportPerfetto}
+          />
+
           <p className="sv-headline-box">{data.headline}</p>
 
           {notices.length > 0 && (
@@ -272,9 +328,9 @@ export function VisitSummaryView({
             </div>
           )}
 
-          {/* Key 2×2 instrument readouts (GC & Perfetto thread-state intentionally omitted until #90). */}
+          {/* Key 2×2 instrument readouts with visual distinction for approximate findings. */}
           <div className="sv-kpi-grid">
-            <div className="sv-kpi">
+            <div className="sv-kpi" data-confidence={data.timeToReady.confidence}>
               <div className="sv-kpi-head">
                 <span className="overline">Time to ready</span>
                 <span
@@ -283,11 +339,15 @@ export function VisitSummaryView({
                   {data.timeToReady.confidence}
                 </span>
               </div>
-              <span className="sv-kpi-val mono">{formatMsCompact(data.timeToReady.ms)}</span>
+              <span
+                className={`sv-kpi-val mono ${data.timeToReady.confidence === 'approximate' ? 'sv-kpi-val--approx' : ''}`}
+              >
+                {formatConfidenceValue(formatMsCompact(data.timeToReady.ms), data.timeToReady.confidence)}
+              </span>
               <span className="sv-kpi-sub mono">{readyMethodLabel(data.timeToReady.method)}</span>
             </div>
 
-            <div className="sv-kpi">
+            <div className="sv-kpi" data-confidence={data.mainThreadBlocked.confidence}>
               <div className="sv-kpi-head">
                 <span className="overline">Main thread</span>
                 <span
@@ -297,20 +357,22 @@ export function VisitSummaryView({
                 </span>
               </div>
               <span
-                className={`sv-kpi-val mono ${mainBlockedMs >= 500 ? 'sv-kpi-val--crit' : mainBlockedMs >= 100 ? 'sv-kpi-val--warn' : ''}`}
+                className={`sv-kpi-val mono ${mainBlockedMs >= 500 ? 'sv-kpi-val--crit' : mainBlockedMs >= 100 ? 'sv-kpi-val--warn' : ''} ${data.mainThreadBlocked.confidence === 'approximate' ? 'sv-kpi-val--approx' : ''}`}
               >
-                {formatMsCompact(mainBlockedMs)}
+                {formatConfidenceValue(formatMsCompact(mainBlockedMs), data.mainThreadBlocked.confidence)}
               </span>
               <span className="sv-kpi-sub mono">
                 {data.mainThreadBlocked.stallCount}{' '}
                 {data.mainThreadBlocked.stallCount === 1 ? 'stall' : 'stalls'}
-                {data.mainThreadBlocked.mainThreadSpanMs > 0
-                  ? ` · ${formatMsCompact(data.mainThreadBlocked.mainThreadSpanMs)} spans`
-                  : ''}
+                {hasPerfetto && data.mainThreadBlocked.threadState !== null
+                  ? ` · ${formatConfidenceValue(formatMsCompact(data.mainThreadBlocked.threadState.runningMs), data.mainThreadBlocked.confidence)} run`
+                  : data.mainThreadBlocked.mainThreadSpanMs > 0
+                    ? ` · ${formatMsCompact(data.mainThreadBlocked.mainThreadSpanMs)} spans`
+                    : ''}
               </span>
             </div>
 
-            <div className="sv-kpi">
+            <div className="sv-kpi" data-confidence={data.inflation.confidence}>
               <div className="sv-kpi-head">
                 <span className="overline">Inflation</span>
                 <span
@@ -319,16 +381,20 @@ export function VisitSummaryView({
                   {data.inflation.confidence}
                 </span>
               </div>
-              <span className="sv-kpi-val mono">{formatMsCompact(data.inflation.totalMs)}</span>
+              <span
+                className={`sv-kpi-val mono ${data.inflation.confidence === 'approximate' ? 'sv-kpi-val--approx' : ''}`}
+              >
+                {formatConfidenceValue(formatMsCompact(data.inflation.totalMs), data.inflation.confidence)}
+              </span>
               <span className="sv-kpi-sub mono">
                 {data.inflation.count} {data.inflation.count === 1 ? 'layout' : 'layouts'}
                 {data.inflation.maxMs !== null ? ` · max ${formatMsCompact(data.inflation.maxMs)}` : ''}
               </span>
             </div>
 
-            <div className="sv-kpi">
+            <div className="sv-kpi" data-confidence={data.jank.confidence}>
               <div className="sv-kpi-head">
-                <span className="overline">Jank</span>
+                <span className="overline">{jankLabel}</span>
                 <span
                   className={`sv-tag ${data.jank.confidence === 'measured' ? 'sv-tag--measured' : 'sv-tag--approx'}`}
                 >
@@ -336,15 +402,29 @@ export function VisitSummaryView({
                 </span>
               </div>
               <span
-                className={`sv-kpi-val mono ${(jankPct ?? 0) >= 15 ? 'sv-kpi-val--crit' : (jankPct ?? 0) >= 5 ? 'sv-kpi-val--warn' : ''}`}
+                className={`sv-kpi-val mono ${(jankPct ?? 0) >= 15 ? 'sv-kpi-val--crit' : (jankPct ?? 0) >= 5 ? 'sv-kpi-val--warn' : ''} ${data.jank.confidence === 'approximate' ? 'sv-kpi-val--approx' : ''}`}
               >
-                {jankPct !== null ? `${jankPct.toFixed(1)}%` : 'n/a'}
+                {jankValue}
               </span>
-              <span className="sv-kpi-sub mono">
-                {data.jank.jankFrames ?? 0} / {data.jank.totalFrames} frames
-              </span>
+              <span className="sv-kpi-sub mono">{jankSub}</span>
             </div>
           </div>
+
+          {hasPerfetto && (
+            <>
+              <PerfettoSlowFramePhasesSection
+                jank={data.jank}
+                perfetto={perfetto}
+                timelinePerfetto={timelinePerfetto}
+              />
+              <PerfettoThreadStateSection
+                mainThreadBlocked={data.mainThreadBlocked}
+                perfetto={perfetto}
+                timelinePerfetto={timelinePerfetto}
+              />
+              <PerfettoGcSection gc={data.gc} perfetto={perfetto} />
+            </>
+          )}
 
           {data.mainThreadBlocked.topCulprit && (
             <p className="sv-kv-line mono">
