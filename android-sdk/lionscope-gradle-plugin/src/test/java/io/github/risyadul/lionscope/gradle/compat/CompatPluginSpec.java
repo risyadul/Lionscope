@@ -84,6 +84,10 @@ public enum CompatPluginSpec {
                 }
             }
         }
+        @Override
+        public List<CompatHookCheck> hookChecks() {
+            return List.of(CompatPluginSpec::verifyOkHttpHookInDexAndReport);
+        }
     },
 
     SENTRY("sentry", "Sentry Android Gradle plugin") {
@@ -162,7 +166,8 @@ public enum CompatPluginSpec {
                         "Expected Sentry AsmClassVisitorFactory in AGP visitorsList, got: "
                                 + result.registeredAsmVisitors());
             }
-            // Sentry instruments OkHttpClient.Builder / SQLiteOpenHelper / SupportSQLite via ASM.
+            // Sentry instruments OkHttpClient (SentryOkHttpEventListener),
+            // RealCall.getResponseWithInterceptorChain (SentryOkHttpInterceptor), and SQLite via ASM.
             boolean hasSentryRuntimeCall =
                     result.dex().anyClassMatchingInvokesPrefix("com.example.testapp.", "io.sentry.")
                             || result.dex().anyClassMatchingInvokesPrefix("okhttp3.", "io.sentry.");
@@ -172,6 +177,54 @@ public enum CompatPluginSpec {
                                 + "CompatNetworkFixtures invocations: "
                                 + result.dex().invocationsFrom("com.example.testapp.CompatNetworkFixtures"));
             }
+        }
+
+        @Override
+        public List<CompatHookCheck> hookChecks() {
+            return List.of(result -> {
+                verifyOkHttpHookInDexAndReport(result);
+                // SAGP 6.28.0 instruments okhttp3.OkHttpClient for SentryOkHttpEventListener and injects
+                // SentryOkHttpInterceptor inside RealCall.getResponseWithInterceptorChain after
+                // client.interceptors() returns (producing [app..., lionscope-auto, SentryOkHttpInterceptor,
+                // RetryAndFollowUpInterceptor, ...]). Assert the actual DEX order in both apply orders.
+                Map<String, List<String>> realCallChains = result.dex()
+                        .methodInvocationsMatching(
+                                "okhttp3.internal.connection.RealCall", "getResponseWithInterceptorChain");
+                if (realCallChains.isEmpty()) {
+                    throw new AssertionError(
+                            "Expected okhttp3.internal.connection.RealCall.getResponseWithInterceptorChain* in DEX for "
+                                    + result.scenario().id());
+                }
+                List<String> calls = realCallChains.values().iterator().next();
+                int clientInterceptorsIdx = calls.indexOf("okhttp3.OkHttpClient.interceptors");
+                int sentryInitIdx = -1;
+                for (int i = 0; i < calls.size(); i++) {
+                    String target = calls.get(i);
+                    if (target.startsWith("io.sentry.") && target.endsWith("SentryOkHttpInterceptor.<init>")) {
+                        sentryInitIdx = i;
+                        break;
+                    }
+                }
+                int retryInitIdx = calls.indexOf("okhttp3.internal.http.RetryAndFollowUpInterceptor.<init>");
+                if (clientInterceptorsIdx < 0
+                        || sentryInitIdx < 0
+                        || retryInitIdx < 0
+                        || !(clientInterceptorsIdx < sentryInitIdx && sentryInitIdx < retryInitIdx)) {
+                    throw new AssertionError(
+                            "Expected RealCall.getResponseWithInterceptorChain DEX order "
+                                    + "[OkHttpClient.interceptors -> SentryOkHttpInterceptor.<init> -> "
+                                    + "RetryAndFollowUpInterceptor.<init>] in "
+                                    + result.scenario().id()
+                                    + " (indices: interceptors="
+                                    + clientInterceptorsIdx
+                                    + ", sentry="
+                                    + sentryInitIdx
+                                    + ", retry="
+                                    + retryInitIdx
+                                    + "), actual calls="
+                                    + calls);
+                }
+            });
         }
     },
 
@@ -494,6 +547,11 @@ public enum CompatPluginSpec {
                                 + result.dex().invocationsFrom("com.example.testapp.MainActivity"));
             }
         }
+
+        @Override
+        public List<CompatHookCheck> hookChecks() {
+            return List.of(CompatPluginSpec::verifyOkHttpHookInDexAndReport);
+        }
     };
 
     /** Dummy non-routable Google Services JSON (uses a clearly non-secret placeholder key). */
@@ -582,11 +640,33 @@ public enum CompatPluginSpec {
 
     /**
      * Hook-specific checks attached to this plugin row.
-     *
-     * <p>Baseline (#74) has no bytecode hooks yet. Later hook PRs (#77 OkHttp, #78 HttpURLConnection, #82 Semantic
-     * hooks, #84 Probe scopes) add their assertions here.
      */
     public List<CompatHookCheck> hookChecks() {
         return Collections.emptyList();
+    }
+
+    static void verifyOkHttpHookInDexAndReport(CompatBuildResult result) throws IOException {
+        if (!result.dex()
+                .invocationsFrom("okhttp3.OkHttpClient")
+                .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors")) {
+            throw new AssertionError(
+                    "Expected okhttp3.OkHttpClient to invoke OkHttpHooks.interceptors in "
+                            + result.scenario().id()
+                            + ", got: "
+                            + result.dex().invocationsFrom("okhttp3.OkHttpClient"));
+        }
+        Path reportPath = result.projectDir().resolve("app/build/reports/lionscope/instrumentation-report-debug.txt");
+        if (!Files.isRegularFile(reportPath)) {
+            throw new AssertionError(
+                    "Expected instrumentation-report-debug.txt in " + result.scenario().id() + " at " + reportPath);
+        }
+        String report = Files.readString(reportPath, StandardCharsets.UTF_8);
+        if (!report.contains("OkHttpHooks.interceptors: 1")) {
+            throw new AssertionError(
+                    "Expected OkHttpHooks.interceptors: 1 in build report for "
+                            + result.scenario().id()
+                            + ", got:\n"
+                            + report);
+        }
     }
 }

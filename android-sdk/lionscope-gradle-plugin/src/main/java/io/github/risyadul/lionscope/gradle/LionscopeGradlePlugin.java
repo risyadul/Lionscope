@@ -9,6 +9,7 @@ import com.android.build.api.variant.ApplicationAndroidComponentsExtension;
 import com.android.build.api.variant.ApplicationVariant;
 import com.android.build.api.variant.ScopedArtifacts;
 import com.android.build.api.variant.SourceDirectories;
+import io.github.risyadul.lionscope.gradle.hooks.ClassHook;
 import io.github.risyadul.lionscope.gradle.hooks.HookClassVisitorFactory;
 import io.github.risyadul.lionscope.gradle.hooks.HookRegistry;
 import java.util.ArrayList;
@@ -525,8 +526,15 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
             ApplicationVariant variant,
             LionscopeExtension extension,
             TaskProvider<LionscopeLibrariesTask> librariesTask) {
-        if (HookRegistry.defaultRegistry().getHooks().isEmpty()) {
-            // Avoid running AGP's ASM transform across every dependency while no concrete hooks are registered.
+        boolean anyHookEnabled = false;
+        for (ClassHook hook : HookRegistry.defaultRegistry().getHooks()) {
+            if (hook.isDslEnabled(extension)) {
+                anyHookEnabled = true;
+                break;
+            }
+        }
+        if (!anyHookEnabled) {
+            // Avoid running AGP's ASM transform across every dependency when no registered hooks are enabled.
             return;
         }
         NetworkOptions network = extension.getNetwork();

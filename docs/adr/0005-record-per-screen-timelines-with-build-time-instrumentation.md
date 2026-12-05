@@ -378,6 +378,15 @@ injected, so a later agent can call the same bodies.
   decides per call. It returns the client's list with the Lionscope auto-interceptor appended as the **last
   application interceptor**, so it records the request as the app's interceptors left it and mocks still pass
   through them. The result is cached per client list (by identity), so a call costs one lookup.
+
+  _Observed in #77 (SAGP 6.28.0):_ the Sentry Android Gradle plugin adds `SentryOkHttpInterceptor` inside
+  `RealCall.getResponseWithInterceptorChain`, after `client.interceptors()` returns and before
+  `RetryAndFollowUpInterceptor`. The effective chain is
+  `[app…, Lionscope, SentryOkHttpInterceptor, RetryAndFollowUpInterceptor, …]`. Each request is still recorded once.
+  Lionscope records it before Sentry adds `sentry-trace`/`baggage`, and Lionscope mocks answer before Sentry's
+  interceptor runs. A `SentryOkHttpInterceptor` added by hand on `OkHttpClient.Builder` stays before Lionscope. The
+  cached result is held weakly, so a call costs one lookup and sometimes rebuilds the list.
+
 - **Ordering after `newBuilder()`.** `newBuilder()` copies `client.interceptors` through the same getter, so
   the copy already holds the auto-interceptor, and `newBuilder().addInterceptor(auth)` would leave it before
   `auth`. The hook therefore always strips every auto-interceptor from the list and appends one at the end:

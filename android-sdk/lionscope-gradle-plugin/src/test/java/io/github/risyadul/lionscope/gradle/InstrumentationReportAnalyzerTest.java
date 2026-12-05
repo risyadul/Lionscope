@@ -110,4 +110,24 @@ public class InstrumentationReportAnalyzerTest {
         assertTrue(json.contains("\"tool\": \"Firebase Performance\""));
         assertTrue(json.contains("\"coordinate\": \"androidx.room3:room-runtime\""));
     }
+
+    @Test
+    public void reportsUnparseableOkHttpVersionAsUnhooked() throws Exception {
+        LibraryTable libs = new LibraryTable(
+                Map.of(
+                        "com.squareup.okhttp3:okhttp",
+                        new LibraryInfo("com.squareup.okhttp3", "okhttp", "dev-snapshot")),
+                Map.of("okhttp3", "com.squareup.okhttp3:okhttp"));
+
+        InstrumentationReport report = InstrumentationReportAnalyzer.analyze(
+                "debug", "0.14.0", List.of(), List.of(), libs, InstrumentationReportAnalyzer.HookSwitches.allEnabled());
+
+        assertEquals(1, report.getUnhookedLibraries().size());
+        InstrumentationReport.UnhookedLibrary entry = report.getUnhookedLibraries().get(0);
+        assertEquals("com.squareup.okhttp3:okhttp", entry.getCoordinate());
+        assertEquals("dev-snapshot", entry.getVersion());
+        assertTrue(
+                "Expected unparseable version reason, got: " + entry.getReason(),
+                entry.getReason().contains("could not be parsed"));
+    }
 }
