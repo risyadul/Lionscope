@@ -6,6 +6,7 @@ export type PerfettoErrorCode =
   | 'unsupported_api'
   | 'capture_in_progress'
   | 'no_active_capture'
+  | 'capture_not_found'
   | 'trace_processor_unconfirmed'
   | 'trace_processor_unavailable'
   | 'trace_too_large'

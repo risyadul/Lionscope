@@ -5,6 +5,14 @@ import { PerfettoError } from './errors.ts';
 /** Max in-memory bytes for extracted rows of a single parsed capture (ADR 0005). */
 export const MAX_PARSED_CAPTURE_BYTES = 8 * 1024 * 1024;
 
+/** Per-section SQL `LIMIT`s enforced by `buildPerfettoQuerySql`. */
+export const PERFETTO_SLICES_LIMIT = 20_000;
+export const PERFETTO_THREAD_STATES_LIMIT = 20_000;
+export const PERFETTO_FRAME_TIMELINE_LIMIT = 10_000;
+export const PERFETTO_CPU_FRAMES_LIMIT = 10_000;
+export const PERFETTO_GC_LIMIT = 2_000;
+export const PERFETTO_GC_WAITS_LIMIT = 2_000;
+
 export const SECTION_MARKER = '__lionscope_section__';
 
 export interface QueryBuildOptions {
@@ -184,14 +192,14 @@ FROM _ls_target_proc p;`,
 FROM thread_slice
 WHERE upid = (SELECT upid FROM _ls_target)
 ORDER BY ts
-LIMIT 20000;`,
+LIMIT ${PERFETTO_SLICES_LIMIT};`,
 
     sectionSql('thread_states'),
     `SELECT ts, to_monotonic(ts) AS mono_ns, dur, state, io_wait, blocked_function
 FROM thread_state
 WHERE utid = (SELECT main_utid FROM _ls_target)
 ORDER BY ts
-LIMIT 20000;`,
+LIMIT ${PERFETTO_THREAD_STATES_LIMIT};`,
   ];
 
   if (support.frameTimeline) {
@@ -209,7 +217,7 @@ LIMIT 20000;`,
 FROM actual_frame_timeline_slice
 WHERE upid = (SELECT upid FROM _ls_target)
 ORDER BY ts
-LIMIT 10000;`,
+LIMIT ${PERFETTO_FRAME_TIMELINE_LIMIT};`,
     );
   }
 
@@ -227,7 +235,7 @@ LIMIT 10000;`,
 FROM android_frames
 WHERE upid = (SELECT upid FROM _ls_target)
 ORDER BY ts
-LIMIT 10000;`,
+LIMIT ${PERFETTO_CPU_FRAMES_LIMIT};`,
 
     sectionSql('vsync'),
     `WITH vsync_ticks AS (
@@ -259,7 +267,7 @@ ORDER BY t.name;`,
 FROM android_garbage_collection_events
 WHERE upid = (SELECT upid FROM _ls_target)
 ORDER BY gc_ts
-LIMIT 2000;`,
+LIMIT ${PERFETTO_GC_LIMIT};`,
 
     sectionSql('gc_waits'),
     `SELECT ts, to_monotonic(ts) AS mono_ns, dur, name
@@ -267,7 +275,7 @@ FROM thread_slice
 WHERE utid = (SELECT main_utid FROM _ls_target)
   AND (name GLOB 'WaitForGcToComplete*' OR name GLOB '*SuspendAll*' OR name GLOB 'Lock contention*')
 ORDER BY ts
-LIMIT 2000;`,
+LIMIT ${PERFETTO_GC_WAITS_LIMIT};`,
   );
 
   return `${statements.join('\n')}\n`;

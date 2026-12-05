@@ -20,6 +20,7 @@
 import {
   DEVICE_PROTOCOL_V16,
   MONO_NS_PATTERN,
+  type ClockAnchor,
   type FrameBreakdownSample,
   type FrameSample,
   type HttpExchange,
@@ -42,12 +43,19 @@ import {
   type SummaryEnvironment,
 } from '@lionscope/protocol/insights';
 import { isEmulatorSerial } from '../emulator/screenGateway.ts';
+import { mergePerfettoForVisit, type MergedVisitPerfetto } from '../perfetto/merge.ts';
 import type { StoredMethodStats } from '../store/methodStatsStore.ts';
 import type { ScreenVisitRecord } from '../store/screenVisits.ts';
 import type { StoredSpan } from '../store/spanStore.ts';
 import { BODIES_HIDDEN, BODIES_UNTRUSTED, bodyView, exchangeView } from './networkTools.ts';
 import { sessionView } from './statusTools.ts';
-import { UNTRUSTED_NOTE, type AgentContext, type AgentEmulators, type AgentSessions } from './tool.ts';
+import {
+  UNTRUSTED_NOTE,
+  type AgentContext,
+  type AgentEmulators,
+  type AgentSessions,
+  type AgentSystemTrace,
+} from './tool.ts';
 import { iso, latestTimestamp, round, WINDOWS, type TimeWindow, type WindowLabel } from './views.ts';
 
 export const DB_LABEL_HIDDEN = '[hidden: storage read disabled]';
@@ -84,8 +92,12 @@ export interface ScreenSummaryDeps {
     | 'getSpansDropped'
     | 'getMethodStatsForVisit'
     | 'getHttpExchange'
-  >;
+  > & {
+    getClockAnchor?: () => ClockAnchor | null;
+    getClockOffsetMs?: () => number;
+  };
   emulators: Pick<AgentEmulators, 'getEmulators'>;
+  systemTrace?: Pick<AgentSystemTrace, 'listCaptures'>;
   now: () => number;
   networkBodies: boolean;
   storageRead: boolean;
@@ -105,6 +117,7 @@ export function depsFromAgentContext(ctx: AgentContext): ScreenSummaryDeps {
   return {
     sessions: ctx.sessions,
     emulators: ctx.emulators,
+    ...(ctx.systemTrace ? { systemTrace: ctx.systemTrace } : {}),
     now: ctx.now,
     networkBodies: ctx.networkBodies,
     storageRead: storageReadAllowed(ctx),
@@ -267,6 +280,7 @@ function buildEnvironment(
   visit: ScreenVisitRecord,
   hasLinkSpans: boolean,
   methodStats: StoredMethodStats | null,
+  perfettoApiLevel: number | null,
 ): SummaryEnvironment {
   const session = deps.sessions.getSessionState();
   const sdk = session.sdk;
@@ -293,12 +307,32 @@ function buildEnvironment(
   }
 
   return {
-    apiLevel: sdk?.apiLevel ?? null,
+    apiLevel: sdk?.apiLevel ?? perfettoApiLevel ?? null,
     isEmulator,
     emulatorRenderer,
     packageName: session.packageName,
     protocolVersion,
   };
+}
+
+function resolvePerfettoForVisit(
+  deps: ScreenSummaryDeps,
+  visit: ScreenVisitRecord,
+  nowTs: number,
+): MergedVisitPerfetto | null {
+  const captures = deps.systemTrace?.listCaptures();
+  if (!captures || captures.length === 0) return null;
+  const session = deps.sessions.getSessionState();
+  return mergePerfettoForVisit({
+    visit,
+    nowTs,
+    captures,
+    sessionSerial: session.serial,
+    sessionPackageName: session.packageName,
+    sessionPid: session.pid,
+    clockAnchor: deps.sessions.getClockAnchor?.() ?? null,
+    clockOffsetMs: deps.sessions.getClockOffsetMs?.() ?? 0,
+  });
 }
 
 /** Pre-bucketed inputs for a set of visits, built in one O(S + N log V) pass over the session stores. */
@@ -573,11 +607,17 @@ function summarizeBucketedVisit(
   index: BatchIndex,
   nowTs: number,
   options: { topLibrariesLimit?: number } = {},
-): { summary: ScreenSummary; bucket: VisitBucket; methodStats: StoredMethodStats | null } {
+): {
+  summary: ScreenSummary;
+  bucket: VisitBucket;
+  methodStats: StoredMethodStats | null;
+  mergedPerfetto: MergedVisitPerfetto | null;
+} {
   const bucket = index.buckets.get(visit.id) ?? emptyBucket();
   const methodStats = deps.sessions.getMethodStatsForVisit(visit.id);
   const hasLinkSpans = visit.linkId === null ? index.anySpans : index.linkHasSpans.has(visit.linkId);
-  const env = buildEnvironment(deps, visit, hasLinkSpans, methodStats);
+  const mergedPerfetto = resolvePerfettoForVisit(deps, visit, nowTs);
+  const env = buildEnvironment(deps, visit, hasLinkSpans, methodStats, mergedPerfetto?.apiLevel ?? null);
   const dropped = deps.sessions.getSpansDropped();
 
   const sdkSpans: SdkSpan[] = [
@@ -605,6 +645,7 @@ function summarizeBucketedVisit(
     http: bucket.http,
     breakdown: bucket.breakdown,
     frames: bucket.frames,
+    ...(mergedPerfetto ? { perfetto: mergedPerfetto.summaryInput } : {}),
     ...(options.topLibrariesLimit !== undefined ? { topLibrariesLimit: options.topLibrariesLimit } : {}),
   });
   // Passing per-visit `bucket.http` hides whether the session captured HTTP elsewhere; preserve
@@ -621,7 +662,7 @@ function summarizeBucketedVisit(
           },
         }
       : rawSummary;
-  return { summary, bucket, methodStats };
+  return { summary, bucket, methodStats, mergedPerfetto };
 }
 
 function formatHttpForVisit(
@@ -801,9 +842,16 @@ export function getScreenVisitSummary(
   const nowTs = referenceNowTs(deps, snapshot, visit.start);
   const allSpans = deps.sessions.getSpans();
   const index = buildBatchIndex([visit], allSpans, snapshot, nowTs);
-  const { summary, bucket, methodStats } = summarizeBucketedVisit(deps, visit, snapshot, index, nowTs, {
-    ...(options.topLibrariesLimit !== undefined ? { topLibrariesLimit: options.topLibrariesLimit } : {}),
-  });
+  const { summary, bucket, methodStats, mergedPerfetto } = summarizeBucketedVisit(
+    deps,
+    visit,
+    snapshot,
+    index,
+    nowTs,
+    {
+      ...(options.topLibrariesLimit !== undefined ? { topLibrariesLimit: options.topLibrariesLimit } : {}),
+    },
+  );
 
   const requests = [...bucket.http].sort((a, b) => a.ts - b.ts || a.id - b.id);
   const includeBodies = options.includeBodies === true;
@@ -848,6 +896,22 @@ export function getScreenVisitSummary(
     requestsTruncated: requests.length > shownRequests.length,
     requests: shownRequests,
     ...(methodStatsView !== undefined ? { methodStats: methodStatsView } : {}),
+    ...(mergedPerfetto !== null
+      ? {
+          perfetto: {
+            captureId: mergedPerfetto.captureId,
+            apiLevel: mergedPerfetto.apiLevel,
+            jankSource: mergedPerfetto.jankSource,
+            exportUrl: mergedPerfetto.exportUrl,
+            exportNotice: mergedPerfetto.exportNotice,
+            vsyncPeriodMs: mergedPerfetto.vsyncPeriodMs,
+            approximate: mergedPerfetto.approximate,
+            truncated: mergedPerfetto.truncated,
+            truncatedSections: mergedPerfetto.truncatedSections,
+            window: mergedPerfetto.window,
+          },
+        }
+      : {}),
     bodiesAvailable: deps.networkBodies,
     ...(includeBodies ? { bodies: deps.networkBodies ? BODIES_UNTRUSTED : BODIES_HIDDEN } : {}),
     dbLabelsAvailable: deps.storageRead,
@@ -1049,6 +1113,7 @@ export function getScreenVisitTimeline(
   });
 
   const legacyVisit = visit.sdkVisitId === null && visit.startMonoNs === null && visitSpans.length === 0;
+  const mergedPerfetto = resolvePerfettoForVisit(deps, visit, nowTs);
 
   return {
     untrusted: UNTRUSTED_NOTE,
@@ -1088,6 +1153,7 @@ export function getScreenVisitTimeline(
     threads,
     kinds,
     spans,
+    ...(mergedPerfetto !== null ? { perfetto: mergedPerfetto.timeline } : {}),
     bodiesAvailable: deps.networkBodies,
     ...(includeBodies ? { bodies: deps.networkBodies ? BODIES_UNTRUSTED : BODIES_HIDDEN } : {}),
     dbLabelsAvailable: deps.storageRead,

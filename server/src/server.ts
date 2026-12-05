@@ -327,6 +327,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
         allowedOrigins,
         systemTrace,
         sessions: manager,
+        permissions: () => permissions.value,
       });
       return;
     }
@@ -345,6 +346,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
         permissions: () => permissions.value,
         sessions: manager,
         emulators,
+        systemTrace,
         now: Date.now,
       });
       return;

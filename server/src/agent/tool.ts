@@ -82,7 +82,8 @@ export type AgentSessions = Pick<
   | 'clearNetworkMocks'
   | 'mark'
   | 'getMarkers'
->;
+> &
+  Partial<Pick<SessionManager, 'getClockAnchor' | 'getClockOffsetMs'>>;
 
 export type AgentEmulators = Pick<EmulatorManager, 'getEmulators' | 'refresh' | 'boot' | 'shutdown'>;
 

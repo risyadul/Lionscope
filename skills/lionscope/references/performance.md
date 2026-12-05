@@ -93,8 +93,12 @@ Changes apply to this session only; mention what you changed.
    control; defaults to the active profiling session's device and package), reproduce the slow interaction, then
    stop and pull with `capture_system_trace --action stop` — or run a single timed window with
    `capture_system_trace --durationMs 10000`.
-2. Check active or stored captures and `trace_processor` readiness with `get_system_trace` (read-only; pass
-   `--id <capture-id>` for one capture).
+2. Check active or stored captures, `exportUrl`/`exportNotice`, and `trace_processor` readiness with
+   `get_system_trace` (read-only; pass `--id <capture-id>` for one capture). Once parsed, overlapping captures
+   automatically enrich `get_screen_summary` and `get_screen_timeline` (FrameTimeline jank on API 31+, CPU frame
+   breakdowns next to FrameMetrics on API 29–30, main-thread scheduler states, and GC), and
+   `GET /api/system-trace/:id/export.pftrace` downloads the trace with Lionscope tracks appended (retaining
+   unfiltered other-process trace data).
 3. If `capture_system_trace` fails with `traced_disabled`, tell the user to run
    `adb shell setprop persist.traced.enable 1` (Lionscope never sets it). If `parseStatus` is
    `trace_processor_unconfirmed`, ask the user to confirm the one-time download with

@@ -250,6 +250,11 @@ export class SessionManager implements SdkLinkTarget {
     return this.session?.clockAnchor() ?? null;
   }
 
+  /** Measured laptop-minus-device wall clock offset (ms) of the current (or last) session. */
+  getClockOffsetMs(): number {
+    return this.session?.clockOffsetMs() ?? 0;
+  }
+
   /** The newest time of a log line the current (or last) session already dropped; null while none was. */
   getLogsDroppedThrough(): number | null {
     return this.session?.logsDroppedThrough() ?? null;

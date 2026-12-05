@@ -67,18 +67,64 @@ recorded), skip `actual_frame_timeline_slice` on API 29–30, match SurfaceFling
 (`HW_VSYNC*`, `*FrameMissed*`), run with `--no-agent --format csv` in a clean environment with a 10 s timeout, and
 cap extracted in-memory rows at 8 MB per capture.
 
+## Merging into summaries and timelines
+
+When a parsed system trace overlaps a screen visit, Lionscope merges its rows into the per-screen summary
+(`GET /api/screens/visits/:id/summary`, `get_screen_summary`) and visit timeline
+(`GET /api/screens/visits/:id/timeline`, `get_screen_timeline`) using `CLOCK_MONOTONIC` timestamps and
+Protocol 16 `{monoNs, wallMs}` clock anchors (falling back to wall-clock alignment flagged `approximate` when a
+visit lacks `monoNs`):
+
+- **API 31+ (Android 12+):** adds FrameTimeline app-against-SurfaceFlinger jank attribution and jank frame markers
+  to the summary and timeline, alongside CPU frame phase breakdowns when present.
+- **API 29–30 (Android 10–11):** jank counts remain on SDK FrameMetrics (no app-against-system attribution), while
+  Perfetto `android_frames` and UI/RenderThread slices provide slow-frame CPU phase breakdowns
+  (`Choreographer#doFrame` children such as `measure`, `layout`, `draw`, `inflate`, `RV OnBindView`, and
+  RenderThread `DrawFrame` / `dequeueBuffer`).
+- **Thread states and GC:** clips main-thread scheduler states (`Running`, `Runnable`, `Sleeping`, `IO wait`) to
+  the visit bounds and maps ART GC events (`android_garbage_collection_events`) and main-thread GC/suspend waits.
+- **Confidence, truncation, and defaults:** wall-clock fallback alignments set `perfetto.approximate: true` and
+  label Perfetto-derived findings `approximate` (while SDK FrameMetrics jank counts stay `measured`). When a
+  capture hits the 8 MB memory cap or an `ORDER BY ts LIMIT` cutoff falls before a visit ends,
+  `perfetto.truncated` / `perfetto.truncatedSections` report the affected sections, a `perfetto_trace_truncated`
+  summary note is emitted, and only the affected Perfetto-derived findings are downgraded to `approximate`. When
+  `HW_VSYNC` counters were not captured, `cpuFrames.vsyncPeriodEstimated` is `true` and slow CPU frames default to
+  a `16.67 ms` threshold with an explanatory note.
+- **SDK-only independence:** summaries and timelines never require Perfetto; when no parsed trace overlaps a visit,
+  the output is identical to the SDK-only result.
+
+## Exporting `.pftrace`
+
+`GET /api/system-trace/:id/export.pftrace` downloads the stored device trace with Lionscope `TrackEvent` packets
+appended directly onto the `.pftrace` bytes (encoded with `protobufjs` from the vendored Perfetto v59.1 trace
+protos):
+
+- Uses `BUILTIN_CLOCK_MONOTONIC` (`3`) and Lionscope's own `trusted_packet_sequence_id` so appended slices align to
+  the exact nanosecond with the device trace's `ClockSnapshot`.
+- Attaches a process-level **Lionscope Screens** track (`upid` matched by the app's PID) and a **Lionscope** child
+  track under each thread so SDK spans stay on the app's threads without interleaving with atrace slices.
+- Skips SDK spans marked `sectioned: true` (already emitted via `android.os.Trace` into the device trace) so nothing
+  is drawn twice. Database span labels follow the **Storage read** permission.
+- **Unfiltered other-process data:** the exported `.pftrace` retains the device capture's unfiltered `sched`,
+  `binder`, and `system_server` data from other processes in v1. The response includes an
+  `X-Lionscope-Export-Notice` header (and capture views include `exportNotice`) reminding you before sharing.
+
 ## HTTP API and agent tools
 
-- HTTP (loopback Host and allowed Origin checks):
-  - `GET /api/system-trace` — active captures, stored captures, and `trace_processor` status.
+- HTTP (loopback Host, cross-site refusal, and allowed Origin checks):
+  - `GET /api/system-trace` — active captures, stored captures (with `exportUrl` and `exportNotice`), and
+    `trace_processor` status.
   - `POST /api/system-trace/start` — start a capture window (`{ serial?, packageName?, durationMs? }`).
   - `POST /api/system-trace/stop` — stop, pull, clean up, and parse (`{ serial? }`).
+  - `GET /api/system-trace/:id/export.pftrace` — download merged `.pftrace` with Lionscope `TrackEvent` tracks
+    appended.
   - `POST /api/system-trace/trace-processor/download` — one-time confirmed download (`X-Lionscope-Settings: 1`,
     `{ "confirm": true }`).
 - MCP / `lionscope query`:
   - `capture_system_trace` (requires **Agent device control**): `action: "start" | "stop" | "capture"` with
     optional `durationMs` (`5000–120000`), `serial`, and `packageName`.
-  - `get_system_trace` (read-only): lists active and stored captures or returns one capture by `id`.
+  - `get_system_trace` (read-only): lists active and stored captures (including `exportUrl` and `exportNotice`) or
+    returns one capture by `id`.
 
-See [Security model](../security.md) for the download and config trust boundaries, and
+See [Security model](../security.md) for the download, export contents, and config trust boundaries, and
 [Known limitations](../limitations.md) for API 29–30 jank attribution caveats.

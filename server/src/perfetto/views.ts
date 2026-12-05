@@ -1,4 +1,5 @@
 import { iso } from '../agent/views.ts';
+import { PERFETTO_EXPORT_NOTICE } from './export.ts';
 import type { ActiveCaptureInfo } from './systemTraceService.ts';
 import type { StoredSystemTrace } from './systemTraceStore.ts';
 import type { TraceProcessorResolution } from './traceProcessorResolver.ts';
@@ -70,6 +71,8 @@ export function storedCaptureView(record: StoredSystemTrace): Record<string, unk
     sizeBytes: record.sizeBytes,
     deviceCleanup: record.deviceCleanup,
     parseStatus: record.parseStatus,
+    exportUrl: `/api/system-trace/${encodeURIComponent(record.id)}/export.pftrace`,
+    exportNotice: PERFETTO_EXPORT_NOTICE,
     ...(record.parseError ? { parseError: record.parseError } : {}),
     ...(parsed
       ? {
