@@ -320,21 +320,68 @@ export class SessionStore {
    * screen that is already on top is a no-op for `ScreenSpan` (and for visits unless a new `visit` id arrives).
    */
   appendScreen(start: number, screen: ScreenRef | null, meta?: AppendScreenMeta): void {
+    const sdkVisitId = meta?.visit ?? null;
+    const linkId = meta?.linkId ?? null;
+    const monoNs = meta?.monoNs ?? null;
+    const approximate = meta?.approximate ?? (monoNs === undefined || monoNs === null);
+
+    // When a v16 visit-bearing screen arrives while the open visit is a pre-welcome placeholder
+    // (`sdkVisitId === null`) from the same link, either upgrade it in place (same screen, lowering
+    // start if a startup replay began earlier) or discard it (multi-screen startup replay) so
+    // replayed visits keep their real timestamps and no 0 ms null-id placeholder survives.
+    const openPlaceholder =
+      screen !== null && sdkVisitId !== null ? this.visits.openPlaceholderForLink(linkId) : null;
+
+    let discardedPlaceholder = false;
+    if (openPlaceholder && !sameScreen(openPlaceholder.screen, screen)) {
+      this.visits.discardOpenPlaceholder(linkId);
+      const tailSpan = this.screens.last()?.span;
+      if (tailSpan && tailSpan.end === null && sameScreen(tailSpan.screen, openPlaceholder.screen)) {
+        this.screens.popLast();
+        discardedPlaceholder = true;
+      }
+    }
+
     const previous = this.screens.last()?.span;
-    const clampedStart = Math.max(start, previous?.start ?? start);
+    if (openPlaceholder && sameScreen(openPlaceholder.screen, screen)) {
+      const priorSpan = this.screens.secondLast()?.span;
+      const priorFloor = priorSpan ? (priorSpan.end ?? priorSpan.start) : start;
+      const upgradedStart = Math.min(openPlaceholder.start, Math.max(start, priorFloor));
+      this.visits.record({
+        start: upgradedStart,
+        screen,
+        sdkVisitId,
+        linkId,
+        monoNs,
+        approximate,
+      });
+      if (previous && previous.end === null && upgradedStart < previous.start) {
+        const updatedSpan: ScreenSpan = { ...previous, start: upgradedStart };
+        this.screens.replaceLast({ ts: updatedSpan.start, span: updatedSpan });
+        this.options.emit({ type: 'screens', screens: this.screens.toArray().map((entry) => entry.span) });
+      }
+      return;
+    }
+
+    const floor = previous ? (previous.end ?? previous.start) : start;
+    const clampedStart = Math.max(start, floor);
     this.visits.record({
       start: clampedStart,
       screen,
-      sdkVisitId: meta?.visit ?? null,
-      linkId: meta?.linkId ?? null,
-      monoNs: meta?.monoNs ?? null,
-      approximate: meta?.approximate ?? (meta?.monoNs === undefined || meta?.monoNs === null),
+      sdkVisitId,
+      linkId,
+      monoNs,
+      approximate,
     });
     if (previous?.end === null && sameScreen(previous.screen, screen)) return;
     const span: ScreenSpan = { start: clampedStart, end: null, screen };
     this.closeOpenSpan(span.start);
     this.screens.push({ ts: span.start, span });
-    this.options.emit({ type: 'screen', span });
+    if (discardedPlaceholder) {
+      this.options.emit({ type: 'screens', screens: this.screens.toArray().map((entry) => entry.span) });
+    } else {
+      this.options.emit({ type: 'screen', span });
+    }
   }
 
   /**

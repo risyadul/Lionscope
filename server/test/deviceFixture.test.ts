@@ -745,4 +745,346 @@ describe('golden device messages through the gateway', () => {
     expect(manager.getMethodStats()).toEqual([]);
     client.close();
   });
+
+  it('ingests the SDK recorder encoder fixture (resolved and unresolved method ids) into server stores', async () => {
+    const recorderLines = readFileSync(
+      new URL('../../protocol/fixtures/recorder-messages.ndjson', import.meta.url),
+      'utf8',
+    )
+      .split('\n')
+      .filter((line) => line.trim() !== '');
+    expect(recorderLines).toHaveLength(6);
+
+    const { manager, port, clock } = await startSession();
+    const v16Hello = JSON.parse(GOLDEN.findLast(isHello) ?? '{}') as Extract<
+      DeviceMessage,
+      { type: 'hello' }
+    >;
+
+    clock.set(laptop(1792516405000));
+    const client = await DeviceClient.open(port);
+    client.send(v16Hello);
+    await client.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getSessionState().sdk?.connected === true);
+
+    for (const line of recorderLines) client.send(line);
+    await waitUntil(() => manager.getSpans().length === 5 && manager.getMethodStats().length === 2);
+
+    const visits = manager.getScreenVisits();
+    expect(visits).toHaveLength(2);
+    expect(visits[0]).toMatchObject({
+      sdkVisitId: 1,
+      startMonoNs: '1042100000000',
+      endMonoNs: '1042300000000',
+    });
+    expect(visits[1]).toMatchObject({ sdkVisitId: 2, startMonoNs: '1042300000000', endMonoNs: null });
+
+    const visit1Spans = manager.getSpansForVisit(visits[0]!.id);
+    expect(visit1Spans).toHaveLength(3);
+    expect(visit1Spans[0]).toMatchObject({
+      id: 1,
+      kind: 'api',
+      name: 'GET /catalog',
+      lib: 'com.squareup.okhttp3:okhttp',
+      sectioned: true,
+      startup: true,
+      visitAttribution: 'causal',
+    });
+    expect(visit1Spans[1]).toMatchObject({
+      id: 2,
+      parent: 3,
+      kind: 'method',
+      name: 'com.example.shop.CatalogVm.parse()V',
+      lib: 'com.example.shop',
+      visitAttribution: 'interval',
+      confidence: 'measured',
+    });
+    expect(visit1Spans[2]).toMatchObject({
+      id: 3,
+      kind: 'method',
+      name: 'com.example.shop.CatalogVm.load()V',
+      lib: 'com.example.shop',
+      visitAttribution: 'interval',
+      confidence: 'measured',
+    });
+
+    const visit2Spans = manager.getSpansForVisit(visits[1]!.id);
+    expect(visit2Spans).toHaveLength(2);
+    expect(visit2Spans[0]).toMatchObject({
+      id: 4,
+      kind: 'method',
+      name: '#4242',
+      thread: 'main',
+      visitAttribution: 'interval',
+      confidence: 'measured',
+    });
+    expect(visit2Spans[0]).not.toHaveProperty('lib');
+    expect(visit2Spans[1]).toMatchObject({
+      id: 5,
+      kind: 'method',
+      name: '#-9001',
+      thread: 4125,
+      visitAttribution: 'interval',
+      confidence: 'approximate',
+    });
+    expect(visit2Spans[1]).not.toHaveProperty('lib');
+
+    expect(manager.getMethodStatsForVisit(visits[0]!.id)).toMatchObject({
+      sdkVisitId: 1,
+      truncated: false,
+      calls: 3,
+      probeNsPerCall: 4.6,
+      rows: [
+        { lib: 'com.example.shop', method: 'com.example.shop.CatalogVm.load()V', count: 1 },
+        { lib: 'com.example.shop', method: 'com.example.shop.CatalogVm.parse()V', count: 2 },
+      ],
+    });
+    expect(manager.getMethodStatsForVisit(visits[1]!.id)).toMatchObject({
+      sdkVisitId: 2,
+      truncated: false,
+      calls: 3,
+      probeNsPerCall: 4.6,
+      rows: [
+        { lib: 'unknown', method: '#-9001', count: 1, totalNs: '18000000', maxNs: '18000000' },
+        { lib: 'unknown', method: '#4242', count: 2, totalNs: '7000000', maxNs: '6000000' },
+      ],
+    });
+    client.close();
+  });
+
+  it('on a first v16 connect: pre-welcome screen followed by post-welcome screen with visit id upgrades to one visit', async () => {
+    const { manager, port, clock } = await startSession();
+    const v16Hello = JSON.parse(GOLDEN.findLast(isHello) ?? '{}') as Extract<
+      DeviceMessage,
+      { type: 'hello' }
+    >;
+
+    clock.set(laptop(1792516405000));
+    const client = await DeviceClient.open(port);
+    client.send(v16Hello);
+    // Pre-welcome screen line sent by DeviceLink.pump() before welcome negotiates v16 (no visit / monoNs).
+    client.send({
+      type: 'screen',
+      ts: 1792516405000,
+      screen: { name: 'HomeActivity', className: 'com.example.shop.HomeActivity', kind: 'activity' },
+    });
+    await client.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getScreenVisits().length === 1);
+
+    // Post-welcome resend on v16 supplies sdkVisitId and monoNs: upgrades the open visit in place.
+    client.send({
+      type: 'screen',
+      ts: 1792516405005,
+      screen: { name: 'HomeActivity', className: 'com.example.shop.HomeActivity', kind: 'activity' },
+      visit: 1,
+      monoNs: '1042100000000',
+    });
+    await waitUntil(() => manager.getScreenVisits()[0]?.sdkVisitId === 1);
+
+    const visits = manager.getScreenVisits();
+    expect(visits).toHaveLength(1);
+    expect(visits[0]).toMatchObject({
+      id: 1,
+      sdkVisitId: 1,
+      startMonoNs: '1042100000000',
+      end: null,
+      endMonoNs: null,
+      approximate: false,
+    });
+    client.close();
+  });
+
+  it('on a v16 reconnect in the same session: resent screen starts at reconnect time without overlapping the closed visit', async () => {
+    const { manager, port, clock } = await startSession();
+    const baseHello = JSON.parse(GOLDEN.findLast(isHello) ?? '{}') as Extract<
+      DeviceMessage,
+      { type: 'hello' }
+    >;
+
+    const connectWallMs = 1792516405000;
+    const connectMonoNs = 1042100000000n;
+    clock.set(laptop(connectWallMs));
+    const first = await DeviceClient.open(port);
+    first.send({
+      ...baseHello,
+      deviceWallMs: connectWallMs,
+      anchor: { monoNs: connectMonoNs.toString(), wallMs: connectWallMs },
+    });
+    first.send({
+      type: 'screen',
+      ts: connectWallMs,
+      screen: { name: 'HomeActivity', className: 'com.example.shop.HomeActivity', kind: 'activity' },
+    });
+    await first.waitFor((message) => message.type === 'welcome');
+    first.send({
+      type: 'screen',
+      ts: connectWallMs,
+      screen: { name: 'HomeActivity', className: 'com.example.shop.HomeActivity', kind: 'activity' },
+      visit: 1,
+      monoNs: connectMonoNs.toString(),
+    });
+    await waitUntil(
+      () => manager.getScreenVisits().length === 1 && manager.getScreenVisits()[0]?.sdkVisitId === 1,
+    );
+
+    // Link drops 4 s later; server closes visit 1 at connectWallMs + 4000.
+    const dropWallMs = connectWallMs + 4000;
+    clock.set(laptop(dropWallMs));
+    first.close();
+    await waitUntil(() => manager.getScreenVisits()[0]?.end === laptop(dropWallMs));
+
+    // Reconnect 3 s later in the same session while the app is still on HomeActivity (visit 1).
+    const reconnectWallMs = dropWallMs + 3000;
+    const reconnectMonoNs = connectMonoNs + 7_000_000_000n;
+    clock.set(laptop(reconnectWallMs));
+    const second = await DeviceClient.open(port);
+    second.send({
+      ...baseHello,
+      deviceWallMs: reconnectWallMs,
+      anchor: { monoNs: reconnectMonoNs.toString(), wallMs: reconnectWallMs },
+    });
+    second.send({
+      type: 'screen',
+      ts: reconnectWallMs,
+      screen: { name: 'HomeActivity', className: 'com.example.shop.HomeActivity', kind: 'activity' },
+    });
+    await second.waitFor((message) => message.type === 'welcome');
+    second.send({
+      type: 'screen',
+      ts: reconnectWallMs,
+      screen: { name: 'HomeActivity', className: 'com.example.shop.HomeActivity', kind: 'activity' },
+      visit: 1,
+      monoNs: reconnectMonoNs.toString(),
+    });
+    await waitUntil(
+      () => manager.getScreenVisits().length === 2 && manager.getScreenVisits()[1]?.sdkVisitId === 1,
+    );
+
+    const visits = manager.getScreenVisits();
+    expect(visits).toHaveLength(2);
+    expect(visits[0]).toMatchObject({
+      id: 1,
+      sdkVisitId: 1,
+      start: laptop(connectWallMs),
+      end: laptop(dropWallMs),
+    });
+    expect(visits[1]).toMatchObject({
+      id: 2,
+      sdkVisitId: 1,
+      start: laptop(reconnectWallMs),
+      end: null,
+      startMonoNs: reconnectMonoNs.toString(),
+      approximate: false,
+    });
+    // Non-overlapping: disconnect gap [dropWallMs, reconnectWallMs] is not counted as screen time.
+    expect(visits[1]!.start).toBeGreaterThanOrEqual(visits[0]!.end!);
+    second.close();
+  });
+
+  it('on a cold start with a pre-welcome screen: a multi-screen v16 startup replay discards the placeholder and keeps real visit times', async () => {
+    const { manager, port, clock, ofType } = await startSession();
+    const baseHello = JSON.parse(GOLDEN.findLast(isHello) ?? '{}') as Extract<
+      DeviceMessage,
+      { type: 'hello' }
+    >;
+
+    // Session started before launch; Splash ran at connect-3000 ms, Home at connect-1500 ms, link connects at t=connect.
+    const connectWallMs = 1792516410000;
+    const splashWallMs = connectWallMs - 3000;
+    const homeWallMs = connectWallMs - 1500;
+    const connectMonoNs = 10_000_000_000n;
+    const splashMonoNs = 7_000_000_000n;
+    const homeMonoNs = 8_500_000_000n;
+
+    clock.set(laptop(connectWallMs));
+    const client = await DeviceClient.open(port);
+    client.send({
+      ...baseHello,
+      deviceWallMs: connectWallMs,
+      anchor: { monoNs: connectMonoNs.toString(), wallMs: connectWallMs },
+    });
+    // Pre-welcome Home line sent by DeviceLink.pump() before welcome negotiates v16.
+    client.send({
+      type: 'screen',
+      ts: connectWallMs,
+      screen: { name: 'HomeActivity', className: 'com.example.shop.HomeActivity', kind: 'activity' },
+    });
+    await client.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getScreenVisits().length === 1);
+
+    // Verified v16 startup replay sends Splash (visit 1) then Home (visit 2) with their real timestamps.
+    client.send({
+      type: 'screen',
+      ts: splashWallMs,
+      screen: { name: 'SplashActivity', className: 'com.example.shop.SplashActivity', kind: 'activity' },
+      visit: 1,
+      monoNs: splashMonoNs.toString(),
+    });
+    client.send({
+      type: 'screen',
+      ts: homeWallMs,
+      screen: { name: 'HomeActivity', className: 'com.example.shop.HomeActivity', kind: 'activity' },
+      visit: 2,
+      monoNs: homeMonoNs.toString(),
+    });
+    await waitUntil(
+      () => manager.getScreenVisits().length === 2 && manager.getScreenVisits()[1]?.sdkVisitId === 2,
+    );
+
+    const visits = manager.getScreenVisits();
+    expect(visits).toHaveLength(2);
+    expect(visits[0]).toMatchObject({
+      id: 1,
+      sdkVisitId: 1,
+      screen: { name: 'SplashActivity' },
+      start: laptop(splashWallMs),
+      end: laptop(homeWallMs),
+      startMonoNs: splashMonoNs.toString(),
+      endMonoNs: homeMonoNs.toString(),
+      approximate: false,
+    });
+    expect(visits[1]).toMatchObject({
+      id: 2,
+      sdkVisitId: 2,
+      screen: { name: 'HomeActivity' },
+      start: laptop(homeWallMs),
+      end: null,
+      startMonoNs: homeMonoNs.toString(),
+      endMonoNs: null,
+      approximate: false,
+    });
+
+    // ScreenSpans in the snapshot also discard the placeholder and preserve real wall-clock bounds.
+    const screens = manager.getSnapshot().screens;
+    expect(screens).toEqual([
+      {
+        start: laptop(splashWallMs),
+        end: laptop(homeWallMs),
+        screen: { name: 'SplashActivity', className: 'com.example.shop.SplashActivity', kind: 'activity' },
+      },
+      {
+        start: laptop(homeWallMs),
+        end: null,
+        screen: { name: 'HomeActivity', className: 'com.example.shop.HomeActivity', kind: 'activity' },
+      },
+    ]);
+    // Connected dashboards received an authoritative `screens` resync when the placeholder was discarded.
+    expect(ofType('screens')).toEqual([
+      {
+        type: 'screens',
+        screens: [
+          {
+            start: laptop(splashWallMs),
+            end: null,
+            screen: {
+              name: 'SplashActivity',
+              className: 'com.example.shop.SplashActivity',
+              kind: 'activity',
+            },
+          },
+        ],
+      },
+    ]);
+    client.close();
+  });
 });

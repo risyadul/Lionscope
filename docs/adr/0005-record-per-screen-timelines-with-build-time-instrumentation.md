@@ -264,17 +264,23 @@ injected, so a later agent can call the same bodies.
   the 32-bit hash of `owner.name+descriptor`, and the recorder keys an open-addressing table by the full id.
   With 118 765 instrumented methods (agreed skip list), about 1.6 colliding pairs are expected; a collision
   merges two methods' statistics. Labels never travel with the call: the plugin writes an id → label table at
-  build time, and the server resolves labels from it.
+  build time, and the SDK resolves labels from the plugin-generated table on its sender thread at encode time,
+  never on the probe hot path (falling back to `"#<signed-int>"`, matching column 1 of `method-labels.tsv`,
+  with `lib: "unknown"` in `methodStats` and `lib` omitted on spans when no resolver is registered).
 
 ### SDK recorder
 
-- `io.github.risyadul.lionscope.probe.Probe` is static and allocation-free on the fast path. `Probe.i()` reads
-  `nanoTime()` in app and boundary methods and a volatile coarse clock in deep scopes (see Clock). `Probe.o()`
-  reads an on-flag and the clock, looks up the method's slot and updates global count, total and max without
-  locks and **without thread identity**. Concurrent increments from background threads can be lost, so
-  background counts are lower bounds. Only a call at or above the threshold (a span) reads
-  `Thread.currentThread()` (and `Process.myTid()` for its `thread` field), under a lock, into a ring buffer
-  with a `dropped` counter.
+- `io.github.risyadul.lionscope.probe.Probe` is static and allocation-free on the fast path, with two clock
+  pairs: `Probe.i()` / `Probe.o(start, id)` on the `nanoTime()` path (app and boundary methods) and
+  `Probe.ci()` / `Probe.co(start, id)` on the coarse-clock path (deep scopes; see Clock). While the recorder is
+  off, both `Probe.i()` and `Probe.ci()` return `Probe.OFF` (`Long.MIN_VALUE`) without reading `nanoTime()` or
+  starting the ticker; if a method enters while the recorder is off and exits after recording starts, `Probe.o()`
+  and `Probe.co()` see `Probe.OFF` and discard the measurement so off-period time is never counted as method
+  duration. Otherwise `Probe.o()` / `Probe.co()` reads the clock, looks up the method's slot and updates global
+  count, total and max without locks and **without thread identity**. Concurrent increments from background
+  threads can be lost, so background counts are lower bounds. Only a call at or above the threshold (a span)
+  reads `Thread.currentThread()` (and `Process.myTid()` for its `thread` field), under a lock, into a ring
+  buffer with a `dropped` counter.
 - **Method table.** An open-addressing table keyed by the full 32-bit id, with 65 536 slots (keys plus count,
   total and max, about 1.8 MB, allocated when the recorder first turns on). Lookups read the key array without
   locks. A miss takes a lock, probes again and inserts, once per method per process, as the spike did; a
@@ -305,8 +311,19 @@ injected, so a later agent can call the same bodies.
   worst while idle (0.5, 1.1 and 4.1 ms with all cores busy). On the API 28 emulator it reached 171 ticks per
   second and lagged by 3.7 ms at the median, 9.3 ms at p99 and 9.6 ms at worst while idle (0.5, 1.1 and 10.3
   ms busy): an idle CPU oversleeps. A deep-scope span is therefore accurate to about 10 ms and never lands
-  exactly on Perfetto rows the way semantic spans do. The ticker runs only while the recorder is on and a deep
-  scope is configured, and costs 0.65 % (API 36) to 1.2 % (API 28) of one core.
+  exactly on Perfetto rows the way semantic spans do. The ticker starts lazily on the first `Probe.ci()` while
+  the recorder is on, seeding the coarse field synchronously from `nanoTime()` before returning so a fresh or
+  restarted ticker never yields a zero or stale start timestamp. When the recorder turns off, the ticker stops
+  and the coarse field resets to `Probe.OFF` (`Long.MIN_VALUE`), so a method entered while off is discarded on
+  exit rather than absorbing the off period. While active, the ticker costs 0.65 % (API 36) to 1.2 % (API 28)
+  of one core in the spike. On subsequent 5-second recorder benchmark runs across emulators (PR #76), API 36
+  reached 829 ticks/s idle (p50 0.5 ms, p99 2.0 ms, max 5.3 ms, 0.24 % CPU) and 719 ticks/s under 4 busy threads
+  (p50 0.5 ms, p99 3.9 ms, max 11.1 ms, 0.28 % CPU), and API 28 reached 734 ticks/s idle (p50 0.6 ms, p99 2.1 ms,
+  max 12.4 ms, 3.54 % CPU) and 930 ticks/s under load (p50 0.5 ms, p99 1.0 ms, max 6.4 ms, 0.86 % CPU). Caveat: on
+  the API 31 emulator (`google_apis;arm64-v8a`), the 1 ms `Thread.sleep` ticker lagged by about 40 ms — reaching
+  156 ticks/s idle (p50 12.4 ms, p99 39.8 ms, max 40.8 ms, 0.34 % CPU) and 24 ticks/s under 4 busy threads
+  (p50 24.2 ms, p99 40.0 ms, max 41.9 ms, 0.08 % CPU). Physical-device measurements and any resulting threshold
+  revisions are handled in PR 16 (#84).
 - **Thresholds.** 2 ms for method spans in app and boundary methods (`nanoTime()`), 16 ms (one frame) for
   deep-scope method spans (coarse clock), and 1 ms for semantic spans. The recorder PR (PR 8) measures both
   clocks on physical devices, and the thresholds are revisited with that data before PR 16, the method-scope

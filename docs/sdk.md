@@ -182,6 +182,49 @@ lionscope {
 }
 ```
 
+## SDK recorder (Protocol 16)
+
+> **Unreleased:** The debug SDK includes the in-process timeline recorder and runtime ABI for build-time probes and
+> hooks (`io.github.risyadul.lionscope.probe.*` and `io.github.risyadul.lionscope.hooks.*`); concrete bytecode hook
+> and probe passes follow in later issues.
+
+- **Probe and hook ABI with no-op parity.** `io.github.risyadul.lionscope.probe.Probe` exposes a static,
+  allocation-free, lock-free ABI with two clock pairs: `Probe.i()` / `Probe.o(start, id)` on the precise
+  `System.nanoTime()` path (default 2 ms span threshold) and `Probe.ci()` / `Probe.co(start, id)` on the coarse-clock
+  path (default 16 ms span threshold; the daemon ticker starts lazily on the first `Probe.ci()` while recording is on,
+  seeding the coarse clock synchronously from `System.nanoTime()` before returning, and stops when recording turns
+  off). Both `i()` and `ci()` return `Probe.OFF` (`Long.MIN_VALUE`) while recording is off so methods entered while
+  off and exited after a session starts are discarded instead of counting the off period. The hook ABI stubs
+  (`OkHttpHooks.interceptors`, `UrlHooks.openConnection` / `openStream`, `RoomHooks.built`, `NavHooks.created`) ship
+  with matching no-op / pass-through implementations in `lionscope-noop` (verified by `NoopParityTest`).
+- **Method table and per-visit aggregates.** A 65 536-slot open-addressing table keyed by the 32-bit method id
+  (~1.8 MB, allocated lazily when recording first turns on) tracks global counts, totals, and max durations without
+  locks or `Thread.currentThread()` on the fast path. Insertion stops at 75 % load (49 152 slots), counting further
+  new methods into `untracked` and marking `methodStats` as `truncated: true`. At each screen-visit boundary the main
+  thread publishes only the new visit id (one volatile write); the recorder's background sender thread walks only used
+  slots, diffs against the previous snapshot (~1 MB), resets per-slot maxes, resolves the top 200 rows at encode time
+  via an internal `MethodLabelResolver` (falling back to `"#<signed-int>"` with `lib: "unknown"` when no resolver is
+  registered), and sends `methodStats`.
+- **Span ring and Trace sections.** Calls at or above their span threshold (configurable in one place; defaults 2 ms
+  app/boundary, 16 ms deep, 1 ms semantic) record into an 8 192-entry ring buffer with a `dropped` counter, batched on
+  the sender thread into 64 KiB-bounded Protocol 16 `spans` messages with `{monoNs, wallMs}` clock anchors and
+  same-thread nested `parent` links. Internal semantic spans emit `android.os.Trace` sections on API 29+ while
+  `Trace.isEnabled()` is true (sync or async with the span id as cookie, flagged `sectioned: true`) only for kinds the
+  platform does not already trace (`api`, `image`, `task`, `compose`, `custom`; never `db` or `inflate`).
+- **Eligibility without `Context` and startup buffer.** Lazy bootstrap on the first probe call (or
+  `LionscopeInitializer` when it runs first) touches no `Context` and performs no disk I/O: it reads
+  `LionscopeBuildInfo.MAIN_PROCESS_NAME` once by class name, compares it with
+  `Application.getProcessName()` on API 28+ (skipping secondary processes without allocating buffers), and buffers
+  provisionally on API 23–27 until `LionscopeInitializer` confirms the main process or the 30 s startup window ends
+  (secondary processes drop their buffer and turn off). Startup spans (`startup: true`), screen visits, and per-visit
+  `methodStats` stay bounded in memory for up to 30 s and are flushed only into a verified Protocol 16 profiling
+  session (never an unproven link, `inspect`-only link, or server below protocol 16); they are dropped if the window
+  expires without one.
+- **Calibration, visit ids, and monotonic screen events.** At session start the sender thread runs a short warm-JIT
+  probe loop on an isolated scratch table to report `probeNsPerCall` alongside `calls` as a lower-bound overhead note.
+  `ScreenTracker` assigns monotonically increasing `visit` ids and `System.nanoTime()` timestamps (`monoNs`) on every
+  screen transition (gated to Protocol 16 links on the wire).
+
 ## Keeping it out of release builds
 
 `debugImplementation` means release builds contain nothing from Lionscope: no classes, no
@@ -217,6 +260,9 @@ releaseImplementation "com.github.risyadul.Lionscope:lionscope-noop:0.14.0"
 - The RxJava hooks are installed only during a profiling session (see [RxJava tracking](features/stalls.md));
   a process that never had one has none. The Looper's message logging is not used (a `Printer` would cost about
   3 µs per main-thread message and 17 µs per coroutine dispatch).
-- Its threads run at background priority (except the frame-metrics and watchdog threads, which must not be
-  starved while the app is busy); a bounded outbound queue drops the oldest messages instead of growing; SDK errors are contained and
-  never reach the app's crash handler.
+- The timeline recorder stays off (one volatile check per probe exit, zero buffers allocated until first turned on,
+  and no coarse-clock thread until a coarse probe runs while recording is on) outside the 30 s startup window of
+  instrumented builds and active verified Protocol 16 profiling sessions.
+- Its threads run at background priority (except the frame-metrics, watchdog, and active coarse-clock threads, which
+  must not be starved while the app is busy); a bounded outbound queue drops the oldest messages instead of growing;
+  SDK errors are contained and never reach the app's crash handler.

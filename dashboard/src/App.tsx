@@ -403,7 +403,7 @@ export function App() {
       setVisitFallbackHttp(null);
     }
   }, [sessionKey]);
-  const visitsRefreshKey = `${state.screens.length}:${state.permissions?.storageRead ?? ''}`;
+  const visitsRefreshKey = `${state.screens.length}:${state.screensResyncSeq}:${state.permissions?.storageRead ?? ''}`;
   const visitsEnabled =
     isOpen && viewMode === 'profile' && (isV16Sdk || state.screens.length > 0 || selectedVisitId !== null);
   const visitsState = useScreenVisits({

@@ -52,6 +52,22 @@ export class TimeWindowBuffer<T extends { ts: number }> {
     return this.size > 0 ? this.items.at(-1) : undefined;
   }
 
+  /** The second-newest item (just before `last()`), without copying the buffer. */
+  secondLast(): T | undefined {
+    return this.size > 1 ? this.items[this.items.length - 2] : undefined;
+  }
+
+  /** Removes and returns the newest item, keeping byte-cap accounting consistent. */
+  popLast(): T | undefined {
+    if (this.size === 0) return undefined;
+    const removed = this.items.pop();
+    if (this.byteLimit) {
+      const size = this.sizes.pop() ?? 0;
+      this.bytes = Math.max(0, this.bytes - size);
+    }
+    return removed;
+  }
+
   /** The newest item matching `predicate`, searching backwards from the end. */
   findLast(predicate: (item: T) => boolean): T | undefined {
     for (let i = this.items.length - 1; i >= this.head; i -= 1) {

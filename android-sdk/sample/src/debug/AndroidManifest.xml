@@ -2,5 +2,10 @@
 <!-- Debug only: cleartext HTTP to the laptop for the network demo (sample-api.mjs). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <application android:networkSecurityConfig="@xml/network_security_config" />
+    <application android:networkSecurityConfig="@xml/network_security_config">
+        <activity
+            android:name=".RecorderBenchActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="true" />
+    </application>
 </manifest>

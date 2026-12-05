@@ -1204,6 +1204,52 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
     expect(screen.getByText('Top libraries · main-thread self time')).toBeTruthy();
     expect(screen.queryByText(/^0 \/ /)).toBeNull();
   });
+
+  it('refreshes the selected visit summary after a single-screen screens resync even when span count stays unchanged', async () => {
+    let summaryFetches = 0;
+    const updatedSummary: ScreenVisitSummaryResponse = {
+      ...SAMPLE_SUMMARY_RES,
+      headline: 'Ready 940 ms (measured) · 284 ms blocked · 2 HTTP (1 3P) · 1 DB',
+      timeToReady: { ...SAMPLE_SUMMARY_RES.timeToReady, ms: 940, headline: 'Ready in 940 ms' },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/screens/visits/14/summary')) {
+        summaryFetches += 1;
+        return new Response(JSON.stringify(summaryFetches === 1 ? SAMPLE_SUMMARY_RES : updatedSummary), {
+          status: 200,
+        });
+      }
+      if (url.startsWith('/api/screens/visits')) {
+        return new Response(JSON.stringify(SAMPLE_VISITS_RES), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { push, now } = setupApp();
+
+    await waitFor(() => {
+      expect(screen.getByRole('list', { name: 'Recorded screen visits' })).toBeTruthy();
+    });
+    const visitsList = screen.getByRole('list', { name: 'Recorded screen visits' });
+    fireEvent.click(within(visitsList).getByRole('button', { name: /home_tab/ }));
+    await waitFor(() => {
+      expect(screen.getByText(/Ready 612 ms \(measured\)/)).toBeTruthy();
+    });
+    expect(summaryFetches).toBe(1);
+
+    // Single-screen startup replay lowers start while keeping screens.length === 1.
+    push({
+      type: 'screens',
+      screens: [span(now - 22_000, null, 'home_tab', 'fragment')],
+    });
+
+    await waitFor(() => {
+      expect(summaryFetches).toBe(2);
+      expect(screen.getByText(/Ready 940 ms \(measured\)/)).toBeTruthy();
+    });
+  });
 });
 
 function makeVisitItem(
