@@ -8,6 +8,20 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Method probe injection, ASM safety rules, and on-device method-label resolution (`#83`, ADR 0005): adds a separate
+  `ProbeClassVisitorFactory` pass (`InstrumentationScope.ALL`, `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`) activated
+  opt-in via `lionscope { methods { scope("all") } }` (leaving default `extended` and `boundary` scopes as no-ops
+  until `#84` behind the overhead gate), injecting `Probe.i()/o(long, int)` for app and `include` packages and
+  `Probe.ci()/co(long, int)` for external libraries and `deep` skipped packages while enforcing constructor
+  normal-exit-only, catch-all-last precedence, explicit-monitor skip, optimiser-shape skip, `@Composable` skip,
+  trivial/8 000-instruction filters, and `exclude` / Lionscope-own-package guards; packages the cache-safe
+  `lionscopeMethodLabels<Variant>` table as `assets/lionscope/method-labels.tsv` only when probes are active
+  (`scope("all")`, DEFLATE-compressed by AGP in instrumented debug APKs, absent from default-scope and release APKs)
+  alongside `build/outputs/lionscope/<variant>/method-labels.tsv`;
+  fills the debug SDK's `MethodLabelResolver` seam with `AssetMethodLabelResolver` loaded lazily on the recorder's
+  sender thread with `#<signed-int>` / `unknown` fallback for missing, corrupt, or absent entries; and adds golden
+  bytecode, AGP 8.0/8.9/9.5 configuration+build-cache transform matrix, sample + third-party SDK corpus DEX, and API
+  28/36 emulator ASM correctness verification. See [The SDK](docs/sdk.md).
 - Perfetto merge into per-screen summaries and timelines plus `.pftrace` export (`#90`, ADR 0005): maps parsed
   Perfetto captures onto screen visits and span timelines via monotonic clock anchors (FrameTimeline
   app-vs-SurfaceFlinger jank on API 31+, CPU frame phase breakdowns next to SDK FrameMetrics on API 29–30,
