@@ -9,8 +9,9 @@ import org.gradle.api.provider.SetProperty;
 /**
  * Network auto-capture configuration under {@code lionscope { network { ... } }}.
  *
- * <p>These options are declared by the plugin skeleton and have no bytecode effect yet; they take effect
- * once the OkHttp and {@code HttpURLConnection} instrumentation hooks are added in later issues.
+ * <p>{@link #getOkhttp()} controls automatic OkHttp capture through the {@code OkHttpClient.interceptors()}
+ * exit hook. {@code HttpURLConnection} switches and package/host exclusions take effect once the
+ * {@code HttpURLConnection} instrumentation issue lands.
  */
 public abstract class NetworkOptions {
 
@@ -39,7 +40,7 @@ public abstract class NetworkOptions {
     }
 
     /**
-     * Planned toggle for automatic OkHttp capture (takes effect in the OkHttp instrumentation issue).
+     * Toggle for automatic OkHttp 4.x/5.x capture via the {@code OkHttpClient.interceptors()} exit hook.
      *
      * @return OkHttp capture toggle
      */

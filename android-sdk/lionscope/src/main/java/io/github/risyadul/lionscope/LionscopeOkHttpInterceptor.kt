@@ -38,18 +38,25 @@ import java.util.concurrent.atomic.AtomicBoolean
  * failure is contained (the call goes on unchanged); the app's own exceptions from `proceed` and from reading the body
  * are rethrown untouched, and the response body is read only by the app, exactly once.
  */
-internal class LionscopeOkHttpInterceptor(private val capture: NetworkCapture) : Interceptor {
+internal class LionscopeOkHttpInterceptor(
+    private val capture: NetworkCapture,
+    internal val isAuto: Boolean = false,
+    private val libResolver: (Request) -> String? = OkHttpLibResolver::resolve,
+) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         if (!capture.isActive) return chain.proceed(chain.request())
-        val exchange = capture.guarded("capture", null) { OkHttpExchange.begin(capture, chain) }
+        val exchange = capture.guarded("capture", null) { OkHttpExchange.begin(capture, chain, libResolver) }
             ?: return chain.proceed(chain.request())
         return exchange.run(chain)
     }
 
     companion object {
-        /** The process-wide instance behind `Lionscope.okHttpInterceptor()`. */
-        val shared = LionscopeOkHttpInterceptor(NetworkCapture.shared)
+        /** The process-wide manual instance behind `Lionscope.okHttpInterceptor()`. */
+        val shared = LionscopeOkHttpInterceptor(NetworkCapture.shared, isAuto = false)
+
+        /** The process-wide automatic instance appended by `OkHttpHooks.interceptors()`. */
+        val auto = LionscopeOkHttpInterceptor(NetworkCapture.shared, isAuto = true)
     }
 }
 
@@ -224,7 +231,11 @@ private class OkHttpExchange(
         private const val MAX_RAW_FAILURE_CHARS = 1024
 
         /** Null when there is nothing to do: not recorded (rate cap) and no mock answers it. */
-        fun begin(capture: NetworkCapture, chain: Interceptor.Chain): OkHttpExchange? {
+        fun begin(
+            capture: NetworkCapture,
+            chain: Interceptor.Chain,
+            libResolver: (Request) -> String? = OkHttpLibResolver::resolve,
+        ): OkHttpExchange? {
             val request = chain.request()
             val networkInterceptor = chain.connection() != null
             if (networkInterceptor) {
@@ -246,6 +257,11 @@ private class OkHttpExchange(
             val recording = capture.begin()
             if (recording == null && rule == null) return null
             if (recording != null) {
+                val lib = if (capture.isProtocol16) {
+                    capture.guarded("lib", null) { libResolver(request) }
+                } else {
+                    null
+                }
                 capture.sendRequest(
                     recording,
                     HttpRequestRecord(
@@ -257,6 +273,7 @@ private class OkHttpExchange(
                         body = request.body?.let { requestBody(request, it) },
                         mockId = rule?.id,
                         dropped = capture.takeDropped(),
+                        lib = lib,
                     ),
                 )
             }
