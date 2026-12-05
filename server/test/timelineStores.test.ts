@@ -13,6 +13,7 @@ import {
   MethodStatsStore,
 } from '../src/store/methodStatsStore.ts';
 import { ScreenVisitStore } from '../src/store/screenVisits.ts';
+import { SessionStore } from '../src/store/sessionStore.ts';
 import { MAX_SPAN_STORE_BYTES, MAX_SPANS, SpanStore, type SdkSpansMessage } from '../src/store/spanStore.ts';
 
 const WINDOW_MS = 10 * 60_000;
@@ -254,9 +255,155 @@ describe('ScreenVisitStore and span visit attribution', () => {
     const v3 = visits.record({ start: T0 + 6000, screen: HOME, linkId: 2 });
     expect(v3).toMatchObject({ id: 3, sdkVisitId: null, startMonoNs: null, approximate: true });
 
+    // Upgrading an open pre-welcome visit on the same link attaches sdkVisitId/monoNs in place (no 0 ms duplicate).
+    const upgraded = visits.record({
+      start: T0 + 6005,
+      screen: HOME,
+      sdkVisitId: 1,
+      linkId: 2,
+      monoNs: '1006005000000',
+      approximate: false,
+    });
+    expect(upgraded).toMatchObject({
+      id: 3,
+      sdkVisitId: 1,
+      linkId: 2,
+      start: T0 + 6000,
+      startMonoNs: '1006005000000',
+      approximate: false,
+    });
+    expect(visits.list()).toHaveLength(3);
+
+    // Closing v3 and receiving a stale earlier timestamp clamps start >= v3.end so visits never overlap.
+    visits.close(T0 + 9000, '1009000000000');
+    const v4 = visits.record({
+      start: T0 + 6000,
+      screen: HOME,
+      sdkVisitId: 1,
+      linkId: 3,
+      monoNs: '1009500000000',
+      approximate: false,
+    });
+    expect(v4).toMatchObject({ id: 4, start: T0 + 9000, end: null });
+
     // Window eviction drops old closed visits while retaining active visits.
     now = T0 + WINDOW_MS + 10_000;
-    expect(visits.list().map((visit) => visit.id)).toEqual([3]);
+    expect(visits.list().map((visit) => visit.id)).toEqual([4]);
+  });
+
+  it('discards a pre-welcome placeholder on multi-screen startup replay, emits screens resync, and clamps single-screen start lowering to prior visit end', () => {
+    const now = 12_000;
+    const emittedMulti: Array<{ type: string; span?: unknown; screens?: unknown }> = [];
+    const store = new SessionStore({
+      windowMs: WINDOW_MS,
+      emit: (msg) => {
+        if (msg.type === 'screen' || msg.type === 'screens') emittedMulti.push(msg);
+      },
+      now: () => now,
+    });
+    const splash = { name: 'Splash', className: 'a.Splash', kind: 'activity' as const };
+    const home = { name: 'Home', className: 'a.Home', kind: 'activity' as const };
+
+    // Multi-screen startup replay after pre-welcome Home at connect time (10_000).
+    store.appendScreen(10_000, home, { linkId: 1 });
+    store.appendScreen(7_000, splash, { visit: 1, linkId: 1, monoNs: '7000000000' });
+    store.appendScreen(8_500, home, { visit: 2, linkId: 1, monoNs: '8500000000' });
+
+    expect(emittedMulti).toEqual([
+      { type: 'screen', span: { start: 10_000, end: null, screen: home } },
+      { type: 'screens', screens: [{ start: 7_000, end: null, screen: splash }] },
+      { type: 'screen', span: { start: 8_500, end: null, screen: home } },
+    ]);
+    expect(store.visits.list()).toEqual([
+      {
+        id: 1,
+        sdkVisitId: 1,
+        linkId: 1,
+        screen: splash,
+        start: 7_000,
+        end: 8_500,
+        startMonoNs: '7000000000',
+        endMonoNs: '8500000000',
+        approximate: false,
+      },
+      {
+        id: 2,
+        sdkVisitId: 2,
+        linkId: 1,
+        screen: home,
+        start: 8_500,
+        end: null,
+        startMonoNs: '8500000000',
+        endMonoNs: null,
+        approximate: false,
+      },
+    ]);
+    expect(store.snapshot().screens).toEqual([
+      { start: 7_000, end: 8_500, screen: splash },
+      { start: 8_500, end: null, screen: home },
+    ]);
+
+    // Single-screen startup replay after pre-welcome Home at 10_000 lowers start to 8_500 and emits screens resync.
+    const emittedSingle: Array<{ type: string; span?: unknown; screens?: unknown }> = [];
+    const singleStore = new SessionStore({
+      windowMs: WINDOW_MS,
+      emit: (msg) => {
+        if (msg.type === 'screen' || msg.type === 'screens') emittedSingle.push(msg);
+      },
+      now: () => now,
+    });
+    singleStore.appendScreen(10_000, home, { linkId: 1 });
+    singleStore.appendScreen(8_500, home, { visit: 1, linkId: 1, monoNs: '8500000000' });
+    expect(emittedSingle).toEqual([
+      { type: 'screen', span: { start: 10_000, end: null, screen: home } },
+      { type: 'screens', screens: [{ start: 8_500, end: null, screen: home }] },
+    ]);
+    expect(singleStore.visits.list()).toEqual([
+      {
+        id: 1,
+        sdkVisitId: 1,
+        linkId: 1,
+        screen: home,
+        start: 8_500,
+        end: null,
+        startMonoNs: '8500000000',
+        endMonoNs: null,
+        approximate: false,
+      },
+    ]);
+    expect(singleStore.snapshot().screens).toEqual([{ start: 8_500, end: null, screen: home }]);
+
+    // N4-2: When a prior closed visit exists (ending at 9_000), lowering a single-screen placeholder at 10_000
+    // with an earlier start (8_000) MUST clamp to the prior visit's end (9_000) in both SessionStore and ScreenVisitStore.
+    const clampedStore = new SessionStore({ windowMs: WINDOW_MS, emit: () => {}, now: () => now });
+    clampedStore.appendScreen(5_000, splash, { visit: 1, linkId: 1, monoNs: '5000000000' });
+    clampedStore.closeScreen(9_000, '9000000000');
+    clampedStore.appendScreen(10_000, home, { linkId: 2 });
+    clampedStore.appendScreen(8_000, home, { visit: 1, linkId: 2, monoNs: '8000000000' });
+    expect(clampedStore.visits.list()[1]).toMatchObject({ id: 2, sdkVisitId: 1, start: 9_000, end: null });
+    expect(clampedStore.snapshot().screens[1]).toEqual({ start: 9_000, end: null, screen: home });
+
+    // Direct ScreenVisitStore check for the same floor clamp (catches s4floor independently of SessionStore).
+    const directVisits = new ScreenVisitStore({ windowMs: WINDOW_MS, now: () => now });
+    directVisits.record({
+      start: 5_000,
+      screen: splash,
+      sdkVisitId: 1,
+      linkId: 1,
+      monoNs: '5000000000',
+      approximate: false,
+    });
+    directVisits.close(9_000, '9000000000');
+    directVisits.record({ start: 10_000, screen: home, linkId: 2 });
+    const lowered = directVisits.record({
+      start: 8_000,
+      screen: home,
+      sdkVisitId: 1,
+      linkId: 2,
+      monoNs: '8000000000',
+      approximate: false,
+    });
+    expect(lowered).toMatchObject({ id: 2, sdkVisitId: 1, start: 9_000, end: null });
   });
 
   it('attributes causal, main-thread interval, background approximate, and carried-over spans accurately', () => {

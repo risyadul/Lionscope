@@ -89,14 +89,41 @@ export class ScreenVisitStore {
     }
     if (
       open &&
-      sameScreen(open.screen, input.screen) &&
-      (sdkVisitId === null || sdkVisitId === open.sdkVisitId)
+      open.sdkVisitId === null &&
+      sdkVisitId !== null &&
+      (linkId === null || open.linkId === linkId)
     ) {
-      return open;
+      const priorIndex = this.entries.length - 2;
+      const prior = priorIndex >= this.head ? this.entries[priorIndex] : undefined;
+      const priorFloor = prior ? (prior.end ?? prior.start) : input.start;
+      if (sameScreen(open.screen, input.screen)) {
+        // Upgrade an open pre-welcome screen line (sdkVisitId === null) on the same link in place
+        // when the v16 post-welcome resend or single-screen startup replay supplies its sdkVisitId
+        // and monoNs, lowering start if the replay began earlier without overlapping any prior visit.
+        const upgraded: ScreenVisitRecord = {
+          ...open,
+          start: Math.min(open.start, Math.max(input.start, priorFloor)),
+          sdkVisitId,
+          linkId,
+          startMonoNs: monoNs ?? open.startMonoNs,
+          approximate: input.approximate ?? monoNs === null,
+        };
+        this.entries[this.entries.length - 1] = upgraded;
+        return upgraded;
+      }
+      // Multi-screen startup replay arriving after a pre-welcome placeholder on the same link:
+      // discard the placeholder instead of closing it at 0 ms so replayed visits keep their real timestamps.
+      this.entries.pop();
+      if (this.nextId === open.id + 1) this.nextId -= 1;
+    } else if (open && sameScreen(open.screen, input.screen)) {
+      if (sdkVisitId === null || sdkVisitId === open.sdkVisitId) {
+        return open;
+      }
     }
 
     const last = this.last();
-    const start = Math.max(input.start, last?.start ?? input.start);
+    const floor = last ? (last.end ?? last.start) : input.start;
+    const start = Math.max(input.start, floor);
     this.close(start, monoNs);
 
     const visit: ScreenVisitRecord = {
@@ -113,6 +140,23 @@ export class ScreenVisitStore {
     this.entries.push(visit);
     this.prune(Math.max(this.options.now(), start));
     return visit;
+  }
+
+  /** Returns the open visit if it is a pre-welcome placeholder (`sdkVisitId === null`) for `linkId`. */
+  openPlaceholderForLink(linkId: number | null): ScreenVisitRecord | null {
+    const open = this.openVisit();
+    if (!open || open.sdkVisitId !== null) return null;
+    if (linkId !== null && open.linkId !== linkId) return null;
+    return open;
+  }
+
+  /** Discards the open pre-welcome placeholder for `linkId` without closing it into history. */
+  discardOpenPlaceholder(linkId: number | null): boolean {
+    const open = this.openPlaceholderForLink(linkId);
+    if (!open) return false;
+    this.entries.pop();
+    if (this.nextId === open.id + 1) this.nextId -= 1;
+    return true;
   }
 
   /** Close the currently active visit (on background, link drop, or session stop). */
