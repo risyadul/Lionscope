@@ -8,7 +8,12 @@ workspaces (a drawer on narrow windows):
   per-screen **Visits** (with the aggregated **By screen** table one click away): selecting a visit shows its
   **Summary** in the side panel, and **Open Span Timeline** expands a wide multi-thread span timeline, span
   table, and span/HTTP inspector in the centre canvas while recording continues (`← Live charts` or `Esc`
-  returns to the live charts). The device mirror is collapsible and becomes a drawer below 1280 px. Clicking a
+  returns to the live charts). On Android 10+ (API 29+), capturing a Perfetto system trace from the Visit
+  Summary's optional trace card overlays ruler-aligned FrameTimeline (API 31+) or CPU frame (API 29–30), ART GC,
+  and main-thread state strips above the `main` lane, adds thread-state/GC/slow-phase sections, and enables
+  **Export `.pftrace`** from both the summary card and timeline header (with a visible unfiltered-data notice,
+  loading state, and error alert); see [System traces](features/system-trace.md). The device mirror is collapsible
+  and becomes a drawer below 1280 px. Clicking a
   request on the timeline or an API span opens contextual request details without leaving Profiler; **Open in
   Network** continues in the dedicated workspace.
 - **Layout Inspector**: the device and view hierarchy/property editor, with room for the tree and attributes.
@@ -72,6 +77,7 @@ stacks.</sub>
 ## Each part in detail
 
 - [Finding the line that blocks the main thread](features/stalls.md)
+- [Perfetto system traces, overlays, and `.pftrace` export](features/system-trace.md)
 - [Layouts: what inflating XML costs](features/layouts.md)
 - [App startup: cold, warm and hot TTID and TTFD](features/startup.md)
 - [Layout Inspector: pick a view, see where it came from](features/layout-inspector.md), and editing views live

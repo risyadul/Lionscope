@@ -116,6 +116,14 @@
   --viz-inflate: #b88a00;
   --stall-wash: rgba(186, 40, 64, 0.08);
 
+  /* Perfetto main-thread scheduler states (#90): red stays reserved for jank/errors, so IO wait
+     uses cerulean-teal (≥ 5.2:1 on all light surfaces) plus a diagonal hatch pattern. */
+  --viz-thread-running: #0b7d32;
+  --viz-thread-runnable: #c26a00;
+  --viz-thread-io: #0c6e8c;
+  --viz-thread-io-wash: rgba(12, 110, 140, 0.14);
+  --viz-thread-sleeping: #c4c8cf;
+
   /* Network (HTTP calls by status class): success green-teal, redirect blue, client-error amber, server error and
      failure red, pending gray. Hues from the validated palette; the status text in lists carries the class too. */
   --viz-http-2xx: #1baf7a;
@@ -217,6 +225,13 @@
     --viz-strictmode: #20a89b;
     --viz-inflate: #d9a824;
     --stall-wash: rgba(214, 78, 87, 0.12);
+
+    /* Perfetto main-thread scheduler states (#90): cerulean-teal IO wait (≥ 8.1:1 on dark surfaces). */
+    --viz-thread-running: #3cc26a;
+    --viz-thread-runnable: #f0a420;
+    --viz-thread-io: #4cc3e0;
+    --viz-thread-io-wash: rgba(76, 195, 224, 0.16);
+    --viz-thread-sleeping: #343a45;
 
     --viz-http-2xx: #199e70;
     --viz-http-3xx: #3987e5;
