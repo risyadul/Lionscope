@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import androidx.navigation.NavController
+import io.github.risyadul.lionscope.probe.TimelineRecorder
 import java.lang.ref.WeakReference
 
 internal const val LOG_TAG = "Lionscope"
@@ -44,8 +45,15 @@ internal object LionscopeRuntime {
     ) {
         try {
             val app = context.applicationContext as? Application ?: return
-            if (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
-            if (processName() != app.packageName) return
+            if (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
+                TimelineRecorder.shared.markIneligible()
+                return
+            }
+            if (processName() != app.packageName) {
+                TimelineRecorder.shared.markIneligible()
+                return
+            }
+            TimelineRecorder.shared.confirmMainProcess()
             install(app, initializerUptimeMs, initializerWallMs)
         } catch (t: Throwable) {
             try {
@@ -100,20 +108,23 @@ internal object LionscopeRuntime {
         // First: a composition can only be inspected if inspection was on when it was first composed.
         ComposeSupport.install(app)
         val processName = ProcessInfo.currentProcessName() ?: app.packageName
-        val deviceLink = DeviceLink(helloLine = { nonce ->
-            val monoNs = System.nanoTime()
-            val wallMs = System.currentTimeMillis()
-            DeviceMessages.hello(
-                packageName = app.packageName,
-                processName = processName,
-                pid = Process.myPid(),
-                apiLevel = Build.VERSION.SDK_INT,
-                deviceWallMs = wallMs,
-                refreshRateHz = defaultRefreshRate(app),
-                nonce = nonce,
-                anchor = ClockAnchor(monoNs, wallMs),
-            )
-        })
+        val deviceLink = DeviceLink(
+            helloLine = { nonce ->
+                val monoNs = System.nanoTime()
+                val wallMs = System.currentTimeMillis()
+                DeviceMessages.hello(
+                    packageName = app.packageName,
+                    processName = processName,
+                    pid = Process.myPid(),
+                    apiLevel = Build.VERSION.SDK_INT,
+                    deviceWallMs = wallMs,
+                    refreshRateHz = defaultRefreshRate(app),
+                    nonce = nonce,
+                    anchor = ClockAnchor(monoNs, wallMs),
+                )
+            },
+            suppressV16ScreenResend = { TimelineRecorder.shared.hasPendingStartupScreenVisits() },
+        )
         val main = HandlerScheduler(Handler(Looper.getMainLooper()))
         val ownership = AppOwnership(app.packageName)
         lateinit var screens: ScreenTracker
@@ -162,6 +173,7 @@ internal object LionscopeRuntime {
             layoutEvents = layouts,
             periodicFallback = frames == null,
             ownership = ownership,
+            onVisitChanged = TimelineRecorder.shared::onScreenTransition,
         )
         // Built before any registration: a failure here leaves the SDK without diagnostics, never half-registered.
         val diagnostics = try {
@@ -206,6 +218,7 @@ internal object LionscopeRuntime {
         savedState?.let(app::registerActivityLifecycleCallbacks)
         startup?.let(app::registerActivityLifecycleCallbacks)
         NetworkCapture.shared.attach(deviceLink)
+        TimelineRecorder.shared.attach(deviceLink)
         link = deviceLink // Set before start(): a failed start must not lead to double registration on retry.
         deviceLink.start()
         Lionscope.installed = true

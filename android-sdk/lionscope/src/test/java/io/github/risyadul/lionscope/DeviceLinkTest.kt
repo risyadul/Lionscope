@@ -344,6 +344,122 @@ class DeviceLinkTest {
         assertEquals(null, DeviceLink.encode(event, null))
         assertTrue(DeviceLink.encode(event, 6)!!.contains("\"kind\":\"destination\""))
         assertTrue(DeviceLink.encode(method.newInstance(1L, null), null)!!.contains("\"screen\":null"))
+
+        val v16Ctor = DeviceLink::class.java.declaredClasses.single { it.simpleName == "ScreenEvent" }
+            .getDeclaredConstructor(
+                Long::class.javaPrimitiveType,
+                ScreenRef::class.java,
+                Int::class.javaObjectType,
+                Long::class.javaObjectType,
+            ).apply { isAccessible = true }
+        val v16Event = v16Ctor.newInstance(1L, destination, 3, 999_000_000L)
+        val encodedV15 = DeviceLink.encode(v16Event, DEVICE_PROTOCOL_V15)!!
+        assertFalse(encodedV15.contains("\"visit\""))
+        assertFalse(encodedV15.contains("\"monoNs\""))
+        val encodedV16 = DeviceLink.encode(v16Event, DEVICE_PROTOCOL_V16)!!
+        assertTrue(encodedV16.contains("\"visit\":3"))
+        assertTrue(encodedV16.contains("\"monoNs\":\"999000000\""))
+    }
+
+    @Test(timeout = 20_000)
+    fun linksBelowV16KeepPreWelcomeScreenStampedAtConnectTimeWithoutResendingAfterWelcome() {
+        localServer().use { server ->
+            var now = 1_000L
+            val link = DeviceLink(
+                helloLine = { hello },
+                port = server.localPort,
+                clock = { now },
+                policy = ReconnectPolicy(now, Backoff(longArrayOf(50))),
+                heartbeatIntervalMs = 200,
+            )
+            // Transition occurred at t=1_000; connect happens later at t=9_000.
+            link.onScreen(ts = 1_000L, screen = home, visit = 2, monoNs = 100_000_000L)
+            now = 9_000L
+            link.start()
+
+            server.accept().use { client ->
+                val input = client.reader()
+                assertEquals(hello, input.readLine())
+                val preWelcome = TestJson.parse(input.readLine()) as Map<*, *>
+                assertEquals("screen", preWelcome["type"])
+                assertEquals(9_000.0, preWelcome["ts"])
+                assertEquals("homepage", (preWelcome["screen"] as Map<*, *>)["name"])
+                assertNull(preWelcome["visit"])
+                assertNull(preWelcome["monoNs"])
+
+                client.reply("{\"type\":\"welcome\",\"protocolVersion\":$DEVICE_PROTOCOL_V15,\"mode\":\"session\"}")
+                waitFor { link.isWelcomed }
+
+                // Non-destination screen must NOT be resent after welcome on links older than v16.
+                link.send("{\"type\":\"after_welcome\"}")
+                assertEquals("after_welcome", input.readUntil { it["type"] != "heartbeat" }["type"])
+            }
+        }
+    }
+
+    @Test(timeout = 20_000)
+    fun v16ConnectAndReconnectStampResentScreenAtCurrentTimeWithVisitId() {
+        localServer().use { server ->
+            var now = 1_000L
+            var mono = 100_000_000L
+            val link = DeviceLink(
+                helloLine = { hello },
+                port = server.localPort,
+                clock = { now },
+                nanoTime = { mono },
+                policy = ReconnectPolicy(now, Backoff(longArrayOf(50))),
+                heartbeatIntervalMs = 200,
+            )
+            // App transitioned to `home` at t=1_000 / mono=100ms, visit=3.
+            link.onScreen(ts = 1_000L, screen = home, visit = 3, monoNs = 100_000_000L)
+
+            // First v16 connect at t=5_000 / mono=5_000ms (session), then same-session reconnect at t=12_000 / mono=12_000ms
+            // (inspect and session): each resend must carry the current send-time ts/monoNs, never stale t=1_000 / 100ms.
+            val scenarios = listOf(
+                Triple("session", 5_000L, 5_000_000_000L),
+                Triple("session", 12_000L, 12_000_000_000L),
+                Triple("inspect", 19_000L, 19_000_000_000L),
+            )
+            now = scenarios[0].second
+            mono = scenarios[0].third
+            link.start()
+
+            for ((index, scenario) in scenarios.withIndex()) {
+                val (mode, expectedTs, expectedMono) = scenario
+                now = expectedTs
+                mono = expectedMono
+                server.accept().use { client ->
+                    val input = client.reader()
+                    assertEquals(hello, input.readLine())
+                    val preWelcome = TestJson.parse(input.readLine()) as Map<*, *>
+                    assertEquals("screen", preWelcome["type"])
+                    assertEquals(expectedTs.toDouble(), preWelcome["ts"])
+                    assertNull(preWelcome["visit"])
+
+                    client.reply("{\"type\":\"welcome\",\"protocolVersion\":$DEVICE_PROTOCOL_V16,\"mode\":\"$mode\"}")
+                    waitFor { link.isWelcomed }
+
+                    link.send("{\"type\":\"after_welcome_$index\"}")
+                    val postWelcomeScreens = ArrayList<Map<*, *>>()
+                    while (true) {
+                        val msg = TestJson.parse(input.readLine() ?: error("stream closed")) as Map<*, *>
+                        if (msg["type"] == "heartbeat") continue
+                        if (msg["type"] == "after_welcome_$index") break
+                        if (msg["type"] == "screen") postWelcomeScreens += msg
+                    }
+                    assertEquals("expected one post-welcome v16 screen on $mode connect #$index", 1, postWelcomeScreens.size)
+                    assertEquals("homepage", (postWelcomeScreens[0]["screen"] as Map<*, *>)["name"])
+                    assertEquals(expectedTs.toDouble(), postWelcomeScreens[0]["ts"])
+                    assertEquals(3.0, postWelcomeScreens[0]["visit"])
+                    assertEquals(expectedMono.toString(), postWelcomeScreens[0]["monoNs"])
+                }
+                waitFor { !link.isConnected }
+                if (index + 1 < scenarios.size) {
+                    now = scenarios[index + 1].second
+                    mono = scenarios[index + 1].third
+                }
+            }
+        }
     }
 
     @Test(timeout = 20_000)

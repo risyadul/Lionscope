@@ -46,6 +46,8 @@ internal class ScreenTracker(
     hooksFactory: (ScreenTracker) -> FragmentHooks? = ::createFragmentHooks,
     private val clock: () -> Long = System::currentTimeMillis,
     ownership: AppOwnership = AppOwnership(),
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val onVisitChanged: ((ts: Long, screen: ScreenRef?, visit: Int?, monoNs: Long) -> Unit)? = null,
 ) : Application.ActivityLifecycleCallbacks {
     private val resolver = ScreenResolver(ownership)
     private val fragmentHooks: FragmentHooks? = try {
@@ -75,7 +77,13 @@ internal class ScreenTracker(
 
     @Volatile
     private var lastScreen: ScreenRef? = null
+    private var nextVisitId = 0
     private var wasForeground = false
+
+    /** Monotonically increasing visit id of the currently active screen (null while in background / none). */
+    @Volatile
+    var currentVisitId: Int? = null
+        private set
 
     init {
         link.addWelcomeListener { main.post(welcomeChanged) }
@@ -159,7 +167,12 @@ internal class ScreenTracker(
         if (screen?.kind == ScreenKind.ACTIVITY) target?.let { destinations?.screenFor(it) }?.let { screen = it }
         if (screen == lastScreen) return
         lastScreen = screen
-        link.onScreen(clock(), screen)
+        val ts = clock()
+        val monoNs = nanoTime().coerceAtLeast(0L)
+        val visit = if (screen != null) ++nextVisitId else null
+        currentVisitId = visit
+        onVisitChanged?.invoke(ts, screen, visit, monoNs)
+        link.onScreen(ts, screen, visit, monoNs)
         layoutEvents?.onScreenChanged(screen, target)
     }
 

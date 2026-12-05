@@ -104,6 +104,8 @@ export interface DashboardState {
   events: TimelineEvent[];
   /** Top-screen spans from the in-app SDK, ascending by `start`; only the last can be open. */
   screens: ScreenSpan[];
+  /** Monotonic counter bumped on each authoritative `screens` resync so visit views refresh even at unchanged length. */
+  screensResyncSeq: number;
   /** SDK FrameMetrics aggregated per 500 ms bucket. */
   breakdown: FrameBreakdownSample[];
   /** Main-thread stalls from the SDK watchdog, ascending by start; starts are unique. */
@@ -255,6 +257,7 @@ export function createInitialState(): DashboardState {
     logs: [],
     events: [],
     screens: [],
+    screensResyncSeq: 0,
     breakdown: [],
     stalls: [],
     strictMode: [],
@@ -680,6 +683,26 @@ function applyScreen(state: DashboardState, span: ScreenSpan, now: number): Dash
 }
 
 /**
+ * Replaces `screens` with an authoritative server resync (e.g. after a Protocol 16 startup replay
+ * discards or lowers an open pre-welcome placeholder) without resetting any live metric buffers.
+ */
+function applyScreensResync(
+  state: DashboardState,
+  spans: readonly ScreenSpan[],
+  now: number,
+): DashboardState {
+  const next = capSpans(spans.map((span) => ({ ...span })).sort((a, b) => a.start - b.start));
+  const latest = next[next.length - 1];
+  const reference = latest !== undefined ? Math.min(latest.start, now + FUTURE_SLACK_MS) : null;
+  return pruneAll({
+    ...state,
+    screens: next,
+    screensResyncSeq: state.screensResyncSeq + 1,
+    latestTs: reference !== null ? advance(state, reference) : state.latestTs,
+  });
+}
+
+/**
  * Stalls and violations slot in by time. One that claims to start more than `FUTURE_SLACK_MS` past the
  * laptop clock is bogus (both are reported after the fact): it is dropped, so it can't sit in the buffer
  * ahead of every real one or drag the window (and pruning) past the present.
@@ -837,6 +860,8 @@ export function applyServerMessageAt(state: DashboardState, msg: ServerMessage, 
     }
     case 'screen':
       return applyScreen(state, msg.span, now);
+    case 'screens':
+      return applyScreensResync(state, msg.screens, now);
     case 'breakdown':
       return applyMetric(state, 'breakdown', msg.sample);
     case 'stall':

@@ -44,6 +44,7 @@ internal class FakeLink : LinkPort {
     private val viewEditListeners = ArrayList<(GatewayMessage) -> Unit>()
     private val storageListeners = ArrayList<(GatewayMessage) -> Unit>()
     val screens = ArrayList<ScreenRef?>()
+    val screenEvents = ArrayList<ScreenEventRecord>()
     val foreground = ArrayList<Boolean>()
     val v2Lines = ArrayList<String>()
     val v3Lines = ArrayList<String>()
@@ -61,9 +62,13 @@ internal class FakeLink : LinkPort {
     val v11Items = CopyOnWriteArrayList<DeviceLink.V2Item>()
     val v15Lines = ArrayList<String>()
     val v15Items = ArrayList<DeviceLink.V2Item>()
+    val v16Lines = CopyOnWriteArrayList<String>()
+    val v16Items = CopyOnWriteArrayList<DeviceLink.V2Item>()
     var failure: Throwable? = null
     /** [dropConnection] calls (the connection-drop hook). */
     var drops = 0
+    /** [resendCurrentScreen] calls (fallback when deferred startup replay does not send screens). */
+    var currentScreenResends = 0
     /** Thrown by [sendV7] (a link that fails while the interceptor records). */
     var v7Failure: Throwable? = null
 
@@ -78,9 +83,14 @@ internal class FakeLink : LinkPort {
     override var connection = 0
         private set
 
-    override fun onScreen(ts: Long, screen: ScreenRef?) {
+    override fun onScreen(ts: Long, screen: ScreenRef?, visit: Int?, monoNs: Long?) {
         failure?.let { throw it }
         screens += screen
+        screenEvents += ScreenEventRecord(ts, screen, visit, monoNs)
+    }
+
+    override fun resendCurrentScreen() {
+        currentScreenResends++
     }
 
     override fun setForeground(foreground: Boolean) {
@@ -177,6 +187,21 @@ internal class FakeLink : LinkPort {
         encode()?.let { v15Lines += it }
     }
 
+    /** Optional hook invoked right after each v16 line is recorded (for race/ordering tests). */
+    var onV16Line: ((String) -> Unit)? = null
+
+    /** Encodes right away; dropped unless v16 and server-verified like the real link. */
+    override fun sendV16(sizeHint: Int, encode: () -> String?) {
+        if ((negotiatedVersion ?: 0) < DEVICE_PROTOCOL_V16 || !isServerVerified) return
+        v16Items += DeviceLink.V2Item(sizeHint, DEVICE_PROTOCOL_V16, encode)
+        encode()?.let {
+            v16Lines += it
+            onV16Line?.invoke(it)
+        }
+    }
+
+    data class ScreenEventRecord(val ts: Long, val screen: ScreenRef?, val visit: Int?, val monoNs: Long?)
+
     fun inspect(requestId: Int) {
         inspectListeners.forEach { it(requestId) }
     }
@@ -201,6 +226,13 @@ internal class FakeLink : LinkPort {
         if (welcomed) connection++
         listeners.forEach { it(welcomed) }
         if (!inspectOnly) sessionListeners.forEach { it(welcomed) }
+    }
+
+    /** Simulates a link losing verification before [welcome](false) fires `sessionListeners`. */
+    fun clearVerificationBeforeSessionEnd() {
+        isWelcomed = false
+        negotiatedVersion = null
+        isServerVerified = false
     }
 
     fun config(options: SdkOptions) {

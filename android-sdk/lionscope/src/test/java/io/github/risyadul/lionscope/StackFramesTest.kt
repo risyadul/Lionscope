@@ -54,6 +54,8 @@ class StackFramesTest {
         val mapped = StackFrames.map(
             stackOf(
                 "io.github.risyadul.lionscope.ScreenNames.nameOf",
+                "io.github.risyadul.lionscope.probe.Probe.o",
+                "io.github.risyadul.lionscope.hooks.UrlHooks.openConnection",
                 "io.github.risyadul.lionscope.ScreenTracker\$emitRunnable\$1.run",
                 "io.github.risyadul.lionscope.sample.SlowWork.blockMainThread",
                 "io.github.risyadul.lionscope.FrameTracker.onFrame",
@@ -63,9 +65,9 @@ class StackFramesTest {
         assertEquals(
             listOf(
                 StackFrames.SDK_FRAME,
-                StackFrame("io.github.risyadul.lionscope.sample.SlowWork", "blockMainThread", "F.kt", 3, inApp = true),
+                StackFrame("io.github.risyadul.lionscope.sample.SlowWork", "blockMainThread", "F.kt", 5, inApp = true),
                 StackFrames.SDK_FRAME,
-                StackFrame("android.os.Looper", "loop", "F.kt", 5, inApp = false),
+                StackFrame("android.os.Looper", "loop", "F.kt", 7, inApp = false),
             ),
             mapped.frames,
         )
@@ -75,9 +77,10 @@ class StackFramesTest {
         )
     }
 
-    /** The SDK-frame rule relies on it: every SDK class lives directly in the SDK package, none in a sub-package. */
+    /** The SDK-frame rule relies on it: every SDK class lives in the root SDK package or an owned SDK subpackage. */
     @Test
-    fun everySdkClassIsInTheFlatPackage() {
+    fun everySdkClassIsInAnOwnedSdkPackage() {
+        val allowedSubpackages = setOf("probe", "hooks", "internal")
         val codeSource = checkNotNull(checkNotNull(Lionscope::class.java.protectionDomain).codeSource)
         val root = File(codeSource.location.toURI())
         val entries = if (root.isDirectory) {
@@ -89,9 +92,14 @@ class StackFramesTest {
         assertTrue("no SDK classes found under $root", sdk.size > 20)
         for (entry in sdk) {
             val relative = entry.removePrefix("io/github/risyadul/lionscope/")
-            assertFalse("$entry is in a sub-package", relative.contains('/'))
+            val slash = relative.indexOf('/')
+            if (slash >= 0) {
+                val sub = relative.substring(0, slash)
+                assertTrue("$entry is in an unexpected sub-package '$sub'", sub in allowedSubpackages)
+            }
             assertTrue(entry, StackFrames.isSdkClass(entry.removeSuffix(".class").replace('/', '.')))
         }
+        assertFalse(StackFrames.isSdkClass("io.github.risyadul.lionscope.sample.MainActivity"))
     }
 
     @Test

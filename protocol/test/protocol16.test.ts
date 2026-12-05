@@ -29,6 +29,7 @@ const lines = (name: string) =>
 
 const DEVICE_LINES = lines('device-messages.ndjson');
 const STORAGE_V16_LINES = lines('storage-v16-results.ndjson');
+const RECORDER_LINES = lines('recorder-messages.ndjson');
 
 describe('protocol 16 constants and golden fixtures', () => {
   it('announces protocol 16 and separates v15 vs v16 database caps', () => {
@@ -131,6 +132,90 @@ describe('protocol 16 constants and golden fixtures', () => {
         unnegotiated: { type: parsed.type, since: DEVICE_PROTOCOL_V16 },
       });
     }
+  });
+
+  it('parses the SDK recorder encoder fixture for both resolved and unresolved method ids', () => {
+    expect(RECORDER_LINES).toHaveLength(6);
+    const parsed = RECORDER_LINES.map((line) => {
+      const result = parseDeviceMessage(line, DEVICE_PROTOCOL_V16);
+      expect(result.ok, `${line}: ${result.ok ? '' : result.error}`).toBe(true);
+      return result.ok ? result.value : null;
+    });
+
+    // Resolved startup spans + methodStats
+    expect(parsed[2]).toMatchObject({
+      type: 'spans',
+      seq: 1,
+      dropped: 0,
+      spans: [
+        {
+          id: 1,
+          visit: 1,
+          sectioned: true,
+          startup: true,
+          kind: 'api',
+          name: 'GET /catalog',
+          lib: 'com.squareup.okhttp3:okhttp',
+          ref: { http: 15 },
+        },
+        {
+          id: 2,
+          parent: 3,
+          startup: true,
+          kind: 'method',
+          name: 'com.example.shop.CatalogVm.parse()V',
+          lib: 'com.example.shop',
+          thread: 'main',
+        },
+        {
+          id: 3,
+          startup: true,
+          kind: 'method',
+          name: 'com.example.shop.CatalogVm.load()V',
+          lib: 'com.example.shop',
+          thread: 'main',
+        },
+      ],
+    });
+    expect(parsed[3]).toMatchObject({
+      type: 'methodStats',
+      visit: 1,
+      truncated: false,
+      calls: 3,
+      probeNsPerCall: 4.6,
+      rows: [
+        { lib: 'com.example.shop', method: 'com.example.shop.CatalogVm.load()V', count: 1 },
+        { lib: 'com.example.shop', method: 'com.example.shop.CatalogVm.parse()V', count: 2 },
+      ],
+    });
+
+    // Unresolved live spans + methodStats (#<signed-int>, row.lib = "unknown", span.lib omitted)
+    expect(parsed[4]).toMatchObject({
+      type: 'spans',
+      seq: 2,
+      dropped: 0,
+      spans: [
+        { id: 4, kind: 'method', name: '#4242', thread: 'main' },
+        { id: 5, kind: 'method', name: '#-9001', thread: 4125 },
+      ],
+    });
+    const unresolvedBatch = parsed[4];
+    expect(unresolvedBatch?.type).toBe('spans');
+    if (unresolvedBatch?.type === 'spans') {
+      expect(unresolvedBatch.spans[0]).not.toHaveProperty('lib');
+      expect(unresolvedBatch.spans[1]).not.toHaveProperty('lib');
+    }
+    expect(parsed[5]).toMatchObject({
+      type: 'methodStats',
+      visit: 2,
+      truncated: false,
+      calls: 3,
+      probeNsPerCall: 4.6,
+      rows: [
+        { lib: 'unknown', method: '#-9001', count: 1, totalNs: '18000000', maxNs: '18000000' },
+        { lib: 'unknown', method: '#4242', count: 2, totalNs: '7000000', maxNs: '6000000' },
+      ],
+    });
   });
 });
 

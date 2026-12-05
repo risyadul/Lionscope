@@ -21,6 +21,7 @@ const SERVER_MESSAGE_TYPES: ReadonlySet<ServerMessageType> = new Set<ServerMessa
   'event',
   'eventRemoved',
   'screen',
+  'screens',
   'breakdown',
   'stall',
   'strictmode',

@@ -78,11 +78,13 @@ fun Test.lionscopeTestInputs() {
     systemProperty("lionscope.fixtures", fixtures.absolutePath)
     // Lionscope.VERSION must equal the version this build publishes.
     systemProperty("lionscope.version", project.version.toString())
-    // The no-op artifact's classes, for the API parity test (loaded in their own class loader).
-    dependsOn(":lionscope-noop:compileReleaseKotlin")
-    val noopClasses = rootProject.file("lionscope-noop/build/tmp/kotlin-classes/release")
-    inputs.dir(noopClasses)
-    systemProperty("lionscope.noopClasses", noopClasses.absolutePath)
+    // The no-op artifact's classes (Kotlin and Java), for the API parity test (loaded in their own class loader).
+    dependsOn(":lionscope-noop:compileReleaseKotlin", ":lionscope-noop:compileReleaseJavaWithJavac")
+    val noopKotlinClasses = rootProject.file("lionscope-noop/build/tmp/kotlin-classes/release")
+    val noopJavaClasses = rootProject.file("lionscope-noop/build/intermediates/javac/release/compileReleaseJavaWithJavac/classes")
+    inputs.dir(noopKotlinClasses)
+    inputs.dir(noopJavaClasses)
+    systemProperty("lionscope.noopClasses", listOf(noopKotlinClasses.absolutePath, noopJavaClasses.absolutePath).joinToString(File.pathSeparator))
     // Both manifests, for the link key receiver's declaration (and its absence from the no-op artifact).
     val manifest = file("src/main/AndroidManifest.xml")
     val noopManifest = rootProject.file("lionscope-noop/src/main/AndroidManifest.xml")

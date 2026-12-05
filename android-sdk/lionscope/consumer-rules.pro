@@ -22,6 +22,11 @@
     public void addOnReportDrawnListener(kotlin.jvm.functions.Function0);
 }
 
+# Plugin-generated build info and library table are read reflectively when the Gradle plugin is applied.
+-dontwarn io.github.risyadul.lionscope.internal.**
+-keep class io.github.risyadul.lionscope.internal.LionscopeBuildInfo { public static final java.lang.String *; }
+-keep class io.github.risyadul.lionscope.internal.LionscopeLibraries { public static *; }
+
 # OkHttp is compileOnly: only Lionscope.okHttpInterceptor() and its classes use it, so apps without OkHttp (which never
 # call it) must still shrink without missing-class errors.
 -dontwarn okhttp3.**
