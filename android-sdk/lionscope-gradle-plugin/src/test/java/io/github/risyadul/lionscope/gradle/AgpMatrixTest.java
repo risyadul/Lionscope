@@ -67,6 +67,10 @@ public class AgpMatrixTest {
                         "--build-cache")
                 .build();
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:assembleDebug").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeLibrariesDebug").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeBuildInfoDebug").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeMethodLabelsDebug").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeReportDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeCheckManifestDebug").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeCheckRelease").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, first.task(":app:lionscopeCheckReleaseBundle").getOutcome());
@@ -87,17 +91,25 @@ public class AgpMatrixTest {
                 second.getOutput().contains("Reusing configuration cache")
                         || second.getOutput().contains("Configuration cache entry reused"));
 
-        // Clean and rebuild plugin release checks to confirm build-cache hits.
+        // Clean and rebuild cacheable plugin tasks to confirm build-cache hits across all AGP versions.
         TestProjectBuilder.gradleRunner(projectDir, gradleVersion, ":app:clean", "--configuration-cache").build();
         BuildResult fromCache = TestProjectBuilder.gradleRunner(
                         projectDir,
                         gradleVersion,
+                        ":app:lionscopeLibrariesDebug",
+                        ":app:lionscopeBuildInfoDebug",
+                        ":app:lionscopeMethodLabelsDebug",
+                        ":app:lionscopeReportDebug",
                         ":app:lionscopeCheckRelease",
                         ":app:lionscopeCheckReleaseBundle",
                         ":app:lionscopeCheckManifestDebug",
                         "--configuration-cache",
                         "--build-cache")
                 .build();
+        assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeLibrariesDebug").getOutcome());
+        assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeBuildInfoDebug").getOutcome());
+        assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeMethodLabelsDebug").getOutcome());
+        assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeReportDebug").getOutcome());
         assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeCheckRelease").getOutcome());
         assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":app:lionscopeCheckReleaseBundle").getOutcome());
         assertEquals(TaskOutcome.SUCCESS, fromCache.task(":app:lionscopeCheckManifestDebug").getOutcome());

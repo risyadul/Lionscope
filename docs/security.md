@@ -125,6 +125,27 @@
   thread, and drops one whose connection ended before it ran. The SDK only calls the platform setters (and AppCompat's background tint),
   never other app code, though those setters can run the app's listeners; it never reads or sets the text of a
   password field, nor keeps it once a field it edited becomes one.
+- Perfetto system traces (API 29+): binary `TraceConfig` protobufs are encoded with `protobufjs` (direct dependency
+  pinned to 7.6.6) against a vendored subset of Perfetto v59.1 config protos (Apache-2.0) under
+  `server/src/perfetto/protos/`. Lionscope owns the config template and fills in only the validated target package
+  (`atrace_apps`, never `"*"`) and a bounded `duration_ms` cap (`5 000–120 000` ms); no raw config text is accepted
+  from callers. Lionscope never sets `persist.traced.enable`: when `traced` is off, capture fails with a typed error
+  naming the command for the user to run themselves. Traces are written to the fixed device path
+  `/data/misc/perfetto-traces/lionscope.pftrace`, pulled only after `/proc/<pid>` exits, capped at 128 MB per trace
+  and 3 captures / 256 MB total in a private mode-0700 temp directory (deleted on close), and removed (API 30+) or
+  overwritten with a ~0.1 s minimal trace (API 29) on the device. `capture_system_trace` requires **Agent device
+  control**; `get_system_trace` is read-only and never exposes host paths. The local HTTP capture routes
+  (`/api/system-trace`, `/api/system-trace/start`, `/api/system-trace/stop`) are dashboard routes guarded by
+  loopback Host and Origin checks (consistent with the local-trust model above) and are not gated by the agent
+  device-control permission. Parsing runs Perfetto's native
+  `trace_processor_shell` (v59.1, Apache-2.0, ~15 MB) one-shot in a child process with `--no-agent`, a clean
+  environment, a 10 s timeout, and an 8 MB per-capture parsed row cap (never long-lived HTTP server mode).
+  `trace_processor_shell` is downloaded over HTTPS only after a one-time user confirmation in the CLI
+  (`lionscope trace-processor install`) or the settings-guarded endpoint
+  `POST /api/system-trace/trace-processor/download` (`X-Lionscope-Settings: 1`, loopback Host, allowed Origin,
+  `{"confirm": true}`), never silently and never on an agent's request. Every download and execution is verified
+  against exact byte size and pinned SHA-256 before running; `LIONSCOPE_TRACE_PROCESSOR` overrides the cache and
+  skips downloading. See [System traces](features/system-trace.md).
 
 Permission administration (`/api/permissions`) requires an exact loopback Host/port and a custom settings
 header. Mutations additionally require JSON, an allowed dashboard Origin when present and at most 4096 bytes.

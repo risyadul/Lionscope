@@ -33,6 +33,9 @@ export const stopSessionTool = defineTool({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   async run(_args, ctx) {
     const serial = ctx.sessions.getSessionState().serial;
+    if (serial) {
+      await ctx.systemTrace?.abortCaptureOn(serial);
+    }
     const session = await ctx.sessions.stopSession();
     let deviceSettings:
       { restored: string[]; outstanding: string[]; errors?: string[]; note?: string } | undefined;

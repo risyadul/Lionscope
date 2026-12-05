@@ -86,11 +86,14 @@ sourceSets.named("main") {
 dependencies {
     // Compiled against the oldest supported AGP (8.0); AGP provides its own runtime API and ASM.
     compileOnly("com.android.tools.build:gradle-api:8.0.0")
+    compileOnly("org.ow2.asm:asm-commons:9.2")
 
-    testImplementation("junit:junit:4.13.2")
-    testImplementation(gradleTestKit())
     testImplementation("com.android.tools.build:gradle-api:8.0.0")
     testImplementation("org.ow2.asm:asm:9.7")
+    testImplementation("org.ow2.asm:asm-commons:9.7")
+    testImplementation("org.ow2.asm:asm-util:9.7")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation(gradleTestKit())
 }
 
 gradlePlugin {
@@ -166,6 +169,7 @@ fun Test.configureLionscopeTestDefaults() {
     systemProperty("lionscope.testKitDir", System.getenv("LIONSCOPE_TESTKIT_DIR") ?: "")
     systemProperty("lionscope.compatVersionsFile", compatVersionsFile.absolutePath)
     systemProperty("lionscope.compatReportDir", compatReportDir.get().asFile.absolutePath)
+    systemProperty("lionscope.updateGoldens", System.getProperty("lionscope.updateGoldens", "false"))
     val javaHome = javaToolchains.launcherFor {
         languageVersion.set(JavaLanguageVersion.of(17))
     }.map { it.metadata.installationPath.asFile.absolutePath }

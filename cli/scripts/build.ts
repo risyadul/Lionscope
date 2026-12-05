@@ -16,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { UI_HELPER_JAR_NAME } from '../../server/src/agent/uiHelperJar.ts';
+import { TRACE_PROCESSOR_VERSION } from '../../server/src/perfetto/traceProcessorManifest.ts';
 import { SCRCPY_VERSION } from '../../server/src/scrcpy/protocol.ts';
 
 const cliDir = fileURLToPath(new URL('..', import.meta.url));
@@ -27,6 +28,7 @@ const SCRCPY_JAR = `scrcpy-server-v${SCRCPY_VERSION}`;
 /** Lionscope's own UI helper (android-sdk/ui-helper, Apache-2.0 like the rest), likewise (resolveUiHelperJar). */
 const VENDORED = [SCRCPY_JAR, UI_HELPER_JAR_NAME].flatMap((file) => [file, `${file}.sha256`]);
 const vendorDir = path.join(repoDir, 'server', 'vendor');
+const perfettoProtosDir = path.join(repoDir, 'server', 'src', 'perfetto', 'protos');
 
 // ws loads these optional native addons inside try/catch; left external, the bundle runs without them.
 const OPTIONAL_NATIVE = ['bufferutil', 'utf-8-validate'];
@@ -99,11 +101,23 @@ function scrcpyNotice(): string {
   ].join('\n');
 }
 
+function perfettoNotice(): string {
+  return [
+    `Perfetto config protos@${TRACE_PROCESSOR_VERSION} (Apache-2.0)`,
+    '',
+    `dist/perfetto-protos/, vendored subset from https://github.com/google/perfetto/tree/${TRACE_PROCESSOR_VERSION}.`,
+    'Copyright (C) 2017-2026 The Android Open Source Project',
+    '',
+    readFileSync(path.join(repoDir, 'LICENSE'), 'utf8').trim(),
+  ].join('\n');
+}
+
 function thirdPartyNotices(packages: Iterable<PackageInfo>): string {
   const sections = [...packages]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((info) => `${info.name}@${info.version} (${info.license})\n\n${licenseText(info.dir)}`);
   sections.push(scrcpyNotice());
+  sections.push(perfettoNotice());
   return `Third-party software bundled in the lionscope package\n\n${sections.join(`\n\n${'-'.repeat(78)}\n\n`)}\n`;
 }
 
@@ -154,6 +168,7 @@ async function main(): Promise<void> {
   for (const file of VENDORED) {
     copyFileSync(path.join(vendorDir, file), path.join(cliDir, 'dist', file));
   }
+  cpSync(perfettoProtosDir, path.join(cliDir, 'dist', 'perfetto-protos'), { recursive: true });
   cpSync(dashboardDist, path.join(cliDir, 'dashboard'), { recursive: true });
   for (const file of ['LICENSE', 'NOTICE']) copyFileSync(path.join(repoDir, file), path.join(cliDir, file));
 

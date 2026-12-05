@@ -1,23 +1,29 @@
 # Configuration
 
-| Flag                       | Env var                   | Default        | Purpose                                                                    |
-| -------------------------- | ------------------------- | -------------- | -------------------------------------------------------------------------- |
-| `--foreground`             |                           | off            | Run the server in this terminal rather than starting a background instance |
-| `--port <port>`            | `LIONSCOPE_PORT`          | `8701`         | Dashboard HTTP + WebSocket port                                            |
-| `--device-port <port>`     | `LIONSCOPE_DEVICE_PORT`   | `8700`         | SDK gateway (TCP, NDJSON); reached via `adb reverse`                       |
-| `--adb <path>`             | `LIONSCOPE_ADB`           | auto           | Path to the `adb` binary                                                   |
-|                            | `LIONSCOPE_FFMPEG`        | auto           | Path to `ffmpeg` for host-side emulator H.264 encoding                     |
-| `--disable-device-control` |                           | enabled        | Disable agent device control; dashboard device controls are independent    |
-| `--disable-network-bodies` |                           | enabled        | Hide captured body text from agents; dashboard capture is independent      |
-| `--disable-storage-read`   |                           | enabled        | Disable Storage reads and writes in dashboard and tools                    |
-| `--disable-storage-write`  |                           | enabled        | Keep Storage read-only, including SQL tools                                |
-|                            | `LIONSCOPE_DASHBOARD_DIR` | auto           | Built dashboard to serve                                                   |
-|                            | `LIONSCOPE_STATE_DIR`     | `~/.lionscope` | Private background state and operational log directory                     |
+| Flag                       | Env var                     | Default        | Purpose                                                                    |
+| -------------------------- | --------------------------- | -------------- | -------------------------------------------------------------------------- |
+| `--foreground`             |                             | off            | Run the server in this terminal rather than starting a background instance |
+| `--port <port>`            | `LIONSCOPE_PORT`            | `8701`         | Dashboard HTTP + WebSocket port                                            |
+| `--device-port <port>`     | `LIONSCOPE_DEVICE_PORT`     | `8700`         | SDK gateway (TCP, NDJSON); reached via `adb reverse`                       |
+| `--adb <path>`             | `LIONSCOPE_ADB`             | auto           | Path to the `adb` binary                                                   |
+|                            | `LIONSCOPE_FFMPEG`          | auto           | Path to `ffmpeg` for host-side emulator H.264 encoding                     |
+|                            | `LIONSCOPE_TRACE_PROCESSOR` | auto           | Path to `trace_processor_shell` (skips cache and confirmed download)       |
+| `--disable-device-control` |                             | enabled        | Disable agent device control; dashboard device controls are independent    |
+| `--disable-network-bodies` |                             | enabled        | Hide captured body text from agents; dashboard capture is independent      |
+| `--disable-storage-read`   |                             | enabled        | Disable Storage reads and writes in dashboard and tools                    |
+| `--disable-storage-write`  |                             | enabled        | Keep Storage read-only, including SQL tools                                |
+|                            | `LIONSCOPE_DASHBOARD_DIR`   | auto           | Built dashboard to serve                                                   |
+|                            | `LIONSCOPE_STATE_DIR`       | `~/.lionscope` | Private background state and operational log directory                     |
 
 Flags win over environment variables. Without `LIONSCOPE_DASHBOARD_DIR`, the server serves the dashboard that
 ships next to it in the npm package, or `dashboard/dist` in a clone. Without `LIONSCOPE_FFMPEG`, the server
 probes `ffmpeg` on `PATH` for a working H.264 encoder, in this order: `h264_nvenc`, `libx264`, `h264_qsv`,
-`h264_vaapi`, then `h264_videotoolbox` on macOS. It automatically falls back to gRPC `PNG` if none works. There is no option to
+`h264_vaapi`, then `h264_videotoolbox` on macOS. It automatically falls back to gRPC `PNG` if none works. Without
+`LIONSCOPE_TRACE_PROCESSOR`, Lionscope looks for the SHA-256-verified Perfetto v59.1 `trace_processor_shell` cached
+under `~/.cache/lionscope/trace_processor/<sha256>/`, and downloads it only after one-time user confirmation via
+`lionscope trace-processor install` (or `POST /api/system-trace/trace-processor/download`). The built-in download
+ignores `HTTP_PROXY` / `HTTPS_PROXY`; on proxied or offline hosts, download the binary separately and set
+`LIONSCOPE_TRACE_PROCESSOR` to its path. There is no option to
 listen on anything but `127.0.0.1`.
 
 ## Background lifecycle

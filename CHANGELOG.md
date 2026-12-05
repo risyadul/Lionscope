@@ -14,6 +14,14 @@ All notable changes to Lionscope are documented here. The format is based on
   `{monoNs, wallMs}` clock anchors on `hello`, `heartbeat` and `spans`, optional `lib` and `startup` fields on
   `httpRequest`, and Storage database `lib`, `auto`, `untracked`, a 32-database cap on protocol 16 links (16 below),
   and `library` as a table read-only reason on protocol 16 (`unsupported:library` on older links).
+- Gradle plugin library table, shared hook pass, and build report (`io.github.risyadul.lionscope`): cacheable
+  `lionscopeLibraries<Variant>` task generating `io.github.risyadul.lionscope.internal.LionscopeLibraries` and
+  `libraries.json`, cacheable `lionscopeBuildInfo<Variant>` generating `LionscopeBuildInfo` with the merged manifest's
+  main process name, cache-safe `lionscopeMethodLabels<Variant>` id → label table (`method-labels.tsv`), shared hook
+  `AsmClassVisitorFactory` (separate from method probes, excluding Lionscope's own SDK packages) with exit-hook and
+  call-site ASM helpers and a golden-bytecode test harness, and cacheable `lionscopeReport<Variant>` build report
+  (hook counts, missed APM call sites, and unhooked libraries such as OkHttp 3 and Room 3). See
+  [The SDK](docs/sdk.md).
 - Gradle plugin skeleton `io.github.risyadul.lionscope` (`android-sdk/lionscope-gradle-plugin`) for Android application
   modules (AGP 8.0+): debuggable variant selection and name validation, strict version-matched `lionscope` /
   `lionscope-noop` dependency wiring (with `addDependencies` opt-out and missing-JitPack resolution error),
@@ -32,6 +40,17 @@ All notable changes to Lionscope are documented here. The format is based on
   10-minute window, reference-counted interned label and library tables (app vs AndroidX vs third-party display
   classification), `{monoNs, wallMs}` clock-anchor mapping (flagging messages without `monoNs` as `approximate`),
   and Protocol 16 library labels (`lib`, `startup`, `auto`, `untracked`) surfaced through Network and Storage.
+- Perfetto system trace capture on Android 10+ (API 29+, ADR 0005): server-owned binary `TraceConfig` encoded with
+  `protobufjs` (7.6.6) from vendored Perfetto v59.1 config protos, pre-flight `traced` check with typed
+  `traced_disabled` error (never setting `persist.traced.enable`), API gating (API 31+ with FrameTimeline; API
+  29–30 with SDK FrameMetrics jank and no app-against-system attribution; API 28 and below unsupported), adb
+  start/stop waiting for `/proc/<pid>` to exit before pulling the fixed `/data/misc/perfetto-traces/lionscope.pftrace`
+  file (deleted on API 30+, shrunk on API 29), pinned SHA-256-verified `trace_processor_shell` v59.1 resolver
+  downloading only after one-time user confirmation (`lionscope trace-processor install` or settings-guarded HTTP
+  endpoint; `LIONSCOPE_TRACE_PROCESSOR` override), one-shot version-tolerant PerfettoSQL queries, bounded
+  `SystemTraceStore` (3 captures / 256 MB on disk / 8 MB parsed rows in memory), HTTP endpoints
+  (`/api/system-trace`), and `capture_system_trace` / `get_system_trace` MCP tools. See
+  [System traces](docs/features/system-trace.md).
 - Bytecode-plugin compatibility harness (`android-sdk/lionscope-gradle-plugin` TestKit matrix and opt-in
   debug-only `-PsampleCompatPlugins` / `-PsampleCompatOrder` mode on `:sample`): tests
   `io.github.risyadul.lionscope` with Firebase Performance Monitoring, Sentry Android Gradle plugin, Hilt,

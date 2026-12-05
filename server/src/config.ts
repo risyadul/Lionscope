@@ -64,6 +64,7 @@ export const USAGE = `Usage: lionscope [options]
        lionscope stop|status [--port <port>]
        lionscope logs [--port <port>] [--follow]
        lionscope permissions [--disable-* | --allow-*] [--port <port>]
+       lionscope trace-processor status|install [--yes]
        lionscope mcp [options]
        lionscope query <tool> [--<arg> <value> ...] [--json '<arguments>'] [--port <port>]
 
@@ -78,6 +79,7 @@ Commands:
   status                Show whether the server is running and where its logs are
   logs                  Show the last 100 log lines; --follow (-f) watches new output
   permissions           Show or change saved permissions without restarting
+  trace-processor       Check or install the pinned Perfetto trace_processor_shell (one-time confirmation)
   mcp                   MCP server on stdin/stdout for AI agents: uses the Lionscope server running on
                         --port, or starts one in this process (the dashboard stays at http://localhost:<port>)
   query <tool>          Run one agent tool against the running server and print its JSON result

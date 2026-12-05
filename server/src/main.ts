@@ -5,6 +5,7 @@ import { exitOnShutdown, startLionscope } from './cli/serve.ts';
 import { loadConfig, parseCliArgs, SERVER_VERSION, USAGE } from './config.ts';
 import { errorMessage, log } from './log.ts';
 import { runPermissionsCommand } from './cli/permissionsCommand.ts';
+import { runTraceProcessorCommand } from './cli/traceProcessorCommand.ts';
 
 async function main(): Promise<void> {
   let argv = process.argv.slice(2);
@@ -15,6 +16,10 @@ async function main(): Promise<void> {
     return;
   }
   if (argv[0] === 'permissions') return runPermissionsCommand(argv.slice(1));
+  if (argv[0] === 'trace-processor') {
+    process.exitCode = await runTraceProcessorCommand(argv.slice(1));
+    return;
+  }
   if (argv[0] === 'stop' || argv[0] === 'status' || argv[0] === 'logs') {
     return runLifecycle(argv[0], argv.slice(1));
   }
