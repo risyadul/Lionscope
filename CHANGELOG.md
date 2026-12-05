@@ -26,9 +26,21 @@ All notable changes to Lionscope are documented here. The format is based on
   reversible **Wide Span Timeline** (thread swimlanes, synchronized span table with keyset paging, kind/thread/3P/
   duration/library/background filters, and docked Span/HTTP inspector linking to contextual Network detail and the
   Network workspace) over Profiler's centre canvas while recording continues.
+- Debug SDK recorder for Protocol 16 timelines (`lionscope` and `lionscope-noop`, ADR 0005): static, allocation-free
+  `Probe` ABI (`i()`/`o(start, id)` precise `nanoTime()` path, `ci()`/`co(start, id)` lazy coarse-clock path with
+  synchronous `nanoTime()` seeding, and `Probe.OFF` entered-while-off sentinel) and pass-through hook ABI stubs
+  (`OkHttpHooks`, `UrlHooks`, `RoomHooks`, `NavHooks`) with `lionscope-noop` parity (`NoopParityTest`); 65 536-slot
+  lock-free method table (75 % load stop with `untracked`/`truncated`) and off-main-thread per-visit aggregate diffs;
+  8 192-entry span ring with `dropped` tracking, internal semantic-span recording with API 29+ `Trace` sections
+  (`api`, `image`, `task`, `compose`, `custom`), and encode-time `MethodLabelResolver` seam (`#<id>` / `unknown`
+  fallback); zero-`Context`, zero-I/O process eligibility and 30 s startup buffer gated on verified Protocol 16
+  profiling sessions; warm-JIT overhead calibration (`probeNsPerCall`); monotonic screen `visit` ids and `monoNs`;
+  and shared resolved/unresolved encoder fixtures (`protocol/fixtures/recorder-messages.ndjson`). See
+  [The SDK](docs/sdk.md).
 - Device and dashboard wire protocol 16 (ADR 0005, wire contract, validators, Kotlin encoders/negotiation, and
-  golden fixtures; server stores and dashboard/MCP views follow in later changes): adds `spans` and `methodStats`
-  (with `truncated` and optional `calls`, `probeNsPerCall`, `untracked`), `screen.visit` and `screen.monoNs`,
+  golden fixtures; server stores and dashboard/MCP views follow in later changes): adds `spans`, `methodStats`
+  (with `truncated` and optional `calls`, `probeNsPerCall`, `untracked`), and the server-to-dashboard `screens`
+  resync message, `screen.visit` and `screen.monoNs`,
   `{monoNs, wallMs}` clock anchors on `hello`, `heartbeat` and `spans`, optional `lib` and `startup` fields on
   `httpRequest`, and Storage database `lib`, `auto`, `untracked`, a 32-database cap on protocol 16 links (16 below),
   and `library` as a table read-only reason on protocol 16 (`unsupported:library` on older links).
@@ -90,6 +102,15 @@ All notable changes to Lionscope are documented here. The format is based on
   method-timing probe bytecode transforms yet until the probe-injection issues land), nonce-tagged sample readiness
   marks, and a manual-trigger `.github/workflows/overhead.yml` workflow. See
   [Development](docs/development.md#overhead-harness).
+
+### Changed
+
+- Server and dashboard: upgrade a pre-welcome placeholder visit (and lower its open screen span's start when a
+  single-screen startup replay begins earlier) when the Protocol 16 visit id arrives, discard both the placeholder
+  visit and its open screen span on a multi-screen startup replay, broadcast an authoritative `screens` resync on both
+  single-screen start lowering and multi-screen placeholder discard so connected dashboards stay aligned and refresh
+  visit summaries without resetting live metric buffers, and clamp screen starts so they never precede the previous
+  closed visit's end.
 
 ## [0.14.0] - 2026-12-03
 
