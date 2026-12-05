@@ -52,8 +52,10 @@ Decided by the owner on 2026-12-05.
    manual APIs stay for apps without the plugin and keep working next to it.
 3. **What it injects.**
    1. **Network hooks:** an exit hook on `okhttp3.OkHttpClient.interceptors()` that returns the list with the
-      Lionscope interceptor last, and call-site hooks on `URL.openConnection()`, `openConnection(Proxy)` and
-      `openStream()` that wrap the returned connection (see [Network auto-capture](#network-auto-capture)).
+      Lionscope interceptor last, and call-site hooks on `URL.openConnection()`, `openConnection(Proxy)` (which
+      call the original method and wrap the returned connection) and `openStream()` (which calls
+      `openConnection()`, wraps the connection and returns `wrapper.getInputStream()`; see
+      [Network auto-capture](#network-auto-capture)).
    2. **Setup hooks:** an exit hook on `RoomDatabase.Builder.build()` that registers the database, and one on
       the `NavController` constructor that tracks it.
    3. **Semantic hooks** at known boundaries: SupportSQLite statement execution, `LayoutInflater.inflate` and
@@ -409,15 +411,18 @@ injected, so a later agent can call the same bodies.
   Instrumentation API cannot change, so the getter-style hook Android Studio uses at runtime is not available
   at build time; this is the one place the plugin rewrites call sites. `URL.openConnection()`,
   `openConnection(Proxy)` and `openStream()` call sites become static calls to
-  `io.github.risyadul.lionscope.hooks.UrlHooks`, which call the original method and wrap the result in a
-  delegating `HttpURLConnection`/`HttpsURLConnection`. The wrapper records method, URL, headers, timings,
-  sizes and failures, with bounded tee streams that follow the existing body policy. Only `HttpURLConnection`
-  results are wrapped; `file:`, `jar:` and `content:` URLs pass through untouched. The wrapper delegates every
-  method, including the HTTPS-only ones (`setSSLSocketFactory`, `setHostnameVerifier`, `getCipherSuite`, …)
-  and the streaming modes (`setChunkedStreamingMode`, `setFixedLengthStreamingMode`). If wrapping fails, the
-  original connection is returned. Call sites in every class are rewritten, including `kotlin.io`
-  (`URL.readText()` calls `openStream()` inside the stdlib), whatever the probe scope. The spike rewrote and
-  counted the two `openConnection` forms only; neither `openStream()` nor the wrapper was built.
+  `io.github.risyadul.lionscope.hooks.UrlHooks`: the two `openConnection` hooks call the original method and
+  wrap an `HttpURLConnection`/`HttpsURLConnection` result in a delegating wrapper, while `openStream()` opens a
+  wrapped connection through `openConnection()` and returns `wrapper.getInputStream()` (finalizing any 4xx/5xx
+  response if `getInputStream()` throws, since the caller holds no connection reference). The wrapper records
+  method, URL, headers, timings, sizes and failures, with bounded tee streams that follow the existing body
+  policy. Only `HttpURLConnection` results are wrapped; `file:`, `jar:` and `content:` URLs pass through
+  untouched. The wrapper delegates every method, including the HTTPS-only ones (`setSSLSocketFactory`,
+  `setHostnameVerifier`, `getCipherSuite`, …) and the streaming modes (`setChunkedStreamingMode`,
+  `setFixedLengthStreamingMode`). If wrapping fails, the original connection is returned. Call sites in every
+  class are rewritten, including `kotlin.io` (`URL.readText()` calls `openStream()` inside the stdlib),
+  whatever the probe scope. The spike rewrote and counted the two `openConnection` forms only; neither
+  `openStream()` nor the wrapper was built.
 - **Still not captured:** Cronet, Ktor's CIO engine, WebView, gRPC's own transports, native code, and
   `HttpURLConnection` opened inside platform classes or through reflection.
 - **Startup requests.** `NetworkCapture` stays inactive until a verified profiling session starts (a welcomed

@@ -44,6 +44,51 @@ does not bring OkHttp; the app's own is used. Added last, the capture sees what 
 logging) send, and mocked responses go back through them. Added with `addNetworkInterceptor` instead, it records
 but never mocks.
 
+**Automatic `HttpURLConnection` capture (Gradle plugin, unreleased).** With the `io.github.risyadul.lionscope`
+Gradle plugin applied to debug builds, `URL.openConnection()`, `URL.openConnection(Proxy)` and `URL.openStream()`
+call sites across the app and third-party libraries (including `kotlin.io` for `URL.readText()`) are rewritten to
+`io.github.risyadul.lionscope.hooks.UrlHooks`. `openConnection` wraps `HttpURLConnection` and `HttpsURLConnection`
+results in a delegating wrapper (preserving HTTPS-only methods such as `setSSLSocketFactory`,
+`setHostnameVerifier` and `getCipherSuite`, plus fixed-length and chunked streaming modes), and `openStream` opens
+a wrapped connection and returns its input stream. Non-HTTP URLs (`file:`, `jar:`, `content:`) pass through
+untouched. Request and response streams are teed with the same 64 KB text-body cap, gzip decoding, original-value
+/ legacy-redaction policy, and verified-session gate as OkHttp; on Protocol 16 links each exchange carries the
+calling library's `lib` label and emits a linked `api` span. Unclosed response streams finish when read to EOF,
+when exact `Content-Length` bytes are read, when `disconnect()` is called, or when reclaimed; exchanges stay open
+until stream close or `disconnect()` so late body reads after reading `responseCode`/headers are still captured.
+For headers-only exchanges where no stream is ever opened: a lazily started daemon reaper thread drains garbage-collected
+wrappers on its own (requiring no further `HttpURLConnection` activity), and any still-reachable headers-only exchange
+finalizes automatically after a 15 s idle timeout with headers timing and a body-not-captured marker (`text = null`;
+late reads opened within 15 s cancel the timeout and capture the full body, while streams opened after 15 s pass
+through uncaptured). A 64-entry pending cap (evicting idle exchanges before active streams) and graceful session-end
+flushing before the link closes finalize remaining exchanges so `api` spans never leak; abandoned opened streams use
+their last-read timestamp rather than reap time. Mocks apply to OkHttp requests only, not
+`HttpURLConnection`.
+
+**Third-party traffic and exclusions.** Automatic capture includes third-party SDK HTTP(S) traffic. Configure
+exclusions or per-call-site switches under `lionscope { network { ... } }`:
+
+- `excludePackages("com.example.analytics")` skips `HttpURLConnection` call-site rewrites for classes under those
+  package prefixes, and for OkHttp marks `OkHttpClient` instances constructed (`OkHttpClient.Builder.build()`,
+  `new OkHttpClient()`, or `OkHttpClient` subclasses) inside those packages so `OkHttpHooks.interceptors()` leaves
+  them unhooked (works identically for sync `execute()`, async `enqueue()`, and Retrofit when an excluded client is
+  passed explicitly). Clients derived via `excludedClient.newBuilder().build()` stay excluded even when derived from
+  app code; conversely, calling `appClient.newBuilder().build()` inside an excluded package marks the derived client
+  excluded (stripping any copied auto-interceptor) while leaving `appClient` captured. Shared or DI-provided
+  `OkHttpClient` instances built outside the excluded packages, and Retrofit's default client created internally by
+  `Retrofit.Builder().build()` without `.client(...)`, are not excluded (use `excludeHosts` to silence bodies for
+  those endpoints).
+- `excludeHosts("telemetry.example.com", "*.metrics.example.org")` accepts host-only patterns (no scheme or port)
+  and records matching exchanges for both `HttpURLConnection` and OkHttp as metadata only (method, URL, headers,
+  status, timings, body sizes/types and errors) without body text: request bodies are omitted whenever the
+  original request host matches (a 307/308 redirect from a non-excluded origin resends a request body already
+  captured for that origin), and response bodies are omitted whenever the original, final, or (for OkHttp) any
+  intermediate redirect hop matches.
+- `httpUrlConnection.set(false)` (or individual `urlOpenConnection`, `urlOpenConnectionProxy`, `urlOpenStream`
+  switches) turns off `HttpURLConnection` call-site rewriting for a build. When another bytecode APM plugin (such
+  as Firebase Performance) runs ahead of Lionscope, Lionscope skips already-instrumented `URL.openConnection()`
+  sites to avoid double-wrapping and lists the missed sites in `lionscopeReport<Variant>`.
+
 **What it captures.** Only while a profiling session runs (not on the Inspector's session-free link, and not
 without a dashboard: then it is a plain `chain.proceed`), and only on a link the SDK has verified as the real
 server (see [Security model](../security.md); the dashboard says when it couldn't). Bodies of text types (JSON, XML, `text/*`, forms,

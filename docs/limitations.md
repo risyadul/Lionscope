@@ -71,18 +71,47 @@
   (not 24-27): it runs after the save and before the stop is reported. API 23 profiling uses a `ps` fallback for
   process discovery and legacy `threadtime` logcat with a device-clock probe; newer APIs use epoch/PID filtering.
   SDK FrameMetrics and UI-helper tree operations require API 24.
-- **Network capture needs OkHttp.** With the Lionscope Gradle plugin (`io.github.risyadul.lionscope`, unreleased),
-  OkHttp 4.x and 5.x clients — including clients built inside third-party SDKs, Retrofit, Ktor's OkHttp engine, and
-  Coil/Glide's OkHttp integrations — are captured automatically without adding `Lionscope.okHttpInterceptor()` (without
-  the plugin, only `OkHttpClient` instances with `Lionscope.okHttpInterceptor()` are seen). Shaded OkHttp copies under
-  another package and OkHttp 3.x are not covered (4.12 and 5.4 are tested), and `HttpURLConnection`, Ktor's CIO engine,
-  Cronet, WebView, gRPC's own transports and native code are not. Automatic capture includes third-party SDK OkHttp
-  traffic; on protocol 16 links `lib` attribution uses Retrofit's `Invocation` tag or the synchronous caller stack and
-  stays omitted for unattributed async calls. A request body is captured only when it can safely be written twice (not
-  one-shot or duplex, with a known length up to 1 MB); a response the app closes before its end is shown as truncated.
-  Bodies are captured up to 64 KB and only for text types; Brotli and zstd bodies are not decoded. A response whose
-  body the app never reads to the end or closes stays pending. Mocks are applied by the interceptor itself, so they
-  answer only requests that go through it, and never when a manual interceptor was added with `addNetworkInterceptor`.
+- **Network capture coverage and limits.** With the `io.github.risyadul.lionscope` Gradle plugin (unreleased), both
+  OkHttp 4.x/5.x clients (including clients built inside third-party SDKs, Retrofit, Ktor's OkHttp engine, and
+  Coil/Glide's OkHttp integrations) and `HttpURLConnection` / `HttpsURLConnection` requests opened via
+  `URL.openConnection()`, `openConnection(Proxy)` and `openStream()` (including `kotlin.io` helpers such as
+  `URL.readText()` and third-party SDKs) are captured automatically without adding `Lionscope.okHttpInterceptor()`
+  (without the plugin, only `OkHttpClient` instances with `Lionscope.okHttpInterceptor()` are seen); non-HTTP URLs
+  (`file:`, `jar:`, `content:`) pass through untouched. Shaded OkHttp copies under another package, OkHttp 3.x
+  (4.12 and 5.4 are tested), Cronet, Ktor's CIO engine, WebView, gRPC's own transports, native code, and
+  `HttpURLConnection` opened inside Android platform classes or through reflection are not captured. Automatic
+  capture includes third-party SDK traffic unless excluded with `lionscope { network { excludePackages(...);
+excludeHosts(...) } }`. On protocol 16 links `lib` attribution uses Retrofit's `Invocation` tag or the caller
+  stack against `LionscopeLibraries` and stays omitted for unattributed async OkHttp calls. For OkHttp,
+  `excludePackages` marks clients constructed inside the excluded packages (and clients derived from them via
+  `newBuilder().build()`, even from app code; conversely, `appClient.newBuilder().build()` inside an excluded
+  package marks the derived client excluded while keeping `appClient` captured). It does not exclude a shared or
+  DI-provided `OkHttpClient` built outside those packages, nor a default `OkHttpClient` created internally by
+  Retrofit (`Retrofit.Builder().build()` without passing a client) or other wrappers outside the excluded prefix
+  (use `excludeHosts` to silence bodies for those endpoints). For OkHttp,
+  a request body is captured only when it can safely be written twice (not one-shot or duplex, with a known length
+  up to 1 MB); `HttpURLConnection` tees output streams directly (including chunked and fixed-length streaming modes)
+  up to 64 KB. Bodies are captured up to 64 KB and only for text types; Brotli and zstd bodies are not decoded. A
+  response the app closes before its end is shown as truncated. For OkHttp, a response whose body the app never
+  reads to the end or closes stays pending; `HttpURLConnection` exchanges stay open until stream close or
+  `disconnect()` so late body reads after reading `responseCode`/headers are still captured within 15 s, while a
+  lazily started daemon `ReferenceQueue` reaper finalizes garbage-collected wrappers/streams without further traffic,
+  still-reachable headers-only exchanges finalize after a 15 s idle timeout with headers timing and `text = null`
+  (streams opened later pass through uncaptured), pending `HttpURLConnection` exchanges are capped at 64, and
+  graceful session end flushes remaining exchanges before the link closes so abandoned connections do not leak memory
+  or open `api` spans. Abandoned opened streams record the timestamp of their last read rather than reap time. When
+  the 64-entry cap is exceeded, finished and oldest idle (unopened) exchanges are finalized first; only when more
+  than 64 active open streams run concurrently is the oldest active stream finalized early with its partial body
+  marked truncated. For `excludeHosts`, request bodies are gated on the original request host (because `httpRequest`
+  is sent before any redirect response arrives, a 307/308 redirect from a non-excluded origin to an excluded host
+  resends a request body already captured for that origin); response bodies are omitted whenever an exchange touches
+  an excluded host across redirects (OkHttp inspects every redirect hop via `priorResponse`, while
+  `HttpURLConnection` inspects the initial and final redirected host when redirects are followed internally). Mocks
+  are applied by the OkHttp interceptor itself, so they answer only OkHttp requests that go through it (never
+  `HttpURLConnection` and never when a manual interceptor was added with `addNetworkInterceptor`). When another
+  bytecode APM plugin (such as Firebase Performance) is applied before Lionscope and instruments
+  `URL.openConnection()`/`openStream()` first, Lionscope skips those already-instrumented sites to avoid
+  double-wrapping and lists them under missed call sites in `lionscopeReport<Variant>`.
 - **Storage edits are checked on API 28 and Room 2.7.2 only.** Other API levels, physical devices and Room 2.6.x
   have not been tried. Tables in a deferred foreign key are read-only, and edits are refused while the app leaves
   `PRAGMA defer_foreign_keys` on; any Lionscope read or edit switches that pragma off (see

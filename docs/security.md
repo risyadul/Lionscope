@@ -87,14 +87,21 @@
   inspect with Lionscope.
 - During a profiling session the SDK sends each Activity's saved-state size and, from 64 KB, the keys of its largest
   entries, the class names of their values and of the Fragments they belong to: never the values themselves.
-- With the Lionscope Gradle plugin (`io.github.risyadul.lionscope`, unreleased) or `Lionscope.okHttpInterceptor()`
-  in the app, the SDK also sends, during a profiling session only, each HTTP request's method, URL, headers, timings,
-  optional `lib` attribution label (protocol 16, from the build-time library table), and up to 64 KB of each text
-  body. With the Gradle plugin active (`lionscope.network.okhttp = true`, the default), this includes OkHttp 4.x/5.x
-  clients built inside third-party SDKs as well as app code. Negotiated device protocol 14 preserves original Network
-  values, including credentials; older links retain credential redaction (see [Network](features/network.md)). The
-  server still validates every field and its size. Copy cURL explicitly places the captured request, including
-  credentials, on the clipboard; it never executes it.
+- With the `io.github.risyadul.lionscope` Gradle plugin (unreleased) or `Lionscope.okHttpInterceptor()` in the app,
+  the SDK sends, during a profiling session only, each HTTP request's method, URL, headers, timings, optional `lib`
+  attribution label (protocol 16, from the build-time library table), and up to 64 KB of each text body. With the
+  Gradle plugin active (`lionscope.network.okhttp = true` and `lionscope.network.httpUrlConnection = true`, the
+  defaults), this includes third-party SDK OkHttp 4.x/5.x clients and `HttpURLConnection` / `HttpsURLConnection`
+  requests opened via `URL.openConnection()`, `openConnection(Proxy)` and `openStream()`. Use
+  `lionscope { network { excludePackages(...); excludeHosts(...) } }` to exclude specific third-party packages from
+  automatic capture (skipping `HttpURLConnection` call sites and marking `OkHttpClient` instances constructed in
+  those packages) or restrict selected hosts to metadata-only recording for both `HttpURLConnection` and OkHttp
+  (request bodies are omitted when the original request host is excluded — a 307/308 redirect from a non-excluded
+  origin resends a request body already captured for that origin — and response bodies are omitted whenever any
+  known redirect hop is excluded). Negotiated device protocol 14 preserves original Network values, including
+  credentials; older links retain credential redaction (see [Network](features/network.md)). The server still
+  validates every field and its size. Copy cURL explicitly places the captured request, including credentials, on
+  the clipboard; it never executes it.
   Unlike the other SDK data, network capture and mocks need proof that the listener on `127.0.0.1:8700` is the
   Lionscope server adb trusts: before welcoming the session's link, the server makes a random key for that app
   process and hands it over with `adb shell am broadcast` to the SDK's `LinkKeyReceiver`, which is guarded by
