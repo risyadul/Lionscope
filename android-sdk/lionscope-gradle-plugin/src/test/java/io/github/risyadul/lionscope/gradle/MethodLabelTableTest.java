@@ -5,6 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
+import io.github.risyadul.lionscope.gradle.probes.ProbeClassVisitor;
+import io.github.risyadul.lionscope.gradle.probes.ProbeClock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -101,6 +103,77 @@ public class MethodLabelTableTest {
         MethodLabelTable reread = MethodLabelTable.readTsv(tsv);
         assertEquals(table.getEntries(), reread.getEntries());
         assertEquals(0, reread.getCollisionCount());
+    }
+
+    @Test
+    public void collectProbedMatchesExactlyMethodsWithProbeExitCalls() throws Exception {
+        String probeSource = """
+                package io.github.risyadul.lionscope.probe;
+                public final class Probe {
+                    public static long i() { return 0L; }
+                    public static void o(long t, int id) {}
+                    public static long ci() { return 0L; }
+                    public static void co(long t, int id) {}
+                }
+                """;
+        String appSource = """
+                package com.example.app;
+                public class MixedClass {
+                    public int trivial() { return 1; }
+                    public int probed(int x) { return Math.abs(x); }
+                }
+                """;
+        String libSource = """
+                package okhttp3;
+                public class LibClient {
+                    public long call() { return System.nanoTime(); }
+                }
+                """;
+
+        Map<String, byte[]> compiled = BytecodeGoldenHarness.compileJava8(Map.of(
+                "io/github/risyadul/lionscope/probe/Probe.java", probeSource,
+                "com/example/app/MixedClass.java", appSource,
+                "okhttp3/LibClient.java", libSource));
+
+        byte[] appProbed = BytecodeGoldenHarness.transformAndVerify(
+                compiled.get("com/example/app/MixedClass"),
+                cv -> new ProbeClassVisitor(org.objectweb.asm.Opcodes.ASM9, cv, ProbeClock.PRECISE, 12, 8000, true),
+                compiled);
+        byte[] libProbed = BytecodeGoldenHarness.transformAndVerify(
+                compiled.get("okhttp3/LibClient"),
+                cv -> new ProbeClassVisitor(org.objectweb.asm.Opcodes.ASM9, cv, ProbeClock.COARSE, 12, 8000, true),
+                compiled);
+
+        Path dir = tmp.newFolder("probed-classes").toPath();
+        Path appFile = dir.resolve("com/example/app/MixedClass.class");
+        Files.createDirectories(appFile.getParent());
+        Files.write(appFile, appProbed);
+
+        Path jar = tmp.newFile("probed-lib.jar").toPath();
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(jar))) {
+            zos.putNextEntry(new ZipEntry("okhttp3/LibClient.class"));
+            zos.write(libProbed);
+            zos.closeEntry();
+            zos.putNextEntry(new ZipEntry("io/github/risyadul/lionscope/probe/Probe.class"));
+            zos.write(compiled.get("io/github/risyadul/lionscope/probe/Probe"));
+            zos.closeEntry();
+        }
+
+        LibraryTable libs = new LibraryTable(
+                Map.of("com.squareup.okhttp3:okhttp", new LibraryInfo("com.squareup.okhttp3", "okhttp", "4.12.0")),
+                Map.of("okhttp3", "com.squareup.okhttp3:okhttp"));
+
+        MethodLabelTable probed = MethodLabelCollector.collectProbed(List.of(jar.toFile()), List.of(dir.toFile()), libs);
+
+        int trivialId = MethodIdHash.computeId("com/example/app/MixedClass", "trivial", "()I");
+        int probedId = MethodIdHash.computeId("com/example/app/MixedClass", "probed", "(I)I");
+        int libCallId = MethodIdHash.computeId("okhttp3/LibClient", "call", "()J");
+
+        assertTrue("Trivial unprobed method must be absent from probed label table", probed.lookup(trivialId).isEmpty());
+        assertEquals(1, probed.lookup(probedId).size());
+        assertEquals("", probed.lookup(probedId).get(0).getLibrary());
+        assertEquals(1, probed.lookup(libCallId).size());
+        assertEquals("com.squareup.okhttp3:okhttp", probed.lookup(libCallId).get(0).getLibrary());
     }
 
     @Test

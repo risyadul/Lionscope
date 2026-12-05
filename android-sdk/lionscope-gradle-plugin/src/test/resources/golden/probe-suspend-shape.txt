@@ -1,0 +1,113 @@
+// access flags 0x21
+public class fixture/SuspendShapeTarget {
+
+  // access flags 0x19
+  public final static INNERCLASS fixture/SuspendShapeTarget$ContinuationState fixture/SuspendShapeTarget ContinuationState
+
+  // access flags 0x19
+  public final static Ljava/lang/Object; COROUTINE_SUSPENDED
+
+  // access flags 0x1
+  public <init>()V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
+    LSTORE 1
+    LLOAD 1
+    LDC 521987313
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    RETURN
+    MAXSTACK = 3
+    MAXLOCALS = 3
+
+  // access flags 0x1
+  public fetch(Lfixture/SuspendShapeTarget$ContinuationState;)Ljava/lang/Object;
+    TRYCATCHBLOCK L0 L1 L1 null
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
+    LSTORE 2
+   L0
+    ALOAD 1
+    GETFIELD fixture/SuspendShapeTarget$ContinuationState.label : I
+    TABLESWITCH
+      0: L2
+      1: L3
+      2: L4
+      default: L5
+   L2
+    ALOAD 1
+    BIPUSH 10
+    ALOAD 1
+    GETFIELD fixture/SuspendShapeTarget$ContinuationState.acc : I
+    BIPUSH 10
+    IADD
+    INVOKESTATIC java/lang/Math.max (II)I
+    PUTFIELD fixture/SuspendShapeTarget$ContinuationState.acc : I
+    ALOAD 1
+    ICONST_1
+    PUTFIELD fixture/SuspendShapeTarget$ContinuationState.label : I
+    GETSTATIC fixture/SuspendShapeTarget.COROUTINE_SUSPENDED : Ljava/lang/Object;
+    LLOAD 2
+    LDC -1653915416
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    ARETURN
+   L3
+    ALOAD 1
+    ALOAD 1
+    GETFIELD fixture/SuspendShapeTarget$ContinuationState.acc : I
+    BIPUSH 20
+    INVOKESTATIC java/lang/Math.addExact (II)I
+    PUTFIELD fixture/SuspendShapeTarget$ContinuationState.acc : I
+    ALOAD 1
+    ICONST_2
+    PUTFIELD fixture/SuspendShapeTarget$ContinuationState.label : I
+    GETSTATIC fixture/SuspendShapeTarget.COROUTINE_SUSPENDED : Ljava/lang/Object;
+    LLOAD 2
+    LDC -1653915416
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    ARETURN
+   L4
+    ALOAD 1
+    GETFIELD fixture/SuspendShapeTarget$ContinuationState.acc : I
+    BIPUSH 12
+    IADD
+    INVOKESTATIC java/lang/Integer.valueOf (I)Ljava/lang/Integer;
+    LLOAD 2
+    LDC -1653915416
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    ARETURN
+   L5
+    NEW java/lang/IllegalStateException
+    DUP
+    LDC "resume with invalid label"
+    INVOKESPECIAL java/lang/IllegalStateException.<init> (Ljava/lang/String;)V
+    ATHROW
+   L1
+    LLOAD 2
+    LDC -1653915416
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    ATHROW
+    MAXSTACK = 4
+    MAXLOCALS = 4
+
+  // access flags 0x8
+  static <clinit>()V
+    TRYCATCHBLOCK L0 L1 L1 null
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
+    LSTORE 0
+   L0
+    NEW java/lang/Object
+    DUP
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    PUTSTATIC fixture/SuspendShapeTarget.COROUTINE_SUSPENDED : Ljava/lang/Object;
+    LLOAD 0
+    LDC -110574118
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    RETURN
+   L1
+    LLOAD 0
+    LDC -110574118
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    ATHROW
+    MAXSTACK = 4
+    MAXLOCALS = 2
+}

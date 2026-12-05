@@ -1,0 +1,90 @@
+// access flags 0x21
+public class fixture/MonitorTarget {
+
+  // access flags 0x12
+  private final Ljava/lang/Object; lock
+
+  // access flags 0x2
+  private I count
+
+  // access flags 0x1
+  public <init>()V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
+    LSTORE 1
+    ALOAD 0
+    NEW java/lang/Object
+    DUP
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    PUTFIELD fixture/MonitorTarget.lock : Ljava/lang/Object;
+    ALOAD 0
+    ICONST_0
+    PUTFIELD fixture/MonitorTarget.count : I
+    LLOAD 1
+    LDC -1050165510
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    RETURN
+    MAXSTACK = 3
+    MAXLOCALS = 3
+
+  // access flags 0x21
+  public synchronized synchronizedMethod(I)I
+    TRYCATCHBLOCK L0 L1 L1 null
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
+    LSTORE 2
+   L0
+    ALOAD 0
+    DUP
+    GETFIELD fixture/MonitorTarget.count : I
+    ILOAD 1
+    INVOKESTATIC java/lang/Math.abs (I)I
+    IADD
+    PUTFIELD fixture/MonitorTarget.count : I
+    ALOAD 0
+    GETFIELD fixture/MonitorTarget.count : I
+    LLOAD 2
+    LDC -373590817
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    IRETURN
+   L1
+    LLOAD 2
+    LDC -373590817
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
+    ATHROW
+    MAXSTACK = 4
+    MAXLOCALS = 4
+
+  // access flags 0x1
+  public explicitMonitorBlock(I)I
+    TRYCATCHBLOCK L0 L1 L2 null
+    TRYCATCHBLOCK L2 L3 L2 null
+    ALOAD 0
+    GETFIELD fixture/MonitorTarget.lock : Ljava/lang/Object;
+    DUP
+    ASTORE 2
+    MONITORENTER
+   L0
+    ALOAD 0
+    DUP
+    GETFIELD fixture/MonitorTarget.count : I
+    ILOAD 1
+    INVOKESTATIC java/lang/Math.abs (I)I
+    IADD
+    PUTFIELD fixture/MonitorTarget.count : I
+    ALOAD 0
+    GETFIELD fixture/MonitorTarget.count : I
+    ALOAD 2
+    MONITOREXIT
+   L1
+    IRETURN
+   L2
+    ASTORE 3
+    ALOAD 2
+    MONITOREXIT
+   L3
+    ALOAD 3
+    ATHROW
+    MAXSTACK = 3
+    MAXLOCALS = 4
+}

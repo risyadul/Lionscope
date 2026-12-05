@@ -1,0 +1,68 @@
+// access flags 0x21
+public class fixture/FilterTarget {
+
+  // access flags 0x2
+  private I value
+
+  // access flags 0x1
+  public <init>()V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.ci ()J
+    LSTORE 1
+    ALOAD 0
+    ICONST_1
+    PUTFIELD fixture/FilterTarget.value : I
+    LLOAD 1
+    LDC -97146332
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.co (JI)V
+    RETURN
+    MAXSTACK = 3
+    MAXLOCALS = 3
+
+  // access flags 0x1
+  public trivialGetter()I
+    ALOAD 0
+    GETFIELD fixture/FilterTarget.value : I
+    IRETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  public nonTrivialWork(I)I
+    TRYCATCHBLOCK L0 L1 L1 null
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.ci ()J
+    LSTORE 2
+   L0
+    ALOAD 0
+    GETFIELD fixture/FilterTarget.value : I
+    ILOAD 1
+    INVOKESTATIC java/lang/Math.max (II)I
+    LLOAD 2
+    LDC -1446318515
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.co (JI)V
+    IRETURN
+   L1
+    LLOAD 2
+    LDC -1446318515
+    INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.co (JI)V
+    ATHROW
+    MAXSTACK = 4
+    MAXLOCALS = 4
+
+  // access flags 0x1
+  public composableBody(Ljava/lang/String;Landroidx/compose/runtime/Composer;I)V
+    GETSTATIC java/lang/System.out : Ljava/io/PrintStream;
+    NEW java/lang/StringBuilder
+    DUP
+    INVOKESPECIAL java/lang/StringBuilder.<init> ()V
+    ALOAD 1
+    INVOKEVIRTUAL java/lang/StringBuilder.append (Ljava/lang/String;)Ljava/lang/StringBuilder;
+    ILOAD 3
+    INVOKEVIRTUAL java/lang/StringBuilder.append (I)Ljava/lang/StringBuilder;
+    INVOKEVIRTUAL java/lang/StringBuilder.toString ()Ljava/lang/String;
+    INVOKEVIRTUAL java/io/PrintStream.println (Ljava/lang/String;)V
+    RETURN
+    MAXSTACK = 3
+    MAXLOCALS = 4
+}
