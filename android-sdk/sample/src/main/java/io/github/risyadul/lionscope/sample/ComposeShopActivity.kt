@@ -7,6 +7,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.SideEffect
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -22,6 +23,7 @@ import io.github.risyadul.lionscope.Lionscope
 class ComposeShopActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val overheadRun = OverheadMark.start(intent)
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
@@ -34,6 +36,14 @@ class ComposeShopActivity : ComponentActivity() {
                             onLogin = { navController.navigate(Routes.LOGIN) },
                             onPromo = { navController.navigate(Routes.PROMO) },
                         )
+                        if (overheadRun != null) {
+                            SideEffect {
+                                if (!overheadRun.hasMark("composed")) {
+                                    overheadRun.mark("composed")
+                                    overheadRun.markReadyOnFirstDraw(this@ComposeShopActivity)
+                                }
+                            }
+                        }
                     }
                     composable(Routes.PRODUCT, arguments = listOf(navArgument("id") { type = NavType.IntType })) { entry ->
                         ProductScreen(id = entry.arguments?.getInt("id") ?: 0, onBack = { navController.popBackStack() })
