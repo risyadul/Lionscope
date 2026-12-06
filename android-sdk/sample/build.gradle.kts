@@ -467,6 +467,9 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.work.runtime)
+    // Minimal image-loading demo (SemanticSpansActivity) for Glide/Coil semantic hook E2E verification.
+    implementation(libs.glide)
+    implementation(libs.coil2)
 
     if ("firebase-perf" in sampleCompatPlugins) {
         debugImplementation(platform("com.google.firebase:firebase-bom:${compatVer("firebaseBom")}"))

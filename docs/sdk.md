@@ -101,8 +101,9 @@ plugins {
 ```
 
 What the plugin does today (automatic OkHttp 4.x/5.x and `HttpURLConnection` capture, network exclusions, automatic
-AndroidX Navigation 2.7+ tracking, automatic Room 2.x database registration, and opt-in `scope("all")` method probes are
-active; remaining library hooks and the `extended`/`boundary` default probe scopes follow in later issues):
+AndroidX Navigation 2.7+ tracking, automatic Room 2.x database registration, semantic hooks for SupportSQLite, layout
+inflation, and Glide/Coil image loading, and opt-in `scope("all")` method probes are active; remaining library hooks
+and the `extended`/`boundary` default probe scopes follow in later issues):
 
 - **Variant selection and debuggable check.** Defaults to the `debug` build type. Every configured name in
   `lionscope { variants }` is validated against actual build types and variants (typos fail configuration), and every
@@ -160,8 +161,8 @@ active; remaining library hooks and the `extended`/`boundary` default probe scop
     invoke-free methods (`<= trivialMaxInstructions`, default 12), and methods over 8 000 instructions are skipped.
     Contributors changing method-probe ASM rules, filters, or supported AGP versions should also run
     `./gradlew :lionscope-gradle-plugin:corpusTest` (with JDK 17; see [Development](development.md#android-sdk)).
-- **Shared hook pass (`HookClassVisitorFactory`), automatic network capture, Navigation auto-tracking, and Room
-  auto-registration.** Provides the hook `AsmClassVisitorFactory` (`InstrumentationScope.ALL`,
+- **Shared hook pass (`HookClassVisitorFactory`), automatic network capture, Navigation auto-tracking, Room
+  auto-registration, and semantic hooks.** Provides the hook `AsmClassVisitorFactory` (`InstrumentationScope.ALL`,
   `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`) separately from the method-probe pass, always excluding Lionscope's own SDK
   packages (`io.github.risyadul.lionscope` root classes plus `probe`, `hooks`, `internal`, and `gradle`) while still
   allowing sibling packages such as the sample app, together with the reusable exit-hook and call-site ASM helpers.
@@ -188,6 +189,38 @@ active; remaining library hooks and the `extended`/`boundary` default probe scop
     manual registrations stay writable and never evicted), up to 32 databases app-first with an `untracked` overflow
     count on protocol 16 links (16 on older links). Room 3 (`androidx.room3`) is left unhooked and reported in
     `lionscopeReport<Variant>`.
+  - `SqliteHook` (gated by `lionscope.semantic.sqlite`, default `true`) to inject entry-and-exit timing hooks on
+    `androidx.sqlite.db.framework.FrameworkSQLiteDatabase` (`query(SupportSQLiteQuery[, CancellationSignal])`,
+    `execSQL`, `insert`, plus `compileStatement` return observation) and `FrameworkSQLiteStatement` (`execute`,
+    `executeUpdateDelete`, `executeInsert`, `simpleQueryForLong`, `simpleQueryForString`), calling
+    `io.github.risyadul.lionscope.hooks.SqliteHooks` to emit `db` semantic spans (never emitting duplicate
+    `android.os.Trace` sections). A SQLite lexical scrubber removes `--` line comments and `/* ... */` block comments,
+    replaces both single-quoted string literals (`'...'`, including `''` escapes and `X'...'`/`x'...'` hex blobs) and
+    double-quoted tokens (`"..."`, including `""` escapes — Android SQLite accepts double-quoted strings as literals,
+    whereas Room uses backticks for identifiers) with `?` before truncation to 256 characters (scanning up to 16 KiB and
+    never emitting characters from unterminated or scan-truncated literals/comments), keeps `` `backtick` `` and
+    `[bracket]` identifiers, numeric literals, table/column names, and SQL keywords intact, and scrubs unquoted URLs,
+    `Bearer`/`Basic`/`Token` credentials, and sensitive `key=value` pairs via `HttpRedaction.redactFreeText` (bound `?`
+    arguments never reach the span name, and the server hides `db` span names unless the Storage read permission is
+    enabled). Caller library attribution is resolved lazily only for spans that pass the 1 ms threshold, and Lionscope's
+    own Storage Inspector and Query Console statements are suppressed while still recording the app's own Room first-open
+    `onCreate`, migration, and `onOpen` callbacks if the inspector opens an unopened database.
+  - `InflateHook` (gated by `lionscope.semantic.inflate`, default `true`) to rewrite `INVOKEVIRTUAL` call sites on
+    `LayoutInflater.inflate(...)` (all 4 overloads) and `Activity.setContentView(...)` (all 3 overloads, resolved
+    across `Activity` subclasses via AGP `ClassContext`, skipping `INVOKESPECIAL` `super.*` calls and non-`Activity`
+    owners such as `Dialog`) to `io.github.risyadul.lionscope.hooks.InflateHooks`, emitting `inflate` semantic spans
+    across API 23+ (complementing the API 29+ `LayoutInflater.Factory2` tracker, with caller library attribution
+    resolved lazily only after the 1 ms threshold; Compose `ComponentActivity.setContent` calls `setContentView` with a
+    `ComposeView` and may emit a `setContentView(ComposeView)` span when it exceeds 1 ms).
+  - `ImageHook` (gated by `lionscope.semantic.images`, default `true`) to inject callee hooks on
+    `com.bumptech.glide.GlideBuilder.build(...)` (adding a plain `RequestListener` next to the app's own) and
+    `com.bumptech.glide.request.SingleRequest` (`experimentalNotifyRequestStarted(Object)` and `cancel()`, supporting
+    Glide 4.13+; Glide 4.11 and 4.12 lack `experimentalNotifyRequestStarted` and degrade safely with no crash and no
+    spans), `coil.ImageLoader$Builder.build()` (Coil 2.x), and `coil3.ImageLoader$Builder.build()` (Coil 3.x), calling
+    `io.github.risyadul.lionscope.hooks.ImageHooks` to pair Glide starts/completions by `(request, target)` identity
+    and compose with any Coil `EventListener.Factory`, emitting async `image` semantic spans with redacted source,
+    target/resource size, and data source or error status. Glide and Coil remain optional `compileOnly` dependencies in
+    the debug SDK and are loaded lazily only when their hooks run.
 - **Instrumentation build report (`lionscopeReport<Variant>`).** A cacheable task inspects post-transform classes and
   `libraries.json` and writes `build/reports/lionscope/instrumentation-report-<variant>.txt` and `.json` listing
   injected hook counts, missed call sites rewritten by other bytecode plugins (such as Firebase Performance, New Relic,
@@ -206,17 +239,19 @@ active; remaining library hooks and the `extended`/`boundary` default probe scop
 
 The `lionscope {}` block declares the `network`, `storage`, `navigation`, `semantic`, and `methods` options.
 `network.okhttp`, `network.httpUrlConnection`, `network.urlOpenConnection`, `network.urlOpenConnectionProxy`,
-`network.urlOpenStream`, `network.excludePackages`, `network.excludeHosts`, `storage.autoRegister`, and
-`navigation.autoTrack` take effect now, and `methods { scope("all") }` activates opt-in method probe injection with
-`include`, `exclude`, `deep`, and `trivialMaxInstructions` (while default `extended` and `boundary` scopes stay no-ops
-until `#84`). Because AGP registers the shared ASM hook transform whenever any registered hook is enabled in the DSL
-(even if its target library is absent from the classpath), skipping the ASM transform pass via DSL requires disabling
-every active hook (`network.okhttp = false`, `network.httpUrlConnection = false`, `storage.autoRegister = false`, and
-`navigation.autoTrack = false`), or passing `-Plionscope.enabled=false`. The remaining hook options are accepted,
-validated (for example, rejecting Lionscope's own package in `methods.deep` or `methods.include`), wired into the shared
-hook pass parameters and build report, and take bytecode effect as their sibling instrumentation issues land. Passing
-`-Plionscope.enabled=false` turns off debug instrumentation (the shared hook pass, the method-probe pass,
-`lionscopeLibraries<Variant>`, `lionscopeBuildInfo<Variant>`, `lionscopeMethodLabels<Variant>`,
+`network.urlOpenStream`, `network.excludePackages`, `network.excludeHosts`, `storage.autoRegister`,
+`navigation.autoTrack`, `semantic.sqlite`, `semantic.inflate`, and `semantic.images` take effect now, and
+`methods { scope("all") }` activates opt-in method probe injection with `include`, `exclude`, `deep`, and
+`trivialMaxInstructions` (while default `extended` and `boundary` scopes stay no-ops until `#84`). Because AGP
+registers the shared ASM hook transform whenever any registered hook is enabled in the DSL (even if its target library
+is absent from the classpath), skipping the ASM transform pass via DSL requires disabling every active hook
+(`network.okhttp = false`, `network.httpUrlConnection = false`, `storage.autoRegister = false`,
+`navigation.autoTrack = false`, `semantic.sqlite = false`, `semantic.inflate = false`, and `semantic.images = false`),
+or passing `-Plionscope.enabled=false`. The remaining hook options are accepted, validated (for example, rejecting
+Lionscope's own package in `methods.deep` or `methods.include`), wired into the shared hook pass parameters and build
+report, and take bytecode effect as their sibling instrumentation issues land. Passing `-Plionscope.enabled=false`
+turns off debug instrumentation (the shared hook pass, the method-probe pass, `lionscopeLibraries<Variant>`,
+`lionscopeBuildInfo<Variant>`, `lionscopeMethodLabels<Variant>`,
 `lionscopeReport<Variant>`), the debug merged-manifest initializer warning, and the `lionscopeVerifySdk<Variant>`
 repository check (normal Gradle dependency resolution errors still surface) for one build while keeping debuggable
 variant validation, SDK dependency wiring, strict version checks, and release safety checks active:
@@ -267,8 +302,8 @@ lionscope {
   path (default 16 ms span threshold; the daemon ticker starts lazily on the first `Probe.ci()` while recording is on,
   seeding the coarse clock synchronously from `System.nanoTime()` before returning, and stops when recording turns
   off). Both `i()` and `ci()` return `Probe.OFF` (`Long.MIN_VALUE`) while recording is off so methods entered while
-  off and exited after a session starts are discarded instead of counting the off period. The hook ABI stubs
-  (`OkHttpHooks.interceptors`, `UrlHooks.openConnection` / `openStream`, `RoomHooks.built`, `NavHooks.created`) ship
+  off and exited after a session starts are discarded instead of counting the off period. The hook ABI classes
+  (`OkHttpHooks`, `UrlHooks`, `RoomHooks`, `NavHooks`, `SqliteHooks`, `InflateHooks`, `ImageHooks`) ship
   with matching no-op / pass-through implementations in `lionscope-noop` (verified by `NoopParityTest`).
 - **Method table and per-visit aggregates.** A 65 536-slot open-addressing table keyed by the 32-bit method id
   (~1.8 MB, allocated lazily when recording first turns on) tracks global counts, totals, and max durations without

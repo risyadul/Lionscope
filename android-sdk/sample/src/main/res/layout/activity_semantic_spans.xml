@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:id="@+id/semantic_container"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:id="@+id/semantic_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Semantic spans demo"
+            android:textSize="16sp" />
+
+        <ImageView
+            android:id="@+id/glide_image"
+            android:layout_width="200dp"
+            android:layout_height="200dp"
+            android:layout_marginTop="12dp"
+            android:contentDescription="Glide synthetic sample" />
+
+        <ImageView
+            android:id="@+id/coil_image"
+            android:layout_width="200dp"
+            android:layout_height="200dp"
+            android:layout_marginTop="12dp"
+            android:contentDescription="Coil synthetic sample" />
+    </LinearLayout>
+</ScrollView>

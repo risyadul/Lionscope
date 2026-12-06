@@ -99,7 +99,7 @@ public class MethodProbePluginTest {
         Files.writeString(
                 appBuild,
                 Files.readString(appBuild, StandardCharsets.UTF_8)
-                        + "\nlionscope { network { okhttp.set(false); httpUrlConnection.set(false) }; navigation { autoTrack.set(false) }; storage { autoRegister.set(false) }; methods { scope(\"boundary\") } }\n",
+                        + "\nlionscope { network { okhttp.set(false); httpUrlConnection.set(false) }; navigation { autoTrack.set(false) }; storage { autoRegister.set(false) }; semantic { sqlite.set(false); inflate.set(false); images.set(false) }; methods { scope(\"boundary\") } }\n",
                 StandardCharsets.UTF_8);
         BuildResult boundaryBuild = runner(projectDir, ":app:assembleDebug").build();
         assertEquals(TaskOutcome.SUCCESS, boundaryBuild.task(":app:assembleDebug").getOutcome());

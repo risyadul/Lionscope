@@ -63,5 +63,9 @@
                 android:value="androidx.startup"
                 tools:node="remove" />
         </provider>
+        <!-- Exported for semantic-hooks E2E verification (SQLite, layout inflation, Glide, and Coil). -->
+        <activity
+            android:name=".SemanticSpansActivity"
+            android:exported="true" />
     </application>
 </manifest>

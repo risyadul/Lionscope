@@ -78,6 +78,36 @@ All notable changes to Lionscope are documented here. The format is based on
   destroyed entries before the 32-controller cap, and ignoring pre-install, non-Activity, or unshown controllers; and
   adds golden bytecode, Navigation TestKit matrix, SDK JVM, and sample emulator verification. See
   [The SDK](docs/sdk.md).
+- Semantic bytecode hooks for SupportSQLite, layout inflation, and Glide/Coil image loading (`#82`, ADR 0005):
+  registers `SqliteHook`, `InflateHook`, and `ImageHook` in the Gradle plugin's shared hook pass (controlled by
+  `lionscope { semantic { sqlite; inflate; images } }`, all enabled by default) and adds runtime ABI handlers
+  (`SqliteHooks`, `InflateHooks`, `ImageHooks`) with `lionscope-noop` parity (`NoopParityTest`), main-thread-only
+  causal `visit` stamping (omitting `visit` on background threads), start-thread capture, and session-generation /
+  startup-epoch cancellation matching `api` spans:
+  - **SupportSQLite (`db` spans):** entry-and-exit hooks (with catch-all-last exception handling) on
+    `FrameworkSQLiteDatabase` (`query(SupportSQLiteQuery[, CancellationSignal])`, `execSQL`, `insert`, plus
+    `compileStatement` return observation) and `FrameworkSQLiteStatement` (`execute`, `executeUpdateDelete`,
+    `executeInsert`, `simpleQueryForLong`, `simpleQueryForString`) emit `db` spans with SQL comments stripped and both
+    single-quoted and double-quoted SQL tokens (plus `X'...'` hex blobs) replaced by `?` before 256-char truncation
+    while keeping `` `backtick` `` / `[bracket]` identifiers and numeric literals intact, plus free-text redaction, lazy
+    post-threshold caller library attribution, and suppression of Lionscope's own Storage Inspector and Query Console
+    statements while preserving Room first-open `onCreate`/migration/`onOpen` callbacks (coexisting with Sentry SQLite
+    instrumentation in both apply orders with zero D8 warnings).
+  - **Layout inflation (`inflate` spans):** `INVOKEVIRTUAL` call-site rewrites on `LayoutInflater.inflate` (all 4
+    overloads) and `Activity.setContentView` (all 3 overloads, subtype-resolved via `ClassContext`, skipping
+    `INVOKESPECIAL` `super.*` calls and non-`Activity` owners such as `Dialog`) complement the API 29+ `Factory2`
+    tracker across API 23+, background inflaters, and plain Activities with nested parent chaining and lazy
+    post-threshold caller library attribution.
+  - **Image loading (`image` spans):** callee hooks on `com.bumptech.glide.GlideBuilder.build(...)` and
+    `com.bumptech.glide.request.SingleRequest` (`experimentalNotifyRequestStarted` and `cancel()`, supporting Glide
+    4.13+ with safe no-span degradation on 4.11/4.12 and exact `(request, target)` identity pairing across concurrent,
+    cleared/paused, restarted, and `COMPLETE` cache-hit paths), `coil.ImageLoader$Builder.build()` (Coil 2.x), and
+    `coil3.ImageLoader$Builder.build()` (Coil 3.x) compose with existing app listeners without mutating builders or
+    adding runtime SDK dependencies (`compileOnly`, lazily loaded), emitting async `image` spans (excluded from
+    same-thread parent inference and Compose lazy/eager stack chaining) with redacted source, target/resource
+    dimensions, data source / error / cancel status, and API 29+ async `Trace` sections for Coil (cancelled
+    automatically on session end/change with live-state eligibility checks immune to out-of-order notifications).
+    See [The SDK](docs/sdk.md) and [Known limitations](docs/limitations.md).
 - Automatic `HttpURLConnection` / `HttpsURLConnection` network capture and network exclusions (`#78`, ADR 0005):
   `UrlConnectionHook` in `io.github.risyadul.lionscope` rewrites `URL.openConnection()`, `URL.openConnection(Proxy)`
   and `URL.openStream()` call sites (including `kotlin.io`, with per-method switches and a 1-instruction lookahead

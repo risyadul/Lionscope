@@ -1,0 +1,55 @@
+// access flags 0x31
+// signature <R:Ljava/lang/Object;>Ljava/lang/Object;
+// declaration: com/bumptech/glide/request/SingleRequest<R>
+public final class com/bumptech/glide/request/SingleRequest {
+
+  // access flags 0x12
+  // signature Lcom/bumptech/glide/request/target/Target<TR;>;
+  // declaration: target extends com.bumptech.glide.request.target.Target<R>
+  private final Lcom/bumptech/glide/request/target/Target; target
+
+  // access flags 0x1
+  // signature (Lcom/bumptech/glide/request/target/Target<TR;>;)V
+  // declaration: void <init>(com.bumptech.glide.request.target.Target<R>)
+  public <init>(Lcom/bumptech/glide/request/target/Target;)V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    ALOAD 0
+    ALOAD 1
+    PUTFIELD com/bumptech/glide/request/SingleRequest.target : Lcom/bumptech/glide/request/target/Target;
+    RETURN
+    MAXSTACK = 2
+    MAXLOCALS = 2
+
+  // access flags 0x2
+  private experimentalNotifyRequestStarted(Ljava/lang/Object;)V
+    ALOAD 0
+    ALOAD 0
+    GETFIELD com/bumptech/glide/request/SingleRequest.target : Lcom/bumptech/glide/request/target/Target;
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/ImageHooks.onGlideRequestStarted (Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V
+    RETURN
+    MAXSTACK = 3
+    MAXLOCALS = 2
+
+  // access flags 0x2
+  private cancel()V
+    ALOAD 0
+    ALOAD 0
+    GETFIELD com/bumptech/glide/request/SingleRequest.target : Lcom/bumptech/glide/request/target/Target;
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/ImageHooks.onGlideRequestCancelled (Ljava/lang/Object;Ljava/lang/Object;)V
+    RETURN
+    MAXSTACK = 2
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  public trigger(Ljava/lang/Object;)V
+    ALOAD 0
+    ALOAD 1
+    INVOKESPECIAL com/bumptech/glide/request/SingleRequest.experimentalNotifyRequestStarted (Ljava/lang/Object;)V
+    ALOAD 0
+    INVOKESPECIAL com/bumptech/glide/request/SingleRequest.cancel ()V
+    RETURN
+    MAXSTACK = 2
+    MAXLOCALS = 2
+}

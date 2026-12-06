@@ -1,0 +1,129 @@
+// access flags 0x31
+public final class androidx/sqlite/db/framework/FrameworkSQLiteStatement implements androidx/sqlite/db/SupportSQLiteStatement {
+
+  // access flags 0x12
+  private final Ljava/lang/String; label
+
+  // access flags 0x1
+  public Z failNext
+
+  // access flags 0x1
+  public <init>(Ljava/lang/String;)V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    ALOAD 0
+    ICONST_0
+    PUTFIELD androidx/sqlite/db/framework/FrameworkSQLiteStatement.failNext : Z
+    ALOAD 0
+    ALOAD 1
+    PUTFIELD androidx/sqlite/db/framework/FrameworkSQLiteStatement.label : Ljava/lang/String;
+    RETURN
+    MAXSTACK = 2
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public execute()V
+    TRYCATCHBLOCK L0 L1 L1 null
+    ALOAD 0
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.beginStatement (Ljava/lang/Object;)Ljava/lang/Object;
+    ASTORE 1
+   L0
+    ALOAD 0
+    GETFIELD androidx/sqlite/db/framework/FrameworkSQLiteStatement.failNext : Z
+    IFEQ L2
+    NEW java/lang/IllegalStateException
+    DUP
+    LDC "stmt boom"
+    INVOKESPECIAL java/lang/IllegalStateException.<init> (Ljava/lang/String;)V
+    ATHROW
+   L2
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    RETURN
+   L1
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ATHROW
+    MAXSTACK = 3
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public executeUpdateDelete()I
+    TRYCATCHBLOCK L0 L1 L1 null
+    ALOAD 0
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.beginStatement (Ljava/lang/Object;)Ljava/lang/Object;
+    ASTORE 1
+   L0
+    ICONST_3
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    IRETURN
+   L1
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ATHROW
+    MAXSTACK = 2
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public executeInsert()J
+    TRYCATCHBLOCK L0 L1 L1 null
+    ALOAD 0
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.beginStatement (Ljava/lang/Object;)Ljava/lang/Object;
+    ASTORE 1
+   L0
+    LDC 9
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    LRETURN
+   L1
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ATHROW
+    MAXSTACK = 3
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public simpleQueryForLong()J
+    TRYCATCHBLOCK L0 L1 L1 null
+    ALOAD 0
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.beginStatement (Ljava/lang/Object;)Ljava/lang/Object;
+    ASTORE 1
+   L0
+    LDC 7
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    LRETURN
+   L1
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ATHROW
+    MAXSTACK = 3
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public simpleQueryForString()Ljava/lang/String;
+    TRYCATCHBLOCK L0 L1 L1 null
+    ALOAD 0
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.beginStatement (Ljava/lang/Object;)Ljava/lang/Object;
+    ASTORE 1
+   L0
+    LDC "ok"
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ARETURN
+   L1
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ATHROW
+    MAXSTACK = 2
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public toString()Ljava/lang/String;
+    ALOAD 0
+    GETFIELD androidx/sqlite/db/framework/FrameworkSQLiteStatement.label : Ljava/lang/String;
+    ARETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+}

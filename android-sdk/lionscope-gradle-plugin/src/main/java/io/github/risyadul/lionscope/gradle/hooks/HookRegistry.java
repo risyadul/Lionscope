@@ -17,7 +17,10 @@ public final class HookRegistry {
             new OkHttpExclusionHook(),
             new UrlConnectionHook(),
             new NavControllerConstructorHook(),
-            new RoomBuildHook()));
+            new RoomBuildHook(),
+            new SqliteHook(),
+            new InflateHook(),
+            new ImageHook()));
 
     private final List<ClassHook> hooks;
 

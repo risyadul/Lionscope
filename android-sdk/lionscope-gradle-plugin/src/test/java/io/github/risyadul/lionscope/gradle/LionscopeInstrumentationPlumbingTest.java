@@ -518,6 +518,11 @@ public class LionscopeInstrumentationPlumbingTest {
                     storage {
                         autoRegister.set(false)
                     }
+                    semantic {
+                        sqlite.set(false)
+                        inflate.set(false)
+                        images.set(false)
+                    }
                 }
                 dependencies {
                     implementation("com.squareup.okhttp3:okhttp:4.12.0")

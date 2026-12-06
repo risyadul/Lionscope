@@ -15,6 +15,7 @@ import io.github.risyadul.lionscope.MAX_SPANS_PER_BATCH
 import io.github.risyadul.lionscope.MethodStatsRow
 import io.github.risyadul.lionscope.ScreenRef
 import io.github.risyadul.lionscope.SdkSpan
+import io.github.risyadul.lionscope.SemanticHookSupport
 import io.github.risyadul.lionscope.StackFrames
 import io.github.risyadul.lionscope.isFatal
 import io.github.risyadul.lionscope.lowerThreadPriority
@@ -206,6 +207,7 @@ internal class TimelineRecorder(
         isStartupMode = { mode == Mode.STARTUP_BUFFERING },
         currentVisitId = { currentVisitId },
         currentSessionGeneration = { sessionGeneration },
+        currentRecordingEpoch = { recordingEpoch },
     )
 
     /**
@@ -311,6 +313,7 @@ internal class TimelineRecorder(
             eligibility = Eligibility.INELIGIBLE
             mode = Mode.OFF
             sessionActive = false
+            sessionGeneration++
             startupExpired = true
             startupFlushed = true
             startupDataPending = false
@@ -326,6 +329,9 @@ internal class TimelineRecorder(
             stopProbeActionLocked(releaseBuffers = true)
         }
         applyProbeAction(action)
+        if (this === shared) {
+            SemanticHookSupport.notifySessionStateChanged()
+        }
         signalSender()
     }
 
@@ -425,6 +431,9 @@ internal class TimelineRecorder(
             dispatchStartupScreens(deviceLink, plan)
         } else {
             applyProbeAction(stopAction)
+        }
+        if (this === shared) {
+            SemanticHookSupport.notifySessionStateChanged()
         }
         signalSender()
     }
@@ -551,6 +560,9 @@ internal class TimelineRecorder(
 
         if (expireAction != null) {
             applyProbeAction(expireAction)
+            if (this === shared) {
+                SemanticHookSupport.notifySessionStateChanged()
+            }
             drainAndDiscardPending(Long.MAX_VALUE)
             return
         }

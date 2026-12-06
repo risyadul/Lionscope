@@ -177,6 +177,67 @@ public final class TestProjectBuilder {
                     public static void built(Object database) {}
                 }
                 """);
+        sources.put(
+                "io/github/risyadul/lionscope/hooks/SqliteHooks.java",
+                """
+                package io.github.risyadul.lionscope.hooks;
+                public final class SqliteHooks {
+                    private SqliteHooks() {}
+                    public static void onCompileStatement(String sql, Object statement) {}
+                    public static Object beginQuery(Object database, Object supportQuery) { return null; }
+                    public static Object beginSql(Object database, String sql) { return null; }
+                    public static Object beginInsert(Object database, String table) { return null; }
+                    public static Object beginStatement(Object statement) { return null; }
+                    public static void end(Object token) {}
+                }
+                """);
+        sources.put(
+                "io/github/risyadul/lionscope/hooks/InflateHooks.java",
+                """
+                package io.github.risyadul.lionscope.hooks;
+                import android.app.Activity;
+                import android.view.LayoutInflater;
+                import android.view.View;
+                import android.view.ViewGroup;
+                import org.xmlpull.v1.XmlPullParser;
+                public final class InflateHooks {
+                    private InflateHooks() {}
+                    public static View inflate(LayoutInflater inflater, int resource, ViewGroup root) {
+                        return inflater.inflate(resource, root);
+                    }
+                    public static View inflate(LayoutInflater inflater, int resource, ViewGroup root, boolean attachToRoot) {
+                        return inflater.inflate(resource, root, attachToRoot);
+                    }
+                    public static View inflate(LayoutInflater inflater, XmlPullParser parser, ViewGroup root) {
+                        return inflater.inflate(parser, root);
+                    }
+                    public static View inflate(LayoutInflater inflater, XmlPullParser parser, ViewGroup root, boolean attachToRoot) {
+                        return inflater.inflate(parser, root, attachToRoot);
+                    }
+                    public static void setContentView(Activity activity, int layoutResID) {
+                        activity.setContentView(layoutResID);
+                    }
+                    public static void setContentView(Activity activity, View view) {
+                        activity.setContentView(view);
+                    }
+                    public static void setContentView(Activity activity, View view, ViewGroup.LayoutParams params) {
+                        activity.setContentView(view, params);
+                    }
+                }
+                """);
+        sources.put(
+                "io/github/risyadul/lionscope/hooks/ImageHooks.java",
+                """
+                package io.github.risyadul.lionscope.hooks;
+                public final class ImageHooks {
+                    private ImageHooks() {}
+                    public static void onGlideBuild(Object glideBuilder) {}
+                    public static void onGlideRequestStarted(Object request, Object target, Object model) {}
+                    public static void onGlideRequestCancelled(Object request, Object target) {}
+                    public static Object wrapCoil2EventListenerFactory(Object existingFactory) { return existingFactory; }
+                    public static Object wrapCoil3EventListenerFactory(Object existingFactory) { return existingFactory; }
+                }
+                """);
         if (debugSdk) {
             sources.put(
                     "io/github/risyadul/lionscope/LionscopeRuntime.java",
@@ -196,7 +257,7 @@ public final class TestProjectBuilder {
                     """);
         }
 
-        byte[] classesJar = compileToJar(sources);
+        byte[] classesJar = compileToJar(sources, androidCompileStubs());
         String manifest = debugSdk
                 ? """
                 <?xml version="1.0" encoding="utf-8"?>
@@ -233,13 +294,83 @@ public final class TestProjectBuilder {
         }
     }
 
+    private static Map<String, String> androidCompileStubs() {
+        Map<String, String> stubs = new LinkedHashMap<>();
+        stubs.put(
+                "org/xmlpull/v1/XmlPullParser.java",
+                "package org.xmlpull.v1; public interface XmlPullParser {}");
+        stubs.put(
+                "android/view/View.java",
+                "package android.view; public class View {}");
+        stubs.put(
+                "android/view/ViewGroup.java",
+                "package android.view; public class ViewGroup extends View { public static class LayoutParams {} }");
+        stubs.put(
+                "android/view/LayoutInflater.java",
+                """
+                package android.view;
+                import org.xmlpull.v1.XmlPullParser;
+                public abstract class LayoutInflater {
+                    public View inflate(int resource, ViewGroup root) { return null; }
+                    public View inflate(int resource, ViewGroup root, boolean attachToRoot) { return null; }
+                    public View inflate(XmlPullParser parser, ViewGroup root) { return null; }
+                    public View inflate(XmlPullParser parser, ViewGroup root, boolean attachToRoot) { return null; }
+                }
+                """);
+        stubs.put(
+                "android/app/Activity.java",
+                """
+                package android.app;
+                import android.view.View;
+                import android.view.ViewGroup;
+                public class Activity {
+                    public void setContentView(int layoutResID) {}
+                    public void setContentView(View view) {}
+                    public void setContentView(View view, ViewGroup.LayoutParams params) {}
+                }
+                """);
+        return stubs;
+    }
+
     private static byte[] compileToJar(Map<String, String> sources) throws IOException {
+        return compileToJar(sources, Map.of());
+    }
+
+    private static byte[] compileToJar(Map<String, String> sources, Map<String, String> compileOnlyStubs)
+            throws IOException {
         Path tempRoot = Files.createTempDirectory("lionscope-test-aar-");
         try {
             Path srcDir = tempRoot.resolve("src");
             Path outDir = tempRoot.resolve("classes");
             Files.createDirectories(srcDir);
             Files.createDirectories(outDir);
+
+            Path stubOutDir = null;
+            if (!compileOnlyStubs.isEmpty()) {
+                Path stubSrcDir = tempRoot.resolve("stub-src");
+                stubOutDir = tempRoot.resolve("stub-classes");
+                Files.createDirectories(stubSrcDir);
+                Files.createDirectories(stubOutDir);
+                List<String> stubFiles = new ArrayList<>();
+                for (Map.Entry<String, String> entry : compileOnlyStubs.entrySet()) {
+                    Path file = stubSrcDir.resolve(entry.getKey());
+                    Files.createDirectories(file.getParent());
+                    Files.writeString(file, entry.getValue(), StandardCharsets.UTF_8);
+                    stubFiles.add(file.toString());
+                }
+                JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+                List<String> stubArgs = new ArrayList<>();
+                stubArgs.add("--release");
+                stubArgs.add("8");
+                stubArgs.add("-d");
+                stubArgs.add(stubOutDir.toString());
+                stubArgs.addAll(stubFiles);
+                ByteArrayOutputStream stubErr = new ByteArrayOutputStream();
+                int stubRc = compiler.run(null, null, stubErr, stubArgs.toArray(new String[0]));
+                if (stubRc != 0) {
+                    throw new IOException("javac stubs failed: " + stubErr.toString(StandardCharsets.UTF_8));
+                }
+            }
 
             List<String> javaFiles = new ArrayList<>();
             for (Map.Entry<String, String> entry : sources.entrySet()) {
@@ -253,6 +384,10 @@ public final class TestProjectBuilder {
             List<String> args = new ArrayList<>();
             args.add("--release");
             args.add("8");
+            if (stubOutDir != null) {
+                args.add("-cp");
+                args.add(stubOutDir.toString());
+            }
             args.add("-d");
             args.add(outDir.toString());
             args.addAll(javaFiles);

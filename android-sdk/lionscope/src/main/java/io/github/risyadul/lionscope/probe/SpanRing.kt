@@ -372,6 +372,10 @@ internal class SpanRing(
             if (spans.size < 2) return
             val byTid = HashMap<Int, ArrayList<RawSpan>>()
             for (span in spans) {
+                // Async image loads overlap concurrently on the main thread (e.g. multiple RecyclerView tiles or
+                // Glide + Coil) without forming a call-stack parent/child relationship; exclude them from inferred
+                // same-thread parenting so they neither nest under each other nor steal synchronous main-thread spans.
+                if (span.kind == SpanKind.IMAGE) continue
                 byTid.getOrPut(span.tid) { ArrayList() }.add(span)
             }
             for (group in byTid.values) {
