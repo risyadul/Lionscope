@@ -79,7 +79,7 @@ public class LionscopeInstrumentationPlumbingTest {
                 """
                 package com.example.feature;
                 public final class FeatureHelper {
-                    public static String name() { return "feature"; }
+                    public static String name() { return "feature".trim(); }
                 }
                 """,
                 StandardCharsets.UTF_8);
@@ -236,7 +236,7 @@ public class LionscopeInstrumentationPlumbingTest {
         Path mainActivityFile = projectDir.resolve("app/src/main/java/com/example/testapp/MainActivity.java");
         String editedSource = Files.readString(mainActivityFile, StandardCharsets.UTF_8)
                 .replace("Lionscope.reportFullyDrawn();", "Lionscope.reportFullyDrawn(); helperStep();")
-                .replace("    }\n}", "    }\n    private void helperStep() {}\n}");
+                .replace("    }\n}", "    }\n    private void helperStep() { System.nanoTime(); }\n}");
         Files.writeString(mainActivityFile, editedSource, StandardCharsets.UTF_8);
 
         BuildResult incremental = runner(
@@ -547,9 +547,10 @@ public class LionscopeInstrumentationPlumbingTest {
 
         BuildResult disabledResult = runner(disabledDir, ":app:assembleDebug").build();
         assertEquals(TaskOutcome.SUCCESS, disabledResult.task(":app:assembleDebug").getOutcome());
-        assertNull(
-                "Expected AGP ASM transform to be skipped when all registered hooks are disabled via DSL",
-                disabledResult.task(":app:transformDebugClassesWithAsm"));
+        assertEquals(
+                "Method probes stay active by default even when network.okhttp is disabled",
+                TaskOutcome.SUCCESS,
+                disabledResult.task(":app:transformDebugClassesWithAsm").getOutcome());
         String disabledReport = Files.readString(
                 disabledDir.resolve("app/build/reports/lionscope/instrumentation-report-debug.txt"),
                 StandardCharsets.UTF_8);

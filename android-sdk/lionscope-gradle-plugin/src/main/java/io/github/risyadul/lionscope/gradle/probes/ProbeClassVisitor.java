@@ -11,11 +11,16 @@ import org.objectweb.asm.tree.MethodNode;
  * safety and size rules, and delegates eligible methods through {@link ProbeMethodAdapter}.
  *
  * <p>Methods skipped by {@link ProbeMethodAnalyzer#preFilter(int, String, boolean)} ({@code abstract},
- * {@code native}, {@code bridge}, {@code @Composable}) and non-probed classes return the downstream
+ * {@code native}, {@code bridge}, {@code @Composable}) and non-probed methods return the downstream
  * {@link MethodVisitor} directly without buffering, preserving ASM's {@code ClassWriter(reader, COMPUTE_FRAMES)}
  * frame copy-through path. Body-level skip rules (explicit monitors, arg-slot stores, uninitialised {@code NEW},
  * trivial / oversized methods, {@code JSR}/{@code RET}) must buffer the {@link MethodNode} under AGP's
  * single-pass {@code AsmClassVisitorFactory}, so ASM recomputes their frames without injecting probes.
+ *
+ * <p>When a non-empty {@link BoundaryIndex.BoundaryMatcher} is provided, matching non-static, non-private
+ * boundary override methods use {@link ProbeClock#PRECISE} ({@code Probe.i()/o()}, 2 ms threshold) while all
+ * other methods use {@code defaultClock} ({@link ProbeClock#COARSE} in {@code extended}/{@code all}, or
+ * {@link ProbeClock#NONE} in {@code boundary}).
  *
  * <p>Constructors are transformed into a scratch {@link MethodNode} first so that any constructor with
  * pre-{@code super()} branches where {@link org.objectweb.asm.commons.AdviceAdapter} loses track (0 enters,
@@ -23,15 +28,17 @@ import org.objectweb.asm.tree.MethodNode;
  */
 public final class ProbeClassVisitor extends ClassVisitor {
 
-    private final ProbeClock clock;
+    private final ProbeClock defaultClock;
+    private final BoundaryIndex.BoundaryMatcher boundaryMatcher;
     private final int trivialMaxInstructions;
     private final int maxInstructions;
     private final boolean skipComposable;
+    private final boolean skipSentryRealCallConflict;
     private String ownerInternalName = "";
     private boolean ownSdkClass = false;
 
     /**
-     * Creates a method-probe class visitor.
+     * Creates a method-probe class visitor using a single {@link ProbeClock} for every eligible method.
      *
      * @param api ASM API version (e.g. {@code Opcodes.ASM9})
      * @param next downstream class visitor
@@ -47,11 +54,71 @@ public final class ProbeClassVisitor extends ClassVisitor {
             int trivialMaxInstructions,
             int maxInstructions,
             boolean skipComposable) {
+        this(api, next, clock, BoundaryIndex.BoundaryMatcher.EMPTY, trivialMaxInstructions, maxInstructions, skipComposable);
+    }
+
+    /**
+     * Creates a method-probe class visitor with optional per-method boundary-override promotion to
+     * {@link ProbeClock#PRECISE}.
+     *
+     * @param api ASM API version (e.g. {@code Opcodes.ASM9})
+     * @param next downstream class visitor
+     * @param defaultClock clock for non-boundary methods ({@link ProbeClock#NONE} for boundary-only classes)
+     * @param boundaryMatcher matcher identifying boundary override methods (or {@code null} / empty)
+     * @param trivialMaxInstructions maximum real instruction count for invoke-free trivial methods to skip
+     * @param maxInstructions maximum real instruction count allowed for probed methods
+     * @param skipComposable whether {@code @Composable} methods are skipped
+     */
+    public ProbeClassVisitor(
+            int api,
+            ClassVisitor next,
+            ProbeClock defaultClock,
+            BoundaryIndex.BoundaryMatcher boundaryMatcher,
+            int trivialMaxInstructions,
+            int maxInstructions,
+            boolean skipComposable) {
+        this(
+                api,
+                next,
+                defaultClock,
+                boundaryMatcher,
+                trivialMaxInstructions,
+                maxInstructions,
+                skipComposable,
+                false);
+    }
+
+    /**
+     * Creates a method-probe class visitor with optional per-method boundary-override promotion and
+     * third-party plugin conflict guards.
+     *
+     * @param api ASM API version (e.g. {@code Opcodes.ASM9})
+     * @param next downstream class visitor
+     * @param defaultClock clock for non-boundary methods ({@link ProbeClock#NONE} for boundary-only classes)
+     * @param boundaryMatcher matcher identifying boundary override methods (or {@code null} / empty)
+     * @param trivialMaxInstructions maximum real instruction count for invoke-free trivial methods to skip
+     * @param maxInstructions maximum real instruction count allowed for probed methods
+     * @param skipComposable whether {@code @Composable} methods are skipped
+     * @param skipSentryRealCallConflict when {@code true}, skips probing OkHttp's
+     *     {@code RealCall.getResponseWithInterceptorChain*} to avoid a local-slot collision with Sentry's
+     *     {@code ResponseWithInterceptorChainMethodVisitor} in {@code lionscope-first} apply order
+     */
+    public ProbeClassVisitor(
+            int api,
+            ClassVisitor next,
+            ProbeClock defaultClock,
+            BoundaryIndex.BoundaryMatcher boundaryMatcher,
+            int trivialMaxInstructions,
+            int maxInstructions,
+            boolean skipComposable,
+            boolean skipSentryRealCallConflict) {
         super(api, next);
-        this.clock = clock == null ? ProbeClock.NONE : clock;
+        this.defaultClock = defaultClock == null ? ProbeClock.NONE : defaultClock;
+        this.boundaryMatcher = boundaryMatcher == null ? BoundaryIndex.BoundaryMatcher.EMPTY : boundaryMatcher;
         this.trivialMaxInstructions = Math.max(0, trivialMaxInstructions);
         this.maxInstructions = maxInstructions <= 0 ? ProbeConfig.DEFAULT_MAX_INSTRUCTIONS : maxInstructions;
         this.skipComposable = skipComposable;
+        this.skipSentryRealCallConflict = skipSentryRealCallConflict;
     }
 
     @Override
@@ -75,7 +142,16 @@ public final class ProbeClassVisitor extends ClassVisitor {
             String signature,
             String[] exceptions) {
         MethodVisitor mv = super.visitMethod(access, name, descriptor, signature, exceptions);
-        if (mv == null || clock == ProbeClock.NONE || ownSdkClass) {
+        if (mv == null || ownSdkClass) {
+            return mv;
+        }
+        if (skipSentryRealCallConflict && isSentryRealCallConflict(ownerInternalName, name)) {
+            return mv;
+        }
+        ProbeClock methodClock = boundaryMatcher.matches(access, name, descriptor)
+                ? ProbeClock.PRECISE
+                : defaultClock;
+        if (methodClock == ProbeClock.NONE) {
             return mv;
         }
         if (ProbeMethodAnalyzer.preFilter(access, descriptor, skipComposable)
@@ -83,12 +159,20 @@ public final class ProbeClassVisitor extends ClassVisitor {
             return mv;
         }
         int methodId = MethodIdHash.computeId(ownerInternalName, name, descriptor);
-        return new BufferedProbeMethodNode(api, access, name, descriptor, signature, exceptions, mv, methodId);
+        return new BufferedProbeMethodNode(api, access, name, descriptor, signature, exceptions, mv, methodId, methodClock);
+    }
+
+    private static boolean isSentryRealCallConflict(String ownerInternalName, String methodName) {
+        return ("okhttp3/internal/connection/RealCall".equals(ownerInternalName)
+                        || "okhttp3/RealCall".equals(ownerInternalName))
+                && methodName != null
+                && methodName.startsWith("getResponseWithInterceptorChain");
     }
 
     private final class BufferedProbeMethodNode extends MethodNode {
         private final MethodVisitor next;
         private final int methodId;
+        private final ProbeClock methodClock;
 
         BufferedProbeMethodNode(
                 int api,
@@ -98,10 +182,12 @@ public final class ProbeClassVisitor extends ClassVisitor {
                 String signature,
                 String[] exceptions,
                 MethodVisitor next,
-                int methodId) {
+                int methodId,
+                ProbeClock methodClock) {
             super(api, access, name, descriptor, signature, exceptions);
             this.next = next;
             this.methodId = methodId;
+            this.methodClock = methodClock;
         }
 
         @Override
@@ -112,30 +198,7 @@ public final class ProbeClassVisitor extends ClassVisitor {
                 accept(next);
                 return;
             }
-            if ("<init>".equals(name)) {
-                transformConstructorSafely();
-                return;
-            }
-            accept(new ProbeMethodAdapter(api, next, access, name, desc, methodId, clock));
-        }
-
-        private void transformConstructorSafely() {
-            String[] exceptionArray = exceptions == null ? null : exceptions.toArray(new String[0]);
-            MethodNode scratch = new MethodNode(api, access, name, desc, signature, exceptionArray);
-            ProbeMethodAdapter adapter = new ProbeMethodAdapter(api, scratch, access, name, desc, methodId, clock);
-            try {
-                accept(adapter);
-            } catch (RuntimeException ignored) {
-                // AdviceAdapter lost track on complex pre-super() control flow: leave constructor untouched.
-                accept(next);
-                return;
-            }
-            if (adapter.getEnterCount() != 1) {
-                // Unentered or multi-super() constructor: leave untouched rather than risking uninitialized locals.
-                accept(next);
-                return;
-            }
-            scratch.accept(next);
+            ProbeMethodAdapter.transform(api, this, next, methodId, methodClock);
         }
     }
 }

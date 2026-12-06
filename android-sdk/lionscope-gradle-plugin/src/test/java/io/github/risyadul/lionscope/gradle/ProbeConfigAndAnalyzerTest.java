@@ -9,6 +9,7 @@ import static org.junit.Assert.fail;
 import com.android.build.api.instrumentation.ClassContext;
 import com.android.build.api.instrumentation.ClassData;
 import com.android.build.api.instrumentation.InstrumentationContext;
+import io.github.risyadul.lionscope.gradle.probes.BoundaryIndex;
 import io.github.risyadul.lionscope.gradle.probes.ProbeClassVisitor;
 import io.github.risyadul.lionscope.gradle.probes.ProbeClassVisitorFactory;
 import io.github.risyadul.lionscope.gradle.probes.ProbeClock;
@@ -36,6 +37,7 @@ import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.VarInsnNode;
 
 /**
  * Unit tests for {@link ProbeConfig}, {@link ProbeMethodAnalyzer}, and {@link ProbeClassVisitorFactory}.
@@ -46,19 +48,228 @@ public class ProbeConfigAndAnalyzerTest {
     public TemporaryFolder tmp = new TemporaryFolder();
 
     @Test
-    public void extendedAndBoundaryScopesAreNoOpsInIssue83() {
+    public void extendedAndBoundaryScopesAreActiveAndEnforceSkipAndBoundaryPlans() {
         LibraryTable libs = sampleLibraryTable();
         ProbeConfig extended = new ProbeConfig(
-                MethodScope.EXTENDED, Set.of(), Set.of(), Set.of(), 12, 8000, true, libs);
-        ProbeConfig boundary = new ProbeConfig(
-                MethodScope.BOUNDARY, Set.of(), Set.of(), Set.of(), 12, 8000, true, libs);
+                MethodScope.EXTENDED,
+                Set.of("com.partner.sdk"),
+                Set.of("com.thirdparty.noisy"),
+                Set.of("androidx.room", "okio.internal"),
+                12,
+                8000,
+                true,
+                libs);
 
-        assertFalse(extended.isProbePassActive());
-        assertFalse(boundary.isProbePassActive());
-        assertEquals(ProbeClock.NONE, extended.resolveClock("com.example.app.MainActivity"));
-        assertEquals(ProbeClock.NONE, extended.resolveClock("okhttp3.OkHttpClient"));
-        assertEquals(ProbeClock.NONE, boundary.resolveClock("com.example.app.MainActivity"));
-        assertEquals(ProbeClock.NONE, boundary.resolveClock("okhttp3.OkHttpClient"));
+        // App & include -> ALL_PRECISE
+        assertEquals(ProbeConfig.ClassProbePlan.ALL_PRECISE, extended.resolveClassPlan("com.example.app.MainActivity"));
+        assertEquals(ProbeConfig.ClassProbePlan.ALL_PRECISE, extended.resolveClassPlan("com.partner.sdk.Client"));
+        // Non-skipped external library -> COARSE_WITH_PRECISE_BOUNDARIES (coarse for general, precise for boundaries)
+        assertEquals(
+                ProbeConfig.ClassProbePlan.COARSE_WITH_PRECISE_BOUNDARIES,
+                extended.resolveClassPlan("okhttp3.OkHttpClient"));
+        assertEquals(
+                ProbeConfig.ClassProbePlan.COARSE_WITH_PRECISE_BOUNDARIES,
+                extended.resolveClassPlan("kotlinx.serialization.json.Json"));
+        // Extended skip list (androidx.*, com.google.android.material.*, com.google.protobuf.*, okio.*)
+        // always skips unless opted into deep.
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, extended.resolveClassPlan("androidx.compose.ui.Modifier"));
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, extended.resolveClassPlan("androidx.work.impl.WorkManagerInitializer"));
+        assertEquals(
+                ProbeConfig.ClassProbePlan.SKIP,
+                extended.resolveClassPlan("com.google.android.material.shape.MaterialShapeDrawable"));
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, extended.resolveClassPlan("com.google.protobuf.MessageLite"));
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, extended.resolveClassPlan("okio.Buffer"));
+        // Base skip list always skips
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, extended.resolveClassPlan("kotlin.collections.MapsKt"));
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, extended.resolveClassPlan("androidx.collection.ArrayMap"));
+        // deep overrides extended skip list on ALL_COARSE (including com.google.android.material)
+        assertEquals(ProbeConfig.ClassProbePlan.ALL_COARSE, extended.resolveClassPlan("androidx.room.RoomDatabase"));
+        assertEquals(ProbeConfig.ClassProbePlan.ALL_COARSE, extended.resolveClassPlan("okio.internal.BufferKt"));
+        ProbeConfig extendedDeepMaterial = new ProbeConfig(
+                MethodScope.EXTENDED,
+                Set.of(),
+                Set.of(),
+                Set.of("com.google.android.material"),
+                12,
+                8000,
+                true,
+                libs);
+        assertEquals(
+                ProbeConfig.ClassProbePlan.ALL_COARSE,
+                extendedDeepMaterial.resolveClassPlan("com.google.android.material.shape.MaterialShapeDrawable"));
+        // exclude always skips
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, extended.resolveClassPlan("com.thirdparty.noisy.Spam"));
+        // Skip list wins over include
+        ProbeConfig includeOnExtendedSkip = new ProbeConfig(
+                MethodScope.EXTENDED,
+                Set.of("androidx.work", "com.google.android.material", "com.google.protobuf", "okio"),
+                Set.of(),
+                Set.of(),
+                12,
+                8000,
+                true,
+                libs);
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, includeOnExtendedSkip.resolveClassPlan("androidx.work.Worker"));
+        assertEquals(
+                ProbeConfig.ClassProbePlan.SKIP,
+                includeOnExtendedSkip.resolveClassPlan("com.google.android.material.button.MaterialButton"));
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, includeOnExtendedSkip.resolveClassPlan("com.google.protobuf.Any"));
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, includeOnExtendedSkip.resolveClassPlan("okio.BufferedSource"));
+        // ALL scope drops the extended skips (including com.google.android.material)
+        ProbeConfig allScope = new ProbeConfig(
+                MethodScope.ALL,
+                Set.of(),
+                Set.of(),
+                Set.of(),
+                12,
+                8000,
+                true,
+                libs);
+        assertEquals(
+                ProbeConfig.ClassProbePlan.COARSE_WITH_PRECISE_BOUNDARIES,
+                allScope.resolveClassPlan("com.google.android.material.shape.MaterialShapeDrawable"));
+
+        // BOUNDARY scope: app/include -> ALL_PRECISE, non-base-skipped libraries -> BOUNDARY_ONLY_PRECISE,
+        // base skips -> SKIP, deep -> ALL_COARSE.
+        ProbeConfig boundary = new ProbeConfig(
+                MethodScope.BOUNDARY,
+                Set.of("com.partner.sdk"),
+                Set.of("com.thirdparty.noisy"),
+                Set.of("androidx.collection"),
+                12,
+                8000,
+                true,
+                libs);
+        assertEquals(ProbeConfig.ClassProbePlan.ALL_PRECISE, boundary.resolveClassPlan("com.example.app.MainActivity"));
+        assertEquals(ProbeConfig.ClassProbePlan.ALL_PRECISE, boundary.resolveClassPlan("com.partner.sdk.Client"));
+        assertEquals(
+                ProbeConfig.ClassProbePlan.BOUNDARY_ONLY_PRECISE,
+                boundary.resolveClassPlan("okhttp3.OkHttpClient"));
+        assertEquals(
+                ProbeConfig.ClassProbePlan.BOUNDARY_ONLY_PRECISE,
+                boundary.resolveClassPlan("androidx.room.RoomDatabase"));
+        assertEquals(ProbeConfig.ClassProbePlan.ALL_COARSE, boundary.resolveClassPlan("androidx.collection.ArrayMap"));
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, boundary.resolveClassPlan("kotlin.Unit"));
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, boundary.resolveClassPlan("com.thirdparty.noisy.Worker"));
+        assertEquals(ProbeConfig.ClassProbePlan.SKIP, boundary.resolveClassPlan("io.github.risyadul.lionscope.probe.Probe"));
+    }
+
+    @Test
+    public void boundaryIndexMatchesAndroidProviderJdkTasksAndCovariantInitializerAndCallable() throws Exception {
+        // Build a minimal synthetic boot JAR containing android/content/ContentProvider, Runnable, Callable, Thread, TimerTask.
+        File bootJar = tmp.newFile("synthetic-android.jar");
+        try (java.util.jar.JarOutputStream jos =
+                new java.util.jar.JarOutputStream(java.nio.file.Files.newOutputStream(bootJar.toPath()))) {
+            writeStubClass(jos, "android/content/ContentProvider", cw -> {
+                cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "onCreate", "()Z", null, null).visitEnd();
+                cw.visitMethod(Opcodes.ACC_PUBLIC, "attachInfo", "(Landroid/content/Context;Landroid/content/pm/ProviderInfo;)V", null, null).visitEnd();
+                cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL, "getContext", "()Landroid/content/Context;", null, null).visitEnd();
+                cw.visitMethod(Opcodes.ACC_PRIVATE, "secret", "()V", null, null).visitEnd();
+                cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "staticHelper", "()V", null, null).visitEnd();
+            });
+            writeStubClass(jos, "java/lang/Runnable", cw ->
+                    cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "run", "()V", null, null).visitEnd());
+            writeStubClass(jos, "java/util/concurrent/Callable", cw ->
+                    cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "call", "()Ljava/lang/Object;", null, null).visitEnd());
+            writeStubClass(jos, "java/lang/Thread", cw ->
+                    cw.visitMethod(Opcodes.ACC_PUBLIC, "run", "()V", null, null).visitEnd());
+            writeStubClass(jos, "java/util/TimerTask", cw ->
+                    cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "run", "()V", null, null).visitEnd());
+            writeStubClass(jos, "java/util/HashMap", cw ->
+                    cw.visitMethod(Opcodes.ACC_PUBLIC, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", null, null).visitEnd());
+        }
+
+        BoundaryIndex index = BoundaryIndex.forBootClasspath(List.of(bootJar));
+        // Overridable methods from ContentProvider indexed; final/private/static excluded.
+        assertTrue(index.methodsForType("android.content.ContentProvider").contains("onCreate()Z"));
+        assertTrue(index.methodsForType("android.content.ContentProvider")
+                .contains("attachInfo(Landroid/content/Context;Landroid/content/pm/ProviderInfo;)V"));
+        assertFalse(index.methodsForType("android.content.ContentProvider").contains("getContext()Landroid/content/Context;"));
+        assertFalse(index.methodsForType("android.content.ContentProvider").contains("secret()V"));
+        assertFalse(index.methodsForType("android.content.ContentProvider").contains("staticHelper()V"));
+        // Non-boundary JDK class is ignored.
+        assertTrue(index.methodsForType("java.util.HashMap").isEmpty());
+        // Built-in androidx.startup.Initializer is always present.
+        assertTrue(index.methodsForType("androidx.startup.Initializer")
+                .contains("create(Landroid/content/Context;)Ljava/lang/Object;"));
+        assertTrue(index.methodsForType("androidx.startup.Initializer").contains("dependencies()Ljava/util/List;"));
+
+        // Covariant return on Initializer<MySdk>.create(Context) and Callable<String>.call().
+        BoundaryIndex.BoundaryMatcher initMatcher = index.matcherForSupertypes(
+                List.of("java.lang.Object"), List.of("androidx.startup.Initializer"));
+        assertFalse(initMatcher.isEmpty());
+        assertTrue(initMatcher.matches(Opcodes.ACC_PUBLIC, "create", "(Landroid/content/Context;)Lcom/vendor/MySdk;"));
+        assertTrue(initMatcher.matches(Opcodes.ACC_PUBLIC, "create", "(Landroid/content/Context;)Ljava/lang/Object;"));
+        assertTrue(initMatcher.matches(Opcodes.ACC_PUBLIC, "dependencies", "()Ljava/util/List;"));
+        assertFalse(initMatcher.matches(Opcodes.ACC_PUBLIC, "internalHelper", "()V"));
+        assertFalse(initMatcher.matches(Opcodes.ACC_PRIVATE, "create", "(Landroid/content/Context;)Lcom/vendor/MySdk;"));
+        assertFalse(initMatcher.matches(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "create", "(Landroid/content/Context;)Lcom/vendor/MySdk;"));
+        assertFalse(initMatcher.matches(Opcodes.ACC_PUBLIC, "<init>", "()V"));
+
+        BoundaryIndex.BoundaryMatcher callableMatcher = index.matcherForSupertypes(
+                List.of("java.lang.Object"), List.of("java.util.concurrent.Callable"));
+        assertTrue(callableMatcher.matches(Opcodes.ACC_PUBLIC, "call", "()Ljava/lang/String;"));
+        assertTrue(callableMatcher.matches(Opcodes.ACC_PUBLIC, "call", "()Ljava/lang/Object;"));
+        assertFalse(callableMatcher.matches(Opcodes.ACC_PUBLIC, "call", "()V"));
+
+        // Verify ProbeClassVisitor upgrades boundary method to PRECISE and keeps helper on COARSE (in extended)
+        // or skips helper (in boundary).
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+        cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "com/vendor/SdkInit", null, "java/lang/Object", new String[] {"androidx/startup/Initializer"});
+        MethodVisitor createMv = cw.visitMethod(Opcodes.ACC_PUBLIC, "create", "(Landroid/content/Context;)Ljava/lang/String;", null, null);
+        createMv.visitCode();
+        createMv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false);
+        createMv.visitInsn(Opcodes.POP2);
+        createMv.visitLdcInsn("sdk");
+        createMv.visitInsn(Opcodes.ARETURN);
+        createMv.visitMaxs(2, 2);
+        createMv.visitEnd();
+        MethodVisitor helperMv = cw.visitMethod(Opcodes.ACC_PUBLIC, "helper", "()J", null, null);
+        helperMv.visitCode();
+        helperMv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false);
+        helperMv.visitInsn(Opcodes.LRETURN);
+        helperMv.visitMaxs(2, 1);
+        helperMv.visitEnd();
+        cw.visitEnd();
+        byte[] input = cw.toByteArray();
+
+        Map<String, byte[]> verifyMap = Map.of("io/github/risyadul/lionscope/probe/Probe", minimalProbeStub());
+        byte[] extendedOut = BytecodeGoldenHarness.transformAndVerify(
+                input,
+                v -> new ProbeClassVisitor(Opcodes.ASM9, v, ProbeClock.COARSE, initMatcher, 12, 8000, true),
+                verifyMap);
+        String extDisasm = BytecodeGoldenHarness.disassembleNormalized(extendedOut);
+        assertTrue("Extended boundary method must use Probe.i/o:\n" + extDisasm,
+                extDisasm.contains("INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J")
+                        && extDisasm.contains("INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V"));
+        assertTrue("Extended non-boundary library method must use Probe.ci/co:\n" + extDisasm,
+                extDisasm.contains("INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.ci ()J")
+                        && extDisasm.contains("INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.co (JI)V"));
+
+        byte[] boundaryOut = BytecodeGoldenHarness.transformAndVerify(
+                input,
+                v -> new ProbeClassVisitor(Opcodes.ASM9, v, ProbeClock.NONE, initMatcher, 12, 8000, true),
+                verifyMap);
+        String bndDisasm = BytecodeGoldenHarness.disassembleNormalized(boundaryOut);
+        assertTrue("Boundary method must use Probe.i/o:\n" + bndDisasm,
+                bndDisasm.contains("INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J")
+                        && bndDisasm.contains("INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V"));
+        assertFalse("Boundary scope must NOT probe non-boundary helper with coarse clock:\n" + bndDisasm,
+                bndDisasm.contains("Probe.ci"));
+    }
+
+    private static void writeStubClass(
+            java.util.jar.JarOutputStream jos,
+            String internalName,
+            java.util.function.Consumer<ClassWriter> methods)
+            throws Exception {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null);
+        methods.accept(cw);
+        cw.visitEnd();
+        jos.putNextEntry(new java.util.jar.JarEntry(internalName + ".class"));
+        jos.write(cw.toByteArray());
+        jos.closeEntry();
     }
 
     @Test
@@ -73,8 +284,6 @@ public class ProbeConfigAndAnalyzerTest {
                 8000,
                 true,
                 libs);
-
-        assertTrue(config.isProbePassActive());
 
         // Lionscope's own SDK classes are NEVER probed even if named in include or deep.
         assertEquals(ProbeClock.NONE, config.resolveClock("io.github.risyadul.lionscope.Lionscope"));
@@ -168,14 +377,7 @@ public class ProbeConfigAndAnalyzerTest {
 
         // Prove AdviceAdapter genuinely throws on this constructor shape.
         try {
-            ctor.accept(new ProbeMethodAdapter(
-                    Opcodes.ASM9,
-                    new MethodNode(Opcodes.ASM9, ctor.access, ctor.name, ctor.desc, null, null),
-                    ctor.access,
-                    ctor.name,
-                    ctor.desc,
-                    12345,
-                    ProbeClock.PRECISE));
+            ProbeMethodAdapter.findConstructorSuperCallIndex(Opcodes.ASM9, ctor);
             fail("Expected AdviceAdapter to throw RuntimeException on empty-stack pre-super() POP");
         } catch (RuntimeException expected) {
             // Expected: AdviceAdapter's stackFrame underflow.
@@ -196,6 +398,177 @@ public class ProbeConfigAndAnalyzerTest {
             }
         }
         assertTrue("Fallback constructor must preserve original super() call", sawSuper);
+    }
+
+    @Test
+    public void probeTransformPreservesOriginalLocalSlotIndicesForMethodsAndConstructors() throws Exception {
+        // Downstream bytecode plugins (e.g. Sentry's OkHttp ResponseWithInterceptorChainMethodVisitor)
+        // can hardcode fixed local indices such as aload_1. Probing must never renumber original locals.
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+        cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "com/example/app/LocalSlotTarget", null, "java/lang/Object", null);
+
+        // Constructor: this=0, local String at slot 1
+        MethodVisitor ctor = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        ctor.visitCode();
+        ctor.visitVarInsn(Opcodes.ALOAD, 0);
+        ctor.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        ctor.visitLdcInsn("init");
+        ctor.visitVarInsn(Opcodes.ASTORE, 1);
+        ctor.visitVarInsn(Opcodes.ALOAD, 1);
+        ctor.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "length", "()I", false);
+        ctor.visitInsn(Opcodes.POP);
+        ctor.visitInsn(Opcodes.RETURN);
+        ctor.visitMaxs(2, 2);
+        ctor.visitEnd();
+
+        // Regular method: this=0, local Object list at slot 1 (same layout as RealCall.getResponseWithInterceptorChain)
+        MethodVisitor work = cw.visitMethod(Opcodes.ACC_PUBLIC, "work", "()Ljava/lang/String;", null, null);
+        work.visitCode();
+        work.visitLdcInsn("value");
+        work.visitVarInsn(Opcodes.ASTORE, 1);
+        work.visitVarInsn(Opcodes.ALOAD, 1);
+        work.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "trim", "()Ljava/lang/String;", false);
+        work.visitInsn(Opcodes.ARETURN);
+        work.visitMaxs(2, 2);
+        work.visitEnd();
+        cw.visitEnd();
+
+        Map<String, byte[]> verifyMap = Map.of("io/github/risyadul/lionscope/probe/Probe", minimalProbeStub());
+        byte[] transformed = BytecodeGoldenHarness.transformAndVerify(
+                cw.toByteArray(),
+                v -> new ProbeClassVisitor(Opcodes.ASM9, v, ProbeClock.COARSE, 12, 8000, true),
+                verifyMap);
+
+        ClassNode out = new ClassNode();
+        new org.objectweb.asm.ClassReader(transformed).accept(out, 0);
+        for (MethodNode m : out.methods) {
+            boolean sawOriginalAstore1 = false;
+            boolean sawOriginalAload1 = false;
+            int probeStartSlot = -1;
+            for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn instanceof VarInsnNode v) {
+                    if (v.getOpcode() == Opcodes.ASTORE && v.var == 1) {
+                        sawOriginalAstore1 = true;
+                    } else if (v.getOpcode() == Opcodes.ALOAD && v.var == 1) {
+                        sawOriginalAload1 = true;
+                    } else if (v.getOpcode() == Opcodes.LSTORE) {
+                        probeStartSlot = v.var;
+                    }
+                }
+            }
+            assertTrue("Method " + m.name + " must preserve ASTORE 1", sawOriginalAstore1);
+            assertTrue("Method " + m.name + " must preserve ALOAD 1", sawOriginalAload1);
+            assertTrue("Method " + m.name + " must allocate probe startLocal above slot 1, got " + probeStartSlot, probeStartSlot >= 2);
+        }
+    }
+
+    @Test
+    public void probeVisitorSkipsOkHttpRealCallChainMethodOnlyWhenSentryConflictGuardEnabled() throws Exception {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+        cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "okhttp3/internal/connection/RealCall", null, "java/lang/Object", null);
+
+        MethodVisitor chain = cw.visitMethod(
+                Opcodes.ACC_PUBLIC, "getResponseWithInterceptorChain$okhttp", "()Ljava/lang/String;", null, null);
+        chain.visitCode();
+        chain.visitLdcInsn("resp");
+        chain.visitVarInsn(Opcodes.ASTORE, 1);
+        chain.visitVarInsn(Opcodes.ALOAD, 1);
+        chain.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "trim", "()Ljava/lang/String;", false);
+        chain.visitInsn(Opcodes.ARETURN);
+        chain.visitMaxs(2, 2);
+        chain.visitEnd();
+
+        MethodVisitor other = cw.visitMethod(Opcodes.ACC_PUBLIC, "execute", "()Ljava/lang/String;", null, null);
+        other.visitCode();
+        other.visitLdcInsn("ok");
+        other.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "trim", "()Ljava/lang/String;", false);
+        other.visitInsn(Opcodes.ARETURN);
+        other.visitMaxs(1, 1);
+        other.visitEnd();
+        cw.visitEnd();
+
+        byte[] input = cw.toByteArray();
+        Map<String, byte[]> verifyMap = Map.of("io/github/risyadul/lionscope/probe/Probe", minimalProbeStub());
+
+        // With Sentry conflict guard ON: getResponseWithInterceptorChain$okhttp is skipped; execute() stays probed.
+        byte[] guarded = BytecodeGoldenHarness.transformAndVerify(
+                input,
+                v -> new ProbeClassVisitor(
+                        Opcodes.ASM9, v, ProbeClock.COARSE, BoundaryIndex.BoundaryMatcher.EMPTY, 12, 8000, true, true),
+                verifyMap);
+        ClassNode guardedNode = new ClassNode();
+        new org.objectweb.asm.ClassReader(guarded).accept(guardedNode, 0);
+        for (MethodNode m : guardedNode.methods) {
+            boolean hasProbe = false;
+            for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn instanceof MethodInsnNode mi && ProbeMethodAdapter.PROBE_OWNER.equals(mi.owner)) {
+                    hasProbe = true;
+                    break;
+                }
+            }
+            if ("getResponseWithInterceptorChain$okhttp".equals(m.name)) {
+                assertFalse("Sentry guard must skip RealCall.getResponseWithInterceptorChain$okhttp", hasProbe);
+            } else {
+                assertTrue("Sentry guard must keep other RealCall methods probed", hasProbe);
+            }
+        }
+
+        // With Sentry conflict guard OFF: both methods are probed.
+        byte[] unguarded = BytecodeGoldenHarness.transformAndVerify(
+                input,
+                v -> new ProbeClassVisitor(
+                        Opcodes.ASM9, v, ProbeClock.COARSE, BoundaryIndex.BoundaryMatcher.EMPTY, 12, 8000, true, false),
+                verifyMap);
+        ClassNode unguardedNode = new ClassNode();
+        new org.objectweb.asm.ClassReader(unguarded).accept(unguardedNode, 0);
+        for (MethodNode m : unguardedNode.methods) {
+            boolean hasProbe = false;
+            for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn instanceof MethodInsnNode mi && ProbeMethodAdapter.PROBE_OWNER.equals(mi.owner)) {
+                    hasProbe = true;
+                    break;
+                }
+            }
+            assertTrue("Without Sentry guard, " + m.name + " should be probed", hasProbe);
+        }
+
+        // Negative owner-class check: another class with the exact same method name MUST still be probed even with
+        // the Sentry conflict guard ON (guards only okhttp3/internal/connection/RealCall).
+        ClassWriter otherOwnerCw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+        otherOwnerCw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "com/example/OtherCall", null, "java/lang/Object", null);
+        MethodVisitor sameName = otherOwnerCw.visitMethod(
+                Opcodes.ACC_PUBLIC, "getResponseWithInterceptorChain$okhttp", "()Ljava/lang/String;", null, null);
+        sameName.visitCode();
+        sameName.visitLdcInsn("other");
+        sameName.visitVarInsn(Opcodes.ASTORE, 1);
+        sameName.visitVarInsn(Opcodes.ALOAD, 1);
+        sameName.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "trim", "()Ljava/lang/String;", false);
+        sameName.visitInsn(Opcodes.ARETURN);
+        sameName.visitMaxs(2, 2);
+        sameName.visitEnd();
+        otherOwnerCw.visitEnd();
+
+        byte[] otherOwnerGuarded = BytecodeGoldenHarness.transformAndVerify(
+                otherOwnerCw.toByteArray(),
+                v -> new ProbeClassVisitor(
+                        Opcodes.ASM9, v, ProbeClock.COARSE, BoundaryIndex.BoundaryMatcher.EMPTY, 12, 8000, true, true),
+                verifyMap);
+        ClassNode otherOwnerNode = new ClassNode();
+        new org.objectweb.asm.ClassReader(otherOwnerGuarded).accept(otherOwnerNode, 0);
+        boolean otherOwnerProbed = false;
+        for (MethodNode m : otherOwnerNode.methods) {
+            if ("getResponseWithInterceptorChain$okhttp".equals(m.name)) {
+                for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                    if (insn instanceof MethodInsnNode mi && ProbeMethodAdapter.PROBE_OWNER.equals(mi.owner)) {
+                        otherOwnerProbed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        assertTrue(
+                "Sentry guard must NOT skip getResponseWithInterceptorChain$okhttp on non-RealCall classes",
+                otherOwnerProbed);
     }
 
     @Test
@@ -362,8 +735,19 @@ public class ProbeConfigAndAnalyzerTest {
 
         TestProbeFactory extendedFactory =
                 newFactory(libsFile.toFile(), MethodScope.EXTENDED, Set.of(), Set.of(), Set.of());
-        assertFalse(extendedFactory.isInstrumentable(classData("com.example.app.Worker")));
-        assertFalse(extendedFactory.isInstrumentable(classData("okhttp3.OkHttpClient")));
+        assertTrue(extendedFactory.isInstrumentable(classData("com.example.app.Worker")));
+        assertTrue(extendedFactory.isInstrumentable(classData("okhttp3.OkHttpClient")));
+        assertFalse(extendedFactory.isInstrumentable(classData("androidx.room.RoomDatabase")));
+        assertFalse(extendedFactory.isInstrumentable(classData("com.google.android.material.shape.MaterialShapeDrawable")));
+        assertFalse(extendedFactory.isInstrumentable(classData("com.google.protobuf.MessageLite")));
+        assertFalse(extendedFactory.isInstrumentable(classData("okio.Buffer")));
+
+        TestProbeFactory boundaryFactory =
+                newFactory(libsFile.toFile(), MethodScope.BOUNDARY, Set.of(), Set.of(), Set.of());
+        assertTrue(boundaryFactory.isInstrumentable(classData("com.example.app.Worker")));
+        assertFalse(boundaryFactory.isInstrumentable(classData("okhttp3.OkHttpClient")));
+        assertTrue(boundaryFactory.isInstrumentable(
+                classDataWithInterfaces("okhttp3.FakeInit", List.of("androidx.startup.Initializer"))));
 
         // Verify emitted clock calls for app (i/o) vs external library (ci/co).
         byte[] appBytes = minimalClassWithCall("com/example/app/Worker");
@@ -387,12 +771,12 @@ public class ProbeConfigAndAnalyzerTest {
         assertTrue(libDisasm.contains("INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.ci ()J"));
         assertTrue(libDisasm.contains("INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.co (JI)V"));
 
-        // Verify allFactory + extendedFactory read libraries.json once per factory (not per class).
-        long readsAfterTwoFactories = ProbeClassVisitorFactory.getLibraryFileReadCountForTesting();
+        // Verify allFactory + extendedFactory + boundaryFactory read libraries.json once per factory (not per class).
+        long readsAfterThreeFactories = ProbeClassVisitorFactory.getLibraryFileReadCountForTesting();
         assertEquals(
                 "Each factory should read libraries.json at most once across many classes",
-                2L,
-                readsAfterTwoFactories - readsBefore);
+                3L,
+                readsAfterThreeFactories - readsBefore);
 
         // Verify fresh factory instance reads updated libraries.json even with identical length & mtime.
         long pinnedMtime = libsFile.toFile().lastModified();
@@ -411,7 +795,7 @@ public class ProbeConfigAndAnalyzerTest {
                 .contains("INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.ci ()J"));
         assertEquals(
                 "Fresh factory must re-read libraries.json once to observe updated content",
-                readsAfterTwoFactories + 1L,
+                readsAfterThreeFactories + 1L,
                 ProbeClassVisitorFactory.getLibraryFileReadCountForTesting());
     }
 
@@ -428,6 +812,8 @@ public class ProbeConfigAndAnalyzerTest {
                         new LibraryInfo("androidx.compose.ui", "ui", "1.7.0"),
                         "org.jetbrains.kotlinx:kotlinx-serialization-json",
                         new LibraryInfo("org.jetbrains.kotlinx", "kotlinx-serialization-json", "1.8.1"),
+                        "com.google.android.material:material",
+                        new LibraryInfo("com.google.android.material", "material", "1.12.0"),
                         "com.partner:sdk",
                         new LibraryInfo("com.partner", "sdk", "1.0.0")),
                 Map.of(
@@ -436,6 +822,7 @@ public class ProbeConfigAndAnalyzerTest {
                         "androidx.collection", "androidx.collection:collection",
                         "androidx.compose.ui", "androidx.compose.ui:ui",
                         "kotlinx.serialization", "org.jetbrains.kotlinx:kotlinx-serialization-json",
+                        "com.google.android.material", "com.google.android.material:material",
                         "com.partner.sdk", "com.partner:sdk"));
     }
 
@@ -497,6 +884,10 @@ public class ProbeConfigAndAnalyzerTest {
     }
 
     private static ClassData classData(String dotName) {
+        return classDataWithInterfaces(dotName, List.of());
+    }
+
+    private static ClassData classDataWithInterfaces(String dotName, List<String> interfaces) {
         return new ClassData() {
             @Override
             public String getClassName() {
@@ -510,7 +901,7 @@ public class ProbeConfigAndAnalyzerTest {
 
             @Override
             public List<String> getInterfaces() {
-                return List.of();
+                return interfaces;
             }
 
             @Override

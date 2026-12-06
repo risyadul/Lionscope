@@ -7,6 +7,7 @@ package io.github.risyadul.lionscope.probe
  */
 internal object RecorderConfig {
     const val NANOS_PER_MS = 1_000_000L
+    const val MAX_THRESHOLD_MS = Long.MAX_VALUE / NANOS_PER_MS
 
     /** Default span threshold for precise (`nanoTime()`) app and boundary probes: 2 ms. */
     const val DEFAULT_APP_THRESHOLD_MS = 2L
@@ -53,15 +54,21 @@ internal object RecorderConfig {
     var semanticThresholdNs: Long = DEFAULT_SEMANTIC_THRESHOLD_NS
         private set
 
+    internal fun msToNanosSaturating(ms: Long): Long {
+        if (ms <= 0L) return 0L
+        if (ms >= MAX_THRESHOLD_MS) return Long.MAX_VALUE
+        return ms * NANOS_PER_MS
+    }
+
     /** Updates all three span thresholds in one place and propagates probe thresholds to [Probe]. */
     fun configureThresholds(
         appThresholdMs: Long = DEFAULT_APP_THRESHOLD_MS,
         deepThresholdMs: Long = DEFAULT_DEEP_THRESHOLD_MS,
         semanticThresholdMs: Long = DEFAULT_SEMANTIC_THRESHOLD_MS,
     ) {
-        val appNs = appThresholdMs.coerceAtLeast(0L) * NANOS_PER_MS
-        val deepNs = deepThresholdMs.coerceAtLeast(0L) * NANOS_PER_MS
-        val semanticNs = semanticThresholdMs.coerceAtLeast(0L) * NANOS_PER_MS
+        val appNs = msToNanosSaturating(appThresholdMs)
+        val deepNs = msToNanosSaturating(deepThresholdMs)
+        val semanticNs = msToNanosSaturating(semanticThresholdMs)
         appThresholdNs = appNs
         deepThresholdNs = deepNs
         semanticThresholdNs = semanticNs

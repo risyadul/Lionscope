@@ -23,8 +23,9 @@ import org.gradle.api.tasks.TaskAction;
 
 /**
  * Cacheable task ({@code lionscopeReport<Variant>}) that generates the human-readable and JSON build report
- * for an instrumented debuggable variant: hook counts, missed call sites (known third-party APM wrappers),
- * and libraries found on the classpath but not hooked (such as OkHttp 3 and Room 3).
+ * for an instrumented debuggable variant: hook counts, method-probe summary (scope, thresholds, probed
+ * classes/methods, top probed packages), missed call sites (known third-party APM wrappers), and libraries
+ * found on the classpath but not hooked (such as OkHttp 3 and Room 3).
  *
  * <p>Reads post-transform {@code ScopedArtifact.CLASSES} directly so the report stays accurate even when
  * ASM class transforms come from Gradle's build cache. Console warnings are logged when this task executes;
@@ -69,6 +70,26 @@ public abstract class LionscopeBuildReportTask extends DefaultTask {
     /** @return whether image loading semantic hooks are enabled */
     @Input
     public abstract Property<Boolean> getSemanticImages();
+
+    /** @return whether the method-probe pass is enabled for this variant */
+    @Input
+    public abstract Property<Boolean> getMethodsEnabled();
+
+    /** @return configured method-probe scope */
+    @Input
+    public abstract Property<MethodScope> getMethodScope();
+
+    /** @return configured app/boundary span threshold in milliseconds */
+    @Input
+    public abstract Property<Long> getAppThresholdMs();
+
+    /** @return configured deep/library span threshold in milliseconds */
+    @Input
+    public abstract Property<Long> getDeepThresholdMs();
+
+    /** @return configured semantic span threshold in milliseconds */
+    @Input
+    public abstract Property<Long> getSemanticThresholdMs();
 
     /** @return machine-readable {@code libraries.json} produced by {@link LionscopeLibrariesTask} */
     @InputFile
@@ -118,6 +139,13 @@ public abstract class LionscopeBuildReportTask extends DefaultTask {
                         getSemanticSqlite().get(),
                         getSemanticInflate().get(),
                         getSemanticImages().get());
+        InstrumentationReportAnalyzer.ProbeSummaryConfig probeConfig =
+                new InstrumentationReportAnalyzer.ProbeSummaryConfig(
+                        getMethodsEnabled().getOrElse(true),
+                        getMethodScope().getOrElse(MethodScope.EXTENDED),
+                        getAppThresholdMs().getOrElse(MethodsOptions.DEFAULT_APP_THRESHOLD_MS),
+                        getDeepThresholdMs().getOrElse(MethodsOptions.DEFAULT_DEEP_THRESHOLD_MS),
+                        getSemanticThresholdMs().getOrElse(MethodsOptions.DEFAULT_SEMANTIC_THRESHOLD_MS));
 
         InstrumentationReport report = InstrumentationReportAnalyzer.analyze(
                 getVariantName().get(),
@@ -125,17 +153,24 @@ public abstract class LionscopeBuildReportTask extends DefaultTask {
                 jars,
                 dirs,
                 libraryTable,
-                switches);
+                switches,
+                probeConfig);
 
         Path textPath = getTextReportFile().get().getAsFile().toPath();
         Path jsonPath = getJsonReportFile().get().getAsFile().toPath();
         report.writeTo(textPath, jsonPath);
 
+        InstrumentationReport.MethodProbeSummary probes = report.getMethodProbes();
         getLogger().info(
-                "Lionscope report ({}): {} classes scanned, {} hook sites in {} classes, "
-                        + "{} missed call sites, {} unhooked libraries -> {}",
+                "Lionscope report ({}): {} classes scanned, {} probed methods ({} precise, {} coarse, scope={}) "
+                        + "in {} classes, {} hook sites in {} classes, {} missed call sites, {} unhooked libraries -> {}",
                 report.getVariantName(),
                 report.getScannedClassCount(),
+                probes.getTotalProbedMethodCount(),
+                probes.getPreciseMethodCount(),
+                probes.getCoarseMethodCount(),
+                probes.scopeName(),
+                probes.getProbedClassCount(),
                 report.getTotalHookSites(),
                 report.getHookedClassCount(),
                 report.getTotalMissedCallSites(),

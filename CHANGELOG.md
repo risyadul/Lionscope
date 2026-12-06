@@ -8,6 +8,32 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Default-on method probe scopes, boundary tracing, build-configured thresholds, and session-end hot-package report
+  (`#84`, ADR 0005): turns the Gradle plugin's `ProbeClassVisitorFactory` pass on by default in `extended` scope
+  (skipping base runtime packages plus `androidx.`, `com.google.android.material.`, `com.google.protobuf.`, and
+  `okio.`, with skip lists always winning; probing app/local code, `include` packages, and non-skipped library
+  boundary overrides with `Probe.i()/o()` at 2 ms, and non-boundary library methods and `deep` packages with
+  `Probe.ci()/co()` at 16 ms); adds `methods.enabled` and per-variant `methods.disabledVariants` (validated against
+  `lionscope.variants`, leaving hooks, semantic spans, and probes on all other selected variants active); implements
+  `boundary` scope via `BoundaryIndex` over the compile SDK's `bootClasspath` (`android.*` supertypes,
+  `androidx.startup.Initializer` including covariant `create(Context)` return types, startup `ContentProvider`s, and
+  `Runnable` / `Callable` / `Thread` / `TimerTask`); wires `METHOD_SCOPE`, `APP_THRESHOLD_MS`, `DEEP_THRESHOLD_MS`,
+  and `SEMANTIC_THRESHOLD_MS` through `LionscopeBuildInfo` into `TimelineRecorder` (keeping v1 defaults 2 ms /
+  16 ms / 1 ms and the 1 ms coarse-clock ticker after reviewing `#76`'s Xiaomi 12T physical-device data); packages
+  `assets/lionscope/method-labels.tsv` for all instrumented debug variants and adds a build-time `[Method probes]`
+  summary to `instrumentation-report-<variant>.txt`/`.json` (reporting `scope=off` when probes are disabled); adds a
+  sender-thread-only session-end **Hot-package report** logged via `Log.i` under tag `Lionscope` with bounded top
+  packages, warm-JIT `"at least"` overhead lower bound, and suggested `exclude.add(...)` entries; updates
+  `ProbeMethodAdapter` to allocate probe locals without renumbering original slots and skips probing OkHttp's
+  `RealCall.getResponseWithInterceptorChain*` when Sentry's Gradle plugin is applied so all 14 compatibility harness
+  rows pass in both apply orders; updates `scripts/overhead/run.mjs` so the plain gate baseline links `:lionscope` with
+  only the method-probe pass disabled via `methods.disabledVariants` (isolating probe overhead from SDK startup),
+  verifies APK probe presence before measuring, and adds a report-only `scripts/overhead/run.mjs --info-noop`
+  SDK-startup comparison mode; and records the `#84` threshold review, passing API 36 Decision 12 overhead gate
+  (`extended` vs `plain` `−0.5 %` to `+0.2 %`, all 95 % upper bounds `<= +1.2 %`), informational `--info-noop`
+  numbers, and live `:sample` verification in
+  `docs/verification/probe-scopes-overhead-gate-2026-12-06.md`. See [The SDK](docs/sdk.md) and
+  [Known limitations](docs/limitations.md).
 - Automatic Room 2.x database registration (`#80`, ADR 0005): registers `RoomBuildHook` in the Gradle plugin's shared
   hook pass to inject an exit hook on `androidx.room.RoomDatabase$Builder.build()` (gated by
   `lionscope.storage.autoRegister`, hooked on Room 2.5–2.8 and runtime-verified on Room 2.7.2, with Room 3

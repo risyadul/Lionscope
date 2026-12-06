@@ -9,7 +9,8 @@ import org.gradle.api.provider.SetProperty;
 /**
  * Method probe configuration under {@code lionscope { methods { ... } }}.
  *
- * <p>Validated at configuration time by the plugin skeleton; probe injection takes effect in later issues.
+ * <p>Validated at configuration time and wired into the method-probe pass, {@code LionscopeBuildInfo}, and
+ * the instrumentation build report.
  */
 public abstract class MethodsOptions {
 
@@ -21,7 +22,11 @@ public abstract class MethodsOptions {
     public static final long DEFAULT_SEMANTIC_THRESHOLD_MS = 1L;
     /** Default maximum instruction count for trivial methods skipped by probes. */
     public static final int DEFAULT_TRIVIAL_MAX_INSTRUCTIONS = 12;
+    /** Maximum valid span threshold in milliseconds without overflowing {@code ms * 1_000_000L}. */
+    public static final long MAX_THRESHOLD_MS = Long.MAX_VALUE / 1_000_000L;
 
+    private final Property<Boolean> enabled;
+    private final SetProperty<String> disabledVariants;
     private final Property<MethodScope> scope;
     private final SetProperty<String> include;
     private final SetProperty<String> exclude;
@@ -38,6 +43,8 @@ public abstract class MethodsOptions {
      */
     @Inject
     public MethodsOptions(ObjectFactory objects) {
+        this.enabled = objects.property(Boolean.class).convention(true);
+        this.disabledVariants = objects.setProperty(String.class).convention(Collections.emptySet());
         this.scope = objects.property(MethodScope.class).convention(MethodScope.EXTENDED);
         this.include = objects.setProperty(String.class).convention(Collections.emptySet());
         this.exclude = objects.setProperty(String.class).convention(Collections.emptySet());
@@ -46,6 +53,27 @@ public abstract class MethodsOptions {
         this.deepThresholdMs = objects.property(Long.class).convention(DEFAULT_DEEP_THRESHOLD_MS);
         this.semanticThresholdMs = objects.property(Long.class).convention(DEFAULT_SEMANTIC_THRESHOLD_MS);
         this.trivialMaxInstructions = objects.property(Integer.class).convention(DEFAULT_TRIVIAL_MAX_INSTRUCTIONS);
+    }
+
+    /**
+     * Whether the build-time method-probe pass is enabled for selected debuggable variants (defaults to
+     * {@code true}). Setting this to {@code false} disables only method-probe injection and its packaged label
+     * asset while leaving hooks, semantic spans, and the debug SDK active.
+     *
+     * @return method-probe enable switch
+     */
+    public Property<Boolean> getEnabled() {
+        return enabled;
+    }
+
+    /**
+     * Build type names (or full variant names) selected in {@code lionscope.variants} for which the method-probe
+     * pass and its packaged label asset are disabled while hooks, semantic spans, and the debug SDK remain active.
+     *
+     * @return variant or build type names with method probes disabled
+     */
+    public SetProperty<String> getDisabledVariants() {
+        return disabledVariants;
     }
 
     /**

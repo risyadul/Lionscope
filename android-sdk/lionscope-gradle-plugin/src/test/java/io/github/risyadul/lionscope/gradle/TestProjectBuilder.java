@@ -64,6 +64,17 @@ public final class TestProjectBuilder {
             String version,
             Map<String, String> javaSources)
             throws IOException {
+        publishSyntheticJarArtifactWithClasspath(mavenRepoDir, group, artifact, version, List.of(), javaSources);
+    }
+
+    static void publishSyntheticJarArtifactWithClasspath(
+            Path mavenRepoDir,
+            String group,
+            String artifact,
+            String version,
+            List<Path> compileClasspath,
+            Map<String, String> javaSources)
+            throws IOException {
         Path artifactDir = mavenRepoDir.resolve(group.replace('.', '/') + "/" + artifact + "/" + version);
         Files.createDirectories(artifactDir);
 
@@ -79,7 +90,7 @@ public final class TestProjectBuilder {
                 """.formatted(group, artifact, version);
         Files.writeString(artifactDir.resolve(artifact + "-" + version + ".pom"), pom, StandardCharsets.UTF_8);
 
-        byte[] jarBytes = compileToJar(javaSources);
+        byte[] jarBytes = compileToJar(javaSources, Map.of(), compileClasspath);
         Files.write(artifactDir.resolve(artifact + "-" + version + ".jar"), jarBytes);
     }
 
@@ -257,7 +268,7 @@ public final class TestProjectBuilder {
                     """);
         }
 
-        byte[] classesJar = compileToJar(sources, androidCompileStubs());
+        byte[] classesJar = compileToJar(sources, androidCompileStubs(), List.of());
         String manifest = debugSdk
                 ? """
                 <?xml version="1.0" encoding="utf-8"?>
@@ -333,10 +344,11 @@ public final class TestProjectBuilder {
     }
 
     private static byte[] compileToJar(Map<String, String> sources) throws IOException {
-        return compileToJar(sources, Map.of());
+        return compileToJar(sources, Map.of(), List.of());
     }
 
-    private static byte[] compileToJar(Map<String, String> sources, Map<String, String> compileOnlyStubs)
+    private static byte[] compileToJar(
+            Map<String, String> sources, Map<String, String> compileOnlyStubs, List<Path> compileClasspath)
             throws IOException {
         Path tempRoot = Files.createTempDirectory("lionscope-test-aar-");
         try {
@@ -384,9 +396,18 @@ public final class TestProjectBuilder {
             List<String> args = new ArrayList<>();
             args.add("--release");
             args.add("8");
+            List<String> classpathEntries = new ArrayList<>();
             if (stubOutDir != null) {
+                classpathEntries.add(stubOutDir.toString());
+            }
+            if (compileClasspath != null) {
+                for (Path cpEntry : compileClasspath) {
+                    classpathEntries.add(cpEntry.toString());
+                }
+            }
+            if (!classpathEntries.isEmpty()) {
                 args.add("-cp");
-                args.add(stubOutDir.toString());
+                args.add(String.join(java.io.File.pathSeparator, classpathEntries));
             }
             args.add("-d");
             args.add(outDir.toString());

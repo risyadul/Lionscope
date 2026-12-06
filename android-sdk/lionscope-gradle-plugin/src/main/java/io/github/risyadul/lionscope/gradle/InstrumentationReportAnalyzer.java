@@ -1,6 +1,7 @@
 package io.github.risyadul.lionscope.gradle;
 
 import io.github.risyadul.lionscope.gradle.hooks.NavControllerConstructorHook;
+import io.github.risyadul.lionscope.gradle.probes.ProbeMethodAdapter;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -8,10 +9,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
@@ -26,6 +29,12 @@ import org.objectweb.asm.Opcodes;
  * ({@code ScopedArtifact.CLASSES}) and the resolved {@link LibraryTable}.
  */
 public final class InstrumentationReportAnalyzer {
+
+    /** Maximum number of top probed packages included in the build report. */
+    public static final int MAX_TOP_PROBED_PACKAGES = 10;
+
+    private static final Set<String> THREE_SEGMENT_ROOTS =
+            Set.of("com", "org", "androidx", "io", "net", "android", "java", "javax", "kotlin", "kotlinx");
 
     /** Feature switch snapshot used to explain libraries skipped because their hook was disabled. */
     public static final class HookSwitches {
@@ -71,11 +80,65 @@ public final class InstrumentationReportAnalyzer {
         }
     }
 
+    /** Snapshot of method-probe DSL settings recorded in the build report. */
+    public static final class ProbeSummaryConfig {
+        private final boolean enabled;
+        private final MethodScope scope;
+        private final long appThresholdMs;
+        private final long deepThresholdMs;
+        private final long semanticThresholdMs;
+
+        /**
+         * Creates a probe configuration snapshot for build-report output with method probes enabled.
+         *
+         * @param scope active method scope
+         * @param appThresholdMs configured app/boundary span threshold in milliseconds
+         * @param deepThresholdMs configured deep/library span threshold in milliseconds
+         * @param semanticThresholdMs configured semantic span threshold in milliseconds
+         */
+        public ProbeSummaryConfig(
+                MethodScope scope, long appThresholdMs, long deepThresholdMs, long semanticThresholdMs) {
+            this(true, scope, appThresholdMs, deepThresholdMs, semanticThresholdMs);
+        }
+
+        /**
+         * Creates a probe configuration snapshot for build-report output.
+         *
+         * @param enabled whether the method-probe pass was enabled for this variant
+         * @param scope configured method scope
+         * @param appThresholdMs configured app/boundary span threshold in milliseconds
+         * @param deepThresholdMs configured deep/library span threshold in milliseconds
+         * @param semanticThresholdMs configured semantic span threshold in milliseconds
+         */
+        public ProbeSummaryConfig(
+                boolean enabled,
+                MethodScope scope,
+                long appThresholdMs,
+                long deepThresholdMs,
+                long semanticThresholdMs) {
+            this.enabled = enabled;
+            this.scope = scope == null ? MethodScope.EXTENDED : scope;
+            this.appThresholdMs = Math.max(0L, appThresholdMs);
+            this.deepThresholdMs = Math.max(0L, deepThresholdMs);
+            this.semanticThresholdMs = Math.max(0L, semanticThresholdMs);
+        }
+
+        /** @return ADR 0005 default probe summary configuration */
+        public static ProbeSummaryConfig defaults() {
+            return new ProbeSummaryConfig(
+                    true,
+                    MethodScope.EXTENDED,
+                    MethodsOptions.DEFAULT_APP_THRESHOLD_MS,
+                    MethodsOptions.DEFAULT_DEEP_THRESHOLD_MS,
+                    MethodsOptions.DEFAULT_SEMANTIC_THRESHOLD_MS);
+        }
+    }
+
     private InstrumentationReportAnalyzer() {}
 
     /**
      * Scans all post-transform class JARs and directories and evaluates the library table to produce a
-     * complete, deterministic {@link InstrumentationReport}.
+     * complete, deterministic {@link InstrumentationReport} with default probe metadata.
      *
      * @param variantName Android variant name
      * @param pluginVersion Lionscope plugin version
@@ -94,10 +157,44 @@ public final class InstrumentationReportAnalyzer {
             LibraryTable libraryTable,
             HookSwitches switches)
             throws IOException {
+        return analyze(
+                variantName,
+                pluginVersion,
+                jars,
+                directories,
+                libraryTable,
+                switches,
+                ProbeSummaryConfig.defaults());
+    }
+
+    /**
+     * Scans all post-transform class JARs and directories and evaluates the library table to produce a
+     * complete, deterministic {@link InstrumentationReport}.
+     *
+     * @param variantName Android variant name
+     * @param pluginVersion Lionscope plugin version
+     * @param jars class JARs from {@code ScopedArtifact.CLASSES}
+     * @param directories class directories from {@code ScopedArtifact.CLASSES}
+     * @param libraryTable resolved {@link LibraryTable}
+     * @param switches active DSL hook switches
+     * @param probeConfig active DSL method-probe settings
+     * @return immutable instrumentation report
+     * @throws IOException if any class container cannot be read
+     */
+    public static InstrumentationReport analyze(
+            String variantName,
+            String pluginVersion,
+            Collection<File> jars,
+            Collection<File> directories,
+            LibraryTable libraryTable,
+            HookSwitches switches,
+            ProbeSummaryConfig probeConfig)
+            throws IOException {
         LibraryTable effectiveLibs = libraryTable == null ? LibraryTable.empty() : libraryTable;
         HookSwitches effectiveSwitches = switches == null ? HookSwitches.allEnabled() : switches;
+        ProbeSummaryConfig effectiveProbeConfig = probeConfig == null ? ProbeSummaryConfig.defaults() : probeConfig;
 
-        ScanAccumulator acc = new ScanAccumulator();
+        ScanAccumulator acc = new ScanAccumulator(effectiveLibs);
         for (File jar : jars) {
             if (jar != null && jar.isFile()) {
                 scanJar(jar, acc);
@@ -111,6 +208,7 @@ public final class InstrumentationReportAnalyzer {
 
         List<InstrumentationReport.UnhookedLibrary> unhooked =
                 findUnhookedLibraries(effectiveLibs, effectiveSwitches);
+        InstrumentationReport.MethodProbeSummary probeSummary = acc.toMethodProbeSummary(effectiveProbeConfig);
 
         return new InstrumentationReport(
                 variantName,
@@ -120,7 +218,8 @@ public final class InstrumentationReportAnalyzer {
                 effectiveLibs.getLibrariesByCoordinate().size(),
                 acc.hookCounts,
                 acc.toMissedCallSites(),
-                unhooked);
+                unhooked,
+                probeSummary);
     }
 
     static List<InstrumentationReport.UnhookedLibrary> findUnhookedLibraries(
@@ -239,6 +338,32 @@ public final class InstrumentationReportAnalyzer {
         return out;
     }
 
+    static String packageBucket(String internalClassName) {
+        if (internalClassName == null || internalClassName.isEmpty()) {
+            return "(default)";
+        }
+        int lastSlash = internalClassName.lastIndexOf('/');
+        if (lastSlash <= 0) {
+            return "(default)";
+        }
+        String pkg = internalClassName.substring(0, lastSlash).replace('/', '.');
+        String[] parts = pkg.split("\\.");
+        int limit;
+        if (pkg.startsWith("com.google.android.")) {
+            limit = 4;
+        } else {
+            limit = parts.length > 0 && THREE_SEGMENT_ROOTS.contains(parts[0]) ? 3 : 2;
+        }
+        if (parts.length <= limit) {
+            return pkg;
+        }
+        StringBuilder sb = new StringBuilder(parts[0]);
+        for (int i = 1; i < limit; i++) {
+            sb.append('.').append(parts[i]);
+        }
+        return sb.toString();
+    }
+
     private static boolean matchesBaseArtifact(
             String group, String artifact, String expectedGroup, String expectedBaseArtifact) {
         if (!expectedGroup.equals(group)) {
@@ -293,6 +418,7 @@ public final class InstrumentationReportAnalyzer {
                     private String owner = "";
                     private boolean ownSdk = false;
                     private boolean classHasHook = false;
+                    private boolean classHasProbe = false;
 
                     @Override
                     public void visit(
@@ -320,6 +446,9 @@ public final class InstrumentationReportAnalyzer {
                             return null;
                         }
                         return new MethodVisitor(Opcodes.ASM9) {
+                            private boolean sawPreciseProbe = false;
+                            private boolean sawCoarseProbe = false;
+
                             @Override
                             public void visitMethodInsn(
                                     int opcode,
@@ -327,6 +456,16 @@ public final class InstrumentationReportAnalyzer {
                                     String targetName,
                                     String targetDesc,
                                     boolean isInterface) {
+                                if (opcode == Opcodes.INVOKESTATIC
+                                        && ProbeMethodAdapter.PROBE_OWNER.equals(targetOwner)
+                                        && ProbeMethodAdapter.EXIT_DESCRIPTOR.equals(targetDesc)) {
+                                    if ("o".equals(targetName)) {
+                                        sawPreciseProbe = true;
+                                    } else if ("co".equals(targetName)) {
+                                        sawCoarseProbe = true;
+                                    }
+                                    return;
+                                }
                                 if (targetOwner.startsWith(LionscopePackages.HOOKS_INTERNAL_PREFIX)) {
                                     classHasHook = true;
                                     String hookSimple =
@@ -342,6 +481,17 @@ public final class InstrumentationReportAnalyzer {
                                     acc.recordMissedCallSite(owner, methodName, apm);
                                 }
                             }
+
+                            @Override
+                            public void visitEnd() {
+                                if (sawPreciseProbe) {
+                                    classHasProbe = true;
+                                    acc.recordProbedMethod(owner, true);
+                                } else if (sawCoarseProbe) {
+                                    classHasProbe = true;
+                                    acc.recordProbedMethod(owner, false);
+                                }
+                            }
                         };
                     }
 
@@ -349,6 +499,9 @@ public final class InstrumentationReportAnalyzer {
                     public void visitEnd() {
                         if (!ownSdk && classHasHook) {
                             acc.hookedClassCount++;
+                        }
+                        if (!ownSdk && classHasProbe) {
+                            acc.probedClassCount++;
                         }
                     }
                 },
@@ -368,10 +521,47 @@ public final class InstrumentationReportAnalyzer {
     }
 
     static final class ScanAccumulator {
+        final LibraryTable libraryTable;
         int scannedClassCount = 0;
         int hookedClassCount = 0;
+        int probedClassCount = 0;
+        int preciseMethodCount = 0;
+        int coarseMethodCount = 0;
         final Map<String, Integer> hookCounts = new TreeMap<>();
         final Map<String, MissedBuilder> missed = new LinkedHashMap<>();
+        final Map<String, PackageProbeBuilder> probedPackages = new LinkedHashMap<>();
+
+        ScanAccumulator() {
+            this(LibraryTable.empty());
+        }
+
+        ScanAccumulator(LibraryTable libraryTable) {
+            this.libraryTable = libraryTable == null ? LibraryTable.empty() : libraryTable;
+        }
+
+        void recordProbedMethod(String ownerInternalName, boolean precise) {
+            if (precise) {
+                preciseMethodCount++;
+            } else {
+                coarseMethodCount++;
+            }
+            String bucket = packageBucket(ownerInternalName);
+            PackageProbeBuilder builder = probedPackages.computeIfAbsent(bucket, key -> {
+                LibraryInfo lib = libraryTable.lookupClass(ownerInternalName);
+                return new PackageProbeBuilder(key, lib == null ? "" : lib.coordinate());
+            });
+            if (builder.library.isEmpty()) {
+                LibraryInfo lib = libraryTable.lookupClass(ownerInternalName);
+                if (lib != null) {
+                    builder.library = lib.coordinate();
+                }
+            }
+            if (precise) {
+                builder.preciseMethods++;
+            } else {
+                builder.coarseMethods++;
+            }
+        }
 
         void recordMissedCallSite(String owner, String methodName, KnownApmWrappers.WrapperSpec spec) {
             String callerDot = owner.replace('/', '.');
@@ -391,6 +581,39 @@ public final class InstrumentationReportAnalyzer {
                         b.callerClass, b.callerMethod, b.toolName, b.apiCategory, b.wrapperTarget, b.count));
             }
             return out;
+        }
+
+        InstrumentationReport.MethodProbeSummary toMethodProbeSummary(ProbeSummaryConfig cfg) {
+            List<InstrumentationReport.ProbedPackageCount> all = new ArrayList<>(probedPackages.size());
+            for (PackageProbeBuilder b : probedPackages.values()) {
+                all.add(new InstrumentationReport.ProbedPackageCount(
+                        b.packagePrefix, b.library, b.preciseMethods, b.coarseMethods));
+            }
+            Collections.sort(all);
+            List<InstrumentationReport.ProbedPackageCount> top =
+                    all.size() <= MAX_TOP_PROBED_PACKAGES ? all : all.subList(0, MAX_TOP_PROBED_PACKAGES);
+            return new InstrumentationReport.MethodProbeSummary(
+                    cfg.enabled,
+                    cfg.scope,
+                    cfg.appThresholdMs,
+                    cfg.deepThresholdMs,
+                    cfg.semanticThresholdMs,
+                    probedClassCount,
+                    preciseMethodCount,
+                    coarseMethodCount,
+                    top);
+        }
+    }
+
+    private static final class PackageProbeBuilder {
+        final String packagePrefix;
+        String library;
+        int preciseMethods = 0;
+        int coarseMethods = 0;
+
+        PackageProbeBuilder(String packagePrefix, String library) {
+            this.packagePrefix = packagePrefix;
+            this.library = library;
         }
     }
 

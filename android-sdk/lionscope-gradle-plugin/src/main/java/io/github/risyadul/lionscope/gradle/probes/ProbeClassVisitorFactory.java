@@ -36,12 +36,12 @@ public abstract class ProbeClassVisitorFactory implements AsmClassVisitorFactory
 
     /**
      * Bounded weak identity cache mapping an active {@link ProbeParameters} instance (one per Gradle transform
-     * execution / worker) to its already-resolved {@link ProbeConfig}. Uses reference identity ({@code ==}) so
-     * fresh transform executions never reuse a stale config even if parameter values compare equal, while the
-     * per-class {@code isInstrumentable} / {@code createClassVisitor} hot path performs zero file I/O and zero
-     * {@link ProbeConfig} allocations.
+     * execution / worker) to its already-resolved {@link ProbeConfig} and {@link BoundaryIndex}. Uses reference
+     * identity ({@code ==}) so fresh transform executions never reuse a stale config even if parameter values
+     * compare equal, while the per-class {@code isInstrumentable} / {@code createClassVisitor} hot path performs
+     * zero file I/O and zero {@link ProbeConfig} allocations.
      */
-    private static final List<CachedProbeConfig> CONFIG_BY_PARAMS = new ArrayList<>();
+    private static final List<CachedProbeState> STATE_BY_PARAMS = new ArrayList<>();
 
     /**
      * Multi-entry content-hashed cache of parsed {@code libraries.json} tables keyed by absolute file path and
@@ -57,8 +57,15 @@ public abstract class ProbeClassVisitorFactory implements AsmClassVisitorFactory
         if (classData == null || LionscopePackages.isOwnSdkClass(classData.getClassName())) {
             return false;
         }
-        ProbeConfig config = resolveConfig();
-        return config.resolveClock(classData.getClassName()) != ProbeClock.NONE;
+        ResolvedProbeState state = resolveState();
+        ProbeConfig.ClassProbePlan plan = state.config.resolveClassPlan(classData.getClassName());
+        if (plan.isSkipped()) {
+            return false;
+        }
+        if (plan.getDefaultClock() != ProbeClock.NONE) {
+            return true;
+        }
+        return !state.boundaryIndex.matcherFor(classData).isEmpty();
     }
 
     @Override
@@ -67,19 +74,27 @@ public abstract class ProbeClassVisitorFactory implements AsmClassVisitorFactory
         if (classData == null || LionscopePackages.isOwnSdkClass(classData.getClassName())) {
             return nextClassVisitor;
         }
-        ProbeConfig config = resolveConfig();
-        ProbeClock clock = config.resolveClock(classData.getClassName());
-        if (clock == ProbeClock.NONE) {
+        ResolvedProbeState state = resolveState();
+        ProbeConfig.ClassProbePlan plan = state.config.resolveClassPlan(classData.getClassName());
+        if (plan.isSkipped()) {
+            return nextClassVisitor;
+        }
+        BoundaryIndex.BoundaryMatcher matcher = plan.isBoundaryPrecise()
+                ? state.boundaryIndex.matcherFor(classData)
+                : BoundaryIndex.BoundaryMatcher.EMPTY;
+        if (plan.getDefaultClock() == ProbeClock.NONE && matcher.isEmpty()) {
             return nextClassVisitor;
         }
         int api = getInstrumentationContext().getApiVersion().get();
         return new ProbeClassVisitor(
                 api,
                 nextClassVisitor,
-                clock,
-                config.getTrivialMaxInstructions(),
-                config.getMaxInstructions(),
-                config.isSkipComposable());
+                plan.getDefaultClock(),
+                matcher,
+                state.config.getTrivialMaxInstructions(),
+                state.config.getMaxInstructions(),
+                state.config.isSkipComposable(),
+                state.skipSentryRealCallConflict);
     }
 
     /**
@@ -91,18 +106,18 @@ public abstract class ProbeClassVisitorFactory implements AsmClassVisitorFactory
         return LIBRARY_FILE_READS.get();
     }
 
-    private ProbeConfig resolveConfig() {
+    private ResolvedProbeState resolveState() {
         ProbeParameters params = getParameters().get();
-        synchronized (CONFIG_BY_PARAMS) {
-            for (int i = CONFIG_BY_PARAMS.size() - 1; i >= 0; i--) {
-                ProbeParameters key = CONFIG_BY_PARAMS.get(i).paramsRef.get();
+        synchronized (STATE_BY_PARAMS) {
+            for (int i = STATE_BY_PARAMS.size() - 1; i >= 0; i--) {
+                ProbeParameters key = STATE_BY_PARAMS.get(i).paramsRef.get();
                 if (key == params) {
-                    return CONFIG_BY_PARAMS.get(i).config;
+                    return STATE_BY_PARAMS.get(i).state;
                 }
             }
         }
         LibraryTable table = loadLibraryTable(params.getLibrariesFile().get().getAsFile());
-        ProbeConfig built = new ProbeConfig(
+        ProbeConfig builtConfig = new ProbeConfig(
                 params.getScope().get(),
                 params.getInclude().get(),
                 params.getExclude().get(),
@@ -111,8 +126,11 @@ public abstract class ProbeClassVisitorFactory implements AsmClassVisitorFactory
                 params.getMaxInstructions().get(),
                 params.getSkipComposable().get(),
                 table);
-        synchronized (CONFIG_BY_PARAMS) {
-            for (Iterator<CachedProbeConfig> it = CONFIG_BY_PARAMS.iterator(); it.hasNext(); ) {
+        BoundaryIndex boundaryIndex = BoundaryIndex.forBootClasspath(params.getBootClasspath().getFiles());
+        boolean skipSentryRealCallConflict = params.getSentryPluginApplied().getOrElse(false);
+        ResolvedProbeState built = new ResolvedProbeState(builtConfig, boundaryIndex, skipSentryRealCallConflict);
+        synchronized (STATE_BY_PARAMS) {
+            for (Iterator<CachedProbeState> it = STATE_BY_PARAMS.iterator(); it.hasNext(); ) {
                 ProbeParameters key = it.next().paramsRef.get();
                 if (key == null) {
                     it.remove();
@@ -120,10 +138,10 @@ public abstract class ProbeClassVisitorFactory implements AsmClassVisitorFactory
                     return built;
                 }
             }
-            while (CONFIG_BY_PARAMS.size() >= MAX_CONFIG_CACHE_ENTRIES) {
-                CONFIG_BY_PARAMS.remove(0);
+            while (STATE_BY_PARAMS.size() >= MAX_CONFIG_CACHE_ENTRIES) {
+                STATE_BY_PARAMS.remove(0);
             }
-            CONFIG_BY_PARAMS.add(new CachedProbeConfig(params, built));
+            STATE_BY_PARAMS.add(new CachedProbeState(params, built));
         }
         return built;
     }
@@ -160,13 +178,25 @@ public abstract class ProbeClassVisitorFactory implements AsmClassVisitorFactory
         }
     }
 
-    private static final class CachedProbeConfig {
-        final WeakReference<ProbeParameters> paramsRef;
+    private static final class ResolvedProbeState {
         final ProbeConfig config;
+        final BoundaryIndex boundaryIndex;
+        final boolean skipSentryRealCallConflict;
 
-        CachedProbeConfig(ProbeParameters params, ProbeConfig config) {
-            this.paramsRef = new WeakReference<>(params);
+        ResolvedProbeState(ProbeConfig config, BoundaryIndex boundaryIndex, boolean skipSentryRealCallConflict) {
             this.config = config;
+            this.boundaryIndex = boundaryIndex;
+            this.skipSentryRealCallConflict = skipSentryRealCallConflict;
+        }
+    }
+
+    private static final class CachedProbeState {
+        final WeakReference<ProbeParameters> paramsRef;
+        final ResolvedProbeState state;
+
+        CachedProbeState(ProbeParameters params, ResolvedProbeState state) {
+            this.paramsRef = new WeakReference<>(params);
+            this.state = state;
         }
     }
 

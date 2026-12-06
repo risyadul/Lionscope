@@ -2,22 +2,37 @@
 /**
  * End-to-end ADR 0005 overhead harness runner.
  *
- * Builds the sample plain control and chosen scope (extended, boundary, all) — or
- * runs a plain-against-plain dry run (`--scope plain` / `--dry-run`) — installs the
- * APKs on the target emulator, runs interleaved cold starts while recording host
- * uptime/load, computes statistics and phase splits, and exits with the gate code:
- *   0 = pass (or report-only on API 28)
+ * Builds the sample plain control (full SDK, probes off) and chosen scope (extended, boundary, all) —
+ * or runs a plain-against-plain dry run (`--scope plain` / `--dry-run`) or the informational report-only
+ * SDK-startup comparison (`--info-noop` / `--scope noop`: `:lionscope-noop` baseline vs full SDK with
+ * probes off, where positive means the full SDK costs more) — verifies each APK's method-probe presence
+ * before installing or measuring, runs interleaved cold starts while recording host uptime/load, computes
+ * statistics and phase splits, and exits with the gate code:
+ *   0 = pass (or report-only on API 28 / `--info-noop`)
  *   1 = fail (any 95% CI lower bound > +5%, missing metrics, or launch errors)
  *   2 = inconclusive / needs owner review (median >= +5% or 95% upper >= +10%)
- *   3 = CLI / build / runtime error
+ *   3 = CLI / build / APK-guard / runtime error
  *
  * Usage:
  *   node scripts/overhead/run.mjs --serial <serial> [--scope extended|boundary|all|plain] [--out <dir>] [options]
+ *   node scripts/overhead/run.mjs --serial <serial> --info-noop [--out <dir>] [options]
  */
 
+import { Buffer } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import console from 'node:console';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -51,11 +66,156 @@ import {
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+export const METHOD_LABELS_APK_ENTRY = 'assets/lionscope/method-labels.tsv';
+
+const ZIP_EOCD_SIG = 0x06054b50;
+const ZIP_CD_SIG = 0x02014b50;
+const ZIP_EOCD_MIN_LEN = 22;
+const ZIP_MAX_COMMENT_LEN = 0xffff;
+
+/**
+ * Reads the ZIP Central Directory of an APK without external tools and returns whether `entryName` is present.
+ */
+export function apkContainsEntry(apkPath, entryName) {
+  if (!existsSync(apkPath)) {
+    throw new Error(`APK not found: ${apkPath}`);
+  }
+  const fd = openSync(apkPath, 'r');
+  try {
+    const fileSize = fstatSync(fd).size;
+    if (fileSize < ZIP_EOCD_MIN_LEN) {
+      throw new Error(`Invalid APK (too small to be a ZIP archive): ${apkPath}`);
+    }
+    const tailLen = Math.min(fileSize, ZIP_EOCD_MIN_LEN + ZIP_MAX_COMMENT_LEN);
+    const tail = Buffer.allocUnsafe(tailLen);
+    readSync(fd, tail, 0, tailLen, fileSize - tailLen);
+
+    let eocdOffset = -1;
+    for (let i = tailLen - ZIP_EOCD_MIN_LEN; i >= 0; i--) {
+      if (tail.readUInt32LE(i) === ZIP_EOCD_SIG) {
+        const commentLen = tail.readUInt16LE(i + 20);
+        if (i + ZIP_EOCD_MIN_LEN + commentLen === tailLen) {
+          eocdOffset = i;
+          break;
+        }
+      }
+    }
+    if (eocdOffset < 0) {
+      throw new Error(`Invalid APK (ZIP end-of-central-directory not found): ${apkPath}`);
+    }
+
+    const cdSize = tail.readUInt32LE(eocdOffset + 12);
+    const cdOffset = tail.readUInt32LE(eocdOffset + 16);
+    if (cdOffset === 0xffffffff || cdSize === 0xffffffff) {
+      throw new Error(`Unsupported ZIP64 APK central directory: ${apkPath}`);
+    }
+    if (cdOffset + cdSize > fileSize) {
+      throw new Error(`Invalid APK (central directory out of bounds): ${apkPath}`);
+    }
+
+    const cd = Buffer.allocUnsafe(cdSize);
+    if (cdSize > 0) {
+      readSync(fd, cd, 0, cdSize, cdOffset);
+    }
+
+    let pos = 0;
+    while (pos + 46 <= cdSize) {
+      if (cd.readUInt32LE(pos) !== ZIP_CD_SIG) {
+        throw new Error(`Invalid APK (corrupt central directory header at offset ${pos}): ${apkPath}`);
+      }
+      const nameLen = cd.readUInt16LE(pos + 28);
+      const extraLen = cd.readUInt16LE(pos + 30);
+      const commentLen = cd.readUInt16LE(pos + 32);
+      const nameStart = pos + 46;
+      const nextPos = nameStart + nameLen + extraLen + commentLen;
+      if (nextPos > cdSize) {
+        throw new Error(`Invalid APK (truncated central directory entry): ${apkPath}`);
+      }
+      if (cd.toString('utf8', nameStart, nameStart + nameLen) === entryName) {
+        return true;
+      }
+      pos = nextPos;
+    }
+    return false;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function assertApkProbePresence(item, apkPath, displayPath, checkEntry) {
+  const hasLabels = checkEntry(apkPath, METHOD_LABELS_APK_ENTRY);
+  if (!item.expectProbes && hasLabels) {
+    throw new Error(
+      `APK probe guard failed: ${item.variant} (${item.role}) APK must NOT contain ` +
+        `${METHOD_LABELS_APK_ENTRY}, but it does (${displayPath}). ` +
+        `Rebuild ${item.variant} with method probes disabled before measuring.`,
+    );
+  }
+  if (item.expectProbes && !hasLabels) {
+    throw new Error(
+      `APK probe guard failed: ${item.variant} (${item.role}) APK must contain ` +
+        `${METHOD_LABELS_APK_ENTRY}, but it is missing (${displayPath}). ` +
+        `Rebuild ${item.variant} with method probes enabled before measuring.`,
+    );
+  }
+}
+
+/**
+ * Verifies every planned local APK exists and matches its expected probe-presence contract (baseline/noop must
+ * lack `assets/lionscope/method-labels.tsv`; instrumented scope candidates must contain it) before any
+ * installation or measurement begins.
+ */
+export function verifyPlannedApks(plan, { checkEntry = apkContainsEntry } = {}) {
+  for (const item of plan.apksToInstall) {
+    if (!existsSync(item.apkPath)) {
+      throw new Error(`APK not found for ${item.variant} (${item.role}): ${item.apkPath}`);
+    }
+    assertApkProbePresence(item, item.apkPath, item.apkPath, checkEntry);
+  }
+}
+
+/**
+ * Verifies the actual APKs installed on the target device (via `adb shell pm path` + `adb pull`) when running a
+ * report-only batch with `--skip-install`, so `--skip-install` can never bypass the APK probe guard.
+ */
+export async function verifyInstalledApks(plan, { adb, serial, checkEntry = apkContainsEntry }) {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'lionscope-apk-guard-'));
+  try {
+    for (const item of plan.apksToInstall) {
+      const pmOut = await adb(serial, ['shell', 'pm', 'path', item.pkg], 30_000);
+      const paths = pmOut
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('package:'))
+        .map((line) => line.slice('package:'.length).trim())
+        .filter(Boolean);
+      const remotePath = paths.find((p) => p.endsWith('/base.apk')) ?? paths[0];
+      if (!remotePath) {
+        throw new Error(
+          `APK probe guard failed: package ${item.pkg} for ${item.variant} (${item.role}) is not installed on ${serial}. ` +
+            'Omit --skip-install to install and verify it.',
+        );
+      }
+      const localCopy = path.join(tmpDir, `${item.variant}-${item.role}.apk`);
+      await adb(serial, ['pull', remotePath, localCopy], 60_000);
+      if (!existsSync(localCopy)) {
+        throw new Error(
+          `APK probe guard failed: could not pull installed APK for ${item.variant} (${item.pkg}) from ${remotePath}.`,
+        );
+      }
+      assertApkProbePresence(item, localCopy, `${item.pkg} (${remotePath})`, checkEntry);
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 export function parseRunArgs(argv) {
   const opts = {
     serial: null,
     scope: 'extended',
     dryRun: false,
+    infoNoop: false,
     outDir: null,
     rounds: null,
     warmup: GATE_DEFAULTS.warmup,
@@ -96,6 +256,8 @@ export function parseRunArgs(argv) {
       opts.scope = explicitScope;
     } else if (arg === '--dry-run') {
       opts.dryRun = true;
+    } else if (arg === '--info-noop') {
+      opts.infoNoop = true;
     } else if (arg === '--out') {
       opts.outDir = next();
     } else if (arg === '--rounds') {
@@ -148,6 +310,32 @@ export function parseRunArgs(argv) {
       throw new Error(`Unknown option: ${arg}`);
     }
   }
+  if (opts.infoNoop && opts.dryRun) {
+    throw new Error('Cannot combine --info-noop with --dry-run.');
+  }
+  if (opts.infoNoop) {
+    if (explicitScope && explicitScope !== 'noop') {
+      throw new Error(
+        `Cannot combine --info-noop with --scope ${explicitScope}; omit --scope or use --scope noop.`,
+      );
+    }
+    opts.scope = 'noop';
+  } else if (opts.scope === 'noop') {
+    opts.infoNoop = true;
+  }
+  if (opts.infoNoop) {
+    if (opts.gate === true) {
+      throw new Error(
+        'Cannot combine --gate with noop SDK-startup comparison; noop mode is always report-only (ADR 0005).',
+      );
+    }
+    opts.gate = false;
+  }
+  if (opts.skipInstall && opts.gate === true) {
+    throw new Error(
+      'Cannot combine --skip-install with --gate: gated runs must install and verify the APKs being measured.',
+    );
+  }
   if (opts.dryRun) {
     if (explicitScope && explicitScope !== 'plain') {
       throw new Error(
@@ -163,12 +351,82 @@ export function parseRunArgs(argv) {
 
 export function buildExecutionPlan(opts, repoRoot = REPO_ROOT) {
   const plainDef = getSampleVariant('plain');
-  const candidateDef = getSampleVariant(opts.scope);
-  const isPlainDryRun = opts.dryRun || opts.scope === 'plain';
+  const isInfoNoop = Boolean(opts.infoNoop || opts.scope === 'noop');
+  const isPlainDryRun = !isInfoNoop && Boolean(opts.dryRun || opts.scope === 'plain');
 
-  const builds = [plainDef];
-  if (!isPlainDryRun) {
-    builds.push(candidateDef);
+  let builds;
+  let baselineId;
+  let candidateId;
+  let measureVariants;
+  let apksToInstall;
+
+  if (isInfoNoop) {
+    const noopDef = getSampleVariant('noop');
+    builds = [noopDef, plainDef];
+    baselineId = 'noop';
+    candidateId = 'plain';
+    measureVariants = [
+      { id: 'noop', pkg: noopDef.pkg, label: noopDef.label },
+      { id: 'plain', pkg: plainDef.pkg, label: plainDef.label },
+    ];
+    apksToInstall = [
+      {
+        variant: noopDef.id,
+        role: 'baseline',
+        pkg: noopDef.pkg,
+        apkPath: path.join(repoRoot, noopDef.apkRelPath),
+        expectProbes: noopDef.expectProbes,
+      },
+      {
+        variant: plainDef.id,
+        role: 'candidate',
+        pkg: plainDef.pkg,
+        apkPath: path.join(repoRoot, plainDef.apkRelPath),
+        expectProbes: plainDef.expectProbes,
+      },
+    ];
+  } else if (isPlainDryRun) {
+    builds = [plainDef];
+    baselineId = 'plain';
+    candidateId = 'candidate';
+    measureVariants = [
+      { id: 'plain', pkg: plainDef.pkg, label: 'plain (control A)' },
+      { id: 'candidate', pkg: plainDef.pkg, label: 'plain (control B)' },
+    ];
+    apksToInstall = [
+      {
+        variant: plainDef.id,
+        role: 'baseline',
+        pkg: plainDef.pkg,
+        apkPath: path.join(repoRoot, plainDef.apkRelPath),
+        expectProbes: plainDef.expectProbes,
+      },
+    ];
+  } else {
+    const candidateDef = getSampleVariant(opts.scope);
+    builds = [plainDef, candidateDef];
+    baselineId = 'plain';
+    candidateId = candidateDef.id;
+    measureVariants = [
+      { id: 'plain', pkg: plainDef.pkg, label: plainDef.label },
+      { id: candidateDef.id, pkg: candidateDef.pkg, label: candidateDef.label },
+    ];
+    apksToInstall = [
+      {
+        variant: plainDef.id,
+        role: 'baseline',
+        pkg: plainDef.pkg,
+        apkPath: path.join(repoRoot, plainDef.apkRelPath),
+        expectProbes: plainDef.expectProbes,
+      },
+      {
+        variant: candidateDef.id,
+        role: 'candidate',
+        pkg: candidateDef.pkg,
+        apkPath: path.join(repoRoot, candidateDef.apkRelPath),
+        expectProbes: candidateDef.expectProbes,
+      },
+    ];
   }
 
   const gradleCommands = builds.map((v) => ({
@@ -179,22 +437,14 @@ export function buildExecutionPlan(opts, repoRoot = REPO_ROOT) {
     apkPath: path.join(repoRoot, v.apkRelPath),
   }));
 
-  const measureVariants = isPlainDryRun
-    ? [
-        { id: 'plain', pkg: plainDef.pkg, label: 'plain (control A)' },
-        { id: 'candidate', pkg: plainDef.pkg, label: 'plain (control B)' },
-      ]
-    : [
-        { id: 'plain', pkg: plainDef.pkg, label: plainDef.label },
-        { id: candidateDef.id, pkg: candidateDef.pkg, label: candidateDef.label },
-      ];
-
   return {
     isPlainDryRun,
-    baselineId: 'plain',
-    candidateId: isPlainDryRun ? 'candidate' : candidateDef.id,
+    isInfoNoop,
+    isReportOnly: isInfoNoop,
+    baselineId,
+    candidateId,
     gradleCommands,
-    apksToInstall: gradleCommands.map((g) => ({ variant: g.variant, apkPath: g.apkPath })),
+    apksToInstall,
     packages: [...new Set(measureVariants.map((v) => v.pkg))],
     measureVariants,
   };
@@ -223,9 +473,11 @@ export async function runHarnessCli(argv, deps = {}) {
 
   if (opts.help || !opts.serial) {
     console.error(
-      'usage: node scripts/overhead/run.mjs --serial <serial> [--scope extended|boundary|all|plain] ' +
-        '[--dry-run] [--out <dir>] [--rounds <n>] [--warmup 2] [--seed 20261204] ' +
-        '[--skip-build] [--skip-install] [--no-daemon] [--gate|--no-gate]',
+      'usage: node scripts/overhead/run.mjs --serial <serial> [--scope extended|boundary|all|plain|noop] ' +
+        '[--dry-run] [--info-noop] [--out <dir>] [--rounds <n>] [--warmup 2] [--seed 20261204] ' +
+        '[--skip-build] [--skip-install] [--uninstall] [--no-daemon] [--gate|--no-gate]\n' +
+        '  --info-noop (or --scope noop): report-only SDK-startup comparison (:lionscope-noop baseline vs\n' +
+        '    full SDK with probes off; positive = full SDK costs more; never gates).',
     );
     return opts.help ? EXIT_CODES.PASS : EXIT_CODES.ERROR;
   }
@@ -268,32 +520,53 @@ export async function runHarnessCli(argv, deps = {}) {
   const runGradle = deps.runGradle ?? runGradleBuild;
 
   try {
-    if (!opts.skipBuild) {
-      for (const cmd of plan.gradleCommands) {
-        await runGradle(cmd);
-      }
-    }
+    let sdk;
+    let shouldGate;
 
-    if (!opts.skipInstall) {
-      for (const item of plan.apksToInstall) {
-        if (!existsSync(item.apkPath) && !deps.adb) {
-          throw new Error(`APK not found for install: ${item.apkPath}`);
+    if (opts.skipInstall) {
+      sdk = (await adb(opts.serial, ['shell', 'getprop', 'ro.build.version.sdk'])).trim();
+      shouldGate = plan.isReportOnly ? false : opts.gate === null ? isGatedSdk(sdk) : opts.gate;
+      if (shouldGate) {
+        throw new Error(
+          `Cannot use --skip-install on a gated run (API ${sdk}): gated runs must install and verify ` +
+            'the APKs being measured (omit --skip-install or pass --no-gate).',
+        );
+      }
+      await verifyInstalledApks(plan, {
+        adb,
+        serial: opts.serial,
+        checkEntry: deps.checkApkEntry ?? apkContainsEntry,
+      });
+    } else {
+      if (!opts.skipBuild) {
+        for (const cmd of plan.gradleCommands) {
+          await runGradle(cmd);
         }
+      }
+
+      verifyPlannedApks(plan, {
+        checkEntry: deps.checkApkEntry ?? apkContainsEntry,
+      });
+
+      for (const item of plan.apksToInstall) {
         console.info(`Installing ${item.variant}: ${item.apkPath}`);
         await adb(opts.serial, ['install', '-r', '-t', item.apkPath], 120_000);
       }
+
+      sdk = (await adb(opts.serial, ['shell', 'getprop', 'ro.build.version.sdk'])).trim();
+      shouldGate = plan.isReportOnly ? false : opts.gate === null ? isGatedSdk(sdk) : opts.gate;
     }
 
-    const sdk = (await adb(opts.serial, ['shell', 'getprop', 'ro.build.version.sdk'])).trim();
     const effectiveRounds = opts.rounds ?? defaultRoundsForSdk(sdk);
-    const shouldGate = opts.gate === null ? isGatedSdk(sdk) : opts.gate;
     const effectiveMinSamples =
       opts.minSamples ??
-      (plan.isPlainDryRun || !isGatedSdk(sdk) ? effectiveRounds : GATE_DEFAULTS.minSamples);
+      (plan.isPlainDryRun || plan.isReportOnly || !isGatedSdk(sdk)
+        ? effectiveRounds
+        : GATE_DEFAULTS.minSamples);
 
     console.info(
-      `Starting overhead batch: scope=${opts.scope} api=${sdk} rounds=${effectiveRounds} ` +
-        `warmup=${opts.warmup} seed=${opts.seed} gated=${shouldGate} out=${outDir}`,
+      `Starting overhead batch: scope=${opts.scope} baseline=${plan.baselineId} candidate=${plan.candidateId} ` +
+        `api=${sdk} rounds=${effectiveRounds} warmup=${opts.warmup} seed=${opts.seed} gated=${shouldGate} out=${outDir}`,
     );
 
     const measured = await measureInterleaved({
@@ -337,6 +610,34 @@ export async function runHarnessCli(argv, deps = {}) {
     const phaseReports = analyzePhases(measured.records, { baseline: plan.baselineId });
     const phasesText = formatPhaseReport(phaseReports);
     writeFileSync(phasesPath, `${phasesText}\n`, 'utf8');
+
+    if (plan.isInfoNoop) {
+      const errorCount = measured.records.filter((r) => Boolean(r.error)).length;
+      writeFileSync(
+        gatePath,
+        `${JSON.stringify(
+          {
+            sdk,
+            scope: 'noop',
+            mode: 'info-noop',
+            baseline: plan.baselineId,
+            candidate: plan.candidateId,
+            rounds: effectiveRounds,
+            errors: errorCount,
+            gated: false,
+            gate: null,
+          },
+          null,
+          2,
+        )}\n`,
+        'utf8',
+      );
+      console.info(
+        'SDK-startup comparison (plain [SDK, probes off] vs noop [no SDK, uninstrumented]; positive = full SDK costs more) ' +
+          'is informational and never gated (ADR 0005); exiting 0.',
+      );
+      return EXIT_CODES.PASS;
+    }
 
     const gate = evaluateGate(report, {
       baseline: plan.baselineId,

@@ -202,6 +202,21 @@ excludeHosts(...) } }`. On protocol 16 links `lib` attribution uses Retrofit's `
   `ApplicationStartInfo` on API 35+. On API 23 `Process.getStartUptimeMillis()` is unavailable, so the SDK falls back
   to `LionscopeInitializer` uptime. Startup numbers from debuggable builds are slower than release; compare runs before
   and after a change rather than treating them as release budgets (see [App startup](features/startup.md)).
+- **Method probes, coarse-clock accuracy, and ticker CPU cost.** When the Gradle plugin instruments a debuggable
+  variant, app/local code, `include` packages, and boundary methods of non-skipped libraries use `System.nanoTime()`
+  (2 ms default threshold), while non-boundary third-party methods in `extended` / `all` and `deep` packages use
+  a daemon coarse clock (16 ms default threshold) so their spans are approximate and do not land to the nanosecond
+  on Perfetto slices. On a physical Xiaomi 12T (Android 15, API 35), coarse-clock lag stayed under 10 ms through
+  `p999` (`3.01 ms` p99, `5.22 ms` p999) with loaded maxima up to `13.32 ms` (still below the 16 ms threshold); on
+  the API 31 emulator, `Thread.sleep(1)` overslept by ~40 ms. While recording is active (during a session or the 30 s
+  startup window once a coarse probe runs), the 1 ms coarse-clock ticker consumed `5.54–7.10 %` of one core while
+  idle (`4.54–6.32 %` under load) on the Xiaomi 12T (versus `0.24–3.54 %` on emulators); it stops completely outside
+  sessions, and raising its sleep interval (for example to 2 ms) is left as a future tuning option once measured on
+  physical hardware. In `boundary` scope, library work running in lambdas, coroutines, or classes without an
+  `android.*`, `androidx.startup.Initializer`, or JDK task supertype is not probed; in `extended` scope, skipped
+  packages (`androidx.`, `com.google.android.material.`, `com.google.protobuf.`, `okio.`, and base runtime skips)
+  are never probed even at boundary methods unless opted into `deep`. The session-end overhead note (`"at least ..."`) is a warm-JIT lower bound and
+  excludes cold-start class-loading, DEX growth, and fixed SDK initialization time.
 - **Perfetto system traces require API 29+, and API 29–30 has no FrameTimeline or app-against-system jank
   attribution.** API 28 and older devices use the SDK-only timeline. On API 29–30 (Android 10–11),
   `android.surfaceflinger.frametimeline` does not exist: jank counts come from the SDK's FrameMetrics (with frame

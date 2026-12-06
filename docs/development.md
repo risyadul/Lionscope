@@ -69,23 +69,33 @@ The build-time instrumentation overhead gate from
 Sample build types in `android-sdk/sample/build.gradle.kts` (all debuggable, installed side-by-side via distinct
 `applicationIdSuffix`es):
 
-- `overheadPlain`: uninstrumented control outside `lionscope.variants`, linked against `:lionscope-noop` (verified by
-  `lionscopeCheckOverheadPlain`).
-- `overheadExtended`, `overheadBoundary`, `overheadAll`: forward-wired candidate build types selected in
-  `lionscope.variants` and linked against `:lionscope`, passing `-PsampleLionscopeScope=extended|boundary|all`.
-  Note: the Gradle plugin does not emit method-timing probe bytecode transforms yet (probe injection lands in later
-  ADR 0005 issues), so until then all three candidate build types produce identical method-probe bytecode and
-  comparing one against `overheadPlain` measures `:lionscope` vs `:lionscope-noop` runtime cost rather than
-  probe-scope cost.
+- `overheadPlain`: gated baseline selected in `lionscope.variants` and linked against `:lionscope`, with method
+  probes disabled per-variant via `methods.disabledVariants.add("overheadPlain")` so hooks and semantic spans stay
+  active while only the method-probe pass is disabled (even without `-PsampleLionscopeProbes=false` or under
+  `:sample:assemble`); this isolates method-probe cost from fixed SDK startup.
+- `overheadNoop`: uninstrumented control outside `lionscope.variants`, linked against `:lionscope-noop` (verified by
+  `lionscopeCheckOverheadNoop`), used only for separate informational SDK startup cost reporting (`--info-noop`:
+  `noop` baseline vs `plain` candidate, where positive means the full SDK costs more).
+- `overheadExtended`, `overheadBoundary`, `overheadAll`: candidate build types selected in `lionscope.variants` and
+  linked against `:lionscope`, passing `-PsampleLionscopeScope=extended|boundary|all` with method probes enabled.
 
-Because those four build types live on `:sample`, running `:sample:assemble` builds them alongside `debug` and
+Before installing or measuring (including under `--skip-build`), `scripts/overhead/run.mjs` verifies the APKs' ZIP
+central directories: `plain` and `noop` APKs must **not** contain `assets/lionscope/method-labels.tsv`, and
+`extended`/`boundary`/`all` candidate APKs **must** contain it. Gated runs forbid `--skip-install`; report-only runs
+with `--skip-install` pull and verify the APKs already installed on the device via `pm path` and `adb pull` before
+measuring.
+
+Because those five build types live on `:sample`, running `:sample:assemble` builds them alongside `debug` and
 `release`; CI invokes `:sample:assembleDebug` and `:sample:bundleRelease` specifically so they stay opt-in.
 
 Run a full gate benchmark on a quiet API 36 emulator (no other emulators or Gradle builds running):
 
 ```bash
-# Default: plain vs extended, 80 interleaved rounds per screen/build on API 36 (32 report-only on API 28).
+# Default: plain (SDK, probes off) vs extended, 80 interleaved rounds per screen/build on API 36 (32 report-only on API 28).
 node scripts/overhead/run.mjs --serial emulator-5554 --scope extended --no-daemon --out /tmp/overhead-extended
+
+# Informational SDK-startup comparison (noop baseline vs plain [SDK, probes off]; positive = full SDK costs more; never gates).
+node scripts/overhead/run.mjs --serial emulator-5554 --info-noop --no-daemon --out /tmp/overhead-noop
 
 # Plain-against-plain A/A dry run (builds only overheadPlain, interleaves two control labels on the same APK).
 node scripts/overhead/run.mjs --serial emulator-5554 --dry-run --no-daemon --out /tmp/overhead-dry-run
@@ -109,7 +119,7 @@ Gate exit codes (Confirmed Decision 12 of ADR 0005, evaluated on `totalTime` and
 - `1`: **FAIL** — any 95 % lower bound `> +5%`, missing required metric, insufficient samples, or launch errors.
 - `2`: **REVIEW** — inconclusive (median `>= +5%` or 95 % upper `>= +10%` while all lower bounds `<= +5%`); escalate
   with the numbers.
-- `3`: CLI usage, Gradle build, or runtime error.
+- `3`: CLI usage, Gradle build, APK probe-guard mismatch, or runtime error.
 
 A manual GitHub Actions workflow (`.github/workflows/overhead.yml`, `workflow_dispatch` only — never a required PR
 check) runs the same harness and uploads `runs.jsonl`, `stats.txt`, `phases.txt`, `hostwatch.txt`, and `gate.json`.

@@ -1,6 +1,7 @@
 package io.github.risyadul.lionscope.gradle;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.file.Files;
@@ -204,5 +205,136 @@ public class InstrumentationReportAnalyzerTest {
                 "Expected Navigation 2.9.0 to be hooked without unhooked entry, got: "
                         + supportedReport.getUnhookedLibraries(),
                 supportedReport.getUnhookedLibraries().isEmpty());
+    }
+
+    @Test
+    public void summarizesPreciseAndCoarseMethodProbesAndTopPackages() throws Exception {
+        String probeStub = """
+                package io.github.risyadul.lionscope.probe;
+                public final class Probe {
+                    public static long i() { return 0L; }
+                    public static void o(long start, int id) {}
+                    public static long ci() { return 0L; }
+                    public static void co(long start, int id) {}
+                }
+                """;
+        String appClass = """
+                package com.example.app.ui;
+                import io.github.risyadul.lionscope.probe.Probe;
+                public class HomeScreen {
+                    public void render() {
+                        long t = Probe.i();
+                        Probe.o(t, 1);
+                    }
+                    public void bind() {
+                        long t = Probe.i();
+                        Probe.o(t, 2);
+                    }
+                }
+                """;
+        String vendorClass = """
+                package com.vendor.analytics.core;
+                import io.github.risyadul.lionscope.probe.Probe;
+                public class Tracker {
+                    public void onCreate() {
+                        long t = Probe.i();
+                        Probe.o(t, 3);
+                    }
+                    public void flush() {
+                        long t = Probe.ci();
+                        Probe.co(t, 4);
+                    }
+                    public void compact() {
+                        long t = Probe.ci();
+                        Probe.co(t, 5);
+                    }
+                }
+                """;
+        Map<String, byte[]> compiled = BytecodeGoldenHarness.compileJava8(Map.of(
+                "io/github/risyadul/lionscope/probe/Probe.java", probeStub,
+                "com/example/app/ui/HomeScreen.java", appClass,
+                "com/vendor/analytics/core/Tracker.java", vendorClass));
+
+        Path classesDir = tmp.newFolder("probe-report-classes").toPath();
+        for (Map.Entry<String, byte[]> entry : compiled.entrySet()) {
+            Path file = classesDir.resolve(entry.getKey() + ".class");
+            Files.createDirectories(file.getParent());
+            Files.write(file, entry.getValue());
+        }
+
+        LibraryTable libs = new LibraryTable(
+                Map.of("com.vendor:analytics", new LibraryInfo("com.vendor", "analytics", "1.0.0")),
+                Map.of("com.vendor.analytics", "com.vendor:analytics"));
+        InstrumentationReportAnalyzer.ProbeSummaryConfig probeCfg =
+                new InstrumentationReportAnalyzer.ProbeSummaryConfig(MethodScope.EXTENDED, 3L, 20L, 2L);
+
+        InstrumentationReport report = InstrumentationReportAnalyzer.analyze(
+                "debug",
+                "0.14.0",
+                List.of(),
+                List.of(classesDir.toFile()),
+                libs,
+                InstrumentationReportAnalyzer.HookSwitches.allEnabled(),
+                probeCfg);
+
+        InstrumentationReport.MethodProbeSummary summary = report.getMethodProbes();
+        assertEquals(MethodScope.EXTENDED, summary.getScope());
+        assertEquals(3L, summary.getAppThresholdMs());
+        assertEquals(20L, summary.getDeepThresholdMs());
+        assertEquals(2L, summary.getSemanticThresholdMs());
+        assertEquals(2, summary.getProbedClassCount());
+        assertEquals(3, summary.getPreciseMethodCount());
+        assertEquals(2, summary.getCoarseMethodCount());
+        assertEquals(5, summary.getTotalProbedMethodCount());
+        assertEquals(2, summary.getTopPackages().size());
+        assertEquals("com.vendor.analytics", summary.getTopPackages().get(0).getPackagePrefix());
+        assertEquals("com.vendor:analytics", summary.getTopPackages().get(0).getLibrary());
+        assertEquals(1, summary.getTopPackages().get(0).getPreciseMethods());
+        assertEquals(2, summary.getTopPackages().get(0).getCoarseMethods());
+        assertEquals("com.example.app", summary.getTopPackages().get(1).getPackagePrefix());
+        assertEquals("", summary.getTopPackages().get(1).getLibrary());
+        assertEquals(2, summary.getTopPackages().get(1).getPreciseMethods());
+
+        String text = report.toText();
+        assertTrue(text.contains("[Method probes]"));
+        assertTrue(text.contains("scope: extended"));
+        assertTrue(text.contains("thresholdsMs: app=3, deep=20, semantic=2"));
+        assertTrue(text.contains("com.vendor.analytics: 3 (precise=1, coarse=2) [com.vendor:analytics]"));
+
+        String json = report.toJson();
+        assertTrue(json.contains("\"methodProbes\": {"));
+        assertTrue(json.contains("\"enabled\": true"));
+        assertTrue(json.contains("\"scope\": \"extended\""));
+        assertTrue(json.contains("\"preciseMethods\": 3"));
+        assertTrue(json.contains("\"coarseMethods\": 2"));
+        assertTrue(json.contains("\"package\": \"com.vendor.analytics\""));
+    }
+
+    @Test
+    public void reportsMethodScopeOffWhenMethodProbesDisabled() throws Exception {
+        InstrumentationReportAnalyzer.ProbeSummaryConfig disabledCfg =
+                new InstrumentationReportAnalyzer.ProbeSummaryConfig(false, MethodScope.EXTENDED, 2L, 16L, 1L);
+
+        InstrumentationReport report = InstrumentationReportAnalyzer.analyze(
+                "overheadPlain",
+                "0.14.0",
+                List.of(),
+                List.of(),
+                LibraryTable.empty(),
+                InstrumentationReportAnalyzer.HookSwitches.allEnabled(),
+                disabledCfg);
+
+        InstrumentationReport.MethodProbeSummary summary = report.getMethodProbes();
+        assertFalse(summary.isEnabled());
+        assertEquals("off", summary.scopeName());
+
+        String text = report.toText();
+        assertTrue("Expected methodScope=off in text report:\n" + text, text.contains("methodScope=off"));
+        assertTrue("Expected scope: off in text report:\n" + text, text.contains("  scope: off"));
+        assertFalse("Disabled probes report must not say scope: extended", text.contains("scope: extended"));
+
+        String json = report.toJson();
+        assertTrue("Expected enabled: false in JSON report:\n" + json, json.contains("\"enabled\": false"));
+        assertTrue("Expected scope: \"off\" in JSON report:\n" + json, json.contains("\"scope\": \"off\""));
     }
 }

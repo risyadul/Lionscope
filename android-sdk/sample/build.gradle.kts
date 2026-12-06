@@ -237,12 +237,19 @@ val sampleFragment = providers.gradleProperty("sampleFragment").orNull
 val sampleReleaseMinify = providers.gradleProperty("sampleReleaseMinify").map { it.toBoolean() }.getOrElse(true)
 // Overhead harness scope override: `-PsampleLionscopeScope=extended|boundary|all` (default: plugin default `extended`).
 val sampleLionscopeScope = providers.gradleProperty("sampleLionscopeScope").orNull
+// Overhead harness probe toggle: `-PsampleLionscopeProbes=false` disables only method probes (hooks + `:lionscope` stay active).
+val sampleLionscopeProbes = providers.gradleProperty("sampleLionscopeProbes").map { it.toBoolean() }.getOrElse(true)
 
 extensions.configure<LionscopeExtension>("lionscope") {
     // The sample consumes local project(:lionscope) / project(:lionscope-noop) modules rather than JitPack.
     addDependencies.set(false)
-    variants.set(setOf("debug", "overheadExtended", "overheadBoundary", "overheadAll"))
-    sampleLionscopeScope?.let { methods { scope(it) } }
+    variants.set(setOf("debug", "overheadPlain", "overheadExtended", "overheadBoundary", "overheadAll"))
+    methods {
+        enabled.set(sampleLionscopeProbes)
+        // Keep the gate baseline probe-free even without `-PsampleLionscopeProbes=false` or under `:sample:assemble`.
+        disabledVariants.add("overheadPlain")
+        sampleLionscopeScope?.let { scope(it) }
+    }
 }
 
 android {
@@ -273,7 +280,16 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         // Overhead harness build types (ADR 0005): debuggable APKs installed side-by-side by applicationIdSuffix.
-        // `overheadPlain` stays outside `lionscope.variants` and links `lionscope-noop` as the uninstrumented control.
+        // `overheadPlain` links `:lionscope` with hooks/semantic spans active and method probes disabled via
+        // `methods.disabledVariants` so the overhead gate isolates method-probe cost without relying on a CLI flag.
+        // `overheadNoop` stays outside `lionscope.variants` and links `:lionscope-noop` for separate informational
+        // SDK startup cost reporting.
+        create("overheadNoop") {
+            initWith(getByName("debug"))
+            isDebuggable = true
+            applicationIdSuffix = ".overhead.noop"
+            matchingFallbacks += listOf("debug")
+        }
         create("overheadPlain") {
             initWith(getByName("debug"))
             isDebuggable = true
@@ -495,7 +511,8 @@ dependencies {
 
     debugImplementation(project(":lionscope"))
     releaseImplementation(project(":lionscope-noop"))
-    "overheadPlainImplementation"(project(":lionscope-noop"))
+    "overheadNoopImplementation"(project(":lionscope-noop"))
+    "overheadPlainImplementation"(project(":lionscope"))
     "overheadExtendedImplementation"(project(":lionscope"))
     "overheadBoundaryImplementation"(project(":lionscope"))
     "overheadAllImplementation"(project(":lionscope"))

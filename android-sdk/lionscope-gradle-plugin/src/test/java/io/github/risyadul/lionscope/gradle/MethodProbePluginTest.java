@@ -26,18 +26,22 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 /**
- * Gradle TestKit functional tests for issue #83:
+ * Gradle TestKit functional tests for method probe scopes (#83 and #84):
  * <ul>
- *   <li>Default {@code extended} scope and {@code boundary} scope stay a no-op for method probes (no
- *       {@code Probe.*} calls injected) and do not package {@code assets/lionscope/method-labels.tsv} into
- *       debug or release APKs.</li>
- *   <li>Opt-in {@code methods { scope("all") }} injects {@code Probe.i()/o()} for app and {@code include}
- *       classes, {@code Probe.ci()/co()} for external libraries and {@code deep} skipped packages, honours
- *       {@code exclude}, skips base runtime packages / monitors / trivial / {@code @Composable} methods,
- *       supports real Kotlin {@code suspend} functions and lambdas cleanly without D8 warnings, and packages
- *       the exact probed id → label table into {@code assets/lionscope/method-labels.tsv}.</li>
- *   <li>Cache-safe warm build-cache and incremental rebuilds keep both {@code method-labels.tsv} and the
- *       packaged asset complete and deterministic.</li>
+ *   <li>Default {@code extended} scope is active by default: injects {@code Probe.i()/o()} into app classes and
+ *       boundary methods of non-skipped third-party libraries (such as {@code ContentProvider.onCreate} and
+ *       {@code androidx.startup.Initializer.create}), injects {@code Probe.ci()/co()} into non-boundary methods
+ *       of non-skipped third-party libraries, skips {@code androidx.*}, {@code com.google.protobuf.*}, and
+ *       {@code okio.*} (even for boundary classes), wires thresholds into {@code LionscopeBuildInfo}, reports
+ *       method probes in {@code instrumentation-report}, packages {@code assets/lionscope/method-labels.tsv}
+ *       into debug APKs only, and keeps release APKs clean.</li>
+ *   <li>{@code boundary} scope probes app classes in full on {@code Probe.i()/o()}, probes ONLY boundary methods
+ *       (overriding {@code android.*}, {@code androidx.startup.Initializer}, {@code Runnable}, {@code Callable},
+ *       {@code Thread}, or {@code TimerTask}) of non-base-skipped libraries on {@code Probe.i()/o()}, skips
+ *       non-boundary library methods/classes, and keeps base-skipped packages untouched.</li>
+ *   <li>{@code all} scope drops the extended skips, honours {@code include}, {@code exclude}, {@code deep},
+ *       filters, Kotlin {@code suspend} / lambdas, and stays cache-safe under warm build-cache and incremental
+ *       rebuilds.</li>
  * </ul>
  */
 public class MethodProbePluginTest {
@@ -56,60 +60,559 @@ public class MethodProbePluginTest {
     }
 
     @Test
-    public void defaultExtendedAndBoundaryScopesInjectNoProbesAndReleaseGetsNoLabelAsset() throws Exception {
-        Path projectDir = newProjectDir("default-no-probes");
-        TestProjectBuilder.writeSettings(projectDir, sdkRepo, null, ":app");
+    public void defaultExtendedScopeIsActiveByDefaultSkipsExtendedPackagesAndWiresThresholdsAndReport()
+            throws Exception {
+        Path extraRepo = tmp.newFolder("extended-extra-repo").toPath();
+        TestProjectBuilder.publishSyntheticJarArtifact(
+                extraRepo,
+                "com.thirdparty",
+                "startup-sdk",
+                "1.0.0",
+                Map.of(
+                        "com/thirdparty/startup/SdkTracker.java",
+                        """
+                        package com.thirdparty.startup;
+                        public final class SdkTracker {
+                            public static int track(String tag) { return tag.trim().length(); }
+                        }
+                        """,
+                        "com/thirdparty/startup/SdkTask.java",
+                        """
+                        package com.thirdparty.startup;
+                        public final class SdkTask implements Runnable {
+                            @Override
+                            public void run() { System.nanoTime(); }
+                            public int internalHelper(String s) { return s.trim().length(); }
+                        }
+                        """));
+        TestProjectBuilder.publishSyntheticJarArtifact(
+                extraRepo,
+                "androidx.work",
+                "fake-work",
+                "2.9.0",
+                Map.of(
+                        "androidx/work/FakeWorkTask.java",
+                        """
+                        package androidx.work;
+                        public final class FakeWorkTask implements Runnable {
+                            @Override
+                            public void run() { System.nanoTime(); }
+                            public int helper(String s) { return s.trim().length(); }
+                        }
+                        """));
+        TestProjectBuilder.publishSyntheticJarArtifact(
+                extraRepo,
+                "com.google.protobuf",
+                "fake-protobuf",
+                "3.25.0",
+                Map.of(
+                        "com/google/protobuf/FakeMessage.java",
+                        """
+                        package com.google.protobuf;
+                        public final class FakeMessage {
+                            public static int parse(String raw) { return raw.trim().length(); }
+                        }
+                        """));
+        TestProjectBuilder.publishSyntheticJarArtifact(
+                extraRepo,
+                "com.google.android.material",
+                "fake-material",
+                "1.12.0",
+                Map.of(
+                        "com/google/android/material/FakeMaterialWidget.java",
+                        """
+                        package com.google.android.material;
+                        public final class FakeMaterialWidget implements Runnable {
+                            @Override
+                            public void run() { System.nanoTime(); }
+                            public int measureText(String s) { return s.trim().length(); }
+                        }
+                        """));
+        TestProjectBuilder.publishSyntheticJarArtifact(
+                extraRepo,
+                "com.squareup.okio",
+                "fake-okio",
+                "3.9.0",
+                Map.of(
+                        "okio/FakeBuffer.java",
+                        """
+                        package okio;
+                        public final class FakeBuffer {
+                            public static int read(String raw) { return raw.trim().length(); }
+                        }
+                        """));
+
+        Path projectDir = newProjectDir("default-extended-probes");
+        TestProjectBuilder.writeSettingsWithExtraRepo(projectDir, sdkRepo, extraRepo, null, ":app");
         TestProjectBuilder.writeRootBuild(projectDir, TestProjectBuilder.DEFAULT_AGP);
         TestProjectBuilder.writeMinimalAppModule(
                 projectDir,
                 "app",
                 """
+                lionscope {
+                    methods {
+                        appThresholdMs.set(4L)
+                        deepThresholdMs.set(20L)
+                        semanticThresholdMs.set(2L)
+                    }
+                }
                 dependencies {
                     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+                    implementation("com.thirdparty:startup-sdk:1.0.0")
+                    implementation("androidx.work:fake-work:2.9.0")
+                    implementation("com.google.android.material:fake-material:1.12.0")
+                    implementation("com.google.protobuf:fake-protobuf:3.25.0")
+                    implementation("com.squareup.okio:fake-okio:3.9.0")
                 }
                 """,
                 null,
-                null);
+                """
+                package com.example.testapp;
 
-        BuildResult extendedBuild = runner(projectDir, ":app:assembleDebug", ":app:assembleRelease").build();
-        assertEquals(TaskOutcome.SUCCESS, extendedBuild.task(":app:assembleDebug").getOutcome());
-        assertEquals(TaskOutcome.SUCCESS, extendedBuild.task(":app:lionscopeCheckRelease").getOutcome());
-        // Shared hook pass (#77 OkHttp auto-capture) runs by default, while method probes stay a no-op in #83.
-        assertEquals(TaskOutcome.SUCCESS, extendedBuild.task(":app:transformDebugClassesWithAsm").getOutcome());
+                import android.app.Activity;
+                import android.os.Bundle;
+                import androidx.work.FakeWorkTask;
+                import com.google.android.material.FakeMaterialWidget;
+                import com.google.protobuf.FakeMessage;
+                import com.thirdparty.startup.SdkTask;
+                import com.thirdparty.startup.SdkTracker;
+                import io.github.risyadul.lionscope.Lionscope;
+                import okio.FakeBuffer;
+                import okhttp3.OkHttpClient;
+
+                public class MainActivity extends Activity {
+                    @Override
+                    protected void onCreate(Bundle savedInstanceState) {
+                        super.onCreate(savedInstanceState);
+                        new OkHttpClient().interceptors();
+                        SdkTask task = new SdkTask();
+                        task.run();
+                        new FakeWorkTask().run();
+                        FakeMaterialWidget material = new FakeMaterialWidget();
+                        material.run();
+                        int n = SdkTracker.track("x") + task.internalHelper("y")
+                                + material.measureText("m")
+                                + FakeMessage.parse("z") + FakeBuffer.read("w");
+                        if (n > 0) {
+                            Lionscope.reportFullyDrawn();
+                        }
+                    }
+                }
+                """);
+
+        BuildResult result = runner(projectDir, ":app:assembleDebug", ":app:assembleRelease").build();
+        assertEquals(TaskOutcome.SUCCESS, result.task(":app:assembleDebug").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, result.task(":app:transformDebugClassesWithAsm").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, result.task(":app:lionscopeBuildInfoDebug").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, result.task(":app:lionscopeMethodLabelsDebug").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, result.task(":app:lionscopeReportDebug").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, result.task(":app:lionscopeCheckRelease").getOutcome());
 
         Path debugApk = findSingleApk(projectDir.resolve("app/build/outputs/apk/debug"));
         Path releaseApk = findSingleApk(projectDir.resolve("app/build/outputs/apk/release"));
-
         CompatDexInspector debugDex = CompatDexInspector.inspectApk(debugApk);
-        assertFalse(
-                "Default extended scope must not inject Probe calls into MainActivity",
-                debugDex.invocationsFrom("com.example.testapp.MainActivity").stream()
-                        .anyMatch(inv -> inv.contains("io.github.risyadul.lionscope.probe.Probe.")));
-        assertFalse(
-                "Default extended scope must not inject Probe calls into OkHttpClient",
-                debugDex.invocationsFrom("okhttp3.OkHttpClient").stream()
-                        .anyMatch(inv -> inv.contains("io.github.risyadul.lionscope.probe.Probe.")));
-        assertFalse(
-                "Default extended scope debug APK must NOT package method-labels.tsv asset",
-                hasZipEntry(debugApk, ASSET_ENTRY));
-        assertFalse("Release APK must NOT contain method-labels.tsv asset", hasZipEntry(releaseApk, ASSET_ENTRY));
 
-        // Explicit boundary scope (with all registered hooks disabled) must register neither ASM transform nor label asset.
+        // App class -> precise Probe.i/o
+        Set<String> mainInv = debugDex.invocationsFrom("com.example.testapp.MainActivity");
+        assertTrue("Expected Probe.i in MainActivity: " + mainInv,
+                mainInv.contains("io.github.risyadul.lionscope.probe.Probe.i"));
+        assertTrue("Expected Probe.o in MainActivity: " + mainInv,
+                mainInv.contains("io.github.risyadul.lionscope.probe.Probe.o"));
+
+        // Non-skipped external library -> coarse Probe.ci/co
+        Set<String> trackerInv = debugDex.invocationsFrom("com.thirdparty.startup.SdkTracker");
+        assertTrue("Expected Probe.ci in SdkTracker: " + trackerInv,
+                trackerInv.contains("io.github.risyadul.lionscope.probe.Probe.ci"));
+        assertTrue("Expected Probe.co in SdkTracker: " + trackerInv,
+                trackerInv.contains("io.github.risyadul.lionscope.probe.Probe.co"));
+
+        // Non-skipped external library with boundary method (Runnable.run) -> run() is PRECISE, helper() is COARSE!
+        Map<String, java.util.List<String>> sdkTaskMethods =
+                debugDex.methodInvocationsMatching("com.thirdparty.startup.SdkTask", "run");
+        assertTrue("Expected SdkTask.run to invoke Probe.i/o: " + sdkTaskMethods,
+                sdkTaskMethods.values().stream()
+                        .anyMatch(calls -> calls.contains("io.github.risyadul.lionscope.probe.Probe.i")
+                                && calls.contains("io.github.risyadul.lionscope.probe.Probe.o")));
+        Map<String, java.util.List<String>> sdkTaskHelper =
+                debugDex.methodInvocationsMatching("com.thirdparty.startup.SdkTask", "internalHelper");
+        assertTrue("Expected SdkTask.internalHelper to invoke Probe.ci/co: " + sdkTaskHelper,
+                sdkTaskHelper.values().stream()
+                        .anyMatch(calls -> calls.contains("io.github.risyadul.lionscope.probe.Probe.ci")
+                                && calls.contains("io.github.risyadul.lionscope.probe.Probe.co")));
+
+        // Extended skip list (androidx.*, com.google.android.material.*, com.google.protobuf.*, okio.*) must NOT be probed (even boundary methods!)
+        assertTrue("Extended scope must skip androidx.* even for Runnable boundary",
+                debugDex.invocationsFrom("androidx.work.FakeWorkTask").stream()
+                        .noneMatch(inv -> inv.contains("lionscope.probe.Probe.")));
+        assertTrue("Extended scope must skip com.google.android.material.* even for Runnable boundary",
+                debugDex.invocationsFrom("com.google.android.material.FakeMaterialWidget").stream()
+                        .noneMatch(inv -> inv.contains("lionscope.probe.Probe.")));
+        assertTrue("Extended scope must skip com.google.protobuf.*",
+                debugDex.invocationsFrom("com.google.protobuf.FakeMessage").stream()
+                        .noneMatch(inv -> inv.contains("lionscope.probe.Probe.")));
+        assertTrue("Extended scope must skip okio.*",
+                debugDex.invocationsFrom("okio.FakeBuffer").stream()
+                        .noneMatch(inv -> inv.contains("lionscope.probe.Probe.")));
+
+        // Label asset packaged in debug APK and absent from release APK.
+        assertTrue("Default extended debug APK must package method-labels.tsv", hasZipEntry(debugApk, ASSET_ENTRY));
+        assertFalse("Release APK must NOT package method-labels.tsv", hasZipEntry(releaseApk, ASSET_ENTRY));
+
+        // LionscopeBuildInfo wires scope and configured thresholds.
+        String buildInfo = Files.readString(
+                projectDir.resolve(
+                        "app/build/generated/java/lionscopeBuildInfoDebug/io/github/risyadul/lionscope/internal/LionscopeBuildInfo.java"),
+                StandardCharsets.UTF_8);
+        assertTrue(buildInfo.contains("METHOD_SCOPE = \"extended\""));
+        assertTrue(buildInfo.contains("APP_THRESHOLD_MS = 4L"));
+        assertTrue(buildInfo.contains("DEEP_THRESHOLD_MS = 20L"));
+        assertTrue(buildInfo.contains("SEMANTIC_THRESHOLD_MS = 2L"));
+
+        // Instrumentation build report includes [Method probes] summary.
+        String reportText = Files.readString(
+                projectDir.resolve("app/build/reports/lionscope/instrumentation-report-debug.txt"),
+                StandardCharsets.UTF_8);
+        assertTrue(reportText.contains("[Method probes]"));
+        assertTrue(reportText.contains("scope: extended"));
+        assertTrue(reportText.contains("thresholdsMs: app=4, deep=20, semantic=2"));
+        assertTrue(reportText.contains("com.thirdparty.startup"));
+
+        // Opting com.google.android.material into deep under extended probes it on the coarse clock.
         Path appBuild = projectDir.resolve("app/build.gradle.kts");
+        String baseBuildScript = Files.readString(appBuild, StandardCharsets.UTF_8);
         Files.writeString(
                 appBuild,
-                Files.readString(appBuild, StandardCharsets.UTF_8)
-                        + "\nlionscope { network { okhttp.set(false); httpUrlConnection.set(false) }; navigation { autoTrack.set(false) }; storage { autoRegister.set(false) }; semantic { sqlite.set(false); inflate.set(false); images.set(false) }; methods { scope(\"boundary\") } }\n",
+                baseBuildScript + "\nlionscope { methods { deep.add(\"com.google.android.material\") } }\n",
                 StandardCharsets.UTF_8);
-        BuildResult boundaryBuild = runner(projectDir, ":app:assembleDebug").build();
-        assertEquals(TaskOutcome.SUCCESS, boundaryBuild.task(":app:assembleDebug").getOutcome());
+        BuildResult deepResult = runner(projectDir, ":app:assembleDebug").build();
+        assertEquals(TaskOutcome.SUCCESS, deepResult.task(":app:assembleDebug").getOutcome());
+        CompatDexInspector deepDex = CompatDexInspector.inspectApk(debugApk);
+        Set<String> deepMaterialInv = deepDex.invocationsFrom("com.google.android.material.FakeMaterialWidget");
+        assertTrue("deep.add(com.google.android.material) must probe Material on coarse clock: " + deepMaterialInv,
+                deepMaterialInv.contains("io.github.risyadul.lionscope.probe.Probe.ci")
+                        && deepMaterialInv.contains("io.github.risyadul.lionscope.probe.Probe.co"));
+
+        // scope("all") probes com.google.android.material without needing deep (precise on Runnable.run, coarse on helper).
+        Files.writeString(
+                appBuild,
+                baseBuildScript + "\nlionscope { methods { scope(\"all\") } }\n",
+                StandardCharsets.UTF_8);
+        BuildResult allResult = runner(projectDir, ":app:assembleDebug").build();
+        assertEquals(TaskOutcome.SUCCESS, allResult.task(":app:assembleDebug").getOutcome());
+        CompatDexInspector allDex = CompatDexInspector.inspectApk(debugApk);
+        Set<String> allMaterialInv = allDex.invocationsFrom("com.google.android.material.FakeMaterialWidget");
+        assertTrue("scope(\"all\") must probe com.google.android.material: " + allMaterialInv,
+                allMaterialInv.contains("io.github.risyadul.lionscope.probe.Probe.i")
+                        && allMaterialInv.contains("io.github.risyadul.lionscope.probe.Probe.ci"));
+
+        // methods.enabled = false disables ONLY method probes + packaged label asset while keeping hooks active
+        // (the overhead-gate baseline).
+        Files.writeString(
+                appBuild,
+                baseBuildScript + "\nlionscope { methods { enabled.set(false) } }\n",
+                StandardCharsets.UTF_8);
+        BuildResult probesOffResult = runner(projectDir, ":app:assembleDebug").build();
+        assertEquals(TaskOutcome.SUCCESS, probesOffResult.task(":app:assembleDebug").getOutcome());
+        CompatDexInspector probesOffDex = CompatDexInspector.inspectApk(debugApk);
+        assertTrue("methods.enabled=false must leave MainActivity without method probes",
+                probesOffDex.invocationsFrom("com.example.testapp.MainActivity").stream()
+                        .noneMatch(inv -> inv.contains("lionscope.probe.Probe.")));
+        assertTrue("methods.enabled=false must keep OkHttpHooks.interceptors active",
+                probesOffDex.invocationsFrom("okhttp3.OkHttpClient")
+                        .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
+        assertFalse("methods.enabled=false must NOT package assets/lionscope/method-labels.tsv",
+                hasZipEntry(debugApk, ASSET_ENTRY));
+        String probesOffBuildInfo = Files.readString(
+                projectDir.resolve(
+                        "app/build/generated/java/lionscopeBuildInfoDebug/io/github/risyadul/lionscope/internal/LionscopeBuildInfo.java"),
+                StandardCharsets.UTF_8);
+        assertTrue(probesOffBuildInfo.contains("METHOD_SCOPE = \"off\""));
+        String probesOffReportTxt = Files.readString(
+                projectDir.resolve("app/build/reports/lionscope/instrumentation-report-debug.txt"),
+                StandardCharsets.UTF_8);
+        String probesOffReportJson = Files.readString(
+                projectDir.resolve("app/build/reports/lionscope/instrumentation-report-debug.json"),
+                StandardCharsets.UTF_8);
+        assertTrue("Build report text must say methodScope=off:\n" + probesOffReportTxt,
+                probesOffReportTxt.contains("methodScope=off") && probesOffReportTxt.contains("  scope: off"));
+        assertTrue("Build report JSON must say enabled: false and scope: off:\n" + probesOffReportJson,
+                probesOffReportJson.contains("\"enabled\": false") && probesOffReportJson.contains("\"scope\": \"off\""));
+
+        // methods.disabledVariants disables probes ONLY for the listed variant while keeping hooks active AND
+        // keeping other selected debuggable variants probed (kills mutant disabling all variants when non-empty).
+        Files.writeString(
+                appBuild,
+                baseBuildScript
+                        + "\nandroid { buildTypes { create(\"staging\") { initWith(getByName(\"debug\")); isDebuggable = true; matchingFallbacks += listOf(\"debug\") } } }\n"
+                        + "lionscope { variants.set(setOf(\"debug\", \"staging\")); methods { disabledVariants.add(\"debug\") } }\n",
+                StandardCharsets.UTF_8);
+        BuildResult disabledVariantResult = runner(projectDir, ":app:assembleDebug", ":app:assembleStaging").build();
+        assertEquals(TaskOutcome.SUCCESS, disabledVariantResult.task(":app:assembleDebug").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, disabledVariantResult.task(":app:assembleStaging").getOutcome());
+
+        CompatDexInspector disabledVariantDex = CompatDexInspector.inspectApk(debugApk);
+        assertTrue("disabledVariants must leave debug MainActivity without method probes",
+                disabledVariantDex.invocationsFrom("com.example.testapp.MainActivity").stream()
+                        .noneMatch(inv -> inv.contains("lionscope.probe.Probe.")));
+        assertTrue("disabledVariants must keep OkHttpHooks.interceptors active on debug",
+                disabledVariantDex.invocationsFrom("okhttp3.OkHttpClient")
+                        .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors"));
+        assertFalse("disabledVariants must NOT package assets/lionscope/method-labels.tsv in debug",
+                hasZipEntry(debugApk, ASSET_ENTRY));
+        String disabledVariantReportTxt = Files.readString(
+                projectDir.resolve("app/build/reports/lionscope/instrumentation-report-debug.txt"),
+                StandardCharsets.UTF_8);
+        assertTrue(disabledVariantReportTxt.contains("methodScope=off"));
+
+        Path stagingApk = findSingleApk(projectDir.resolve("app/build/outputs/apk/staging"));
+        CompatDexInspector stagingDex = CompatDexInspector.inspectApk(stagingApk);
+        Set<String> stagingMainInv = stagingDex.invocationsFrom("com.example.testapp.MainActivity");
+        assertTrue("Other selected variant (staging) must stay probed when only debug is in disabledVariants: " + stagingMainInv,
+                stagingMainInv.contains("io.github.risyadul.lionscope.probe.Probe.i")
+                        && stagingMainInv.contains("io.github.risyadul.lionscope.probe.Probe.o"));
+        assertTrue("Other selected variant (staging) must keep assets/lionscope/method-labels.tsv",
+                hasZipEntry(stagingApk, ASSET_ENTRY));
+        String stagingReportTxt = Files.readString(
+                projectDir.resolve("app/build/reports/lionscope/instrumentation-report-staging.txt"),
+                StandardCharsets.UTF_8);
+        assertTrue("staging report must stay methodScope=extended:\n" + stagingReportTxt,
+                stagingReportTxt.contains("methodScope=extended"));
+
+        // Unknown / unselected variant in methods.disabledVariants fails configuration with a clear error.
+        Files.writeString(
+                appBuild,
+                baseBuildScript + "\nlionscope { methods { disabledVariants.add(\"typoVariant\") } }\n",
+                StandardCharsets.UTF_8);
+        BuildResult badDisabledVariant = runner(projectDir, ":app:assembleDebug").buildAndFail();
+        assertTrue(
+                "Expected disabledVariants validation failure:\n" + badDisabledVariant.getOutput(),
+                badDisabledVariant.getOutput().contains("typoVariant")
+                        && badDisabledVariant.getOutput().contains("disabledVariants"));
+
+        // Very large thresholds that would overflow ms * 1_000_000L must be rejected at configuration time.
+        Files.writeString(
+                appBuild,
+                baseBuildScript + "\nlionscope { methods { appThresholdMs.set(Long.MAX_VALUE) } }\n",
+                StandardCharsets.UTF_8);
+        BuildResult overflowThreshold = runner(projectDir, ":app:assembleDebug").buildAndFail();
+        assertTrue(
+                "Expected overflow threshold validation failure:\n" + overflowThreshold.getOutput(),
+                overflowThreshold.getOutput().contains("appThresholdMs")
+                        && overflowThreshold.getOutput().contains("must be between 0 and"));
+
+        // Disabling every active hook AND methods.enabled skips transformDebugClassesWithAsm completely.
+        Files.writeString(
+                appBuild,
+                baseBuildScript
+                        + "\nlionscope { network { okhttp.set(false); httpUrlConnection.set(false) }; storage { autoRegister.set(false) }; navigation { autoTrack.set(false) }; semantic { sqlite.set(false); inflate.set(false); images.set(false) }; methods { enabled.set(false) } }\n",
+                StandardCharsets.UTF_8);
+        BuildResult allOffResult = runner(projectDir, ":app:assembleDebug").build();
+        assertEquals(TaskOutcome.SUCCESS, allOffResult.task(":app:assembleDebug").getOutcome());
         assertNull(
-                "Boundary scope with hooks disabled must not register ASM transform in #83",
-                boundaryBuild.task(":app:transformDebugClassesWithAsm"));
-        Path boundaryDebugApk = findSingleApk(projectDir.resolve("app/build/outputs/apk/debug"));
+                "Expected no transformDebugClassesWithAsm task when every hook and methods.enabled are disabled",
+                allOffResult.task(":app:transformDebugClassesWithAsm"));
+    }
+
+    @Test
+    public void boundaryScopeProbesAppAndBoundaryOverridesIncludingStartupProvidersAndInitializers()
+            throws Exception {
+        Path extraRepo = tmp.newFolder("boundary-extra-repo").toPath();
+        String sdkDir = TestProjectBuilder.ANDROID_SDK_DIR;
+        if (sdkDir.isEmpty()) {
+            sdkDir = System.getenv("ANDROID_HOME");
+        }
+        Path androidJar = Path.of(sdkDir, "platforms/android-36/android.jar");
+        TestProjectBuilder.publishSyntheticJarArtifactWithClasspath(
+                extraRepo,
+                "androidx.startup",
+                "startup-runtime",
+                "1.2.0",
+                java.util.List.of(androidJar),
+                Map.of(
+                        "androidx/startup/Initializer.java",
+                        """
+                        package androidx.startup;
+                        import android.content.Context;
+                        import java.util.List;
+                        public interface Initializer<T> {
+                            T create(Context context);
+                            List<Class<? extends Initializer<?>>> dependencies();
+                        }
+                        """));
+        Path startupStubJar = extraRepo.resolve("androidx/startup/startup-runtime/1.2.0/startup-runtime-1.2.0.jar");
+        TestProjectBuilder.publishSyntheticJarArtifactWithClasspath(
+                extraRepo,
+                "com.thirdparty",
+                "boundary-sdk",
+                "1.0.0",
+                java.util.List.of(androidJar, startupStubJar),
+                Map.of(
+                        "com/thirdparty/boundary/SdkInitializer.java",
+                        """
+                        package com.thirdparty.boundary;
+                        import android.content.Context;
+                        import androidx.startup.Initializer;
+                        import java.util.Collections;
+                        import java.util.List;
+                        public final class SdkInitializer implements Initializer<String> {
+                            @Override
+                            public String create(Context context) {
+                                return String.valueOf(System.nanoTime());
+                            }
+                            @Override
+                            public List<Class<? extends Initializer<?>>> dependencies() {
+                                return Collections.emptyList();
+                            }
+                            public int nonBoundaryHelper(String s) {
+                                return s.trim().length();
+                            }
+                        }
+                        """,
+                        "com/thirdparty/boundary/SdkProvider.java",
+                        """
+                        package com.thirdparty.boundary;
+                        import android.content.ContentProvider;
+                        import android.content.ContentValues;
+                        import android.database.Cursor;
+                        import android.net.Uri;
+                        public final class SdkProvider extends ContentProvider {
+                            @Override
+                            public boolean onCreate() {
+                                return System.nanoTime() > 0L;
+                            }
+                            public int internalInit(String s) { return s.trim().length(); }
+                            @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }
+                            @Override public String getType(Uri u) { return null; }
+                            @Override public Uri insert(Uri u, ContentValues v) { return null; }
+                            @Override public int delete(Uri u, String s, String[] a) { return 0; }
+                            @Override public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }
+                        }
+                        """,
+                        "com/thirdparty/boundary/PlainWorker.java",
+                        """
+                        package com.thirdparty.boundary;
+                        public final class PlainWorker {
+                            public static int compute(String s) { return s.trim().length(); }
+                        }
+                        """));
+
+        Path projectDir = newProjectDir("boundary-scope-probes");
+        TestProjectBuilder.writeSettingsWithExtraRepo(projectDir, sdkRepo, extraRepo, null, ":app");
+        TestProjectBuilder.writeRootBuild(projectDir, TestProjectBuilder.DEFAULT_AGP);
+        TestProjectBuilder.writeMinimalAppModule(
+                projectDir,
+                "app",
+                """
+                lionscope {
+                    methods {
+                        scope("boundary")
+                    }
+                }
+                dependencies {
+                    implementation("androidx.startup:startup-runtime:1.2.0")
+                    implementation("com.thirdparty:boundary-sdk:1.0.0")
+                }
+                """,
+                null,
+                """
+                package com.example.testapp;
+
+                import android.app.Activity;
+                import android.os.Bundle;
+                import com.thirdparty.boundary.PlainWorker;
+                import com.thirdparty.boundary.SdkInitializer;
+                import com.thirdparty.boundary.SdkProvider;
+                import io.github.risyadul.lionscope.Lionscope;
+
+                public class MainActivity extends Activity {
+                    @Override
+                    protected void onCreate(Bundle savedInstanceState) {
+                        super.onCreate(savedInstanceState);
+                        SdkInitializer init = new SdkInitializer();
+                        init.create(this);
+                        init.dependencies();
+                        init.nonBoundaryHelper("a");
+                        SdkProvider provider = new SdkProvider();
+                        provider.onCreate();
+                        provider.internalInit("b");
+                        if (PlainWorker.compute("c") > 0) {
+                            Lionscope.reportFullyDrawn();
+                        }
+                    }
+                }
+                """);
+
+        BuildResult result = runner(projectDir, ":app:assembleDebug").build();
+        assertEquals(TaskOutcome.SUCCESS, result.task(":app:assembleDebug").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, result.task(":app:transformDebugClassesWithAsm").getOutcome());
+
+        Path debugApk = findSingleApk(projectDir.resolve("app/build/outputs/apk/debug"));
+        CompatDexInspector dex = CompatDexInspector.inspectApk(debugApk);
+
+        // App class -> precise Probe.i/o
+        assertTrue(dex.invocationsFrom("com.example.testapp.MainActivity")
+                .contains("io.github.risyadul.lionscope.probe.Probe.i"));
+
+        // SdkInitializer: covariant create(Context)String and dependencies() -> PRECISE; nonBoundaryHelper -> NOT probed!
+        Map<String, java.util.List<String>> initCreate =
+                dex.methodInvocationsMatching("com.thirdparty.boundary.SdkInitializer", "create");
+        assertTrue("Expected covariant SdkInitializer.create(Context)String to invoke Probe.i/o: " + initCreate,
+                initCreate.values().stream()
+                        .anyMatch(calls -> calls.contains("io.github.risyadul.lionscope.probe.Probe.i")
+                                && calls.contains("java.lang.String.valueOf")
+                                && calls.contains("io.github.risyadul.lionscope.probe.Probe.o")));
+        Path boundaryTsv = projectDir.resolve("app/build/outputs/lionscope/debug/method-labels.tsv");
+        MethodLabelTable boundaryLabels = MethodLabelTable.readTsv(boundaryTsv);
+        int covariantCreateId = MethodIdHash.computeId(
+                "com/thirdparty/boundary/SdkInitializer", "create", "(Landroid/content/Context;)Ljava/lang/String;");
         assertFalse(
-                "Boundary scope debug APK must NOT package method-labels.tsv asset",
-                hasZipEntry(boundaryDebugApk, ASSET_ENTRY));
+                "Expected covariant SdkInitializer.create(Context)String in method-labels.tsv",
+                boundaryLabels.lookup(covariantCreateId).isEmpty());
+        int providerOnCreateId = MethodIdHash.computeId(
+                "com/thirdparty/boundary/SdkProvider", "onCreate", "()Z");
+        assertFalse(
+                "Expected SdkProvider.onCreate()Z in method-labels.tsv",
+                boundaryLabels.lookup(providerOnCreateId).isEmpty());
+        int nonBoundaryId = MethodIdHash.computeId(
+                "com/thirdparty/boundary/SdkInitializer", "nonBoundaryHelper", "(Ljava/lang/String;)I");
+        assertTrue(
+                "Expected SdkInitializer.nonBoundaryHelper to be absent from boundary method-labels.tsv",
+                boundaryLabels.lookup(nonBoundaryId).isEmpty());
+        Map<String, java.util.List<String>> initHelper =
+                dex.methodInvocationsMatching("com.thirdparty.boundary.SdkInitializer", "nonBoundaryHelper");
+        assertTrue("Expected SdkInitializer.nonBoundaryHelper to stay unprobed in boundary scope: " + initHelper,
+                initHelper.values().stream()
+                        .allMatch(calls -> calls.stream().noneMatch(c -> c.contains("lionscope.probe.Probe."))));
+
+        // SdkProvider: ContentProvider.onCreate() -> PRECISE; internalInit -> NOT probed!
+        Map<String, java.util.List<String>> providerOnCreate =
+                dex.methodInvocationsMatching("com.thirdparty.boundary.SdkProvider", "onCreate");
+        assertTrue("Expected SdkProvider.onCreate to invoke Probe.i/o: " + providerOnCreate,
+                providerOnCreate.values().stream()
+                        .anyMatch(calls -> calls.contains("io.github.risyadul.lionscope.probe.Probe.i")
+                                && calls.contains("io.github.risyadul.lionscope.probe.Probe.o")));
+        Map<String, java.util.List<String>> providerHelper =
+                dex.methodInvocationsMatching("com.thirdparty.boundary.SdkProvider", "internalInit");
+        assertTrue("Expected SdkProvider.internalInit to stay unprobed in boundary scope: " + providerHelper,
+                providerHelper.values().stream()
+                        .allMatch(calls -> calls.stream().noneMatch(c -> c.contains("lionscope.probe.Probe."))));
+
+        // Non-boundary library class -> completely unprobed (no Probe.i or Probe.ci)
+        assertTrue("PlainWorker must stay unprobed in boundary scope",
+                dex.invocationsFrom("com.thirdparty.boundary.PlainWorker").stream()
+                        .noneMatch(inv -> inv.contains("lionscope.probe.Probe.")));
+
+        // Build info & report record boundary scope.
+        String buildInfo = Files.readString(
+                projectDir.resolve(
+                        "app/build/generated/java/lionscopeBuildInfoDebug/io/github/risyadul/lionscope/internal/LionscopeBuildInfo.java"),
+                StandardCharsets.UTF_8);
+        assertTrue(buildInfo.contains("METHOD_SCOPE = \"boundary\""));
+        String reportText = Files.readString(
+                projectDir.resolve("app/build/reports/lionscope/instrumentation-report-debug.txt"),
+                StandardCharsets.UTF_8);
+        assertTrue(reportText.contains("scope: boundary"));
+        assertTrue(reportText.contains("coarseMethods: 0"));
     }
 
     @Test

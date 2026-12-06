@@ -1,6 +1,8 @@
 package io.github.risyadul.lionscope.gradle.compat;
 
+import io.github.risyadul.lionscope.gradle.MethodLabelTable;
 import io.github.risyadul.lionscope.gradle.hooks.HookClassVisitorFactory;
+import io.github.risyadul.lionscope.gradle.probes.ProbeClassVisitorFactory;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -10,8 +12,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import java.util.zip.ZipFile;
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.BuildTask;
 import org.gradle.testkit.runner.GradleRunner;
@@ -119,11 +123,19 @@ public final class CompatHarness {
                 d8Warnings,
                 durationMs);
 
-        // Verify both Lionscope's real HookClassVisitorFactory and order-probe visitor ran in plugin apply order.
+        // Verify Lionscope's HookClassVisitorFactory, ProbeClassVisitorFactory, and order-probe visitor ran in apply order.
         int hookIndex = visitors.indexOf(HookClassVisitorFactory.class.getName());
         if (hookIndex < 0) {
             throw new AssertionError(
                     "Expected HookClassVisitorFactory in AGP visitorsList for "
+                            + scenario.id()
+                            + ", got: "
+                            + visitors);
+        }
+        int probePassIndex = visitors.indexOf(ProbeClassVisitorFactory.class.getName());
+        if (probePassIndex < 0) {
+            throw new AssertionError(
+                    "Expected ProbeClassVisitorFactory in AGP visitorsList for "
                             + scenario.id()
                             + ", got: "
                             + visitors);
@@ -137,9 +149,10 @@ public final class CompatHarness {
                             + visitors);
         }
         assertVisitorOrderMatchesApplyOrder(scenario, visitors, hookIndex, runtimeObs, executedTasks);
+        assertVisitorOrderMatchesApplyOrder(scenario, visitors, probePassIndex, runtimeObs, executedTasks);
         assertVisitorOrderMatchesApplyOrder(scenario, visitors, probeIndex, runtimeObs, executedTasks);
 
-        // Verify Lionscope's OkHttp exit hook survived D8 and every third-party plugin transform.
+        // Verify Lionscope's OkHttp exit hook and default extended method probes survived D8 and every third-party transform.
         if (!dex.invocationsFrom("okhttp3.OkHttpClient")
                 .contains("io.github.risyadul.lionscope.hooks.OkHttpHooks.interceptors")) {
             throw new AssertionError(
@@ -148,6 +161,36 @@ public final class CompatHarness {
                             + scenario.id()
                             + ", invocations were: "
                             + dex.invocationsFrom("okhttp3.OkHttpClient"));
+        }
+        Set<String> mainInv = dex.invocationsFrom("com.example.testapp.MainActivity");
+        if (!mainInv.contains("io.github.risyadul.lionscope.probe.Probe.i")
+                || !mainInv.contains("io.github.risyadul.lionscope.probe.Probe.o")) {
+            throw new AssertionError(
+                    "Expected MainActivity to invoke Probe.i/o under default extended scope in "
+                            + scenario.id()
+                            + ", invocations were: "
+                            + mainInv);
+        }
+        if (scenario.plugins().contains(CompatPluginSpec.HILT)) {
+            Set<String> hiltActInv = dex.invocationsFrom("com.example.testapp.CompatHiltActivity");
+            Set<String> hiltFragInv = dex.invocationsFrom("com.example.testapp.CompatHiltFragment");
+            if (!hiltActInv.contains("io.github.risyadul.lionscope.probe.Probe.i")
+                    || !hiltFragInv.contains("io.github.risyadul.lionscope.probe.Probe.i")) {
+                throw new AssertionError(
+                        "Expected Hilt-rewritten Activity/Fragment to keep Probe.i in "
+                                + scenario.id()
+                                + ", act="
+                                + hiltActInv
+                                + ", frag="
+                                + hiltFragInv);
+            }
+        }
+        try (ZipFile apkZip = new ZipFile(debugApk.toFile())) {
+            String assetPath = "assets/" + MethodLabelTable.PACKAGED_ASSET_RELATIVE_PATH;
+            if (apkZip.getEntry(assetPath) == null) {
+                throw new AssertionError(
+                        "Expected packaged method-labels asset " + assetPath + " in debug APK for " + scenario.id());
+            }
         }
 
         // Verify each third-party plugin in the scenario actually applied its transformation.

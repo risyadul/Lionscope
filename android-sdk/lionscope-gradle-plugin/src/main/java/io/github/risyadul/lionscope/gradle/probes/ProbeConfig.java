@@ -8,26 +8,42 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
  * Immutable method-probe configuration and package classification policy (ADR 0005).
  *
- * <p>In issue #83, method probes activate only when {@link MethodScope#ALL} is selected; {@link MethodScope#EXTENDED}
- * and {@link MethodScope#BOUNDARY} stay a no-op until issue #84 lands behind the overhead gate.
+ * <p>All three scopes ({@link MethodScope#EXTENDED} default, {@link MethodScope#BOUNDARY}, and
+ * {@link MethodScope#ALL}) are active by default in selected debuggable variants.
  *
- * <p>Precedence for a class under {@link MethodScope#ALL}:
+ * <p>Precedence for a class:
  * <ol>
  *   <li>Lionscope's own SDK packages ({@link LionscopePackages#isOwnSdkClass(String)}) are NEVER probed.</li>
  *   <li>{@code exclude} prefixes always skip the class.</li>
  *   <li>{@code deep} prefixes opt skipped packages into full coarse-clock ({@link ProbeClock#COARSE}) probing
  *       (never Lionscope's own packages).</li>
- *   <li>The ADR base runtime skip list ({@code java.}, {@code javax.}, {@code sun.}, {@code kotlin.},
- *       {@code kotlinx.coroutines.}, {@code androidx.compose.runtime.}, {@code androidx.collection.}) skips
- *       the class unless opted in via {@code deep}.</li>
- *   <li>{@code include} prefixes probe matching classes on the precise clock ({@link ProbeClock#PRECISE}).</li>
- *   <li>App and local-module classes (absent from {@link LibraryTable}) use {@link ProbeClock#PRECISE};
- *       external library classes use {@link ProbeClock#COARSE}.</li>
+ *   <li>The scope skip list always wins (boundary methods included):
+ *       <ul>
+ *         <li>Every scope skips {@link #BASE_SKIP_PREFIXES} ({@code java.}, {@code javax.}, {@code sun.},
+ *             {@code kotlin.}, {@code kotlinx.coroutines.}, {@code androidx.compose.runtime.},
+ *             {@code androidx.collection.}).</li>
+ *         <li>{@link MethodScope#EXTENDED} additionally skips {@link #EXTENDED_SKIP_PREFIXES} ({@code androidx.},
+ *             {@code com.google.android.material.}, {@code com.google.protobuf.}, {@code okio.}).</li>
+ *       </ul>
+ *   </li>
+ *   <li>{@code include} prefixes probe matching non-skipped classes on {@link ProbeClock#PRECISE}.</li>
+ *   <li>App and local-module classes (absent from {@link LibraryTable}) probe every eligible method on
+ *       {@link ProbeClock#PRECISE}.</li>
+ *   <li>External library classes:
+ *       <ul>
+ *         <li>{@link MethodScope#BOUNDARY}: boundary methods only (from {@link BoundaryIndex}), on
+ *             {@link ProbeClock#PRECISE} (2 ms default threshold).</li>
+ *         <li>{@link MethodScope#EXTENDED} and {@link MethodScope#ALL}: boundary methods on
+ *             {@link ProbeClock#PRECISE} (2 ms default threshold) and all other eligible methods on
+ *             {@link ProbeClock#COARSE} (16 ms default threshold).</li>
+ *       </ul>
+ *   </li>
  * </ol>
  */
 public final class ProbeConfig {
@@ -44,6 +60,71 @@ public final class ProbeConfig {
             "kotlinx.coroutines",
             "androidx.compose.runtime",
             "androidx.collection");
+
+    /** Additional packages skipped under the default {@link MethodScope#EXTENDED} scope (ADR 0005 Decision 4). */
+    public static final List<String> EXTENDED_SKIP_PREFIXES = List.of(
+            "androidx",
+            "com.google.android.material",
+            "com.google.protobuf",
+            "okio");
+
+    /** Per-class probe plan combining the class's default clock and whether boundary overrides use {@link ProbeClock#PRECISE}. */
+    public static final class ClassProbePlan {
+        /** Class is completely skipped (never probed, boundary methods included). */
+        public static final ClassProbePlan SKIP = new ClassProbePlan(ProbeClock.NONE, false);
+        /** Every eligible method in the class uses {@link ProbeClock#PRECISE}. */
+        public static final ClassProbePlan ALL_PRECISE = new ClassProbePlan(ProbeClock.PRECISE, false);
+        /** Every eligible method in the class uses {@link ProbeClock#COARSE}. */
+        public static final ClassProbePlan ALL_COARSE = new ClassProbePlan(ProbeClock.COARSE, false);
+        /** Non-boundary methods use {@link ProbeClock#COARSE}; boundary overrides use {@link ProbeClock#PRECISE}. */
+        public static final ClassProbePlan COARSE_WITH_PRECISE_BOUNDARIES = new ClassProbePlan(ProbeClock.COARSE, true);
+        /** Only boundary overrides are probed, using {@link ProbeClock#PRECISE}. */
+        public static final ClassProbePlan BOUNDARY_ONLY_PRECISE = new ClassProbePlan(ProbeClock.NONE, true);
+
+        private final ProbeClock defaultClock;
+        private final boolean boundaryPrecise;
+
+        private ClassProbePlan(ProbeClock defaultClock, boolean boundaryPrecise) {
+            this.defaultClock = defaultClock;
+            this.boundaryPrecise = boundaryPrecise;
+        }
+
+        /** @return clock used for non-boundary methods ({@link ProbeClock#NONE} when only boundary methods are probed) */
+        public ProbeClock getDefaultClock() {
+            return defaultClock;
+        }
+
+        /** @return {@code true} when matching boundary methods should be probed on {@link ProbeClock#PRECISE} */
+        public boolean isBoundaryPrecise() {
+            return boundaryPrecise;
+        }
+
+        /** @return {@code true} when no method in this class can ever be probed */
+        public boolean isSkipped() {
+            return defaultClock == ProbeClock.NONE && !boundaryPrecise;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof ClassProbePlan that)) {
+                return false;
+            }
+            return boundaryPrecise == that.boundaryPrecise && defaultClock == that.defaultClock;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(defaultClock, boundaryPrecise);
+        }
+
+        @Override
+        public String toString() {
+            return "ClassProbePlan{defaultClock=" + defaultClock + ", boundaryPrecise=" + boundaryPrecise + '}';
+        }
+    }
 
     private final MethodScope scope;
     private final Set<String> include;
@@ -83,6 +164,24 @@ public final class ProbeConfig {
         this.maxInstructions = maxInstructions <= 0 ? DEFAULT_MAX_INSTRUCTIONS : maxInstructions;
         this.skipComposable = skipComposable;
         this.libraryTable = libraryTable == null ? LibraryTable.empty() : libraryTable;
+    }
+
+    /**
+     * Creates a default {@link MethodScope#EXTENDED} probe configuration with ADR 0005 defaults.
+     *
+     * @param libraryTable resolved external library table (or {@code null} for empty)
+     * @return probe configuration for {@code extended} scope
+     */
+    public static ProbeConfig extendedDefaults(LibraryTable libraryTable) {
+        return new ProbeConfig(
+                MethodScope.EXTENDED,
+                Collections.emptySet(),
+                Collections.emptySet(),
+                Collections.emptySet(),
+                MethodsOptions.DEFAULT_TRIVIAL_MAX_INSTRUCTIONS,
+                DEFAULT_MAX_INSTRUCTIONS,
+                true,
+                libraryTable);
     }
 
     /**
@@ -144,40 +243,48 @@ public final class ProbeConfig {
     }
 
     /**
-     * Returns whether method probe injection is active for this configuration.
+     * Resolves the {@link ClassProbePlan} for a class (dot-separated fully qualified class name).
      *
-     * @return {@code true} only for {@link MethodScope#ALL} in issue #83
+     * @param dotClassName dot-separated class name (e.g. {@code com.example.app.HomeActivity})
+     * @return per-class probe plan
      */
-    public boolean isProbePassActive() {
-        return scope == MethodScope.ALL;
+    public ClassProbePlan resolveClassPlan(String dotClassName) {
+        if (dotClassName == null || dotClassName.isEmpty() || LionscopePackages.isOwnSdkClass(dotClassName)) {
+            return ClassProbePlan.SKIP;
+        }
+        if (matchesAnyPrefix(dotClassName, exclude)) {
+            return ClassProbePlan.SKIP;
+        }
+        if (matchesAnyPrefix(dotClassName, deep)) {
+            return ClassProbePlan.ALL_COARSE;
+        }
+        if (matchesAnyPrefix(dotClassName, BASE_SKIP_PREFIXES)) {
+            return ClassProbePlan.SKIP;
+        }
+        if (scope == MethodScope.EXTENDED && matchesAnyPrefix(dotClassName, EXTENDED_SKIP_PREFIXES)) {
+            return ClassProbePlan.SKIP;
+        }
+        if (matchesAnyPrefix(dotClassName, include)) {
+            return ClassProbePlan.ALL_PRECISE;
+        }
+        if (libraryTable.lookupClass(dotClassName) == null) {
+            return ClassProbePlan.ALL_PRECISE;
+        }
+        if (scope == MethodScope.BOUNDARY) {
+            return ClassProbePlan.BOUNDARY_ONLY_PRECISE;
+        }
+        return ClassProbePlan.COARSE_WITH_PRECISE_BOUNDARIES;
     }
 
     /**
-     * Determines which {@link ProbeClock} applies to a class (dot-separated fully qualified class name).
+     * Determines the default {@link ProbeClock} for non-boundary methods of a class (dot-separated fully
+     * qualified class name).
      *
      * @param dotClassName dot-separated class name (e.g. {@code com.example.app.HomeActivity})
      * @return {@link ProbeClock#NONE}, {@link ProbeClock#PRECISE}, or {@link ProbeClock#COARSE}
      */
     public ProbeClock resolveClock(String dotClassName) {
-        if (dotClassName == null || dotClassName.isEmpty() || LionscopePackages.isOwnSdkClass(dotClassName)) {
-            return ProbeClock.NONE;
-        }
-        if (!isProbePassActive()) {
-            return ProbeClock.NONE;
-        }
-        if (matchesAnyPrefix(dotClassName, exclude)) {
-            return ProbeClock.NONE;
-        }
-        if (matchesAnyPrefix(dotClassName, deep)) {
-            return ProbeClock.COARSE;
-        }
-        if (matchesAnyPrefix(dotClassName, BASE_SKIP_PREFIXES)) {
-            return ProbeClock.NONE;
-        }
-        if (matchesAnyPrefix(dotClassName, include)) {
-            return ProbeClock.PRECISE;
-        }
-        return libraryTable.lookupClass(dotClassName) == null ? ProbeClock.PRECISE : ProbeClock.COARSE;
+        return resolveClassPlan(dotClassName).getDefaultClock();
     }
 
     static boolean matchesAnyPrefix(String dotClassName, Collection<String> normalizedPrefixes) {
