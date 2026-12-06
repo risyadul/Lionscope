@@ -36,6 +36,7 @@ export interface StoredSpan {
   readonly confidence: SpanConfidence;
   readonly sectioned?: true;
   readonly startup?: true;
+  readonly async?: true;
   readonly kind: SpanKind;
   readonly name: string;
   readonly lib?: string;
@@ -66,6 +67,7 @@ interface InternalSpan {
   readonly sdkVisitId: number | null;
   readonly sectioned: boolean;
   readonly startup: boolean;
+  readonly async: boolean;
   readonly kind: SpanKind;
   readonly nameId: number;
   readonly libId: number | null;
@@ -216,6 +218,7 @@ export class SpanStore {
         sdkVisitId: span.visit ?? null,
         sectioned: span.sectioned === true,
         startup: span.startup === true,
+        async: span.async === true,
         kind: span.kind,
         nameId,
         libId,
@@ -396,6 +399,7 @@ export class SpanStore {
       confidence: resolved.confidence,
       ...(item.sectioned ? { sectioned: true as const } : {}),
       ...(item.startup ? { startup: true as const } : {}),
+      ...(item.async ? { async: true as const } : {}),
       kind: item.kind,
       name,
       ...(library ? { lib: library.lib, library } : {}),

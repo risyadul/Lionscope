@@ -33,6 +33,7 @@ import {
 import {
   APP_LIBRARY_LABEL,
   computeSpanSelfTime,
+  isAsyncSpan,
   isThirdPartyLibrary,
   nsToMs,
   parseMonoNs,
@@ -247,6 +248,7 @@ function toSdkSpan(
     ...(mappedVisit !== undefined ? { visit: mappedVisit } : {}),
     ...(span.sectioned ? { sectioned: true as const } : {}),
     ...(span.startup ? { startup: true as const } : {}),
+    ...(span.async ? { async: true as const } : {}),
     kind: span.kind,
     name: span.kind === 'db' && !storageRead ? DB_LABEL_HIDDEN : span.name,
     ...(span.lib !== undefined ? { lib: span.lib } : {}),
@@ -1107,6 +1109,9 @@ export function getScreenVisitTimeline(
       approximate: span.approximate,
       ...(span.sectioned ? { sectioned: true as const } : {}),
       ...(span.startup ? { startup: true as const } : {}),
+      ...(isAsyncSpan(span) && !(span.thread === 'main' && span.kind === 'api')
+        ? { async: true as const }
+        : {}),
       ...(span.ref !== undefined ? { ref: span.ref } : {}),
       ...(linkedHttp !== undefined ? { http: linkedHttp } : {}),
     };
