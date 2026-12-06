@@ -729,6 +729,25 @@
   white-space: nowrap;
 }
 
+.storage-chip--lib {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  font-family: var(--font-mono);
+}
+
+.storage-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.storage-row .storage-chip--lib + .storage-chip {
+  margin-left: 0;
+}
+
 .storage-chip[data-tone='warn'] {
   min-width: 0;
   overflow: hidden;
@@ -1289,7 +1308,40 @@
 .storage-source-state {
   display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: 3px;
   color: var(--ink-muted);
+}
+
+.storage-source-state--lib {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 84px;
+  height: 18px;
+  padding: 0 5px;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--surface-sunk);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-overline);
+  font-weight: 500;
+}
+
+.storage-source-lib {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.storage-source-note {
+  margin: 0;
+  padding: 6px 10px 8px;
+  color: var(--ink-muted);
+  font-size: var(--text-meta);
+  line-height: 1.4;
 }
 .storage-content {
   display: flex;
@@ -1342,6 +1394,13 @@
 @media (max-width: 1200px) {
   .storage-browser {
     flex-basis: 190px;
+  }
+  .storage-source-state--lib {
+    flex: none;
+    padding: 0 4px;
+  }
+  .storage-source-lib {
+    display: none;
   }
   .storage-workspace > .storage-sheet {
     position: absolute;

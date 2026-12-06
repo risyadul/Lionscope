@@ -148,6 +148,7 @@ const READ_ONLY_TEXT: Record<string, string> = {
   defer_foreign_keys:
     'the app left PRAGMA defer_foreign_keys on (every foreign key would only be checked at COMMIT)',
   internal: 'an SQLite / Room internal table',
+  library: 'a library database (read-only in v1)',
   redacted: 'credential hidden by the linked SDK; update it for original Storage values',
   truncated: 'too long to send whole',
 };
@@ -170,9 +171,16 @@ const READ_ONLY_CHIP: Record<string, string> = {
   deferred_fk: 'deferred FK',
   defer_foreign_keys: 'deferred FK',
   internal: 'internal',
+  library: 'library',
   redacted: 'credential',
   truncated: 'too long',
 };
+
+/** Compact library label for tight single-row chips (`androidx.work:work-runtime` → `work-runtime`). */
+export function shortLibraryLabel(lib: string): string {
+  const colon = lib.indexOf(':');
+  return colon >= 0 && colon + 1 < lib.length ? lib.slice(colon + 1) : lib;
+}
 
 /** A read-only reason in a word or two, for a chip next to the name (readOnlyText says it whole). */
 export function readOnlyChip(reason: string): string {

@@ -12,6 +12,8 @@ import type { LiveStats } from '../../src/lib/stats.ts';
 
 export const DATABASE = 'synthetic_debug_inventory_database_with_a_long_name';
 export const ARCHIVE = 'synthetic_archive_database';
+export const LIBRARY_DATABASE = 'androidx.work.workdb';
+export const LIBRARY_COORDINATE = 'androidx.work:work-runtime';
 export const LONG_PREFERENCE = 'analytics_a_long_synthetic_preference_file_name';
 export const LONG_TABLE = 'InventoryHistoryWithALongSyntheticTableName';
 const columns = [
@@ -35,6 +37,20 @@ tables.push({
   readOnly: 'view',
   withoutRowid: false,
 });
+const libraryTables: StorageTable[] = [
+  {
+    name: 'WorkSpec',
+    kind: 'table',
+    columns: [
+      { name: 'id', type: 'TEXT', notNull: true, pk: 1 },
+      { name: 'state', type: 'INTEGER', notNull: true, pk: 0 },
+      { name: 'worker_class_name', type: 'TEXT', notNull: true, pk: 0 },
+    ],
+    pk: ['id'],
+    readOnly: 'library',
+    withoutRowid: false,
+  },
+];
 const target: StorageTarget = { serial: 'synthetic-device', packageName: 'com.example.inventory', link: 1 };
 
 export const stats: LiveStats = {
@@ -84,7 +100,9 @@ export function createFixtureServices(): DashboardServices {
         databases: [
           { name: DATABASE, status: 'ok' },
           { name: ARCHIVE, status: 'ok' },
+          { name: LIBRARY_DATABASE, status: 'ok', lib: LIBRARY_COORDINATE, auto: true },
         ],
+        untracked: 8,
       };
     if (message.type === 'storageAudit') return { ok: true, kind: 'audit', entries: [] };
     if (message.type === 'storageRead') {
@@ -100,7 +118,40 @@ export function createFixtureServices(): DashboardServices {
           truncated: false,
         };
       if (!input.pages)
-        return { ok: true, kind: 'schema', target, name: input.name, tables, tablesTruncated: false };
+        return {
+          ok: true,
+          kind: 'schema',
+          target,
+          name: input.name,
+          tables: input.name === LIBRARY_DATABASE ? libraryTables : tables,
+          tablesTruncated: false,
+        };
+      if (input.name === LIBRARY_DATABASE)
+        return {
+          ok: true,
+          kind: 'pages',
+          target,
+          name: input.name,
+          txMs: 1,
+          pages: input.pages.map((page) => ({
+            table: page.table,
+            columns: ['id', 'state', 'worker_class_name'],
+            pk: ['id'],
+            readOnly: 'library',
+            rows: [
+              {
+                cells: [
+                  { t: 'string', v: 'work-1' },
+                  { t: 'integer', v: '0' },
+                  { t: 'string', v: 'com.example.SyncWorker' },
+                ],
+                digest: null,
+              },
+            ],
+            nextCursor: null,
+            truncated: false,
+          })),
+        };
       return {
         ok: true,
         kind: 'pages',
