@@ -4,6 +4,7 @@ import type { DeviceInfo, HttpExchange, SdkStatus, ServerMessage } from '@lionsc
 import { DEVICE_PROTOCOL_V16, PROTOCOL_VERSION } from '@lionscope/protocol/wire';
 import { App } from '../src/App.tsx';
 import { ServicesContext, type DashboardServices } from '../src/app/services.ts';
+import { VisitSummaryView } from '../src/components/screens/VisitSummaryView.tsx';
 import { useScreenVisits, useVisitTimeline } from '../src/hooks/useScreenVisits.ts';
 import {
   buildSummaryUrl,
@@ -300,6 +301,20 @@ const SAMPLE_SUMMARY_RES: ScreenVisitSummaryResponse = {
     confidence: 'measured',
     sources: ['perfetto_gc'],
     headline: '3 GC events',
+    notes: [],
+  },
+  asyncWork: {
+    spanCount: 0,
+    imageCount: 0,
+    wallMs: 0,
+    totalDurationMs: 0,
+    maxDurationMs: null,
+    duringVisitCount: 0,
+    slowestSpan: null,
+    byLibrary: [],
+    confidence: 'measured',
+    sources: ['sdk_spans'],
+    headline: 'No async image or task spans recorded during this visit',
     notes: [],
   },
   backgroundWork: {
@@ -1939,5 +1954,175 @@ describe('useScreenVisits and useVisitTimeline hook invariants (round-2 findings
       expect(result.current.visits.map((v) => v.id)).toEqual([101, 100, 99, 98]);
     });
     expect(result.current.total).toBe(4);
+  });
+
+  it('renders async image spans in their own VisitSummaryView section (#127)', () => {
+    const glideSummary: ScreenVisitSummaryResponse = {
+      ...SAMPLE_SUMMARY_RES,
+      asyncWork: {
+        spanCount: 8,
+        imageCount: 8,
+        wallMs: 1140,
+        totalDurationMs: 8000,
+        maxDurationMs: 1000,
+        duringVisitCount: 0,
+        slowestSpan: {
+          name: 'glide:photo_0.webp (320x240, REMOTE)',
+          kind: 'image',
+          lib: 'com.github.bumptech.glide:glide',
+          thirdParty: true,
+          ms: 1000,
+        },
+        byLibrary: [
+          {
+            lib: 'com.github.bumptech.glide:glide',
+            thirdParty: true,
+            spanCount: 8,
+            imageCount: 8,
+            wallMs: 1140,
+            totalDurationMs: 8000,
+            maxDurationMs: 1000,
+            topSpan: { name: 'glide:photo_0.webp (320x240, REMOTE)', kind: 'image', ms: 1000 },
+          },
+        ],
+        confidence: 'measured',
+        sources: ['sdk_spans'],
+        headline: '8 async image spans during this visit (1.14 s wall, 1.00 s slowest)',
+        notes: [],
+      },
+    };
+
+    render(
+      <VisitSummaryView
+        visit={SAMPLE_VISITS_RES.visits[0]!}
+        summaryState={{ status: 'ready', data: glideSummary, error: null, reload: vi.fn() }}
+        visitIndex={0}
+        totalVisits={1}
+        onSelectHttp={vi.fn()}
+      />,
+    );
+
+    const asyncSection = screen.getByRole('region', { name: 'Async work during visit' });
+    expect(asyncSection.getAttribute('data-confidence')).toBe('measured');
+    expect(within(asyncSection).getByText('Async · images')).toBeTruthy();
+    expect(within(asyncSection).queryByText('approx')).toBeNull();
+    expect(within(asyncSection).getByText(/8 spans · 1\.14 s wall/)).toBeTruthy();
+    expect(within(asyncSection).getByText(/max 1\.00 s/)).toBeTruthy();
+    expect(within(asyncSection).getByText(/glide 8 \(1\.14 s wall\)/)).toBeTruthy();
+
+    cleanup();
+
+    const approxAsyncSummary: ScreenVisitSummaryResponse = {
+      ...SAMPLE_SUMMARY_RES,
+      asyncWork: {
+        spanCount: 3,
+        imageCount: 2,
+        wallMs: 420,
+        totalDurationMs: 910,
+        maxDurationMs: 360,
+        duringVisitCount: 1,
+        slowestSpan: {
+          name: 'coil:thumb.webp (200x200, DISK)',
+          kind: 'image',
+          lib: 'io.coil-kt:coil',
+          thirdParty: true,
+          ms: 360,
+        },
+        byLibrary: [
+          {
+            lib: 'io.coil-kt:coil',
+            thirdParty: true,
+            spanCount: 2,
+            imageCount: 2,
+            wallMs: 380,
+            totalDurationMs: 650,
+            maxDurationMs: 360,
+            topSpan: { name: 'coil:thumb.webp (200x200, DISK)', kind: 'image', ms: 360 },
+          },
+          {
+            lib: 'com.example.prefetch:sdk',
+            thirdParty: true,
+            spanCount: 1,
+            imageCount: 0,
+            wallMs: 260,
+            totalDurationMs: 260,
+            maxDurationMs: 260,
+            topSpan: { name: 'PrefetchJob', kind: 'custom', ms: 260 },
+          },
+        ],
+        confidence: 'approximate',
+        sources: ['sdk_spans'],
+        headline: '3 async spans (2 image) during this visit (420 ms wall, 360 ms slowest)',
+        notes: [],
+      },
+    };
+
+    render(
+      <VisitSummaryView
+        visit={SAMPLE_VISITS_RES.visits[0]!}
+        summaryState={{ status: 'ready', data: approxAsyncSummary, error: null, reload: vi.fn() }}
+        visitIndex={0}
+        totalVisits={1}
+        onSelectHttp={vi.fn()}
+      />,
+    );
+
+    const approxSection = screen.getByRole('region', { name: 'Async work during visit' });
+    expect(approxSection.getAttribute('data-confidence')).toBe('approximate');
+    expect(within(approxSection).getByText('Async · images & other')).toBeTruthy();
+    expect(within(approxSection).getByText('approx')).toBeTruthy();
+    expect(within(approxSection).getByText(/420 ms wall · max 360 ms/)).toBeTruthy();
+
+    cleanup();
+
+    // Non-image async work only -> heading must say "Async · other", never "images & other".
+    const otherOnlySummary: ScreenVisitSummaryResponse = {
+      ...SAMPLE_SUMMARY_RES,
+      asyncWork: {
+        spanCount: 2,
+        imageCount: 0,
+        wallMs: 310,
+        totalDurationMs: 520,
+        maxDurationMs: 280,
+        duringVisitCount: 0,
+        slowestSpan: {
+          name: 'PrefetchJob',
+          kind: 'task',
+          lib: 'com.example.prefetch:sdk',
+          thirdParty: true,
+          ms: 280,
+        },
+        byLibrary: [
+          {
+            lib: 'com.example.prefetch:sdk',
+            thirdParty: true,
+            spanCount: 2,
+            imageCount: 0,
+            wallMs: 310,
+            totalDurationMs: 520,
+            maxDurationMs: 280,
+            topSpan: { name: 'PrefetchJob', kind: 'task', ms: 280 },
+          },
+        ],
+        confidence: 'measured',
+        sources: ['sdk_spans'],
+        headline: '2 async spans during this visit (310 ms wall, 280 ms slowest)',
+        notes: [],
+      },
+    };
+
+    render(
+      <VisitSummaryView
+        visit={SAMPLE_VISITS_RES.visits[0]!}
+        summaryState={{ status: 'ready', data: otherOnlySummary, error: null, reload: vi.fn() }}
+        visitIndex={0}
+        totalVisits={1}
+        onSelectHttp={vi.fn()}
+      />,
+    );
+
+    const otherSection = screen.getByRole('region', { name: 'Async work during visit' });
+    expect(within(otherSection).getByText('Async · other')).toBeTruthy();
+    expect(within(otherSection).queryByText(/images/i)).toBeNull();
   });
 });

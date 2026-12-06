@@ -387,16 +387,47 @@ const SUMMARY_14: ScreenVisitSummaryResponse = {
     headline: 'No GC data',
     notes: [],
   },
-  backgroundWork: {
-    spanCount: 4,
-    totalSpanMs: 218,
+  asyncWork: {
+    spanCount: 8,
+    imageCount: 8,
+    wallMs: 1140,
+    totalDurationMs: 8000,
+    maxDurationMs: 1000,
+    duringVisitCount: 0,
+    slowestSpan: {
+      name: 'glide:hero_tile_0.webp (320x240, REMOTE)',
+      kind: 'image',
+      lib: 'com.github.bumptech.glide:glide',
+      thirdParty: true,
+      ms: 1000,
+    },
     byLibrary: [
-      { lib: 'io.coil-kt:coil', thirdParty: true, spanCount: 3, totalSpanMs: 178 },
-      { lib: 'androidx.work:work-runtime', thirdParty: true, spanCount: 1, totalSpanMs: 40 },
+      {
+        lib: 'com.github.bumptech.glide:glide',
+        thirdParty: true,
+        spanCount: 8,
+        imageCount: 8,
+        wallMs: 1140,
+        totalDurationMs: 8000,
+        maxDurationMs: 1000,
+        topSpan: { name: 'glide:hero_tile_0.webp (320x240, REMOTE)', kind: 'image', ms: 1000 },
+      },
     ],
+    confidence: 'measured',
+    sources: ['sdk_spans'],
+    headline:
+      '8 async image spans during this visit (1.14 s wall, 1.00 s slowest; com.github.bumptech.glide:glide)',
+    notes: [
+      'Async spans (such as image loads) measure wall-clock time from the initiating thread, not synchronous blocking; they are excluded from main-thread self time and topLibraries, and wallMs merges concurrent overlap.',
+    ],
+  },
+  backgroundWork: {
+    spanCount: 1,
+    totalSpanMs: 40,
+    byLibrary: [{ lib: 'androidx.work:work-runtime', thirdParty: true, spanCount: 1, totalSpanMs: 40 }],
     confidence: 'approximate',
     sources: ['sdk_spans'],
-    headline: '4 background spans during this visit',
+    headline: '1 background span during this visit',
     notes: [],
   },
   carriedOverSpans: { count: 2, totalMs: 214, spans: [] },
@@ -960,6 +991,56 @@ function buildSummaryForState(stateParam: string | null): ScreenVisitSummaryResp
         truncated: true,
         truncatedSections: PERFETTO_TIMELINE_APPROX.truncatedSections,
         exportUrl: PERFETTO_TIMELINE_APPROX.exportUrl,
+      },
+    };
+  }
+  if (stateParam === 'async-approx') {
+    return {
+      ...SUMMARY_14,
+      asyncWork: {
+        spanCount: 9,
+        imageCount: 7,
+        wallMs: 1280,
+        totalDurationMs: 7420,
+        maxDurationMs: 980,
+        duringVisitCount: 2,
+        slowestSpan: {
+          name: 'coil:banner_0.webp (1080x400, NETWORK)',
+          kind: 'image',
+          lib: 'io.coil-kt:coil',
+          thirdParty: true,
+          ms: 980,
+        },
+        byLibrary: [
+          {
+            lib: 'io.coil-kt:coil',
+            thirdParty: true,
+            spanCount: 7,
+            imageCount: 7,
+            wallMs: 1120,
+            totalDurationMs: 6820,
+            maxDurationMs: 980,
+            topSpan: { name: 'coil:banner_0.webp (1080x400, NETWORK)', kind: 'image', ms: 980 },
+          },
+          {
+            lib: 'com.example.prefetch:sdk',
+            thirdParty: true,
+            spanCount: 2,
+            imageCount: 0,
+            wallMs: 360,
+            totalDurationMs: 600,
+            maxDurationMs: 340,
+            topSpan: { name: 'PrefetchJob.warmCache', kind: 'custom', ms: 340 },
+          },
+        ],
+        confidence: 'approximate',
+        sources: ['sdk_spans'],
+        headline:
+          '9 async spans (7 image) during this visit (1.28 s wall, 980 ms slowest; io.coil-kt:coil, com.example.prefetch:sdk)',
+        notes: [
+          'Async spans (such as image loads) measure wall-clock time from the initiating thread, not synchronous blocking; they are excluded from main-thread self time and topLibraries, and wallMs merges concurrent overlap.',
+          '2 unlinked background async spans overlapped during this visit without a causal visit link (approximate).',
+        ],
       },
     };
   }
