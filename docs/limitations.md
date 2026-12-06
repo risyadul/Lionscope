@@ -63,9 +63,42 @@
 - **Live edits are for Views only.** Composables are read-only (their values come from code on every
   recomposition), and an edit lasts until it is reverted, the app sets the property itself or the view is
   recreated.
-- **Layout times are a lower bound.** Parser setup is not measured, nested `<include>`s are counted in their
-  parent and also on their own, and only inflation on the main thread through the Activity's inflater is seen:
-  layouts inflated on a background thread, from an application-context inflater or by Compose are not.
+- **Layout times are a lower bound.** In the API 29+ `LayoutInflater.Factory2` tracker (`Layouts` tab), parser setup is
+  not measured, nested `<include>`s are counted in their parent and also on their own, and only inflation on the main
+  thread through an AppCompatActivity's inflater is seen (layouts inflated on a background thread, from an
+  application-context inflater, or by Compose are not). With the Gradle plugin's `semantic.inflate` call-site hooks
+  (`LayoutInflater.inflate` and `Activity.setContentView`), Protocol 16 timelines capture `inflate` spans on API 23+
+  including background inflaters and plain Activities (spans shorter than the 1 ms semantic threshold are omitted, and
+  Compose stays separate).
+- **Semantic hooks coverage and limits.** With the Gradle plugin (`lionscope { semantic { sqlite; inflate; images } }`),
+  SupportSQLite hooks cover `androidx.sqlite.db.framework.FrameworkSQLiteDatabase` and `FrameworkSQLiteStatement` (Room
+  2.x and direct SupportSQLite callers), suppressing Lionscope's own Storage Inspector and Query Console statements
+  (while keeping the app's Room `onCreate`, migration, and `onOpen` callbacks visible if the inspector triggers a
+  database's first open). A SQLite lexical scrubber removes `--` line comments and `/* ... */` block comments, replaces
+  both single-quoted string literals (`'...'`, including `''` escapes and `X'...'`/`x'...'` hex blobs) and double-quoted
+  tokens (`"..."`, including `""` escapes — Android SQLite accepts double-quoted strings as literals, whereas Room uses
+  backticks for identifiers) with `?` before truncating SQL names to 256 characters (scanning up to 16 KiB and never
+  emitting characters from unterminated or scan-truncated literals/comments), and scrubs unquoted URLs,
+  `Bearer`/`Basic`/`Token` credentials, and sensitive `key=value` pairs via `HttpRedaction.redactFreeText`; bound `?`
+  arguments never reach the span name, `` `backtick` `` and `[bracket]` identifiers, numeric literals, and unquoted
+  table/column names are kept, and the server hides all `db` span names unless the Storage read permission is enabled. Raw `android.database.sqlite.SQLiteDatabase` callers and Room 3 /
+  `SQLiteDriver` connections are not hooked in v1 (on API 31+ Perfetto captures they still appear through the platform
+  `database` category). Because Android populates `SQLiteCursor` windows lazily, `FrameworkSQLiteDatabase.query` times
+  `rawQueryWithFactory` rather than subsequent `Cursor` reads (cursors are not wrapped, preserving `SQLiteCursor` /
+  `AbstractWindowedCursor` casts), whereas `execSQL`, `insert`, `execute*`, and `simpleQuery*` time full SQLite
+  execution. For inflation, Compose's `ComponentActivity.setContent` invokes `setContentView(ComposeView, …)` and can
+  emit a `setContentView(ComposeView)` span when it exceeds 1 ms. Image-loading hooks cover Glide 4.13+
+  (`GlideBuilder.build(...)` global `RequestListener` paired by `(request, target)` identity via
+  `SingleRequest.experimentalNotifyRequestStarted` and `SingleRequest.cancel()`), Coil 2.x
+  (`coil.ImageLoader$Builder`), and Coil 3.x (`coil3.ImageLoader$Builder`). Glide 4.11 lacks `ExperimentalRequestListener`
+  and `experimentalNotifyRequestStarted` and Glide 4.12 lacks `experimentalNotifyRequestStarted`, so Glide 4.11 and 4.12
+  degrade safely with no crash and no `image` spans. Cleared or paused Glide requests drop their pending start via
+  `SingleRequest.cancel()` and emit no span, restarted requests replace any prior start for the same request, and
+  already-complete memory-cache restarts (`SingleRequest.begin` `COMPLETE` path) have no pending start and are skipped
+  without affecting other in-flight requests. When a Glide `ThumbnailRequestCoordinator` starts a thumbnail and full
+  request with the exact same target and model, the fallback pairs last-in-first-out (start times differ by microseconds).
+  Semantic spans shorter than the semantic threshold (default 1 ms) are
+  dropped.
 - **Screen mirroring.** Emulators need a discovery file with a gRPC port and token (tested with emulator 36.6).
   Host-side emulator H.264 mirroring requires a working `ffmpeg` (`LIONSCOPE_FFMPEG` or on `PATH`) with
   `h264_videotoolbox`, `h264_nvenc`, `h264_vaapi`, `h264_qsv`, or `libx264` and a browser with WebCodecs
