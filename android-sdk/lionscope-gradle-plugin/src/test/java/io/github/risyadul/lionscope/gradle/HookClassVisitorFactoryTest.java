@@ -130,6 +130,7 @@ public class HookClassVisitorFactoryTest {
         defaultOkHttp4.getParameters().get().getNetworkHttpUrlConnection().set(false);
         assertTrue(defaultOkHttp4.isInstrumentable(classData("okhttp3.OkHttpClient")));
         assertFalse(defaultOkHttp4.isInstrumentable(classData("okhttp3.OkHttpClient$Builder")));
+        assertFalse(defaultOkHttp4.isInstrumentable(classData("androidx.navigation.NavController")));
         assertFalse(defaultOkHttp4.isInstrumentable(classData("com.example.app.MainActivity")));
         assertFalse(defaultOkHttp4.isInstrumentable(classData("io.github.risyadul.lionscope.Lionscope")));
 
@@ -142,6 +143,33 @@ public class HookClassVisitorFactoryTest {
         assertFalse(defaultOkHttp4.isInstrumentable(classData("com.example.analytics2.Other")));
         assertFalse(defaultOkHttp4.isInstrumentable(classData("com.example.app.MainActivity")));
         assertFalse(defaultOkHttp4.isInstrumentable(classData("io.github.risyadul.lionscope.Lionscope")));
+
+        // With Navigation 2.7+ on classpath and httpUrlConnection off, NavControllerConstructorHook
+        // instruments ONLY androidx.navigation.NavController.
+        Path nav27LibsFile = tmp.newFile("libraries-nav27.json").toPath();
+        new LibraryTable(
+                        Map.of(
+                                "androidx.navigation:navigation-runtime",
+                                new LibraryInfo("androidx.navigation", "navigation-runtime", "2.7.7")),
+                        Map.of("androidx.navigation", "androidx.navigation:navigation-runtime"))
+                .writeJson(nav27LibsFile);
+        TestHookFactory defaultNav27 = newFactory(nav27LibsFile.toFile(), HookRegistry.defaultRegistry());
+        defaultNav27.getParameters().get().getNetworkHttpUrlConnection().set(false);
+        assertTrue(defaultNav27.isInstrumentable(classData("androidx.navigation.NavController")));
+        assertFalse(defaultNav27.isInstrumentable(classData("androidx.navigation.NavHostController")));
+        assertFalse(defaultNav27.isInstrumentable(classData("okhttp3.OkHttpClient")));
+
+        // With Navigation 2.6.x on classpath and httpUrlConnection off, NavController stays uninstrumented.
+        Path nav26LibsFile = tmp.newFile("libraries-nav26.json").toPath();
+        new LibraryTable(
+                        Map.of(
+                                "androidx.navigation:navigation-runtime",
+                                new LibraryInfo("androidx.navigation", "navigation-runtime", "2.6.0")),
+                        Map.of("androidx.navigation", "androidx.navigation:navigation-runtime"))
+                .writeJson(nav26LibsFile);
+        TestHookFactory defaultNav26 = newFactory(nav26LibsFile.toFile(), HookRegistry.defaultRegistry());
+        defaultNav26.getParameters().get().getNetworkHttpUrlConnection().set(false);
+        assertFalse(defaultNav26.isInstrumentable(classData("androidx.navigation.NavController")));
     }
 
     @Test

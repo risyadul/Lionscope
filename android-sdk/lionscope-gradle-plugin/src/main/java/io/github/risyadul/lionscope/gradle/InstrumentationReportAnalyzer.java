@@ -1,5 +1,6 @@
 package io.github.risyadul.lionscope.gradle;
 
+import io.github.risyadul.lionscope.gradle.hooks.NavControllerConstructorHook;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -176,10 +177,32 @@ public final class InstrumentationReportAnalyzer {
                         coord, lib.getVersion(), "Voyager navigation is not tracked in v1"));
                 continue;
             }
-            if (matchesBaseArtifact(group, artifact, "androidx.navigation", "navigation-runtime")
-                    && !switches.navigationAutoTrack) {
-                out.add(new InstrumentationReport.UnhookedLibrary(
-                        coord, lib.getVersion(), "Disabled by lionscope.navigation.autoTrack = false"));
+            if (matchesBaseArtifact(
+                    group,
+                    artifact,
+                    NavControllerConstructorHook.NAVIGATION_GROUP,
+                    NavControllerConstructorHook.NAVIGATION_BASE_ARTIFACT)) {
+                int major = lib.majorVersion();
+                int minor = lib.minorVersion();
+                if (major < 0
+                        || (major == NavControllerConstructorHook.SUPPORTED_NAVIGATION_MAJOR && minor < 0)) {
+                    out.add(new InstrumentationReport.UnhookedLibrary(
+                            coord,
+                            lib.getVersion(),
+                            "Navigation version '"
+                                    + lib.getVersion()
+                                    + "' could not be parsed (Navigation 2.7+ is required)"));
+                } else if (!NavControllerConstructorHook.isSupportedVersion(lib)) {
+                    out.add(new InstrumentationReport.UnhookedLibrary(
+                            coord,
+                            lib.getVersion(),
+                            "Navigation "
+                                    + lib.getVersion()
+                                    + " is not hooked (Navigation 2.7+ is required)"));
+                } else if (!switches.navigationAutoTrack) {
+                    out.add(new InstrumentationReport.UnhookedLibrary(
+                            coord, lib.getVersion(), "Disabled by lionscope.navigation.autoTrack = false"));
+                }
                 continue;
             }
 

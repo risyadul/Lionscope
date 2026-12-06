@@ -12,8 +12,11 @@ import java.util.List;
  */
 public final class HookRegistry {
 
-    private static final HookRegistry DEFAULT = new HookRegistry(
-            List.of(new OkHttpInterceptorsHook(), new OkHttpExclusionHook(), new UrlConnectionHook()));
+    private static final HookRegistry DEFAULT = new HookRegistry(List.of(
+            new OkHttpInterceptorsHook(),
+            new OkHttpExclusionHook(),
+            new UrlConnectionHook(),
+            new NavControllerConstructorHook()));
 
     private final List<ClassHook> hooks;
 

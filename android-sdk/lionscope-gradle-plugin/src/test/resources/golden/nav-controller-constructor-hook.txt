@@ -1,0 +1,44 @@
+// access flags 0x21
+public class androidx/navigation/NavController {
+
+  // access flags 0x12
+  private final Ljava/lang/Object; context
+
+  // access flags 0x1
+  public <init>(Ljava/lang/Object;)V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    ALOAD 1
+    IFNONNULL L0
+    NEW java/lang/IllegalArgumentException
+    DUP
+    LDC "null context"
+    INVOKESPECIAL java/lang/IllegalArgumentException.<init> (Ljava/lang/String;)V
+    ATHROW
+   L0
+    ALOAD 0
+    ALOAD 1
+    PUTFIELD androidx/navigation/NavController.context : Ljava/lang/Object;
+    ALOAD 0
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/NavHooks.created (Ljava/lang/Object;)V
+    RETURN
+    MAXSTACK = 3
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public <init>()V
+    ALOAD 0
+    LDC "default-context"
+    INVOKESPECIAL androidx/navigation/NavController.<init> (Ljava/lang/Object;)V
+    RETURN
+    MAXSTACK = 2
+    MAXLOCALS = 1
+
+  // access flags 0x11
+  public final getContext()Ljava/lang/Object;
+    ALOAD 0
+    GETFIELD androidx/navigation/NavController.context : Ljava/lang/Object;
+    ARETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+}

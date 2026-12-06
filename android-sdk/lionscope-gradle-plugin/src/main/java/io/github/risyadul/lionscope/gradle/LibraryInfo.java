@@ -93,6 +93,39 @@ public final class LibraryInfo implements Comparable<LibraryInfo> {
         }
     }
 
+    /**
+     * Parses the second numeric minor version component immediately following {@code <major>.} (e.g.
+     * {@code 7} from {@code 2.7.7} or {@code 10} from {@code 2.10.0-alpha01}), or returns {@code -1} if
+     * missing or unparseable.
+     *
+     * @return minor version integer, or {@code -1}
+     */
+    public int minorVersion() {
+        if (version.isEmpty()) {
+            return -1;
+        }
+        int majorEnd = 0;
+        while (majorEnd < version.length() && Character.isDigit(version.charAt(majorEnd))) {
+            majorEnd++;
+        }
+        if (majorEnd == 0 || majorEnd >= version.length() || version.charAt(majorEnd) != '.') {
+            return -1;
+        }
+        int minorStart = majorEnd + 1;
+        int minorEnd = minorStart;
+        while (minorEnd < version.length() && Character.isDigit(version.charAt(minorEnd))) {
+            minorEnd++;
+        }
+        if (minorEnd == minorStart) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(version.substring(minorStart, minorEnd));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
     @Override
     public int compareTo(LibraryInfo other) {
         int c = this.group.compareTo(other.group);
