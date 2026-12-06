@@ -196,6 +196,29 @@ internal class SpanRing(
     }
 
     /**
+     * Clears `parent` references on buffered unread spans whose parent matches any id in [abortedParentIds] (e.g.
+     * spans that lazily allocated a parent id from a Compose frame that later aborted without emitting a span).
+     */
+    fun clearDanglingParents(abortedParentIds: IntArray) {
+        if (abortedParentIds.isEmpty()) return
+        synchronized(ringLock) {
+            var idx = head
+            for (i in 0 until count) {
+                val p = parents[idx]
+                if (p >= 1) {
+                    for (aborted in abortedParentIds) {
+                        if (p == aborted) {
+                            parents[idx] = 0
+                            break
+                        }
+                    }
+                }
+                idx = (idx + 1) and mask
+            }
+        }
+    }
+
+    /**
      * Drains up to [maxCount] unread spans in FIFO order, links same-thread nested parent relationships within the
      * drained batch (for unparented method spans), and resolves 32-bit method ids on the sender thread using
      * [labelResolver].
