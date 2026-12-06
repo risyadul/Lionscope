@@ -48,13 +48,16 @@ internal object LionscopeRuntime {
             val app = context.applicationContext as? Application ?: return
             if (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
                 TimelineRecorder.shared.markIneligible()
+                NetworkCapture.shared.markIneligible()
                 return
             }
             if (processName() != app.packageName) {
                 TimelineRecorder.shared.markIneligible()
+                NetworkCapture.shared.markIneligible()
                 return
             }
             TimelineRecorder.shared.confirmMainProcess()
+            NetworkCapture.shared.confirmMainProcess()
             install(app, initializerUptimeMs, initializerWallMs)
         } catch (t: Throwable) {
             try {
