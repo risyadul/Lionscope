@@ -160,6 +160,12 @@ final class MethodTable {
         }
     }
 
+    /** Optional sender-thread callback receiving every active slot's per-visit delta. */
+    @FunctionalInterface
+    interface DeltaConsumer {
+        void accept(int methodId, long deltaCount, long deltaTotalNs);
+    }
+
     /** Per-visit aggregate diff produced on the sender thread. */
     static final class Snapshot {
         final RawRow[] rows;
@@ -198,6 +204,15 @@ final class MethodTable {
          * and returns up to {@code maxRows} rows ordered by descending {@code totalNs}.
          */
         Snapshot snapshotDiff(int maxRows) {
+            return snapshotDiff(maxRows, null);
+        }
+
+        /**
+         * Walks only used slots, subtracts the previous snapshot's count and total, resets each slot's max to 0,
+         * forwards every active method's delta to {@code consumer} (when non-null), and returns up to
+         * {@code maxRows} rows ordered by descending {@code totalNs}.
+         */
+        Snapshot snapshotDiff(int maxRows, DeltaConsumer consumer) {
             int n = table.publishedUsed;
             int[] slots = table.usedSlots;
             int[] kArr = table.keys;
@@ -205,7 +220,8 @@ final class MethodTable {
             long[] tArr = table.totals;
             long[] mArr = table.maxes;
 
-            RawRow[] collected = new RawRow[Math.min(n, 256)];
+            boolean collectRows = maxRows > 0;
+            RawRow[] collected = collectRows ? new RawRow[Math.min(n, 256)] : null;
             int activeCount = 0;
             long totalCalls = 0L;
 
@@ -229,10 +245,18 @@ final class MethodTable {
 
                 if (deltaCount > 0L) {
                     totalCalls += deltaCount;
-                    if (activeCount == collected.length) {
-                        collected = Arrays.copyOf(collected, Math.max(16, collected.length * 2));
+                    int methodId = kArr[s];
+                    if (consumer != null) {
+                        consumer.accept(methodId, deltaCount, deltaTotal);
                     }
-                    collected[activeCount++] = new RawRow(kArr[s], deltaCount, deltaTotal, slotMax);
+                    if (collectRows) {
+                        if (activeCount == collected.length) {
+                            collected = Arrays.copyOf(collected, Math.max(16, collected.length * 2));
+                        }
+                        collected[activeCount++] = new RawRow(methodId, deltaCount, deltaTotal, slotMax);
+                    } else {
+                        activeCount++;
+                    }
                 }
             }
 
@@ -253,10 +277,17 @@ final class MethodTable {
                 prevZeroTotal = curTotal;
                 if (deltaCount > 0L) {
                     totalCalls += deltaCount;
-                    if (activeCount == collected.length) {
-                        collected = Arrays.copyOf(collected, Math.max(16, collected.length * 2));
+                    if (consumer != null) {
+                        consumer.accept(0, deltaCount, deltaTotal);
                     }
-                    collected[activeCount++] = new RawRow(0, deltaCount, deltaTotal, slotMax);
+                    if (collectRows) {
+                        if (activeCount == collected.length) {
+                            collected = Arrays.copyOf(collected, Math.max(16, collected.length * 2));
+                        }
+                        collected[activeCount++] = new RawRow(0, deltaCount, deltaTotal, slotMax);
+                    } else {
+                        activeCount++;
+                    }
                 }
             }
 
@@ -268,17 +299,21 @@ final class MethodTable {
             prevUntracked = curUntracked;
             totalCalls += deltaUntracked;
 
-            Arrays.sort(collected, 0, activeCount, (a, b) -> {
-                int cmp = Long.compare(b.totalNs, a.totalNs);
-                if (cmp != 0) return cmp;
-                cmp = Long.compare(b.count, a.count);
-                if (cmp != 0) return cmp;
-                return Integer.compare(a.methodId, b.methodId);
-            });
-
-            int keep = Math.min(activeCount, Math.max(0, maxRows));
-            RawRow[] top = Arrays.copyOf(collected, keep);
-            boolean truncated = table.full || deltaUntracked > 0L || activeCount > maxRows;
+            RawRow[] top;
+            if (collectRows) {
+                Arrays.sort(collected, 0, activeCount, (a, b) -> {
+                    int cmp = Long.compare(b.totalNs, a.totalNs);
+                    if (cmp != 0) return cmp;
+                    cmp = Long.compare(b.count, a.count);
+                    if (cmp != 0) return cmp;
+                    return Integer.compare(a.methodId, b.methodId);
+                });
+                int keep = Math.min(activeCount, maxRows);
+                top = Arrays.copyOf(collected, keep);
+            } else {
+                top = new RawRow[0];
+            }
+            boolean truncated = table.full || deltaUntracked > 0L || activeCount > Math.max(0, maxRows);
             return new Snapshot(top, totalCalls, deltaUntracked, truncated);
         }
 

@@ -63,7 +63,26 @@ internal class TimelineRecorder(
     private val runSenderThread: Boolean = true,
     private val isMainThread: (() -> Boolean)? = null,
     private val currentTid: (() -> Int)? = null,
+    private val readBuildInfoThresholds: () -> BuildThresholds? = ::reflectBuildInfoThresholds,
+    private val applyThresholds: (BuildThresholds) -> Unit = { thresholds ->
+        if (bindToProbe) {
+            RecorderConfig.configureThresholds(
+                appThresholdMs = thresholds.appThresholdMs,
+                deepThresholdMs = thresholds.deepThresholdMs,
+                semanticThresholdMs = thresholds.semanticThresholdMs,
+            )
+        }
+    },
+    private val readBuildInfoAppPackage: () -> String? = ::reflectBuildInfoApplicationId,
+    private val onHotPackageReport: (HotPackageReport) -> Unit = HotPackageReport::logToLogcat,
 ) {
+    /** Build-time scope and span thresholds read once from plugin-generated `LionscopeBuildInfo`. */
+    internal data class BuildThresholds(
+        val appThresholdMs: Long = RecorderConfig.DEFAULT_APP_THRESHOLD_MS,
+        val deepThresholdMs: Long = RecorderConfig.DEFAULT_DEEP_THRESHOLD_MS,
+        val semanticThresholdMs: Long = RecorderConfig.DEFAULT_SEMANTIC_THRESHOLD_MS,
+        val methodScope: String? = null,
+    )
     internal enum class Eligibility {
         /** Eligibility has not been evaluated yet. */
         UNINITIALIZED,
@@ -153,6 +172,11 @@ internal class TimelineRecorder(
     var calibration: CalibrationResult? = null
         private set
 
+    /** Last session-end hot-package report generated on the sender thread (null before first completed session). */
+    @Volatile
+    var lastHotPackageReport: HotPackageReport? = null
+        private set
+
     private val stateLock = ReentrantLock()
     private val composeStatsLock = Any()
 
@@ -173,6 +197,11 @@ internal class TimelineRecorder(
     private var sessionGeneration = 0
     private var probeEpoch = 0L
     private var lastObservedVisitForMainThread = 0
+    private var buildInfoApplied = false
+    @Volatile
+    private var configuredScopeName: String? = null
+    @Volatile
+    private var resolvedAppPackage: String? = null
 
     private var startupDeadlineMonoNs: Long = 0L
     private var startupFlushed = false
@@ -182,6 +211,10 @@ internal class TimelineRecorder(
     private var startupTransitionCutoffSeq = 0L
     private var dropTransitionsUpToSeq = 0L
     private var needsBaselineReset = false
+    private var clearStartupHotPackages = false
+    private var resetSessionHotPackages = false
+    private var pendingSessionEndReport = false
+    private var pendingEndReportProbeNs: Double? = null
 
     private val transitionSeq = AtomicLong(0L)
     private val liveScreenSentInSession = AtomicBoolean(false)
@@ -189,6 +222,9 @@ internal class TimelineRecorder(
     private val startupScreenQueueSize = AtomicInteger(0)
     private val startupMethodStats = ArrayList<BufferedMethodStats>()
     private val pendingTransitions = ConcurrentLinkedQueue<VisitTransition>()
+    // Sender-thread-only package call accumulators (never touched on the probe hot path or main thread).
+    private val startupHotPackages = HotPackageAccumulator()
+    private val sessionHotPackages = HotPackageAccumulator()
 
     private var spanSeq = 0
     private var senderStarted = false
@@ -245,6 +281,7 @@ internal class TimelineRecorder(
                 }
                 if (current == mainProcess) {
                     eligibility = Eligibility.CONFIRMED_MAIN
+                    applyBuildInfoConfigOnceLocked(mainProcess)
                     beginStartupBufferingLocked()
                 } else {
                     eligibility = Eligibility.INELIGIBLE
@@ -252,6 +289,7 @@ internal class TimelineRecorder(
                 }
             } else {
                 eligibility = Eligibility.PROVISIONAL
+                applyBuildInfoConfigOnceLocked(mainProcess)
                 beginStartupBufferingLocked()
             }
         }
@@ -281,6 +319,7 @@ internal class TimelineRecorder(
                     return@withLock
                 }
                 eligibility = Eligibility.CONFIRMED_MAIN
+                applyBuildInfoConfigOnceLocked(mainProcess)
             } else {
                 eligibility = Eligibility.CONFIRMED_MAIN
             }
@@ -318,6 +357,10 @@ internal class TimelineRecorder(
             startupFlushed = true
             startupDataPending = false
             dropStartupBuffersLocked()
+            clearStartupHotPackages = true
+            resetSessionHotPackages = true
+            pendingSessionEndReport = false
+            pendingEndReportProbeNs = null
             dropTransitionsUpToSeq = transitionSeq.get()
             ring?.clear()
             table = null
@@ -409,6 +452,7 @@ internal class TimelineRecorder(
                         return@withLock
                     }
                     eligibility = Eligibility.CONFIRMED_MAIN
+                    applyBuildInfoConfigOnceLocked(mainProcess)
                 }
                 if (eligibility == Eligibility.INELIGIBLE || eligibility == Eligibility.NO_BUILD_INFO) {
                     return@withLock
@@ -522,7 +566,13 @@ internal class TimelineRecorder(
         val startupCutoff: Long
         val needStartupFlush: Boolean
         val needCalibration: Boolean
+        val doClearStartupHot: Boolean
+        val doResetSessionHot: Boolean
+        val doEmitEndReport: Boolean
+        val endReportProbeNs: Double?
         val resolver = labelResolver
+        val appPkg = resolvedAppPackage
+        val scopeName = configuredScopeName
 
         stateLock.withLock {
             if (mode == Mode.STARTUP_BUFFERING && nanoTime() >= startupDeadlineMonoNs) {
@@ -537,6 +587,11 @@ internal class TimelineRecorder(
                 startupCutoff = 0L
                 needStartupFlush = false
                 needCalibration = false
+                doClearStartupHot = true
+                clearStartupHotPackages = false
+                doResetSessionHot = false
+                doEmitEndReport = false
+                endReportProbeNs = null
                 return@withLock
             }
             currentMode = mode
@@ -556,6 +611,29 @@ internal class TimelineRecorder(
                 startupDataPending &&
                 nanoTime() < startupDeadlineMonoNs
             needCalibration = currentMode == Mode.SESSION_ACTIVE && calibration == null
+            doClearStartupHot = clearStartupHotPackages
+            if (doClearStartupHot) {
+                clearStartupHotPackages = false
+            }
+            doResetSessionHot = resetSessionHotPackages
+            if (doResetSessionHot) {
+                resetSessionHotPackages = false
+            }
+            doEmitEndReport = currentMode == Mode.OFF && pendingSessionEndReport
+            if (doEmitEndReport) {
+                pendingSessionEndReport = false
+                endReportProbeNs = pendingEndReportProbeNs
+                pendingEndReportProbeNs = null
+            } else {
+                endReportProbeNs = null
+            }
+        }
+
+        if (doClearStartupHot) {
+            startupHotPackages.clear()
+        }
+        if (doResetSessionHot) {
+            sessionHotPackages.clear()
         }
 
         if (expireAction != null) {
@@ -569,13 +647,16 @@ internal class TimelineRecorder(
 
         if (currentMode == Mode.OFF) {
             drainAndDiscardPending(dropUpTo)
+            if (doEmitEndReport) {
+                emitHotPackageReportOffLock(snap, resolver, appPkg, endReportProbeNs, scopeName)
+            }
             return
         }
 
         if (currentMode == Mode.STARTUP_BUFFERING) {
             // Walk the method and Compose tables and resolve labels strictly off stateLock.
             val composeSnap = ensureComposeSnapshotter()
-            val produced = drainStartupTransitionsOffLock(snap, composeSnap, resolver, maxSeq = Long.MAX_VALUE)
+            val produced = drainStartupTransitionsOffLock(snap, composeSnap, resolver, appPkg, maxSeq = Long.MAX_VALUE)
             if (produced.isNotEmpty()) {
                 stateLock.withLock {
                     if (mode == Mode.STARTUP_BUFFERING && !startupExpired) {
@@ -605,7 +686,7 @@ internal class TimelineRecorder(
 
         // Drain any remaining startup transitions (enqueued before SESSION_ACTIVE began) off-lock before live ones.
         val lateStartupStats = if (needStartupFlush && startupCutoff > 0L) {
-            drainStartupTransitionsOffLock(snap, composeSnap, resolver, maxSeq = startupCutoff)
+            drainStartupTransitionsOffLock(snap, composeSnap, resolver, appPkg, maxSeq = startupCutoff)
         } else {
             emptyList()
         }
@@ -653,6 +734,8 @@ internal class TimelineRecorder(
                 }
             }
             if (shouldSendStartup) {
+                sessionHotPackages.mergeFrom(startupHotPackages)
+                startupHotPackages.clear()
                 flushSpanRing(targetLink, activeGen)
                 for (stats in startupStats) {
                     if (mode != Mode.SESSION_ACTIVE || sessionGeneration != activeGen) return
@@ -664,7 +747,13 @@ internal class TimelineRecorder(
         // Drain live visit transitions off-lock and flush live spans + methodStats.
         if (mode != Mode.SESSION_ACTIVE || sessionGeneration != activeGen) return
         val liveComposeSnap = ensureComposeSnapshotter()
-        val liveStats = drainLiveTransitionsOffLock(snap, liveComposeSnap, resolver, minExclusiveSeq = maxOf(dropUpTo, startupCutoff))
+        val liveStats = drainLiveTransitionsOffLock(
+            snap,
+            liveComposeSnap,
+            resolver,
+            appPkg,
+            minExclusiveSeq = maxOf(dropUpTo, startupCutoff),
+        )
         flushSpanRing(targetLink, activeGen)
         for (stats in liveStats) {
             if (mode != Mode.SESSION_ACTIVE || sessionGeneration != activeGen) return
@@ -684,6 +773,10 @@ internal class TimelineRecorder(
             startupFlushed = true
             startupDataPending = false
             dropStartupBuffersLocked()
+            clearStartupHotPackages = true
+            resetSessionHotPackages = true
+            pendingSessionEndReport = false
+            pendingEndReportProbeNs = null
             pendingTransitions.clear()
             ring?.clear()
             synchronized(composeStatsLock) {
@@ -745,6 +838,12 @@ internal class TimelineRecorder(
 
         spanSeq = 0
         calibration = null
+        resetSessionHotPackages = true
+        if (!wasBuffering) {
+            clearStartupHotPackages = true
+        }
+        pendingSessionEndReport = false
+        pendingEndReportProbeNs = null
         liveScreenSentInSession.set(false)
         if (!wasBuffering) {
             recordingEpoch++
@@ -759,6 +858,7 @@ internal class TimelineRecorder(
     }
 
     private fun exitSessionActiveLocked(): ProbeAction {
+        val probeNsSnapshot = currentProbeNsPerCall()
         mode = Mode.OFF
         sessionActive = false
         // Startup data never outlives the session it entered: drop buffers and mark startup expired so later
@@ -768,8 +868,11 @@ internal class TimelineRecorder(
         startupDataPending = false
         deferredResendPending = false
         dropStartupBuffersLocked()
+        clearStartupHotPackages = true
+        pendingEndReportProbeNs = probeNsSnapshot
+        pendingSessionEndReport = true
         dropTransitionsUpToSeq = transitionSeq.get()
-        needsBaselineReset = true
+        needsBaselineReset = false
         ring?.clear()
         return stopProbeActionLocked(releaseBuffers = false)
     }
@@ -780,6 +883,7 @@ internal class TimelineRecorder(
         startupDataPending = false
         mode = Mode.OFF
         dropStartupBuffersLocked()
+        clearStartupHotPackages = true
         dropTransitionsUpToSeq = transitionSeq.get()
         ring?.clear()
         val unconfirmedSecondary = eligibility == Eligibility.PROVISIONAL
@@ -891,6 +995,57 @@ internal class TimelineRecorder(
         }
     }
 
+    private fun applyBuildInfoConfigOnceLocked(mainProcessName: String) {
+        if (buildInfoApplied) return
+        buildInfoApplied = true
+        val appPkg = try {
+            readBuildInfoAppPackage()?.takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        } ?: mainProcessName.substringBefore(':').takeIf { it.isNotBlank() }
+        resolvedAppPackage = appPkg
+
+        val thresholds = try {
+            readBuildInfoThresholds()
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        configuredScopeName = thresholds.methodScope
+        try {
+            applyThresholds(thresholds)
+        } catch (t: Throwable) {
+            if (isFatal(t)) throw t
+        }
+    }
+
+    private fun emitHotPackageReportOffLock(
+        snap: MethodTable.Snapshotter?,
+        resolver: MethodLabelResolver?,
+        appPkg: String?,
+        probeNsPerCall: Double?,
+        scopeName: String?,
+    ) {
+        if (snap != null) {
+            val finalDiff = snap.snapshotDiff(0) { methodId, deltaCount, deltaTotalNs ->
+                sessionHotPackages.record(methodId, deltaCount, deltaTotalNs, resolver, appPkg)
+            }
+            sessionHotPackages.addUntracked(finalDiff.untrackedCalls)
+        }
+        val report = sessionHotPackages.buildReport(
+            probeNsPerCall = probeNsPerCall,
+            scopeName = scopeName,
+        )
+        sessionHotPackages.clear()
+        if (report != null) {
+            lastHotPackageReport = report
+            try {
+                onHotPackageReport(report)
+            } catch (t: Throwable) {
+                if (isFatal(t)) throw t
+            }
+        }
+    }
+
     private fun readMainProcessNameSafely(): String? = try {
         readBuildInfoMainProcess()
     } catch (_: Throwable) {
@@ -928,6 +1083,7 @@ internal class TimelineRecorder(
         snap: MethodTable.Snapshotter?,
         composeSnap: ComposeStatsTable.Snapshotter?,
         resolver: MethodLabelResolver?,
+        appPkg: String?,
         maxSeq: Long,
     ): List<BufferedMethodStats> {
         val produced = ArrayList<BufferedMethodStats>()
@@ -937,7 +1093,16 @@ internal class TimelineRecorder(
             val transition = pendingTransitions.poll() ?: break
             if (snap != null || composeSnap != null) {
                 if (transition.previousVisit >= 1) {
-                    produced.add(buildVisitStats(transition.previousVisit, snap, composeSnap, resolver))
+                    produced.add(
+                        buildVisitStats(
+                            transition.previousVisit,
+                            snap,
+                            composeSnap,
+                            resolver,
+                            startupHotPackages,
+                            appPkg,
+                        ),
+                    )
                 } else if (transition.newVisit > 1) {
                     snap?.advanceBaseline()
                     composeSnap?.advanceBaseline()
@@ -951,6 +1116,7 @@ internal class TimelineRecorder(
         snap: MethodTable.Snapshotter?,
         composeSnap: ComposeStatsTable.Snapshotter?,
         resolver: MethodLabelResolver?,
+        appPkg: String?,
         minExclusiveSeq: Long,
     ): List<BufferedMethodStats> {
         val produced = ArrayList<BufferedMethodStats>()
@@ -959,7 +1125,16 @@ internal class TimelineRecorder(
             if (transition.seq <= minExclusiveSeq) continue
             if (snap != null || composeSnap != null) {
                 if (transition.previousVisit >= 1) {
-                    produced.add(buildVisitStats(transition.previousVisit, snap, composeSnap, resolver))
+                    produced.add(
+                        buildVisitStats(
+                            transition.previousVisit,
+                            snap,
+                            composeSnap,
+                            resolver,
+                            sessionHotPackages,
+                            appPkg,
+                        ),
+                    )
                 } else if (transition.newVisit > 1) {
                     snap?.advanceBaseline()
                     composeSnap?.advanceBaseline()
@@ -974,8 +1149,15 @@ internal class TimelineRecorder(
         snap: MethodTable.Snapshotter?,
         composeSnap: ComposeStatsTable.Snapshotter?,
         resolver: MethodLabelResolver?,
+        hotPackages: HotPackageAccumulator?,
+        appPkg: String?,
     ): BufferedMethodStats {
-        val methodDiff = snap?.snapshotDiff(MAX_METHOD_STATS_ROWS)
+        val methodDiff = snap?.snapshotDiff(MAX_METHOD_STATS_ROWS) { methodId, deltaCount, deltaTotalNs ->
+            hotPackages?.record(methodId, deltaCount, deltaTotalNs, resolver, appPkg)
+        }
+        if (methodDiff != null) {
+            hotPackages?.addUntracked(methodDiff.untrackedCalls)
+        }
         val methodRows = if (methodDiff != null) resolveMethodStatsRows(methodDiff, resolver) else emptyList()
         val composeDiff = composeSnap?.snapshotDiff(MAX_METHOD_STATS_ROWS)
         val composeRows = composeDiff?.rows ?: emptyList()
@@ -1120,7 +1302,7 @@ internal class TimelineRecorder(
     }
 
     private fun shouldSkipSleepForPendingTransitionsLocked(): Boolean =
-        pendingTransitions.isNotEmpty() && canProcessTransitionsLocked()
+        pendingSessionEndReport || (pendingTransitions.isNotEmpty() && canProcessTransitionsLocked())
 
     private fun senderLoop() {
         try {
@@ -1169,6 +1351,11 @@ internal class TimelineRecorder(
     companion object {
         private const val BUILD_INFO_CLASS = "io.github.risyadul.lionscope.internal.LionscopeBuildInfo"
         private const val MAIN_PROCESS_FIELD = "MAIN_PROCESS_NAME"
+        private const val APPLICATION_ID_FIELD = "APPLICATION_ID"
+        private const val METHOD_SCOPE_FIELD = "METHOD_SCOPE"
+        private const val APP_THRESHOLD_FIELD = "APP_THRESHOLD_MS"
+        private const val DEEP_THRESHOLD_FIELD = "DEEP_THRESHOLD_MS"
+        private const val SEMANTIC_THRESHOLD_FIELD = "SEMANTIC_THRESHOLD_MS"
         private const val EMPTY_SPANS_SIZE_HINT = 128
         private const val SPAN_SIZE_HINT_BYTES = 180
         private const val METHOD_ROW_SIZE_HINT_BYTES = 140
@@ -1193,6 +1380,41 @@ internal class TimelineRecorder(
             clazz.getField(MAIN_PROCESS_FIELD).get(null) as? String
         } catch (_: Throwable) {
             null
+        }
+
+        private fun reflectBuildInfoApplicationId(): String? = try {
+            val clazz = Class.forName(BUILD_INFO_CLASS)
+            clazz.getField(APPLICATION_ID_FIELD).get(null) as? String
+        } catch (_: Throwable) {
+            null
+        }
+
+        private fun reflectBuildInfoThresholds(): BuildThresholds? = try {
+            val clazz = Class.forName(BUILD_INFO_CLASS)
+            val appMs = readOptionalLongField(clazz, APP_THRESHOLD_FIELD, RecorderConfig.DEFAULT_APP_THRESHOLD_MS)
+            val deepMs = readOptionalLongField(clazz, DEEP_THRESHOLD_FIELD, RecorderConfig.DEFAULT_DEEP_THRESHOLD_MS)
+            val semanticMs =
+                readOptionalLongField(clazz, SEMANTIC_THRESHOLD_FIELD, RecorderConfig.DEFAULT_SEMANTIC_THRESHOLD_MS)
+            val scope = try {
+                clazz.getField(METHOD_SCOPE_FIELD).get(null) as? String
+            } catch (_: Throwable) {
+                null
+            }
+            BuildThresholds(
+                appThresholdMs = appMs,
+                deepThresholdMs = deepMs,
+                semanticThresholdMs = semanticMs,
+                methodScope = scope,
+            )
+        } catch (_: Throwable) {
+            null
+        }
+
+        private fun readOptionalLongField(clazz: Class<*>, fieldName: String, defaultValue: Long): Long = try {
+            val raw = clazz.getField(fieldName).get(null)
+            (raw as? Number)?.toLong()?.coerceAtLeast(0L) ?: defaultValue
+        } catch (_: Throwable) {
+            defaultValue
         }
 
         private fun readAndroidProcessName(): String? =

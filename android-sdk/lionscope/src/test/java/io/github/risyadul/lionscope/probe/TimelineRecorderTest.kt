@@ -832,4 +832,220 @@ class TimelineRecorderTest {
         sleeper.join(2_000L)
         assertTrue("awaitNextCycle must park instead of busy-spinning while link lost verification", parked)
     }
+
+    @Test
+    fun appliesBuildInfoThresholdsOnBootstrapAndEmitsSessionEndHotPackageReportAcrossVisitsAndFinalVisit() {
+        var mono = 1_000_000_000L
+        var wall = 1_792_516_397_000L
+        val appliedThresholds = ArrayList<TimelineRecorder.BuildThresholds>()
+        val emittedReports = ArrayList<HotPackageReport>()
+
+        val recorder = TimelineRecorder(
+            nanoTime = { mono },
+            wallClock = { wall },
+            apiLevel = 36,
+            readBuildInfoMainProcess = { "com.example.shop" },
+            readApi28ProcessName = { "com.example.shop" },
+            readBuildInfoThresholds = {
+                TimelineRecorder.BuildThresholds(
+                    appThresholdMs = 5L,
+                    deepThresholdMs = 24L,
+                    semanticThresholdMs = 3L,
+                    methodScope = "extended",
+                )
+            },
+            applyThresholds = { appliedThresholds.add(it) },
+            readBuildInfoAppPackage = { "com.example.shop" },
+            onHotPackageReport = { emittedReports.add(it) },
+            tableBits = 6,
+            ringCapacity = 16,
+            calibrator = { CalibrationResult(coarseNsPerCall = 39.0, nanoNsPerCall = 382.5) },
+            runSenderThread = false,
+            isMainThread = { true },
+        )
+        recorder.labelResolver = MethodLabelResolver { id ->
+            when (id) {
+                10 -> ResolvedMethod("com.example.shop.HomeActivity.onCreate()V", "com.example.shop")
+                20 -> ResolvedMethod("com.vendor.analytics.core.Tracker.flush()V", "com.vendor:analytics")
+                30 -> ResolvedMethod("com.vendor.ads.engine.Banner.render()V", "com.vendor:ads")
+                else -> null
+            }
+        }
+
+        recorder.bootstrap()
+        assertEquals(1, appliedThresholds.size)
+        assertEquals(5L, appliedThresholds[0].appThresholdMs)
+        assertEquals(24L, appliedThresholds[0].deepThresholdMs)
+        assertEquals(3L, appliedThresholds[0].semanticThresholdMs)
+        assertEquals("extended", appliedThresholds[0].methodScope)
+
+        // Startup visit 1 -> transition to visit 2 during startup buffering.
+        recorder.onScreenTransition(wall, ScreenRef("Home", "com.example.shop.HomeActivity", ScreenKind.ACTIVITY), visit = 1, monoNs = mono)
+        repeat(400) { recorder.methodTable()!!.record(20, 50_000L) }
+        mono += 5_000_000L
+        wall += 5L
+        recorder.onScreenTransition(wall, ScreenRef("List", "com.example.shop.ListActivity", ScreenKind.ACTIVITY), visit = 2, monoNs = mono)
+        recorder.pumpOnce()
+        assertTrue("No hot-package report before a session ends", emittedReports.isEmpty())
+
+        // Verified v16 session starts while still inside startup window -> merges startup calls.
+        val link = FakeLink()
+        recorder.attach(link)
+        link.welcome(true, version = DEVICE_PROTOCOL_V16, inspectOnly = false, proven = true)
+        recorder.pumpOnce()
+
+        // Visit 2 live work, then transition to visit 3.
+        repeat(800) { recorder.methodTable()!!.record(20, 60_000L) }
+        repeat(1500) { recorder.methodTable()!!.record(10, 40_000L) }
+        mono += 10_000_000L
+        wall += 10L
+        recorder.onScreenTransition(wall, ScreenRef("Detail", "com.example.shop.DetailActivity", ScreenKind.ACTIVITY), visit = 3, monoNs = mono)
+        recorder.pumpOnce()
+
+        // Final visit 3 work WITHOUT another screen transition before session end!
+        repeat(300) { recorder.methodTable()!!.record(30, 70_000L) }
+
+        // Session ends -> next pumpOnce emits the complete session-wide hot-package report.
+        link.welcome(false)
+        recorder.pumpOnce()
+
+        assertEquals(1, emittedReports.size)
+        val report = emittedReports[0]
+        assertEquals(report, recorder.lastHotPackageReport)
+        assertEquals("extended", report.scopeName)
+        // 400 (startup) + 800 (visit 2) + 1500 (visit 2 app) + 300 (final visit 3) = 3000 calls.
+        assertEquals(3_000L, report.totalCalls)
+        assertEquals("com.example.shop", report.topPackages[0].packagePrefix)
+        assertEquals(1_500L, report.topPackages[0].calls)
+        assertEquals("com.vendor.analytics", report.topPackages[1].packagePrefix)
+        assertEquals(1_200L, report.topPackages[1].calls)
+        assertEquals("com.vendor.ads", report.topPackages[2].packagePrefix)
+        assertEquals(300L, report.topPackages[2].calls)
+        // com.vendor.analytics (1200 >= 1000) and com.vendor.ads (300/3000 = 10%) suggested; app never suggested.
+        assertEquals(listOf("com.vendor.analytics", "com.vendor.ads"), report.suggestedExcludes)
+        assertNotNull("Expected warm-JIT lower-bound overhead in session-end report", report.overheadLowerBoundMs)
+
+        // Second session starts clean without carrying over counts from session 1.
+        link.welcome(true, version = DEVICE_PROTOCOL_V16, inspectOnly = false, proven = true)
+        recorder.pumpOnce()
+        repeat(50) { recorder.methodTable()!!.record(30, 10_000L) }
+        link.welcome(false)
+        recorder.pumpOnce()
+
+        assertEquals(2, emittedReports.size)
+        assertEquals(50L, emittedReports[1].totalCalls)
+        assertEquals("com.vendor.ads", emittedReports[1].topPackages[0].packagePrefix)
+    }
+
+    @Test
+    fun expiredStartupWindowClearsStartupHotPackagesWithoutEmittingReport() {
+        var mono = 1_000_000_000L
+        var wall = 1_792_516_397_000L
+        val emittedReports = ArrayList<HotPackageReport>()
+        val recorder = TimelineRecorder(
+            nanoTime = { mono },
+            wallClock = { wall },
+            apiLevel = 36,
+            readBuildInfoMainProcess = { "com.example.shop" },
+            readApi28ProcessName = { "com.example.shop" },
+            startupWindowMs = 30_000L,
+            onHotPackageReport = { emittedReports.add(it) },
+            tableBits = 6,
+            ringCapacity = 16,
+            runSenderThread = false,
+            isMainThread = { true },
+        )
+        recorder.labelResolver = MethodLabelResolver {
+            ResolvedMethod("com.vendor.analytics.Tracker.init()V", "com.vendor:analytics")
+        }
+        recorder.bootstrap()
+        recorder.onScreenTransition(wall, ScreenRef("Home", "a.Home", ScreenKind.ACTIVITY), visit = 1, monoNs = mono)
+        repeat(200) { recorder.methodTable()!!.record(1, 10_000L) }
+        mono += 5_000_000L
+        wall += 5L
+        recorder.onScreenTransition(wall, ScreenRef("Next", "a.Next", ScreenKind.ACTIVITY), visit = 2, monoNs = mono)
+        recorder.pumpOnce()
+
+        // Expire startup window with no session.
+        mono += 35_000_000_000L
+        recorder.pumpOnce()
+        assertTrue("Expired startup window must not emit a session-end report", emittedReports.isEmpty())
+        assertNull(recorder.lastHotPackageReport)
+    }
+
+    @Test
+    fun configureThresholdsSaturatesVeryLargeValuesInsteadOfOverflowingToZero() {
+        try {
+            RecorderConfig.configureThresholds(
+                appThresholdMs = Long.MAX_VALUE,
+                deepThresholdMs = RecorderConfig.MAX_THRESHOLD_MS + 1L,
+                semanticThresholdMs = Long.MAX_VALUE,
+            )
+            assertEquals(Long.MAX_VALUE, RecorderConfig.appThresholdNs)
+            assertEquals(Long.MAX_VALUE, RecorderConfig.deepThresholdNs)
+            assertEquals(Long.MAX_VALUE, RecorderConfig.semanticThresholdNs)
+            assertEquals(Long.MAX_VALUE, Probe.appThresholdNs)
+            assertEquals(Long.MAX_VALUE, Probe.deepThresholdNs)
+
+            RecorderConfig.configureThresholds(
+                appThresholdMs = -5L,
+                deepThresholdMs = 0L,
+                semanticThresholdMs = -1L,
+            )
+            assertEquals(0L, RecorderConfig.appThresholdNs)
+            assertEquals(0L, RecorderConfig.deepThresholdNs)
+            assertEquals(0L, RecorderConfig.semanticThresholdNs)
+            assertEquals(0L, Probe.appThresholdNs)
+            assertEquals(0L, Probe.deepThresholdNs)
+        } finally {
+            RecorderConfig.resetDefaults()
+        }
+    }
+
+    @Test
+    fun defaultSessionEndHotPackageReportReachesLogInfoSinkUnderLionscopeTag() {
+        var mono = 1_000_000_000L
+        val wall = 1_792_516_397_000L
+        val logged = ArrayList<Pair<String, String>>()
+        val previousSink = HotPackageReport.logInfoSink
+        try {
+            HotPackageReport.logInfoSink = { tag, line ->
+                logged.add(tag to line)
+                0
+            }
+            val recorder = TimelineRecorder(
+                nanoTime = { mono },
+                wallClock = { wall },
+                apiLevel = 36,
+                readBuildInfoMainProcess = { "com.example.shop" },
+                readApi28ProcessName = { "com.example.shop" },
+                readBuildInfoAppPackage = { "com.example.shop" },
+                tableBits = 6,
+                ringCapacity = 16,
+                calibrator = { CalibrationResult(4.5, 25.0) },
+                runSenderThread = false,
+                isMainThread = { true },
+            )
+            recorder.labelResolver = MethodLabelResolver {
+                ResolvedMethod("com.vendor.analytics.Tracker.track()V", "com.vendor:analytics")
+            }
+            recorder.bootstrap()
+            val link = FakeLink()
+            recorder.attach(link)
+            link.welcome(true, version = DEVICE_PROTOCOL_V16, inspectOnly = false, proven = true)
+            recorder.pumpOnce()
+            repeat(1_200) { recorder.methodTable()!!.record(1, 50_000L) }
+            link.welcome(false)
+            recorder.pumpOnce()
+        } finally {
+            HotPackageReport.logInfoSink = previousSink
+        }
+
+        assertTrue("Expected default session-end hot-package report to emit via Log.i", logged.isNotEmpty())
+        assertTrue(logged.all { it.first == io.github.risyadul.lionscope.LOG_TAG })
+        val joined = logged.joinToString("\n") { it.second }
+        assertTrue(joined.contains("Hot-package report"))
+        assertTrue(joined.contains("com.vendor.analytics"))
+        assertTrue(joined.contains("exclude.add(\"com.vendor.analytics\")"))
+    }
 }
