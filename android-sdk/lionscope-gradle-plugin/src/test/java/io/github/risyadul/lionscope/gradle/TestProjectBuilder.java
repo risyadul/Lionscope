@@ -159,6 +159,15 @@ public final class TestProjectBuilder {
                     }
                 }
                 """);
+        sources.put(
+                "io/github/risyadul/lionscope/hooks/NavHooks.java",
+                """
+                package io.github.risyadul.lionscope.hooks;
+                public final class NavHooks {
+                    private NavHooks() {}
+                    public static void created(Object navController) {}
+                }
+                """);
         if (debugSdk) {
             sources.put(
                     "io/github/risyadul/lionscope/LionscopeRuntime.java",

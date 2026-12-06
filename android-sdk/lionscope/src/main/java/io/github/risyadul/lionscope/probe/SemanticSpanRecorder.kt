@@ -79,6 +79,8 @@ internal class SemanticSpanRecorder(
     private val nanoTime: () -> Long = System::nanoTime,
     private val trace: TraceBridge = AndroidTraceBridge,
     private val isStartupMode: () -> Boolean = { false },
+    private val currentVisitId: () -> Int = { 0 },
+    private val currentSessionGeneration: () -> Int = { 0 },
 ) {
 
     /** Active token returned by [beginSpan]; pass to [endSpan] when the work completes. */
@@ -89,12 +91,14 @@ internal class SemanticSpanRecorder(
         val name: String,
         val lib: String?,
         val visit: Int,
+        val tid: Int,
         val startNs: Long,
         val async: Boolean,
         val sectioned: Boolean,
         val sectionName: String?,
         val httpRef: Int,
         val startup: Boolean,
+        val sessionGeneration: Int,
     )
 
     private inner class ActiveStack {
@@ -208,10 +212,18 @@ internal class SemanticSpanRecorder(
         async: Boolean = false,
         visit: Int = 0,
         httpRef: Int = 0,
+        startNsOverride: Long? = null,
+        startupOverride: Boolean? = null,
     ): Token? {
         if (!isRecording()) return null
         val ring = ringProvider() ?: return null
-        val start = nanoTime().coerceAtLeast(0L)
+        val start = (startNsOverride ?: nanoTime()).coerceAtLeast(0L)
+        val tid = ring.currentThreadId()
+        val resolvedVisit = when {
+            visit >= 1 -> visit
+            tid == SpanRing.MAIN_TID -> currentVisitId().coerceAtLeast(0)
+            else -> 0
+        }
         val id = ring.allocateSpanId()
         val parent = if (async) 0 else activeStacks.get()!!.peekParent(start)
         if (!async) {
@@ -236,21 +248,23 @@ internal class SemanticSpanRecorder(
             kind = kind,
             name = name,
             lib = lib,
-            visit = visit,
+            visit = resolvedVisit,
+            tid = tid,
             startNs = start,
             async = async,
             sectioned = sectioned,
             sectionName = sectionName,
             httpRef = httpRef,
-            startup = isStartupMode(),
+            startup = startupOverride ?: isStartupMode(),
+            sessionGeneration = currentSessionGeneration(),
         )
     }
 
     /**
-     * Completes a span started by [beginSpan]. Always closes any open `Trace` section and pops the active stack
-     * even if recording stopped or the duration is below [thresholdNs].
+     * Closes any open `Trace` section and pops the active sync stack for [token] without recording a span into the
+     * ring (used when a session ends or changes before an async span completes).
      */
-    fun endSpan(token: Token?, httpRefOverride: Int = 0, endNsOverride: Long? = null) {
+    fun cancelSpan(token: Token?) {
         if (token == null) return
         if (!token.async) {
             activeStacks.get()?.pop(token.id)
@@ -262,7 +276,17 @@ internal class SemanticSpanRecorder(
                 trace.endSection()
             }
         }
+    }
+
+    /**
+     * Completes a span started by [beginSpan]. Always closes any open `Trace` section and pops the active stack
+     * even if recording stopped or the duration is below [thresholdNs].
+     */
+    fun endSpan(token: Token?, httpRefOverride: Int = 0, endNsOverride: Long? = null) {
+        if (token == null) return
+        cancelSpan(token)
         if (!isRecording()) return
+        if (!token.startup && currentSessionGeneration() != token.sessionGeneration) return
         val ring = ringProvider() ?: return
         val endNs = endNsOverride ?: nanoTime()
         val dur = (endNs - token.startNs).coerceAtLeast(0L)
@@ -275,6 +299,7 @@ internal class SemanticSpanRecorder(
             kind = token.kind,
             name = token.name,
             lib = token.lib,
+            tid = token.tid,
             startNs = token.startNs,
             durNs = dur,
             sectioned = token.sectioned,

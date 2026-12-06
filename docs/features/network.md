@@ -17,12 +17,13 @@ engine. On every call the hook strips any copied auto-interceptor (for example a
 app's interceptors send and mocked responses still flow back through them. With the Sentry Android Gradle plugin's
 OkHttp instrumentation, Sentry adds `SentryOkHttpInterceptor` after the client's interceptors, so it runs after
 Lionscope: recorded requests do not show Sentry's `sentry-trace`/`baggage` headers, and mocked calls never reach
-Sentry. If a client already has
-`Lionscope.okHttpInterceptor()` in its `interceptors()` or `networkInterceptors()`, the hook strips any copied
-auto-interceptor and adds nothing so the app's own placement wins and each request is recorded once. Automatic capture
-records third-party SDK OkHttp traffic too; on negotiated device protocol 16 links each request carries its `lib` label
-from the plugin's build-time library table (via Retrofit's `Invocation` tag or the first non-infrastructure caller
-frame, or omitted for app-owned and unattributed async callers). Turn automatic OkHttp capture off with
+Sentry. If a client already has `Lionscope.okHttpInterceptor()` in its `interceptors()` or `networkInterceptors()`,
+the hook strips any copied auto-interceptor and adds nothing so the app's own placement wins and each request is
+recorded once. Automatic capture records third-party SDK OkHttp traffic too; on negotiated device protocol 16 links
+each request carries its `lib` label from the plugin's build-time library table (via Retrofit's `Invocation` tag or
+the first non-infrastructure caller frame, or omitted for app-owned and unattributed async callers) and, while timeline
+recording is active, emits a linked async `api` span (`METHOD /path`, without host, query string or bodies) with
+`ref.http` pointing to the Network entry. Turn automatic OkHttp capture off with
 `lionscope { network { okhttp.set(false) } }`; OkHttp 3.x is skipped automatically at build time.
 
 **Manual setup (without the Gradle plugin).** Add `Lionscope.okHttpInterceptor()` to each `OkHttpClient`:
@@ -53,7 +54,15 @@ results in a delegating wrapper (preserving HTTPS-only methods such as `setSSLSo
 a wrapped connection and returns its input stream. Non-HTTP URLs (`file:`, `jar:`, `content:`) pass through
 untouched. Request and response streams are teed with the same 64 KB text-body cap, gzip decoding, original-value
 / legacy-redaction policy, and verified-session gate as OkHttp; on Protocol 16 links each exchange carries the
-calling library's `lib` label and emits a linked `api` span. Unclosed response streams finish when read to EOF,
+calling library's `lib` label and, while timeline recording is active, emits a linked async `api` span (`METHOD /path`,
+without host, query string or bodies). For both OkHttp and `HttpURLConnection`, `api` spans capture the starting thread
+(even when finalized on another thread), set `visit` only when started on the main thread, and omit `visit` on
+background threads so the server attributes background `api` spans by monotonic interval (`during_visit` /
+`approximate`, per ADR 0005) rather than marking them causal. Excluded hosts still emit metadata-only `api` spans
+matching the Network listing; excluded packages emit neither HTTP exchanges nor `api` spans. The server and dashboard
+prefer recorded `api` spans over wall-clock matching and keep the wall-clock fallback for older SDKs or unlinked
+exchanges (including sub-1 ms calls such as zero-delay mocks or cache hits dropped by the 1 ms semantic span
+threshold). Unclosed response streams finish when read to EOF,
 when exact `Content-Length` bytes are read, when `disconnect()` is called, or when reclaimed; exchanges stay open
 until stream close or `disconnect()` so late body reads after reading `responseCode`/headers are still captured.
 For headers-only exchanges where no stream is ever opened: while the session is live, a lazily started daemon reaper

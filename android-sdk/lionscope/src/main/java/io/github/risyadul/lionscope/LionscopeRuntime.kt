@@ -83,24 +83,49 @@ internal object LionscopeRuntime {
         }
     }
 
-    /** The last controller passed in, so calls from every recomposition cost nothing (weak: it holds an Activity). */
+    /** The last controller accepted or ignored, so calls from every recomposition cost nothing (weak: holds Activity). */
     @Volatile
     private var lastTracked = WeakReference<Any>(null)
 
+    @Volatile
+    private var lastIgnored = WeakReference<Any>(null)
+
     /** Main thread soon; ignored until the SDK is installed. [navController] is a NavController. */
+    @JvmStatic
     fun trackNavigation(navController: Any) {
         val screens = screenTracker ?: return
         val main = mainScheduler ?: return
-        if (lastTracked.get() === navController) return
+        if (lastTracked.get() === navController || lastIgnored.get() === navController) return
         main.post(Runnable {
             guarded {
-                val tracker = navigation ?: NavigationTracker(screens::requestResolve).also {
+                val controller = navController as? NavController ?: run {
+                    lastIgnored = WeakReference(navController)
+                    return@guarded
+                }
+                val tracker = navigation ?: NavigationTracker(
+                    onChange = screens::requestResolve,
+                    isFragmentShown = screens::isFragmentShown,
+                ).also {
                     navigation = it
                     screens.destinations = it
                 }
-                if (tracker.track(navController as NavController)) lastTracked = WeakReference(navController)
+                when (tracker.trackResult(controller)) {
+                    NavigationTracker.TrackResult.TRACKED -> lastTracked = WeakReference(controller)
+                    NavigationTracker.TrackResult.IGNORED -> lastIgnored = WeakReference(controller)
+                    NavigationTracker.TrackResult.CAPACITY -> Unit
+                }
             }
         })
+    }
+
+    /** Wires [screens] and [main] for isolated JVM tests of `NavHooks` and `Lionscope.trackNavigation`. */
+    @Synchronized
+    internal fun installNavigationForTesting(screens: ScreenTracker, main: MainScheduler) {
+        screenTracker = screens
+        mainScheduler = main
+        navigation = null
+        lastTracked = WeakReference(null)
+        lastIgnored = WeakReference(null)
     }
 
     @Synchronized
@@ -227,9 +252,8 @@ internal object LionscopeRuntime {
         layouts?.let(app::registerActivityLifecycleCallbacks)
         savedState?.let(app::registerActivityLifecycleCallbacks)
         startup?.let(app::registerActivityLifecycleCallbacks)
-        NetworkCapture.shared.attach(deviceLink)
         installDefaultLabelResolverIfUnset(app, recorder)
-        recorder.attach(deviceLink)
+        attachTimelineAndNetwork(deviceLink, recorder)
         link = deviceLink // Set before start(): a failed start must not lead to double registration on retry.
         startLink(deviceLink)
         Lionscope.installed = true
@@ -244,8 +268,22 @@ internal object LionscopeRuntime {
         startupTracker = null
         navigation = null
         lastTracked = WeakReference(null)
+        lastIgnored = WeakReference(null)
         ComposeTracerSupport.resetForTesting()
         Lionscope.installed = false
+    }
+
+    /**
+     * Attaches [recorder] before [network] so verified Protocol 16 welcomes transition [TimelineRecorder] out of
+     * `STARTUP_BUFFERING` (and bump its session generation) before [NetworkCapture] begins live exchanges.
+     */
+    internal fun attachTimelineAndNetwork(
+        deviceLink: LinkPort,
+        recorder: TimelineRecorder = TimelineRecorder.shared,
+        network: NetworkCapture = NetworkCapture.shared,
+    ) {
+        recorder.attach(deviceLink)
+        network.attach(deviceLink)
     }
 
     /**

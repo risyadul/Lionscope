@@ -119,11 +119,23 @@ public class LibraryTableTest {
     }
 
     @Test
-    public void parsesMajorVersionsCorrectly() {
+    public void parsesMajorAndMinorVersionsCorrectly() {
         assertEquals(3, new LibraryInfo("com.squareup.okhttp3", "okhttp", "3.14.9").majorVersion());
+        assertEquals(14, new LibraryInfo("com.squareup.okhttp3", "okhttp", "3.14.9").minorVersion());
         assertEquals(4, new LibraryInfo("com.squareup.okhttp3", "okhttp", "4.12.0").majorVersion());
+        assertEquals(12, new LibraryInfo("com.squareup.okhttp3", "okhttp", "4.12.0").minorVersion());
         assertEquals(5, new LibraryInfo("com.squareup.okhttp3", "okhttp", "5.0.0-alpha.14").majorVersion());
+        assertEquals(0, new LibraryInfo("com.squareup.okhttp3", "okhttp", "5.0.0-alpha.14").minorVersion());
+        assertEquals(2, new LibraryInfo("androidx.navigation", "navigation-runtime", "2.7.7").majorVersion());
+        assertEquals(7, new LibraryInfo("androidx.navigation", "navigation-runtime", "2.7.7").minorVersion());
+        assertEquals(10, new LibraryInfo("androidx.navigation", "navigation-runtime", "2.10.0-beta01").minorVersion());
+        assertEquals(7, new LibraryInfo("androidx.navigation", "navigation-runtime", "2.7-SNAPSHOT").minorVersion());
+        assertEquals(-1, new LibraryInfo("androidx.navigation", "navigation-runtime", "2").minorVersion());
+        assertEquals(-1, new LibraryInfo("androidx.navigation", "navigation-runtime", "2.").minorVersion());
+        assertEquals(-1, new LibraryInfo("androidx.navigation", "navigation-runtime", "2.beta").minorVersion());
+        assertEquals(-1, new LibraryInfo("androidx.navigation", "navigation-runtime", "2-alpha.7").minorVersion());
         assertEquals(-1, new LibraryInfo("com.example", "weird", "SNAPSHOT").majorVersion());
+        assertEquals(-1, new LibraryInfo("com.example", "weird", "SNAPSHOT").minorVersion());
         assertFalse(LionscopePackages.isOwnSdkClass("io.github.risyadul.lionscope.sample.App"));
         assertTrue(LionscopePackages.isOwnSdkClass("io.github.risyadul.lionscope.internal.LionscopeLibraries"));
     }

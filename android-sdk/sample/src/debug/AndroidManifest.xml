@@ -11,5 +11,10 @@
             android:name=".ProbeAsmChecksActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true" />
+        <activity
+            android:name=".AutoNavCheckActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="true"
+            android:launchMode="singleTop" />
     </application>
 </manifest>

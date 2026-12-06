@@ -204,6 +204,8 @@ internal class TimelineRecorder(
         nanoTime = nanoTime,
         trace = traceBridge,
         isStartupMode = { mode == Mode.STARTUP_BUFFERING },
+        currentVisitId = { currentVisitId },
+        currentSessionGeneration = { sessionGeneration },
     )
 
     /**

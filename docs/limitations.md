@@ -138,7 +138,10 @@ excludeHosts(...) } }`. On protocol 16 links `lib` attribution uses Retrofit's `
   an excluded host across redirects (OkHttp inspects every redirect hop via `priorResponse`, while
   `HttpURLConnection` inspects the initial and final redirected host when redirects are followed internally). Mocks
   are applied by the OkHttp interceptor itself, so they answer only OkHttp requests that go through it (never
-  `HttpURLConnection` and never when a manual interceptor was added with `addNetworkInterceptor`). When another
+  `HttpURLConnection` and never when a manual interceptor was added with `addNetworkInterceptor`). Linked `api`
+  semantic spans follow the 1 ms semantic span threshold (`RecorderConfig.semanticThresholdNs`), so exchanges shorter
+  than 1 ms (for example zero-delay `respond` mocks or local cache hits) are dropped from the span timeline while
+  remaining in the Network listing and falling back to wall-clock matching in per-screen summaries. When another
   bytecode APM plugin (such as Firebase Performance) is applied before Lionscope and instruments
   `URL.openConnection()`/`openStream()` first, Lionscope skips those already-instrumented sites to avoid
   double-wrapping and lists them under missed call sites in `lionscopeReport<Variant>`.

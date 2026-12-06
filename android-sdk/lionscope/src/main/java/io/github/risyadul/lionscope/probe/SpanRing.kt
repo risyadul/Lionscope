@@ -56,6 +56,9 @@ internal class SpanRing(
     /** Allocates a monotonically increasing positive span id (wrapping safely from Int.MAX_VALUE to 1). */
     fun allocateSpanId(): Int = synchronized(ringLock) { nextIdLocked() }
 
+    /** Resolves the current thread as [MAIN_TID] on the main thread or a positive Linux TID on background threads. */
+    fun currentThreadId(): Int = resolveThreadId()
+
     private fun nextIdLocked(): Int {
         val id = nextSpanId
         nextSpanId = if (id == Int.MAX_VALUE) 1 else id + 1
