@@ -28,6 +28,7 @@ internal data class HotPackageReport(
     val overheadLowerBoundMs: Double?,
     val topPackages: List<HotPackageEntry>,
     val suggestedExcludes: List<String>,
+    val labelTableTruncated: Boolean = false,
 ) {
     /** Formats concise, bounded lines suitable for `Log.i("Lionscope", ...)` and Lionscope's logcat capture. */
     fun formatLines(): List<String> {
@@ -42,6 +43,9 @@ internal data class HotPackageReport(
         }
         if (unresolvedCalls > 0L) {
             header.append(", unresolved=").append(unresolvedCalls)
+        }
+        if (labelTableTruncated) {
+            header.append(", labelTable=truncated")
         }
         if (overheadLowerBoundMs != null && probeNsPerCall != null && probeNsPerCall > 0.0) {
             header.append(", overhead: at least ")
@@ -274,6 +278,7 @@ internal class HotPackageAccumulator(
         scopeName: String?,
         maxReportPackages: Int = HotPackageReport.MAX_REPORT_PACKAGES,
         maxSuggestedExcludes: Int = HotPackageReport.MAX_SUGGESTED_EXCLUDES,
+        labelTableTruncated: Boolean = false,
     ): HotPackageReport? {
         if (totalCalls <= 0L) return null
         val sorted = buckets.values
@@ -323,6 +328,7 @@ internal class HotPackageAccumulator(
             overheadLowerBoundMs = lowerBoundMs,
             topPackages = top,
             suggestedExcludes = suggested,
+            labelTableTruncated = labelTableTruncated,
         )
     }
 
