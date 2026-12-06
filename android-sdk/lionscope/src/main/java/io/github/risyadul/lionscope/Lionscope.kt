@@ -47,13 +47,17 @@ object Lionscope {
     }
 
     /**
-     * Lets the storage inspector read and edit [database] under [name] (1-1024 characters; at most 16 databases,
-     * registering a name again replaces it). Nothing is read until a session's server allows it
-     * (`--allow-storage-read`, edits `--allow-storage-write`), and then only through this instance and inside its own
-     * `runInTransaction`, so Room tells its observers (Flow, LiveData) about every edit. Held weakly; a database the
-     * app closes is reported closed. Only Room's SupportSQLite path (Room 2.7.x verified): a database built with
-     * `setDriver` is reported `unsupported:driver`. Safe from any thread, before or after [install]; does nothing in
-     * release builds (`lionscope-noop`).
+     * Lets the storage inspector read and edit [database] under [name] (1-1024 characters; up to 32 databases on
+     * device protocol 16 links, 16 on older links; registering a name again replaces a manual entry, or shifts a
+     * colliding auto-registered instance to `#N`). With the Lionscope Gradle plugin applied, Room 2.x databases are
+     * registered automatically; calling this for an already auto-registered instance replaces its automatic entry so
+     * [name] wins, the instance is listed once, and it stays app-owned (`lib = null`, writable and never evicted).
+     * Nothing is read until a session's server allows it (`--allow-storage-read`, edits `--allow-storage-write`), and
+     * then only through this instance and inside its own `runInTransaction`, so Room tells its observers (Flow,
+     * LiveData) about every edit. Held weakly; a database the app closes is reported closed. Only Room's
+     * SupportSQLite path (hooked on Room 2.5-2.8, runtime-verified on 2.7.2): a database built with `setDriver` is
+     * reported `unsupported:driver`, and Room 3 (`androidx.room3`) is not supported in v1. Safe from any thread,
+     * before or after [install]; does nothing in release builds (`lionscope-noop`).
      */
     fun trackDatabase(name: String, database: RoomDatabase) {
         DatabaseRegistry.track(name, database)

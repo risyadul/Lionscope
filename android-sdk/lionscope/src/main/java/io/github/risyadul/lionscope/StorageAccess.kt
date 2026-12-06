@@ -87,6 +87,15 @@ internal interface TrackedDatabase {
     /** v16. True when auto-registered by the Room hook rather than `Lionscope.trackDatabase`. */
     val auto: Boolean get() = false
 
+    /** Underlying database instance for identity-keyed deduplication (null for test fakes). */
+    fun instance(): Any? = null
+
+    /** True when this entry wraps a weak reference whose referent has been garbage-collected. */
+    fun isCollected(): Boolean = false
+
+    /** True when this entry's database is known to be closed or collected (must never open the database). */
+    fun isClosed(): Boolean = status() == "unsupported:closed"
+
     /** Runs [block] in one transaction of the app's database; an exception thrown by it rolls everything back. */
     fun <T> inTransaction(block: (SqlConnection) -> T): T
 }

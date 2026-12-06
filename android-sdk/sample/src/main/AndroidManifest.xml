@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- The network demo talks to sample-api.mjs on the laptop (10.0.2.2 from an emulator). -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -51,5 +52,16 @@
             android:name=".NetworkActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity" />
+        <!-- Keep WorkManager out of cold startup so startup/overhead runs stay unaffected; StorageActivity initializes it on demand. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
     </application>
 </manifest>
