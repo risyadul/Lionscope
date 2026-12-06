@@ -76,7 +76,8 @@ interface InternalSpan {
   readonly endTs: number;
   readonly durationMs: number;
   readonly approximate: boolean;
-  readonly refHttp: number | null;
+  readonly sdkRefHttp: number | null;
+  refHttp: number | null;
   readonly recordBytes: number;
 }
 
@@ -113,6 +114,7 @@ export class SpanStore {
   readonly libraryTable: LibraryTable;
   private readonly maxSpans: number;
   private readonly maxBytes: number;
+  private readonly pendingHttpRefs = new Map<number, Map<number, InternalSpan[]>>();
   private items: InternalSpan[] = [];
   private head = 0;
   private nextSeqId = 1;
@@ -173,8 +175,8 @@ export class SpanStore {
   /**
    * Ingest one Protocol 16 `spans` batch using its `{monoNs, wallMs}` anchor to map each span's monotonic
    * start timestamp to device wall time and laptop time (without mutating `mapper`). Returns the number of
-   * spans accepted into the store. Unresolved `ref.http` SDK ids are omitted so spans never link to unrelated
-   * server exchanges.
+   * spans accepted into the store. Unresolved `ref.http` SDK ids are omitted until the matching `httpRequest`
+   * arrives on the same `linkId` (`linkHttpExchange`), so spans never link to unrelated server exchanges.
    */
   addBatch(
     linkId: number,
@@ -202,10 +204,11 @@ export class SpanStore {
         this.options.onLibrary?.(span.lib);
       }
       const rawHttp = span.ref?.http;
+      const sdkRefHttp = rawHttp ?? null;
       const refHttp = rawHttp !== undefined && resolveHttpId ? resolveHttpId(rawHttp) : null;
       const recordBytes = SPAN_RECORD_OVERHEAD_BYTES + span.startNs.length + span.durNs.length;
 
-      this.items.push({
+      const item: InternalSpan = {
         seqId: this.nextSeqId++,
         id: span.id,
         parent: span.parent ?? null,
@@ -223,9 +226,14 @@ export class SpanStore {
         endTs,
         durationMs,
         approximate: mapped.approximate,
+        sdkRefHttp,
         refHttp,
         recordBytes,
-      });
+      };
+      this.items.push(item);
+      if (sdkRefHttp !== null && refHttp === null) {
+        this.trackPendingHttpRef(linkId, sdkRefHttp, item);
+      }
       this.recordBytesTotal += recordBytes;
       this.seenCount += 1;
       accepted += 1;
@@ -233,6 +241,31 @@ export class SpanStore {
 
     this.prune();
     return accepted;
+  }
+
+  /**
+   * Resolves previously stored spans on `linkId` whose `ref.http` pointed at `sdkHttpId` once that
+   * exchange arrives (for example paced startup HTTP exchanges arriving after their `api` spans).
+   */
+  linkHttpExchange(linkId: number, sdkHttpId: number, serverHttpId: number): number {
+    const bySdkId = this.pendingHttpRefs.get(linkId);
+    const waiting = bySdkId?.get(sdkHttpId);
+    if (!bySdkId || !waiting) return 0;
+    bySdkId.delete(sdkHttpId);
+    if (bySdkId.size === 0) this.pendingHttpRefs.delete(linkId);
+    let linked = 0;
+    for (const item of waiting) {
+      if (item.refHttp === null) {
+        item.refHttp = serverHttpId;
+        linked += 1;
+      }
+    }
+    return linked;
+  }
+
+  /** Clears unresolved `ref.http` waiters for a closed link so future links cannot cross-link. */
+  clearPendingHttpRefs(linkId: number): void {
+    this.pendingHttpRefs.delete(linkId);
   }
 
   /** All spans currently kept within the retention window, in arrival order. */
@@ -281,10 +314,39 @@ export class SpanStore {
     const item = this.items[this.head];
     this.head += 1;
     if (!item) return;
+    if (item.refHttp === null && item.sdkRefHttp !== null) {
+      this.untrackPendingHttpRef(item.linkId, item.sdkRefHttp, item);
+    }
     this.recordBytesTotal -= item.recordBytes;
     this.labelTable.release(item.nameId);
     if (item.libId !== null) this.libraryTable.release(item.libId);
     this.evictedCount += 1;
+  }
+
+  private trackPendingHttpRef(linkId: number, sdkHttpId: number, item: InternalSpan): void {
+    let bySdkId = this.pendingHttpRefs.get(linkId);
+    if (!bySdkId) {
+      bySdkId = new Map();
+      this.pendingHttpRefs.set(linkId, bySdkId);
+    }
+    let list = bySdkId.get(sdkHttpId);
+    if (!list) {
+      list = [];
+      bySdkId.set(sdkHttpId, list);
+    }
+    list.push(item);
+  }
+
+  private untrackPendingHttpRef(linkId: number, sdkHttpId: number, item: InternalSpan): void {
+    const bySdkId = this.pendingHttpRefs.get(linkId);
+    const list = bySdkId?.get(sdkHttpId);
+    if (!bySdkId || !list) return;
+    const idx = list.indexOf(item);
+    if (idx >= 0) list.splice(idx, 1);
+    if (list.length === 0) {
+      bySdkId.delete(sdkHttpId);
+      if (bySdkId.size === 0) this.pendingHttpRefs.delete(linkId);
+    }
   }
 
   private resolveVisit(item: InternalSpan): {

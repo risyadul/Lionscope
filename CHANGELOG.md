@@ -8,6 +8,21 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Startup network buffer (`#79`, ADR 0005): buffers cold-start HTTP exchanges from both OkHttp and
+  `HttpURLConnection` (`openConnection`, `openConnection(Proxy)`, `openStream`) in app memory before a verified
+  profiling session connects — bounded to a 30 s window anchored at process start on API 24+ (falling back to
+  buffer start on API 23), at most 256 exchanges and 2 MiB total (oldest evicted first and reported via `dropped`
+  on the first flushed startup request), and 64 KiB text bodies under existing body-type, gzip, and
+  `excludePackages`/`excludeHosts` rules — with zero-`Context`/zero-I/O process eligibility on API 28+ (and
+  provisional buffering confirmed by `LionscopeInitializer` or dropped on 30 s expiry on API 23–27), paced
+  multi-chunk delivery at ≤ 50 lines/s sharing headroom with live HTTP traffic, and ordered request/response
+  handoff for in-flight exchanges. Flushed with `startup: true` (and `lib`) only into the first verified
+  Protocol 16 profiling session (never sent to unverified listeners, inspect-only links, or older servers, and
+  dropped proactively when the 30 s window ends), surfaced in the server Network listing (`NetworkStore`,
+  `get_network`, `get_network_request`) with pre-session timestamps, linked startup `api` spans with late
+  `SpanStore` `ref.http` resolution for paced startup exchanges arriving after `api` spans, and ADR 0004's
+  Network bodies permission enforced on startup bodies. See [Network](docs/features/network.md) and
+  [Security model](docs/security.md).
 - Compose spans and per-composable counts via the composition tracer (`#85`, ADR 0005): installs a runtime-detected
   `CompositionTracer` via `Composer.setTracer` (Compose runtime 1.2.0+, `@InternalComposeTracingApi`, `compileOnly` so
   apps without Compose never load Compose classes, chaining to any previously installed tracer when readable and

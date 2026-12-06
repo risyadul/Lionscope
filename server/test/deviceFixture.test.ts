@@ -1087,4 +1087,196 @@ describe('golden device messages through the gateway', () => {
     ]);
     client.close();
   });
+
+  it('delivers v16 startup httpRequest/httpResponse pairs into NetworkStore and rejects unproven startup requests', async () => {
+    // 1. Verified v16 profiling session receives pre-session startup request + response with bodies intact.
+    const { manager, port, clock } = await startSession();
+    const v16Hello = JSON.parse(GOLDEN.findLast(isHello) ?? '{}') as Extract<
+      DeviceMessage,
+      { type: 'hello' }
+    >;
+    const startedAt = manager.getSessionState().startedAt!;
+
+    clock.set(laptop(1792516405000));
+    const client = await DeviceClient.open(port);
+    client.send(v16Hello);
+    await client.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getSessionState().sdk?.network === 'active');
+
+    const preSessionDeviceMs = startedAt - OFFSET_MS - 15_000;
+    client.send({
+      type: 'httpRequest',
+      id: 201,
+      ts: preSessionDeviceMs,
+      method: 'POST',
+      url: 'https://api.example.test/cold/init',
+      headers: [['Content-Type', 'application/json']],
+      body: {
+        size: 16,
+        contentType: 'application/json',
+        text: '{"cold":"start"}',
+        truncated: false,
+        omitted: null,
+      },
+      mockId: null,
+      dropped: 0,
+      requestComplete: true,
+      lib: 'com.squareup.okhttp3:okhttp',
+      startup: true,
+    });
+    client.send({
+      type: 'httpResponse',
+      id: 201,
+      ts: preSessionDeviceMs + 85,
+      status: 200,
+      protocol: 'http/1.1',
+      headers: [['Content-Type', 'application/json']],
+      body: {
+        size: 13,
+        contentType: 'application/json',
+        text: '{"ready":true}',
+        truncated: false,
+        omitted: null,
+      },
+      headersMs: 40,
+      durationMs: 85,
+      error: null,
+    });
+
+    await waitUntil(() => manager.getHttpExchanges().some((ex) => ex.state === 'complete'));
+    const [summary] = manager.getHttpExchanges();
+    expect(summary).toMatchObject({
+      method: 'POST',
+      url: 'https://api.example.test/cold/init',
+      state: 'complete',
+      status: 200,
+      lib: 'com.squareup.okhttp3:okhttp',
+      startup: true,
+    });
+    expect(summary!.ts).toBe(startedAt - 15_000);
+    expect(summary!.endTs).toBe(startedAt - 15_000 + 85);
+
+    const detail = manager.getHttpExchange(summary!.id);
+    expect(detail).toMatchObject({
+      startup: true,
+      requestBody: { text: '{"cold":"start"}' },
+      responseBody: { text: '{"ready":true}' },
+    });
+    client.close();
+
+    // 2. Unproven v16 link (hello without nonce -> welcome without link proof): startup request is dropped.
+    const { nonce: _noNonce, ...unprovenHello } = v16Hello;
+    const unproven = await DeviceClient.open(port);
+    unproven.send(unprovenHello);
+    await unproven.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getSessionState().sdk?.network === 'unverified');
+    unproven.send({
+      type: 'httpRequest',
+      id: 202,
+      ts: preSessionDeviceMs,
+      method: 'GET',
+      url: 'https://api.example.test/unproven-startup',
+      headers: [],
+      body: null,
+      mockId: null,
+      dropped: 0,
+      requestComplete: true,
+      startup: true,
+    });
+    unproven.send({ type: 'heartbeat', ts: preSessionDeviceMs + 100, droppedMessages: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(manager.getHttpExchanges()).toHaveLength(1);
+    expect(manager.getHttpExchanges()[0]?.url).toBe('https://api.example.test/cold/init');
+    unproven.close();
+  });
+
+  it('links startup api spans to paced startup httpRequest arriving later on the same link without cross-link leakage', async () => {
+    const { manager, port, clock } = await startSession();
+    const v16Hello = JSON.parse(GOLDEN.findLast(isHello) ?? '{}') as Extract<
+      DeviceMessage,
+      { type: 'hello' }
+    >;
+    const startedAt = manager.getSessionState().startedAt!;
+    const anchorDeviceMs = startedAt - OFFSET_MS;
+
+    clock.set(laptop(1792516405000));
+    const link1 = await DeviceClient.open(port);
+    link1.send(v16Hello);
+    await link1.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getSessionState().sdk?.network === 'active');
+
+    // Startup spans arrive first while startup HTTP exchanges are still being paced.
+    link1.send({
+      type: 'spans',
+      anchor: { monoNs: '5000000000000', wallMs: anchorDeviceMs },
+      seq: 1,
+      dropped: 0,
+      spans: [
+        {
+          id: 1,
+          kind: 'api',
+          name: 'GET /cold/config',
+          thread: 12,
+          startNs: '4995000000000',
+          durNs: '45000000',
+          startup: true,
+          ref: { http: 301 },
+        },
+        {
+          id: 2,
+          kind: 'api',
+          name: 'GET /cold/lost-before-reconnect',
+          thread: 12,
+          startNs: '4996000000000',
+          durNs: '30000000',
+          startup: true,
+          ref: { http: 302 },
+        },
+      ],
+    });
+    await waitUntil(() => manager.getSpans().length === 2);
+    expect(manager.getSpans().find((span) => span.id === 1)?.ref).toBeUndefined();
+
+    // Paced startup httpRequest for sdkHttpId 301 arrives after the span batch on the same link.
+    link1.send({
+      type: 'httpRequest',
+      id: 301,
+      ts: anchorDeviceMs - 5_000,
+      method: 'GET',
+      url: 'https://api.example.test/cold/config',
+      headers: [],
+      body: null,
+      mockId: null,
+      dropped: 0,
+      requestComplete: true,
+      startup: true,
+    });
+    await waitUntil(() => manager.getHttpExchanges().some((ex) => ex.url.endsWith('/cold/config')));
+    const exchange301 = manager.getHttpExchanges().find((ex) => ex.url.endsWith('/cold/config'));
+    expect(exchange301).toBeDefined();
+    expect(manager.getSpans().find((span) => span.id === 1)?.ref).toEqual({ http: exchange301!.id });
+    expect(manager.getSpans().find((span) => span.id === 2)?.ref).toBeUndefined();
+    link1.close();
+
+    // A new link with the same SDK id 302 must never link link 1's unresolved span 2.
+    const link2 = await DeviceClient.open(port);
+    link2.send(v16Hello);
+    await link2.waitFor((message) => message.type === 'welcome');
+    await waitUntil(() => manager.getSessionState().sdk?.linkGeneration === 2);
+    link2.send({
+      type: 'httpRequest',
+      id: 302,
+      ts: anchorDeviceMs,
+      method: 'GET',
+      url: 'https://api.example.test/second-link',
+      headers: [],
+      body: null,
+      mockId: null,
+      dropped: 0,
+      requestComplete: true,
+    });
+    await waitUntil(() => manager.getHttpExchanges().some((ex) => ex.url.endsWith('/second-link')));
+    expect(manager.getSpans().find((span) => span.id === 2)?.ref).toBeUndefined();
+    link2.close();
+  });
 });
