@@ -54,6 +54,10 @@ dependencies {
     compileOnly(libs.rxjava2)
     // Lionscope.trackDatabase(name, RoomDatabase): only reached when the app registers a database.
     compileOnly(libs.room.runtime)
+    // Optional image loaders hooked at build time; loaded lazily only when their hooks run.
+    compileOnly(libs.glide)
+    compileOnly(libs.coil2.base)
+    compileOnly(libs.coil3.core)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.stdlib)
@@ -68,6 +72,9 @@ dependencies {
     // NoopParityTest loads the API, whose trackDatabase(String, RoomDatabase) needs it.
     testImplementation(libs.room.runtime)
     testImplementation(libs.sqlite.jdbc)
+    testImplementation(libs.glide)
+    testImplementation(libs.coil2.base)
+    testImplementation(libs.coil3.core)
 }
 
 /** Inputs every unit-test run gets (the AGP ones and [testOkHttp5]). */

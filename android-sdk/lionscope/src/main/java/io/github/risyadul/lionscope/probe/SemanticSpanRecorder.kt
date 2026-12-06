@@ -81,6 +81,7 @@ internal class SemanticSpanRecorder(
     private val isStartupMode: () -> Boolean = { false },
     private val currentVisitId: () -> Int = { 0 },
     private val currentSessionGeneration: () -> Int = { 0 },
+    private val currentRecordingEpoch: () -> Int = { 0 },
 ) {
 
     /** Active token returned by [beginSpan]; pass to [endSpan] when the work completes. */
@@ -99,6 +100,7 @@ internal class SemanticSpanRecorder(
         val httpRef: Int,
         val startup: Boolean,
         val sessionGeneration: Int,
+        val recordingEpoch: Int = 0,
     )
 
     private inner class ActiveStack {
@@ -196,6 +198,10 @@ internal class SemanticSpanRecorder(
         override fun initialValue(): ActiveStack = ActiveStack()
     }
 
+    /** True when the timeline recorder is currently active (startup buffering or verified v16 session). */
+    val active: Boolean
+        get() = isRecording()
+
     /** Returns the innermost active semantic span id on the current thread that started at or before [startNs], or 0. */
     fun activeParentIdFor(startNs: Long): Int = activeStacks.get()?.peekParent(startNs) ?: 0
 
@@ -257,8 +263,37 @@ internal class SemanticSpanRecorder(
             httpRef = httpRef,
             startup = startupOverride ?: isStartupMode(),
             sessionGeneration = currentSessionGeneration(),
+            recordingEpoch = currentRecordingEpoch(),
         )
     }
+
+    /**
+     * Returns whether a span started with ([startup], [sessionGeneration], [recordingEpoch]) is still eligible to
+     * commit into the current recording session.
+     *
+     * - Live spans (`startup == false`) require recording active and an unchanged session generation.
+     * - Startup spans (`startup == true`) survive the seamless `STARTUP_BUFFERING -> SESSION_ACTIVE` handoff
+     *   (same `recordingEpoch`) and drop once startup expires or a later session starts (`recordingEpoch` advances).
+     */
+    internal fun isSpanEligible(startup: Boolean, sessionGeneration: Int, recordingEpoch: Int): Boolean {
+        if (!isRecording()) return false
+        return if (startup) {
+            currentRecordingEpoch() == recordingEpoch
+        } else {
+            currentSessionGeneration() == sessionGeneration
+        }
+    }
+
+    /** Thread id resolved via [SpanRing] (`MAIN_TID` on the main thread), or null when recording buffers are absent. */
+    internal fun currentThreadId(): Int? = ringProvider()?.currentThreadId()
+
+    /** Main-thread causal visit id matching [beginSpan]: returns `currentVisitId` only on `MAIN_TID`, else 0. */
+    internal fun currentMainThreadVisitId(tid: Int?): Int =
+        if (tid == SpanRing.MAIN_TID) currentVisitId().coerceAtLeast(0) else 0
+
+    internal fun currentSessionGenerationNow(): Int = currentSessionGeneration()
+
+    internal fun currentRecordingEpochNow(): Int = currentRecordingEpoch()
 
     /**
      * Closes any open `Trace` section and pops the active sync stack for [token] without recording a span into the
@@ -282,23 +317,29 @@ internal class SemanticSpanRecorder(
      * Completes a span started by [beginSpan]. Always closes any open `Trace` section and pops the active stack
      * even if recording stopped or the duration is below [thresholdNs].
      */
-    fun endSpan(token: Token?, httpRefOverride: Int = 0, endNsOverride: Long? = null) {
+    fun endSpan(
+        token: Token?,
+        httpRefOverride: Int = 0,
+        endNsOverride: Long? = null,
+        nameOverride: String? = null,
+        libResolver: (() -> String?)? = null,
+    ) {
         if (token == null) return
         cancelSpan(token)
-        if (!isRecording()) return
-        if (!token.startup && currentSessionGeneration() != token.sessionGeneration) return
+        if (!isSpanEligible(token.startup, token.sessionGeneration, token.recordingEpoch)) return
         val ring = ringProvider() ?: return
         val endNs = endNsOverride ?: nanoTime()
         val dur = (endNs - token.startNs).coerceAtLeast(0L)
         if (dur < thresholdNs()) return
         val ref = if (httpRefOverride >= 1) httpRefOverride else token.httpRef
+        val resolvedLib = libResolver?.invoke() ?: token.lib
         ring.recordSemanticSpan(
             id = token.id,
             parent = token.parent,
             visit = token.visit,
             kind = token.kind,
-            name = token.name,
-            lib = token.lib,
+            name = nameOverride ?: token.name,
+            lib = resolvedLib,
             tid = token.tid,
             startNs = token.startNs,
             durNs = dur,
@@ -309,7 +350,9 @@ internal class SemanticSpanRecorder(
     }
 
     /**
-     * Records an already-timed semantic span (e.g. from an HTTP callback that captured `startNs` / `durNs` directly).
+     * Records an already-timed semantic span (e.g. from an HTTP or image-loader callback that captured `startNs` /
+     * `durNs` directly). Set [async] true for cross-thread/asynchronous work so it never attaches to or mutates the
+     * calling thread's synchronous active stack (including Compose lazy frames).
      */
     fun recordSpan(
         kind: SpanKind,
@@ -323,12 +366,18 @@ internal class SemanticSpanRecorder(
         httpRef: Int = 0,
         tid: Int? = null,
         enforceThreshold: Boolean = true,
+        async: Boolean = false,
+        startupOverride: Boolean? = null,
     ): Int? {
         if (!isRecording()) return null
         val ring = ringProvider() ?: return null
         val clampedDur = durNs.coerceAtLeast(0L)
         if (enforceThreshold && clampedDur < thresholdNs()) return null
-        val resolvedParent = if (parent >= 1) parent else activeParentIdFor(startNs)
+        val resolvedParent = when {
+            parent >= 1 -> parent
+            async -> 0
+            else -> activeParentIdFor(startNs)
+        }
         return ring.recordSemanticSpan(
             parent = resolvedParent,
             visit = visit,
@@ -339,7 +388,7 @@ internal class SemanticSpanRecorder(
             startNs = startNs.coerceAtLeast(0L),
             durNs = clampedDur,
             sectioned = sectioned,
-            startup = isStartupMode(),
+            startup = startupOverride ?: isStartupMode(),
             httpRef = httpRef,
         )
     }

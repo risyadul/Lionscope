@@ -1,8 +1,11 @@
 package io.github.risyadul.lionscope
 
+import io.github.risyadul.lionscope.hooks.ImageHooks
+import io.github.risyadul.lionscope.hooks.InflateHooks
 import io.github.risyadul.lionscope.hooks.NavHooks
 import io.github.risyadul.lionscope.hooks.OkHttpHooks
 import io.github.risyadul.lionscope.hooks.RoomHooks
+import io.github.risyadul.lionscope.hooks.SqliteHooks
 import io.github.risyadul.lionscope.hooks.UrlHooks
 import io.github.risyadul.lionscope.probe.Probe
 import okhttp3.Interceptor
@@ -76,6 +79,9 @@ class NoopParityTest {
             UrlHooks::class.java to "$PACKAGE.hooks.UrlHooks",
             RoomHooks::class.java to "$PACKAGE.hooks.RoomHooks",
             NavHooks::class.java to "$PACKAGE.hooks.NavHooks",
+            SqliteHooks::class.java to "$PACKAGE.hooks.SqliteHooks",
+            InflateHooks::class.java to "$PACKAGE.hooks.InflateHooks",
+            ImageHooks::class.java to "$PACKAGE.hooks.ImageHooks",
         )
         for ((debugClass, className) in abiClasses) {
             val noopClass = noopLoader.loadClass(className)
@@ -119,6 +125,39 @@ class NoopParityTest {
             setOf("fun created(java.lang.Object): void"),
             publicApi(NavHooks::class.java),
         )
+        assertEquals(
+            setOf(
+                "fun onCompileStatement(java.lang.String, java.lang.Object): void",
+                "fun beginQuery(java.lang.Object, java.lang.Object): java.lang.Object",
+                "fun beginSql(java.lang.Object, java.lang.String): java.lang.Object",
+                "fun beginInsert(java.lang.Object, java.lang.String): java.lang.Object",
+                "fun beginStatement(java.lang.Object): java.lang.Object",
+                "fun end(java.lang.Object): void",
+            ),
+            publicApi(SqliteHooks::class.java),
+        )
+        assertEquals(
+            setOf(
+                "fun inflate(android.view.LayoutInflater, int, android.view.ViewGroup): android.view.View",
+                "fun inflate(android.view.LayoutInflater, int, android.view.ViewGroup, boolean): android.view.View",
+                "fun inflate(android.view.LayoutInflater, org.xmlpull.v1.XmlPullParser, android.view.ViewGroup): android.view.View",
+                "fun inflate(android.view.LayoutInflater, org.xmlpull.v1.XmlPullParser, android.view.ViewGroup, boolean): android.view.View",
+                "fun setContentView(android.app.Activity, int): void",
+                "fun setContentView(android.app.Activity, android.view.View): void",
+                "fun setContentView(android.app.Activity, android.view.View, android.view.ViewGroup\$LayoutParams): void",
+            ),
+            publicApi(InflateHooks::class.java),
+        )
+        assertEquals(
+            setOf(
+                "fun onGlideBuild(java.lang.Object): void",
+                "fun onGlideRequestStarted(java.lang.Object, java.lang.Object, java.lang.Object): void",
+                "fun onGlideRequestCancelled(java.lang.Object, java.lang.Object): void",
+                "fun wrapCoil2EventListenerFactory(java.lang.Object): java.lang.Object",
+                "fun wrapCoil3EventListenerFactory(java.lang.Object): java.lang.Object",
+            ),
+            publicApi(ImageHooks::class.java),
+        )
     }
 
     @Test
@@ -149,6 +188,35 @@ class NoopParityTest {
         val noopNav = noopLoader.loadClass("$PACKAGE.hooks.NavHooks")
         noopNav.getMethod("created", Any::class.java).invoke(null, Any())
         NavHooks.created(Any())
+
+        val noopSqlite = noopLoader.loadClass("$PACKAGE.hooks.SqliteHooks")
+        noopSqlite.getMethod("onCompileStatement", String::class.java, Any::class.java).invoke(null, "SELECT 1", Any())
+        assertEquals(null, noopSqlite.getMethod("beginQuery", Any::class.java, Any::class.java).invoke(null, Any(), Any()))
+        assertEquals(null, noopSqlite.getMethod("beginSql", Any::class.java, String::class.java).invoke(null, Any(), "SELECT 1"))
+        assertEquals(null, noopSqlite.getMethod("beginInsert", Any::class.java, String::class.java).invoke(null, Any(), "items"))
+        assertEquals(null, noopSqlite.getMethod("beginStatement", Any::class.java).invoke(null, Any()))
+        noopSqlite.getMethod("end", Any::class.java).invoke(null, null as Any?)
+        SqliteHooks.onCompileStatement("SELECT 1", Any())
+        SqliteHooks.end(SqliteHooks.beginSql(Any(), "SELECT 1"))
+
+        val noopImage = noopLoader.loadClass("$PACKAGE.hooks.ImageHooks")
+        val markerFactory = Any()
+        noopImage.getMethod("onGlideBuild", Any::class.java).invoke(null, Any())
+        noopImage.getMethod("onGlideRequestStarted", Any::class.java, Any::class.java, Any::class.java)
+            .invoke(null, Any(), Any(), "https://example.com/a.png")
+        noopImage.getMethod("onGlideRequestCancelled", Any::class.java, Any::class.java)
+            .invoke(null, Any(), Any())
+        assertSame(
+            markerFactory,
+            noopImage.getMethod("wrapCoil2EventListenerFactory", Any::class.java).invoke(null, markerFactory),
+        )
+        assertSame(
+            markerFactory,
+            noopImage.getMethod("wrapCoil3EventListenerFactory", Any::class.java).invoke(null, markerFactory),
+        )
+        ImageHooks.onGlideBuild(Any())
+        ImageHooks.onGlideRequestStarted(Any(), Any(), "https://example.com/a.png")
+        ImageHooks.onGlideRequestCancelled(Any(), Any())
 
         val server = MockWebServer().apply { start(InetAddress.getByName("127.0.0.1"), 0) }
         try {

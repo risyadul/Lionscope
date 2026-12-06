@@ -314,11 +314,18 @@ internal class RoomTrackedDatabase(
         val database = reference.get() ?: throw StorageAbort("unsupported:closed")
         val status = status()
         if (status != "ok") throw StorageAbort(status)
-        return try {
+        val alreadyOpen = isOpen(database)
+        val runTx: () -> T = {
             database.runInTransaction(Callable {
                 seenOpen = true
-                block(SupportConnection(database.openHelper.writableDatabase))
+                val connection = SupportConnection(database.openHelper.writableDatabase)
+                SqliteSpanTracker.withInternalDbAccess { block(connection) }
             })
+        }
+        return try {
+            // When the database has never been opened yet, let Room's first open (onCreate, migrations, onOpen)
+            // execute outside SQL suppression while still suppressing every inspector statement inside block().
+            if (alreadyOpen) SqliteSpanTracker.withInternalDbAccess(runTx) else runTx()
         } catch (e: SQLiteConstraintException) {
             // A constraint checked at COMMIT (the statements map theirs in SupportConnection).
             throw SqlConstraintException(e.javaClass.simpleName)
@@ -338,10 +345,10 @@ internal class RoomTrackedDatabase(
 
 /** The allowlisted statements on the connection of the app's own transaction. */
 internal class SupportConnection(private val db: SupportSQLiteDatabase) : SqlConnection {
-    override fun queryConsole(sql: String, limit: Int): ConsoleRows {
+    override fun queryConsole(sql: String, limit: Int): ConsoleRows = SqliteSpanTracker.withInternalDbAccess {
         StorageTestHooks.touched()
         db.query(SimpleSQLiteQuery(sql)).use { cursor ->
-            return consoleRows(cursor.columnNames.toList(), limit) {
+            consoleRows(cursor.columnNames.toList(), limit) {
                 if (!cursor.moveToNext()) null else (0 until minOf(cursor.columnCount, MAX_STORAGE_COLUMNS)).map { index ->
                     when (cursor.getType(index)) {
                         Cursor.FIELD_TYPE_NULL -> null
@@ -355,7 +362,7 @@ internal class SupportConnection(private val db: SupportSQLiteDatabase) : SqlCon
         }
     }
 
-    override fun query(sql: String, args: List<Any?>): SqlRows {
+    override fun query(sql: String, args: List<Any?>): SqlRows = SqliteSpanTracker.withInternalDbAccess {
         StorageTestHooks.touched()
         db.query(SimpleSQLiteQuery(sql, args.toTypedArray())).use { cursor ->
             val columns = cursor.columnNames.toList()
@@ -371,11 +378,11 @@ internal class SupportConnection(private val db: SupportSQLiteDatabase) : SqlCon
                     }
                 }
             }
-            return SqlRows(columns, rows)
+            SqlRows(columns, rows)
         }
     }
 
-    override fun updateDelete(sql: String, args: List<Any?>): Int {
+    override fun updateDelete(sql: String, args: List<Any?>): Int = SqliteSpanTracker.withInternalDbAccess {
         StorageTestHooks.touched()
         val statement = db.compileStatement(sql)
         try {
@@ -390,7 +397,7 @@ internal class SupportConnection(private val db: SupportSQLiteDatabase) : SqlCon
                     else -> throw IllegalArgumentException("not a SQLite value")
                 }
             }
-            return statement.executeUpdateDelete()
+            statement.executeUpdateDelete()
         } catch (e: SQLiteConstraintException) {
             throw SqlConstraintException(e.javaClass.simpleName)
         } finally {

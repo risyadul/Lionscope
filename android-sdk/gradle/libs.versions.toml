@@ -31,6 +31,10 @@ rxandroid2 = "2.1.1"
 coroutines = "1.8.1"
 # compileOnly in both SDK artifacts (Lionscope.trackDatabase): the app brings its own Room. Only 2.7.x is verified.
 room = "2.7.2"
+# compileOnly in the debug SDK (detected via bytecode hook; app brings its own image loader).
+glide = "4.16.0"
+coil2 = "2.7.0"
+coil3 = "3.0.4"
 # Sample app only: Room's annotation processor (the storage inspector demo, StorageActivity) and WorkManager library DB fixture.
 ksp = "2.2.0-2.0.2"
 work = "2.9.0"
@@ -70,6 +74,10 @@ room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
+glide = { module = "com.github.bumptech.glide:glide", version.ref = "glide" }
+coil2 = { module = "io.coil-kt:coil", version.ref = "coil2" }
+coil2-base = { module = "io.coil-kt:coil-base", version.ref = "coil2" }
+coil3-core = { module = "io.coil-kt.coil3:coil-core-android", version.ref = "coil3" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 
 [plugins]
