@@ -43,6 +43,15 @@ class HotPackageReportTest {
             HotPackageReport.DEFAULT_PACKAGE_BUCKET,
             HotPackageReport.extractPackageBucket("TopLevel.run()V"),
         )
+        // Compact v2 labels without parameter descriptors also extract the exact same package bucket.
+        assertEquals(
+            "com.contentsquare.core",
+            HotPackageReport.extractPackageBucket("com.contentsquare.core.statemanager.SdkState.getMode"),
+        )
+        assertEquals(
+            "okhttp3.internal",
+            HotPackageReport.extractPackageBucket("okhttp3.internal.http.BridgeInterceptor.intercept"),
+        )
     }
 
     @Test
@@ -193,5 +202,25 @@ class HotPackageReportTest {
 
         // Failures from Log.i must be contained and never escape into the host app.
         HotPackageReport.logToLogcat(report) { _, _ -> throw RuntimeException("logcat unavailable") }
+    }
+
+    @Test
+    fun flagsLabelTableTruncationInFormattedHeader() {
+        val acc = HotPackageAccumulator()
+        val resolver = MethodLabelResolver { id ->
+            if (id == 1) ResolvedMethod("com.example.shop.HomeVm.load", "com.example.shop") else null
+        }
+        acc.record(1, deltaCount = 10L, deltaTotalNs = 1_000_000L, resolver = resolver, appPackage = "com.example.shop")
+        acc.record(2, deltaCount = 5L, deltaTotalNs = 500_000L, resolver = resolver, appPackage = "com.example.shop")
+
+        val untruncated = acc.buildReport(probeNsPerCall = 4.0, scopeName = "extended", labelTableTruncated = false)!!
+        assertFalse(untruncated.labelTableTruncated)
+        assertFalse(untruncated.formatLines().first().contains("labelTable=truncated"))
+
+        val truncated = acc.buildReport(probeNsPerCall = 4.0, scopeName = "extended", labelTableTruncated = true)!!
+        assertTrue(truncated.labelTableTruncated)
+        val header = truncated.formatLines().first()
+        assertTrue("Expected unresolved=5 in: $header", header.contains("unresolved=5"))
+        assertTrue("Expected labelTable=truncated in: $header", header.contains("labelTable=truncated"))
     }
 }

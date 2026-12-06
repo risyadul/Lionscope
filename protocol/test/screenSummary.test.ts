@@ -1866,6 +1866,75 @@ describe('review regression tests (bugs 1-6 and nits 7-10)', () => {
     });
     expect(estVsync.jank.notes.some((n) => n.includes('HW_VSYNC') && n.includes('16.67 ms'))).toBe(true);
   });
+
+  it('flags unresolved #<id> method spans and methodStats rows in summary notes', () => {
+    const summary = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { apiLevel: 36, protocolVersion: 16, packageName: 'com.example.shop' },
+      spans: [
+        makeSpan(1, { kind: 'method', name: '#-12345', durNs: (12n * MS).toString() }),
+        makeSpan(2, {
+          kind: 'method',
+          name: 'com.example.shop.HomeVm.load',
+          lib: 'com.example.shop',
+          durNs: (8n * MS).toString(),
+        }),
+      ],
+      methodStats: {
+        visit: 1,
+        truncated: false,
+        rows: [
+          {
+            lib: UNKNOWN_LIBRARY_LABEL,
+            method: '#-12345',
+            count: 4,
+            totalNs: (15n * MS).toString(),
+            maxNs: (12n * MS).toString(),
+          },
+          {
+            lib: UNKNOWN_LIBRARY_LABEL,
+            method: '#999',
+            count: 2,
+            totalNs: (5n * MS).toString(),
+            maxNs: (3n * MS).toString(),
+          },
+        ],
+      },
+    });
+    assertSummaryInvariants(summary);
+    const note = summary.notes.find((n) => n.code === 'method_labels_unresolved');
+    expect(note).toBeDefined();
+    expect(note!.message).toContain('1 method span');
+    expect(note!.message).toContain('2 methodStats rows');
+    expect(note!.message).toContain('truncated');
+
+    const resolvedOnly = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { apiLevel: 36, protocolVersion: 16, packageName: 'com.example.shop' },
+      spans: [
+        makeSpan(1, {
+          kind: 'method',
+          name: 'com.example.shop.HomeVm.load',
+          lib: 'com.example.shop',
+          durNs: (8n * MS).toString(),
+        }),
+      ],
+      methodStats: {
+        visit: 1,
+        truncated: false,
+        rows: [
+          {
+            lib: 'com.example.shop',
+            method: 'com.example.shop.HomeVm.load',
+            count: 1,
+            totalNs: (8n * MS).toString(),
+            maxNs: (8n * MS).toString(),
+          },
+        ],
+      },
+    });
+    expect(resolvedOnly.notes.some((n) => n.code === 'method_labels_unresolved')).toBe(false);
+  });
 });
 
 describe('async spans excluded from main-thread self time (#127)', () => {

@@ -285,7 +285,7 @@ injected, so a later agent can call the same bodies.
   With 118 765 instrumented methods (agreed skip list), about 1.6 colliding pairs are expected; a collision
   merges two methods' statistics. Labels never travel with the call: the plugin writes an id → label table at
   build time, and the SDK resolves labels from the plugin-generated table on its sender thread at encode time,
-  never on the probe hot path (falling back to `"#<signed-int>"`, matching column 1 of `method-labels.tsv`,
+  never on the probe hot path (falling back to `"#<signed-int>"`, matching the id field of `M` rows in `method-labels.tsv`,
   with `lib: "unknown"` in `methodStats` and `lib` omitted on spans when no resolver is registered).
 
 ### SDK recorder

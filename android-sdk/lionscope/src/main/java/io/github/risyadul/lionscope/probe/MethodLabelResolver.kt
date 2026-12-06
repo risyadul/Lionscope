@@ -18,18 +18,21 @@ internal data class ResolvedMethod(
  * <p>[AssetMethodLabelResolver] supplies the plugin-packaged Android asset (`assets/lionscope/method-labels.tsv`,
  * DEFLATE-compressed in the APK by AGP) behind this seam. When no resolver is registered (or the asset is
  * missing/corrupt, or an id is absent),
- * the recorder falls back to [MethodLabelResolver.unresolvedMethodName] (`"#<signed-int>"`, matching column 1 of
- * `method-labels.tsv`), [MethodLabelResolver.UNKNOWN_LIBRARY] (`"unknown"`) for `methodStats.rows[].lib`, and
+ * the recorder falls back to [MethodLabelResolver.unresolvedMethodName] (`"#<signed-int>"`, matching the id field of
+ * `M` rows in `method-labels.tsv`), [MethodLabelResolver.UNKNOWN_LIBRARY] (`"unknown"`) for `methodStats.rows[].lib`, and
  * omits `span.lib`.
  */
 internal fun interface MethodLabelResolver {
     fun resolve(methodId: Int): ResolvedMethod?
 
+    /** True when the backing method-label table was truncated under its entry or character budget. */
+    fun isTruncated(): Boolean = false
+
     companion object {
         /** Matches `UNKNOWN_LIBRARY_LABEL` in `protocol/src/insights/screenSummary.ts`. */
         const val UNKNOWN_LIBRARY = "unknown"
 
-        /** Deterministic fallback for unresolved 32-bit method ids, matching `method-labels.tsv` column 1. */
+        /** Deterministic fallback for unresolved 32-bit method ids, matching the id field of `M` rows in `method-labels.tsv`. */
         fun unresolvedMethodName(methodId: Int): String = "#$methodId"
     }
 }

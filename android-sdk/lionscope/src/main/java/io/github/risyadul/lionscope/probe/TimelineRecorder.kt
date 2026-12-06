@@ -1034,6 +1034,7 @@ internal class TimelineRecorder(
         val report = sessionHotPackages.buildReport(
             probeNsPerCall = probeNsPerCall,
             scopeName = scopeName,
+            labelTableTruncated = resolver?.isTruncated() == true,
         )
         sessionHotPackages.clear()
         if (report != null) {

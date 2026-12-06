@@ -293,6 +293,14 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Fixed
 
+- Method-label asset truncation on large apps (`#126`): compacts `assets/lionscope/method-labels.tsv` to deterministic
+  `v2` TSV with interned library, package, and class tables, drops parameter descriptors when a method name is not
+  overloaded among probed methods in its class (keeping full descriptors on overloads), orders rows by retention
+  priority (app methods, then precise-probed library methods, then coarse-probed library methods), keeps the interned
+  representation in `AssetMethodLabelResolver` with a 32 Mi-char retained budget so a full 250 000-method table fits
+  cleanly in memory while still reading legacy `v1` files, enforces priority eviction (coarse library before precise
+  library before app) under both entry and character budgets when truncated, and flags truncation/unresolved labels in
+  the session-end hot-package report (`labelTable=truncated`) and per-screen summary notes (`method_labels_unresolved`).
 - Per-screen summary and SDK spans (`#127`): propagate the optional `async: true` flag on Protocol 16 `spans` messages
   for asynchronous spans (`GlideImageTracker`, `Coil2ImageTracker`, `Coil3ImageTracker`, worker-thread `ApiSpanTracker`,
   and any caller recording with `async = true`), exclude non-blocking main-thread async spans (including legacy pre-flag
