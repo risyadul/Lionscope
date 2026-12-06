@@ -224,9 +224,11 @@ export class SdkBridge {
       onClose: () => {
         this.pending.delete(entry);
         if (this.active !== entry || this.stopped) return;
+        const closingLinkId = this.current.linkGeneration ?? 0;
         this.active = null;
         this.release();
         this.options.store.http.linkClosed(link);
+        this.options.store.spans.clearPendingHttpRefs(closingLinkId);
         this.update({ connected: false, framesActive: false, protocolVersion: null, network: null });
         this.options.onLiveLink?.(null, null);
       },
@@ -242,9 +244,11 @@ export class SdkBridge {
     for (const entry of this.pending) entry.link.close('no_session');
     this.pending.clear();
     const active = this.active;
+    const activeLinkId = this.current.linkGeneration ?? 0;
     this.active = null;
     this.release();
     this.options.store.http.end();
+    if (active) this.options.store.spans.clearPendingHttpRefs(activeLinkId);
     active?.link.close('no_session');
     this.current = {
       ...this.current,
@@ -294,9 +298,13 @@ export class SdkBridge {
     // The app reconnected (or restarted): the screen span and gfxinfo pause carry over to the new link.
     previous?.link.close();
     this.linkedOnce = true;
-    const linkGeneration = (this.status.linkGeneration ?? 0) + 1;
+    const previousLinkId = this.current.linkGeneration ?? 0;
+    const linkGeneration = previousLinkId + 1;
     // Calls still open on the old link get no response anymore.
-    if (previous) this.options.store.http.linkClosed(previous.link);
+    if (previous) {
+      this.options.store.http.linkClosed(previous.link);
+      this.options.store.spans.clearPendingHttpRefs(previousLinkId);
+    }
     this.clockAnchorMapper.clear();
     if (entry.link.protocolVersion >= DEVICE_PROTOCOL_V16 && entry.hello.anchor) {
       this.clockAnchorMapper.update(entry.hello.anchor);
@@ -446,7 +454,10 @@ export class SdkBridge {
             isV16 && message.startup === true
               ? Math.min(this.toLaptop(message.ts), this.options.now())
               : this.sessionTime(message.ts);
-          this.options.store.http.request(link, ts, message, link.protocolVersion);
+          const serverHttpId = this.options.store.http.request(link, ts, message, link.protocolVersion);
+          if (isV16 && serverHttpId !== null) {
+            this.options.store.spans.linkHttpExchange(linkId, message.id, serverHttpId);
+          }
         }
         return;
       }

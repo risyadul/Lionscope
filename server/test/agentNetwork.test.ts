@@ -422,4 +422,87 @@ describe('status network section', () => {
       startup: true,
     });
   });
+
+  it('applies ADR 0004 Network bodies permission to pre-session startup exchanges', async () => {
+    const startedAt = V7_SESSION.startedAt ?? T0;
+    const coldNow = startedAt + 2_000;
+    const startupTs = startedAt - 12_000;
+    const startupExchange = exchange(77, startupTs, {
+      method: 'POST',
+      url: 'https://api.example.com/v1/bootstrap',
+      status: 201,
+      requestSize: 24,
+      responseSize: 28,
+      lib: 'com.squareup.okhttp3:okhttp',
+      startup: true,
+    });
+    const startupDetail: HttpExchangeDetail = {
+      ...startupExchange,
+      protocol: 'h2',
+      originalValues: true,
+      requestComplete: true,
+      requestHeaders: [['Content-Type', 'application/json']],
+      responseHeaders: [['Content-Type', 'application/json']],
+      requestBody: {
+        size: 24,
+        contentType: 'application/json',
+        text: '{"startupSecret":"req1"}',
+        truncated: false,
+        omitted: null,
+      },
+      responseBody: {
+        size: 28,
+        contentType: 'application/json',
+        text: '{"startupToken":"res1-val"}',
+        truncated: false,
+        omitted: null,
+      },
+    };
+    const fake = fakeAgent(
+      { http: [startupExchange] },
+      { session: { ...V7_SESSION, sdk: { ...V7_SESSION.sdk!, protocolVersion: 16 } }, now: coldNow },
+    );
+    fake.httpDetails.set(startupExchange.id, startupDetail);
+
+    const listed = await run(fake, 'get_network', {}, { networkBodies: false });
+    expect(listed.bodiesAvailable).toBe(false);
+    expect(listed.exchanges).toHaveLength(1);
+    expect(listed.exchanges[0]).toMatchObject({
+      id: 77,
+      startup: true,
+      lib: 'com.squareup.okhttp3:okhttp',
+    });
+
+    const hidden = await run(fake, 'get_network_request', { id: 77 }, { networkBodies: false });
+    expect(hidden).toMatchObject({
+      id: 77,
+      startup: true,
+      bodies: BODIES_HIDDEN,
+      requestBody: {
+        size: 24,
+        contentType: 'application/json',
+        captured: true,
+        truncated: false,
+        omitted: null,
+      },
+      responseBody: {
+        size: 28,
+        contentType: 'application/json',
+        captured: true,
+        truncated: false,
+        omitted: null,
+      },
+    });
+    expect(JSON.stringify(hidden)).not.toContain('startupSecret');
+    expect(JSON.stringify(hidden)).not.toContain('startupToken');
+
+    const shown = await run(fake, 'get_network_request', { id: 77 }, { networkBodies: true });
+    expect(shown).toMatchObject({
+      id: 77,
+      startup: true,
+      bodies: BODIES_UNTRUSTED,
+      requestBody: startupDetail.requestBody,
+      responseBody: startupDetail.responseBody,
+    });
+  });
 });

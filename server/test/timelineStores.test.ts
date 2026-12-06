@@ -642,6 +642,58 @@ describe('SpanStore eviction, caps and interning', () => {
     );
     expect(mapper.current()).toEqual(initialAnchor);
   });
+
+  it('retroactively links pending api span ref.http when paced startup httpRequest arrives on the same linkId', () => {
+    const mapper = new ClockAnchorMapper(() => OFFSET_MS);
+    const store = new SpanStore({ windowMs: WINDOW_MS, now: () => T0, maxSpans: 4 });
+
+    store.addBatch(
+      1,
+      makeBatch([
+        makeSpan(10, { kind: 'api', name: 'GET /cold', startup: true, ref: { http: 42 } }),
+        makeSpan(11, { kind: 'api', name: 'GET /other', startup: true, ref: { http: 99 } }),
+      ]),
+      mapper,
+      () => null,
+    );
+
+    // Unresolved while the paced startup httpRequest has not arrived yet.
+    expect(store.list().map((s) => ({ id: s.id, ref: s.ref }))).toEqual([
+      { id: 10, ref: undefined },
+      { id: 11, ref: undefined },
+    ]);
+
+    // Wrong linkId never links link 1's span.
+    expect(store.linkHttpExchange(2, 42, 700)).toBe(0);
+    expect(store.list()[0]?.ref).toBeUndefined();
+
+    // Matching linkId + sdkHttpId resolves ref.http in place.
+    expect(store.linkHttpExchange(1, 42, 501)).toBe(1);
+    expect(store.list().map((s) => ({ id: s.id, ref: s.ref }))).toEqual([
+      { id: 10, ref: { http: 501 } },
+      { id: 11, ref: undefined },
+    ]);
+
+    // Clearing pending waiters on link close prevents late linking.
+    store.clearPendingHttpRefs(1);
+    expect(store.linkHttpExchange(1, 99, 502)).toBe(0);
+    expect(store.list()[1]?.ref).toBeUndefined();
+
+    // Evicting unresolved spans by cap also cleans up their waiter entries.
+    store.addBatch(
+      2,
+      makeBatch([makeSpan(20, { kind: 'api', name: 'GET /evict-me', ref: { http: 77 } })]),
+      mapper,
+      () => null,
+    );
+    store.addBatch(
+      2,
+      makeBatch([makeSpan(21), makeSpan(22), makeSpan(23), makeSpan(24)]),
+      mapper,
+      () => null,
+    );
+    expect(store.linkHttpExchange(2, 77, 900)).toBe(0);
+  });
 });
 
 describe('MethodStatsStore eviction, replacement, byte cap and interning', () => {
