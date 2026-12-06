@@ -1290,25 +1290,25 @@ describe('screen summary and timeline agent tools', () => {
   });
 });
 
+function makeFakeSdkLink(protocolVersion = DEVICE_PROTOCOL_V16): SdkLink {
+  return {
+    protocolVersion,
+    mode: 'session',
+    proven: true,
+    sendConfig: () => undefined,
+    sendMocks: () => undefined,
+    inspect: () => Promise.reject(new Error('unused')),
+    setViewProperty: () => Promise.reject(new Error('unused')),
+    revertViewProperties: () => Promise.reject(new Error('unused')),
+    storage: () => Promise.reject(new Error('unused')),
+    close: () => undefined,
+  };
+}
+
 describe('HTTP /api/screens/visits…, MCP, and lionscope query integration', () => {
   let server: LionscopeServer;
   let port: number;
   let sdkHandler: SdkLinkHandler;
-
-  function makeFakeSdkLink(): SdkLink {
-    return {
-      protocolVersion: DEVICE_PROTOCOL_V16,
-      mode: 'session',
-      proven: true,
-      sendConfig: () => undefined,
-      sendMocks: () => undefined,
-      inspect: () => Promise.reject(new Error('unused')),
-      setViewProperty: () => Promise.reject(new Error('unused')),
-      revertViewProperties: () => Promise.reject(new Error('unused')),
-      storage: () => Promise.reject(new Error('unused')),
-      close: () => undefined,
-    };
-  }
 
   beforeAll(async () => {
     const now = Date.now();
@@ -1699,6 +1699,210 @@ describe('HTTP /api/screens/visits…, MCP, and lionscope query integration', ()
       expect(tlRes.value.spans[1].http.responseBody.text).toBe('{"items":[1,2,3]}');
     } finally {
       spy.mockRestore();
+    }
+  });
+});
+
+describe('recorded api spans preferred over wall-clock fallback (#108)', () => {
+  it('places a span-linked exchange by its recorded api span instead of wall-clock fallback and keeps fallback for unlinked exchanges', async () => {
+    const adb = new FakeAdb((args) => {
+      if (args[0] === 'devices') return fixture('adb-devices.txt');
+      if (args.includes('shell')) {
+        const cmd = args.at(-1) ?? '';
+        if (cmd.includes('pidof')) return '2345\n';
+        if (cmd.includes('getconf CLK_TCK')) return '100\n';
+        if (cmd.includes('cpu/possible')) return '0-3\n';
+        if (cmd.includes('date +%s%3N')) return `${Date.now()}\n`;
+        if (cmd.includes('ro.build.version.sdk')) return '36\n';
+      }
+      return '';
+    });
+
+    const server = createLionscopeServer({
+      port: 0,
+      devicePort: 0,
+      adb,
+      emulatorHost: noEmulatorHost(),
+      dashboardDir: '/nonexistent/dist',
+      allowDeviceControl: false,
+      allowNetworkBodies: true,
+      allowStorageRead: true,
+      allowStorageWrite: false,
+    });
+    const port = (await server.listen()).port;
+    try {
+      await server.manager.refreshDevices();
+      await server.manager.startSession('emulator-5554', PKG);
+      for (let i = 0; i < 40 && !server.manager.storageTarget()?.ready; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      // Let the session wall clock advance slightly so all simulated timestamps lie cleanly inside [startedAt, now].
+      const t0 = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      const link = makeFakeSdkLink();
+      const hello: SdkHello = {
+        type: 'hello',
+        protocolVersion: DEVICE_PROTOCOL_V16,
+        sdkVersion: '0.15.0',
+        packageName: PKG,
+        processName: PKG,
+        pid: 2345,
+        apiLevel: 36,
+        deviceWallMs: t0,
+        refreshRateHz: 60,
+        anchor: { monoNs: '6000000000000', wallMs: t0 },
+      };
+      const activeSession = (
+        server.manager as unknown as {
+          session: {
+            attachSdk: (hello: SdkHello, link: SdkLink, verified: boolean, proven: boolean) => SdkLinkHandler;
+          };
+        }
+      ).session;
+      const sdkHandler = activeSession.attachSdk(hello, link, true, true);
+      const send = (message: SdkLinkMessage) => sdkHandler.onMessage(message);
+
+      // Visit 1: wall [t0 + 10, t0 + 30), mono [6000.01s, 6000.03s).
+      // Visit 2: wall [t0 + 30, ongoing), mono [6000.03s, ongoing).
+      send({
+        type: 'screen',
+        ts: t0 + 10,
+        screen: HOME_SCREEN,
+        visit: 1,
+        monoNs: '6000010000000',
+      });
+      send({
+        type: 'screen',
+        ts: t0 + 30,
+        screen: CART_SCREEN,
+        visit: 2,
+        monoNs: '6000030000000',
+      });
+
+      // Exchange #10 has wall-clock `ts` skewed into Visit 2 (t0 + 35), but its recorded background
+      // `api` span has monotonic `startNs` inside Visit 1 (6000.015s) and omits `visit` per ADR 0005.
+      send({
+        type: 'httpRequest',
+        id: 10,
+        ts: t0 + 35,
+        method: 'GET',
+        url: 'https://api.example.com/v1/catalog?page=1',
+        headers: [],
+        body: null,
+        dropped: 0,
+        mockId: null,
+        lib: 'com.vendor:catalog',
+      });
+      send({
+        type: 'httpResponse',
+        id: 10,
+        ts: t0 + 45,
+        status: 200,
+        protocol: 'h2',
+        headersMs: 4,
+        durationMs: 10,
+        headers: [],
+        body: null,
+        error: null,
+      });
+
+      // Exchange #11 has NO `api` span (falls back to wall-clock matching in Visit 2 at t0 + 40).
+      send({
+        type: 'httpRequest',
+        id: 11,
+        ts: t0 + 40,
+        method: 'GET',
+        url: 'https://api.example.com/v1/cart',
+        headers: [],
+        body: null,
+        dropped: 0,
+        mockId: null,
+      });
+      send({
+        type: 'httpResponse',
+        id: 11,
+        ts: t0 + 48,
+        status: 200,
+        protocol: 'h2',
+        headersMs: 3,
+        durationMs: 8,
+        headers: [],
+        body: null,
+        error: null,
+      });
+
+      send({
+        type: 'spans',
+        anchor: { monoNs: '6000045000000', wallMs: t0 + 45 },
+        seq: 1,
+        dropped: 0,
+        spans: [
+          {
+            id: 1,
+            kind: 'api',
+            name: 'GET /v1/catalog',
+            lib: 'com.vendor:catalog',
+            thread: 4120,
+            startNs: '6000015000000',
+            durNs: '10000000',
+            ref: { http: 10 },
+          },
+        ],
+      });
+
+      const visit1Summary = JSON.parse(
+        (await httpRequest(port, '/api/screens/visits/1/summary')).body,
+      ) as Json;
+      expect(visit1Summary.network.requestCount).toBe(1);
+      expect(visit1Summary.network.sources).toEqual(expect.arrayContaining(['sdk_spans', 'sdk_http']));
+      expect(visit1Summary.network.confidence).toBe('approximate');
+      expect(visit1Summary.network.notes.some((n: string) => n.includes('matched by wall clock'))).toBe(
+        false,
+      );
+      expect(visit1Summary.requests).toHaveLength(1);
+      expect(visit1Summary.requests[0]).toMatchObject({
+        method: 'GET',
+        url: 'https://api.example.com/v1/catalog?page=1',
+        lib: 'com.vendor:catalog',
+      });
+
+      const visit1Timeline = JSON.parse(
+        (await httpRequest(port, '/api/screens/visits/1/timeline')).body,
+      ) as Json;
+      expect(visit1Timeline.spans).toHaveLength(1);
+      expect(visit1Timeline.spans[0]).toMatchObject({
+        kind: 'api',
+        name: 'GET /v1/catalog',
+        lib: 'com.vendor:catalog',
+        thread: 4120,
+        attribution: 'during_visit',
+        ownWork: false,
+        confidence: 'approximate',
+        ref: { http: visit1Summary.requests[0].id },
+        http: {
+          id: visit1Summary.requests[0].id,
+          url: 'https://api.example.com/v1/catalog?page=1',
+          status: 200,
+        },
+      });
+
+      // Visit 2 must NOT double-count exchange #10 via wall-clock fallback, and MUST still match #11.
+      const visit2Summary = JSON.parse(
+        (await httpRequest(port, '/api/screens/visits/2/summary')).body,
+      ) as Json;
+      expect(visit2Summary.network.requestCount).toBe(1);
+      expect(visit2Summary.requests).toHaveLength(1);
+      expect(visit2Summary.requests[0].url).toBe('https://api.example.com/v1/cart');
+      expect(visit2Summary.network.notes.some((n: string) => n.includes('matched by wall clock'))).toBe(true);
+
+      const visit2Timeline = JSON.parse(
+        (await httpRequest(port, '/api/screens/visits/2/timeline?kind=api')).body,
+      ) as Json;
+      expect(visit2Timeline.spans).toHaveLength(0);
+    } finally {
+      await server.close();
     }
   });
 });
