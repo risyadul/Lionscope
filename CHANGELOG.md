@@ -8,6 +8,19 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Automatic Room 2.x database registration (`#80`, ADR 0005): registers `RoomBuildHook` in the Gradle plugin's shared
+  hook pass to inject an exit hook on `androidx.room.RoomDatabase$Builder.build()` (gated by
+  `lionscope.storage.autoRegister`, hooked on Room 2.5–2.8 and runtime-verified on Room 2.7.2, with Room 3
+  `androidx.room3` left unhooked and reported in `lionscopeReport<Variant>`); implements `RoomHooks.built(Object)` and
+  `RoomAutoRegister` in the debug SDK (keeping Room `compileOnly` and `lionscope-noop` ABI parity) with instance- and
+  name-keyed `DatabaseRegistry` deduplication so manual `Lionscope.trackDatabase(name, db)` wins (keeping `lib = null`
+  so manual registrations stay writable and never evicted, and shifting colliding auto instances to `#N`), pruning of
+  collected/closed auto entries on rebuild, generated names for in-memory (`<ClassName> (in-memory)`) and duplicate
+  file/driver databases (`#2`, `#3`), `unsupported:driver` for `SQLiteDriver` (`setDriver`) databases, app-first
+  32-database cap with `untracked` overflow count on protocol 16 links (16 on older links), and library database
+  attribution (`lib`, `status: ok`, read-only in v1 with `read_only:library` writes); updates the dashboard's Storage
+  view with library labels, read-only database/query indicators, and the `N more databases not tracked` notice. See
+  [Storage](docs/features/storage.md), [The SDK](docs/sdk.md), and [Known limitations](docs/limitations.md).
 - Linked async `api` spans for captured OkHttp exchanges and `api` span hardening (`#108`, ADR 0005): emits an async
   `api` span (`METHOD /path` without host, query or body, `lib`, `ref.http`, `startup`, and `Trace.beginAsyncSection` /
   `endAsyncSection` on API 29+) from `LionscopeOkHttpInterceptor` (covering sync `execute()`, async `enqueue()`,

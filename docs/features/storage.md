@@ -32,23 +32,57 @@ through the profiling session's SDK link, so start a session first. A link witho
 
 ## Registering a database
 
-Prefs files are found on their own. A Room database is read only once the app registers the instance it uses:
+Prefs files are found on their own. With the Lionscope Gradle plugin (`io.github.risyadul.lionscope`, unreleased)
+applied, Room 2.x databases are registered automatically as soon as `RoomDatabase.Builder.build()` runs — including
+apps with multiple databases, in-memory databases, and databases created inside third-party libraries such as
+WorkManager — with no per-database setup code (`lionscope { storage { autoRegister.set(false) } }` disables the hook).
+
+- **Naming and rebuilds.** Automatic registration uses the open helper's database file name
+  (`db.openHelper.databaseName`, such as `shop.db`). In-memory databases get `<ClassName> (in-memory)` (stripping
+  Room's `_Impl` suffix). Additional live instances sharing a file or class name receive `#2`, `#3`, … suffixes.
+  Collected auto entries are pruned and closed auto entries built under the same base name are reused, so rebuilding
+  the same database repeatedly stays on its original name instead of growing `#N` entries or starving the cap.
+- **Manual calls still work and win.** Without the plugin, or when you want a custom display name, register an
+  instance explicitly:
 
 ```kotlin
 val db = Room.databaseBuilder(context, ShopDatabase::class.java, "shop.db").build()
 Lionscope.trackDatabase("shop.db", db)
 ```
 
-The no-op artifact has the same call, so release builds need no change. Lionscope keeps the instance only weakly
-(a database the app dropped lists as `unsupported:closed`), up to 32 of them on device protocol 16 links (16 on
-older links); registering a name again replaces it. A database opened through a `SQLiteDriver` (Room 2.7
-`setDriver`) lists as `unsupported:driver`.
+Registration is keyed by instance as well as name: calling `Lionscope.trackDatabase(name, db)` for a database the
+plugin already registered replaces the automatic entry so your name wins, the instance is listed once, and it stays
+app-owned (`lib = null`, writable and never evicted). Calling it with a name held by a different live auto-registered
+instance shifts that auto instance to the next `#N` name (or counts it in `untracked` when full); registering a manual
+name again replaces that manual entry. The no-op artifact has the same call, so release builds need no change.
+
+- **Capacity and `untracked`.** Lionscope keeps instances weakly (a database the app closed or dropped lists as
+  `unsupported:closed`), up to 32 databases on device protocol 16 links (16 on older links), filling app databases
+  first: when full, a new app database evicts the most recently registered library database. Databases beyond the cap
+  are omitted from the listing and counted in `untracked` on protocol 16 links (shown in the dashboard as
+  `N more databases not tracked`).
+- **Library databases (read-only in v1).** A database whose class belongs to a third-party library in the plugin's
+  library table lists with `status: "ok"` and its Maven coordinate in `lib` (for example
+  `androidx.work:work-runtime`). You can inspect its tables and run `SELECT` queries in the Query console or via
+  `query_storage_sql`, while row edits and write SQL are refused with `read_only:library` (table schemas report
+  `readOnly: "library"` on protocol 16 links and `unsupported:library` on older links). Automatic library attribution
+  uses the longest package prefix from `LionscopeLibraries`, so an app database placed in a package that an external
+  dependency also uses can be marked library and read-only; registering it explicitly with
+  `Lionscope.trackDatabase(name, db)` keeps it app-owned and writable.
+- **Driver and Room 3 databases.** A Room 2.7+ database built with `setDriver` (`SQLiteDriver`) has no
+  `SupportSQLiteOpenHelper`; it is registered under its class name and listed as `unsupported:driver`. Room 3
+  (`androidx.room3`) lives in a separate package and always uses a `SQLiteDriver`: it is not hooked in v1 (no error,
+  nothing registered, and the plugin's build report notes that Room 3 was found and not hooked). Databases opened
+  directly with `SQLiteDatabase` or `SQLiteOpenHelper` without Room are not registered.
 
 ## Where it was proven
 
-Runtime-verified on an Android emulator with API 28 and Room 2.7.2 (the sample app's versions). Android 15/16
-(API 35/36), physical devices (such as HyperOS) and Room 2.6.x have not been verified yet: treat them as unproven
-until they are.
+Storage edits were runtime-verified on an Android emulator with API 28 and Room 2.7.2 (the sample app's versions).
+Automatic Room registration is hooked on Room 2.5–2.8 (verified in plugin bytecode/TestKit tests) and runtime-verified
+on Room 2.7.2 on Android emulators at API 28 and API 36 (`list_storage`, schema reads, library attribution and
+`read_only:library` write refusal, `unsupported:driver`, manual-name precedence, repeated database rebuilds, and the
+32-database cap with `untracked`). Storage edits on Android 15/16 (API 35/36), physical devices (such as HyperOS), and
+Room 2.6.x runtime runs have not been verified yet: treat them as unproven until they are.
 
 ## What it does to the app
 

@@ -117,9 +117,18 @@ excludeHosts(...) } }`. On protocol 16 links `lib` attribution uses Retrofit's `
   bytecode APM plugin (such as Firebase Performance) is applied before Lionscope and instruments
   `URL.openConnection()`/`openStream()` first, Lionscope skips those already-instrumented sites to avoid
   double-wrapping and lists them under missed call sites in `lionscopeReport<Variant>`.
-- **Storage edits are checked on API 28 and Room 2.7.2 only.** Other API levels, physical devices and Room 2.6.x
-  have not been tried. Tables in a deferred foreign key are read-only, and edits are refused while the app leaves
-  `PRAGMA defer_foreign_keys` on; any Lionscope read or edit switches that pragma off (see
+- **Storage scope, Room 3, driver databases, and library attribution.** Storage edits are checked on API 28 and Room
+  2.7.2 only (other API levels, physical devices and Room 2.6.x runtime runs have not been tried; automatic Room
+  registration is hooked on Room 2.5–2.8 and runtime-verified on Room 2.7.2 on API 28 and API 36 emulators). Room 3
+  (`androidx.room3`) and Room 2.7+ databases built with `setDriver` (`SQLiteDriver`) are not supported in v1: Room 3 is
+  left unhooked and reported in the plugin's build report with no error, and `setDriver` databases are listed as
+  `unsupported:driver`. Databases opened directly with `SQLiteDatabase` or `SQLiteOpenHelper` without Room are not
+  registered. Library-owned Room 2.x databases (such as WorkManager's) are read-only in v1 (`read_only:library`).
+  Automatic library attribution uses the longest package prefix from `LionscopeLibraries`, so an app database in a
+  package an external dependency also uses can be marked as a library database and read-only; registering it explicitly
+  with `Lionscope.trackDatabase(name, db)` keeps it app-owned, writable, and non-evictable. Tables in a deferred
+  foreign key are read-only, and edits are refused while the app leaves `PRAGMA defer_foreign_keys` on; any Lionscope
+  read or edit switches that pragma off (see
   [Storage](features/storage.md#editing)).
 - **App startup classification, cross-source linking, and phase granularity depend on the source and Android API.**
   Without the SDK, an activity `Start proc`, or an attached `am start -W`, an ADB `Displayed` line cannot distinguish
