@@ -462,10 +462,11 @@ dependencies {
     implementation(libs.rxjava2)
     implementation(libs.rxandroid2)
     implementation(libs.coroutines.android)
-    // The storage inspector demo (StorageActivity): a Room database registered with Lionscope.trackDatabase.
+    // The storage inspector demo (StorageActivity): Room databases auto-registered by the Gradle plugin (plus a manual alias and WorkManager library database).
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
+    implementation(libs.work.runtime)
 
     if ("firebase-perf" in sampleCompatPlugins) {
         debugImplementation(platform("com.google.firebase:firebase-bom:${compatVer("firebaseBom")}"))

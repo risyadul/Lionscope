@@ -133,4 +133,60 @@ describe('SQL workbench', () => {
     rerender(<StorageQuery key="new-link" {...props} />);
     expect(screen.getByRole('button', { name: 'History 0' })).toBeTruthy();
   });
+
+  it('hides the write warning note and skips pre-answer onMutation for library databases', async () => {
+    let resolveQuery: ((value: StorageResponse) => void) | null = null;
+    const query = vi.fn(
+      () =>
+        new Promise<StorageResponse>((resolve) => {
+          resolveQuery = resolve;
+        }),
+    );
+    const unused = async (): Promise<StorageResponse> => ({ ok: false, code: 'failed', message: 'Unused' });
+    const storage: StorageRequests = { query, list: unused, read: unused, write: unused, audit: unused };
+    const onMutation = vi.fn();
+    render(
+      <StorageQuery
+        storage={storage}
+        databases={[
+          { name: 'shop.db', status: 'ok' },
+          { name: 'androidx.work.workdb', status: 'ok', lib: 'androidx.work:work-runtime', auto: true },
+        ]}
+        target={target}
+        initialDatabase="androidx.work.workdb"
+        initialTable="WorkSpec"
+        canWrite={true}
+        isRunning={true}
+        outcomes={[]}
+        onMutation={onMutation}
+      />,
+    );
+
+    const editor = screen.getByRole('textbox', { name: /SQL editor/ });
+    fireEvent.change(editor, { target: { value: "DELETE FROM WorkSpec WHERE id = '1'" } });
+
+    expect(screen.getByTestId('storage-query-library-note').textContent).toContain(
+      'androidx.work:work-runtime',
+    );
+    expect(screen.queryByText(/Changes matching rows directly/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    expect(query).toHaveBeenCalledOnce();
+    expect(onMutation).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveQuery?.({
+        ok: true,
+        kind: 'query',
+        target,
+        outcome: {
+          opId: 'op-lib-refused',
+          code: 'read_only:library',
+          message: 'Library databases are read-only in v1.',
+          late: false,
+        },
+      });
+    });
+    expect(onMutation).not.toHaveBeenCalled();
+  });
 });

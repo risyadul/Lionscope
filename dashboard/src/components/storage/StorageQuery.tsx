@@ -61,6 +61,7 @@ export function StorageQuery({
   const generation = useRef(0);
   const plan = planStorageSql(sql);
   const needsWrite = typeof plan !== 'string' && !plan.readOnly;
+  const selectedDatabase = databases.find((database) => database.name === name) ?? null;
   const late =
     execution &&
     outcomes.findLast(
@@ -92,7 +93,7 @@ export function StorageQuery({
     setError(null);
     setExecution(null);
     setHistoryOpen(false);
-    if (!parsed.readOnly) onMutation();
+    if (!parsed.readOnly && !selectedDatabase?.lib) onMutation();
     setHistory((entries) =>
       [
         { name, sql: text.trim() },
@@ -105,8 +106,10 @@ export function StorageQuery({
     onBusyChange?.(false);
     if (gen !== generation.current) return;
     if (!response.ok) setError(response.message);
-    else if (response.kind === 'query')
+    else if (response.kind === 'query') {
+      if (!parsed.readOnly && selectedDatabase?.lib && response.outcome.code === 'ok') onMutation();
       setExecution({ name, sql: text.trim(), offsets, outcome: response.outcome });
+    }
   }
 
   function runEditor() {
@@ -159,7 +162,7 @@ export function StorageQuery({
               .filter((database) => database.status === 'ok')
               .map((database) => (
                 <option key={database.name} value={database.name}>
-                  {database.name}
+                  {database.lib ? `${database.name} (${database.lib} · read-only)` : database.name}
                 </option>
               ))}
           </Select>
@@ -212,7 +215,13 @@ export function StorageQuery({
           ))}
         </div>
       )}
-      {needsWrite && (
+      {selectedDatabase?.lib && (
+        <p className="storage-query-note" data-testid="storage-query-library-note">
+          Library database (<code className="mono">{selectedDatabase.lib}</code>) · read-only: SELECT queries
+          work; write SQL is refused.
+        </p>
+      )}
+      {needsWrite && !selectedDatabase?.lib && (
         <p className="storage-query-note">
           Changes matching rows directly. SQL writes do not use compare-and-set and cannot be undone here.
           {!canWrite && ' Write access is off.'}

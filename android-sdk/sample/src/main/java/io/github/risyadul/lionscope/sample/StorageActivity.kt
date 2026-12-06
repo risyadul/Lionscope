@@ -10,6 +10,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import io.github.risyadul.lionscope.Lionscope
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -182,6 +184,17 @@ class StorageActivity : AppCompatActivity(), ScreenName {
             val result = runCatching { getSharedPreferences(StoragePrefsFixture.NAME, Context.MODE_PRIVATE).getInt("count", -1) }
             Log.i(TAG, "app getInt(count) ok=${result.isSuccess} error=${result.exceptionOrNull()?.javaClass?.simpleName}")
         }
+        if (extras.getBoolean("fill40")) {
+            StorageDemo.fillExtra(this, extras.getInt("fillCount", 35))
+            Log.i(TAG, "filled extra databases for cap verification")
+        }
+        if (extras.getBoolean("rebuild40")) {
+            val count = extras.getInt("rebuildCount", 36)
+            Thread({
+                StorageDemo.rebuildRepeatedly(this, count)
+                Log.i(TAG, "rebuilt database $count times")
+            }, "app-rebuild").start()
+        }
     }
 
     /** Another writer moves 100 from account 1 to 2 while a read holds its transaction (it waits until it ends). */
@@ -224,7 +237,12 @@ class StorageActivity : AppCompatActivity(), ScreenName {
     }
 }
 
-/** The demo databases, one instance each per process, registered with Lionscope when first opened. */
+/**
+ * The demo databases, one instance each per process. With the Lionscope Gradle plugin applied, `shop.db`,
+ * `edge.db`, `ShopDatabase (in-memory)`, `DriverDatabase` (`unsupported:driver`) and WorkManager's library
+ * database (`androidx.work.workdb`) register automatically with no per-database setup code; `manual_alias.db`
+ * demonstrates that a manual [Lionscope.trackDatabase] call still works and its name wins.
+ */
 object StorageDemo {
     @Volatile
     private var shop: ShopDatabase? = null
@@ -232,19 +250,51 @@ object StorageDemo {
     /** Held here: Lionscope keeps registered databases only weakly (one the app dropped reads as closed). */
     private var driver: DriverDatabase? = null
     private var edge: EdgeDatabase? = null
+    private var inMemory: ShopDatabase? = null
+    private var manualAlias: EdgeDatabase? = null
+    private var rebuilt: EdgeDatabase? = null
+    private val extraDatabases = ArrayList<ShopDatabase>()
 
     fun edge(context: Context): EdgeDatabase {
         shop(context)
         return edge!!
     }
 
+    fun fillExtra(context: Context, count: Int) = synchronized(this) {
+        val appContext = context.applicationContext
+        repeat(count.coerceIn(0, 64)) {
+            extraDatabases += ShopDatabase.buildInMemory(appContext)
+        }
+    }
+
+    fun rebuildRepeatedly(context: Context, count: Int) = synchronized(this) {
+        val appContext = context.applicationContext
+        repeat(count.coerceIn(1, 64)) {
+            rebuilt?.close()
+            rebuilt = null
+            Runtime.getRuntime().gc()
+            val next = EdgeDatabase.build(appContext, "rebuilt.db")
+            // Open and verify the built database so it exercises real Room lifecycle across rebuilds.
+            next.openHelper.writableDatabase
+            rebuilt = next
+        }
+    }
+
     fun shop(context: Context): ShopDatabase = shop ?: synchronized(this) {
         shop ?: ShopDatabase.build(context.applicationContext).also {
+            val appContext = context.applicationContext
             shop = it
-            Lionscope.trackDatabase("shop.db", it)
-            driver = DriverDatabase.build(context.applicationContext).also { db -> Lionscope.trackDatabase("driver.db", db) }
-            edge = EdgeDatabase.build(context.applicationContext).also { db -> Lionscope.trackDatabase("edge.db", db) }
-            StoragePrefsFixture.seedLongKeys(context.applicationContext)
+            edge = EdgeDatabase.build(appContext)
+            inMemory = ShopDatabase.buildInMemory(appContext)
+            driver = DriverDatabase.build(appContext)
+            manualAlias = EdgeDatabase.build(appContext, "manual_source.db").also { db ->
+                Lionscope.trackDatabase("manual_alias.db", db)
+            }
+            if (!WorkManager.isInitialized()) {
+                runCatching { WorkManager.initialize(appContext, Configuration.Builder().build()) }
+            }
+            runCatching { WorkManager.getInstance(appContext) }
+            StoragePrefsFixture.seedLongKeys(appContext)
         }
     }
 }

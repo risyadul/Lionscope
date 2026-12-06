@@ -1300,4 +1300,81 @@ describe('Storage tab', () => {
     await h.answer(schemaOf('shop.db', ['item', 'order_line']));
     expect(screen.getByRole('button', { name: 'order_line' })).toBeTruthy();
   });
+
+  it('shows library database label, read-only state, and untracked notice', async () => {
+    const h = setup('read_write');
+    fireEvent.click(screen.getByRole('button', { name: 'Load storage' }));
+    await h.answer({
+      ok: true,
+      kind: 'list',
+      target: TARGET,
+      prefs: [],
+      prefsTruncated: false,
+      databases: [
+        { name: 'shop.db', status: 'ok', auto: true },
+        { name: 'androidx.work.workdb', status: 'ok', lib: 'androidx.work:work-runtime', auto: true },
+      ],
+      untracked: 8,
+    });
+    expect(screen.getByTestId('storage-untracked').textContent).toBe('8 more databases not tracked');
+    expect(screen.getByTestId('storage-browser-untracked').textContent).toBe('8 more databases not tracked');
+
+    const sources = within(screen.getByRole('navigation', { name: 'Storage sources' }));
+    const libButton = sources.getByRole('button', {
+      name: 'Open database androidx.work.workdb (androidx.work:work-runtime, read-only)',
+    });
+    expect(libButton.getAttribute('title')).toBe(
+      'androidx.work.workdb · androidx.work:work-runtime (read-only)',
+    );
+    expect(libButton.textContent).toContain('work-runtime');
+
+    // Opening the library database shows the library banner and expands read-only tables immediately.
+    fireEvent.click(libButton);
+    const schema = schemaOf('androidx.work.workdb', ['WorkSpec']) as Extract<
+      StorageResponse,
+      { kind: 'schema' }
+    >;
+    schema.tables[0]!.readOnly = 'library';
+    await h.answer(schema);
+    expect(screen.getByTestId('storage-library-banner').textContent).toContain('androidx.work:work-runtime');
+    expect(screen.getByRole('button', { name: /^WorkSpec/ })).toBeTruthy();
+
+    // Opening a table page shows the read-only library banner and hides edit buttons.
+    fireEvent.click(screen.getByRole('button', { name: 'Open table WorkSpec' }));
+    const libPage = pageOf('androidx.work.workdb', 'WorkSpec', 'scheduled') as Extract<
+      StorageResponse,
+      { kind: 'pages' }
+    >;
+    libPage.pages[0]!.readOnly = 'library';
+    await h.answer(libPage);
+    expect(screen.getByText(/a library database \(read-only in v1\)/)).toBeTruthy();
+    fireEvent.click(rowOf('scheduled'));
+    expect(editButtons()).toHaveLength(0);
+
+    // Query console shows the library read-only note for the selected library database.
+    fireEvent.click(screen.getByRole('button', { name: '+ New Query' }));
+    expect(screen.getByTestId('storage-query-library-note').textContent).toContain(
+      'androidx.work:work-runtime',
+    );
+  });
+
+  it('uses singular wording when 1 database is untracked and omits notice when 0', async () => {
+    const h = setup('read');
+    fireEvent.click(screen.getByRole('button', { name: 'Load storage' }));
+    await h.answer({
+      ok: true,
+      kind: 'list',
+      target: TARGET,
+      prefs: [],
+      prefsTruncated: false,
+      databases: [{ name: 'shop.db', status: 'ok' }],
+      untracked: 1,
+    });
+    expect(screen.getByTestId('storage-untracked').textContent).toBe('1 more database not tracked');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await h.answer(listOf([], ['shop.db']));
+    expect(screen.queryByTestId('storage-untracked')).toBeNull();
+    expect(screen.queryByTestId('storage-browser-untracked')).toBeNull();
+  });
 });

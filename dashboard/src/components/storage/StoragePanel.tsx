@@ -28,6 +28,7 @@ import {
   readOnlyChip,
   readOnlyText,
   sameTarget,
+  shortLibraryLabel,
   showsSaved,
 } from '../../lib/storage.ts';
 import type { StorageAnswer, StorageOutcomeNotice } from '../../lib/store.ts';
@@ -41,6 +42,7 @@ interface Listing {
   prefs: StoragePrefsFile[];
   prefsTruncated: boolean;
   databases: StorageDatabase[];
+  untracked?: number;
 }
 
 /** A prefs page, with the app link it was read from (a write names it: the server refuses it on another link). */
@@ -303,6 +305,9 @@ function StorageTab({
         prefs: response.prefs,
         prefsTruncated: response.prefsTruncated,
         databases: response.databases,
+        ...(response.untracked !== undefined && response.untracked > 0
+          ? { untracked: response.untracked }
+          : {}),
       });
     }
   }, [begin, run, storage.list]);
@@ -699,6 +704,13 @@ function StorageTab({
       </div>
     );
 
+  const selectedDb =
+    selected?.store === 'db' ? (listing?.databases.find((db) => db.name === selected.name) ?? null) : null;
+  const untrackedText =
+    listing?.untracked !== undefined && listing.untracked > 0
+      ? `${listing.untracked} more ${listing.untracked === 1 ? 'database' : 'databases'} not tracked`
+      : null;
+
   /** Where each crumb leads: the stores, the database's tables, or nowhere (the level shown). */
   const crumbs: { label: string; mono?: boolean; to: 'stores' | 'tables' | null }[] = [
     { label: 'Storage', to: level === 'stores' ? null : 'stores' },
@@ -795,7 +807,8 @@ function StorageTab({
           </h3>
           {listing.databases.length === 0 && (
             <p className="storage-group-note">
-              None registered. The app registers them with <code>Lionscope.trackDatabase</code>.
+              None registered. Apply the Lionscope Gradle plugin for automatic Room registration, or call{' '}
+              <code>Lionscope.trackDatabase</code>.
             </p>
           )}
           {listing.databases.map((db) =>
@@ -804,10 +817,17 @@ function StorageTab({
                 key={`d:${db.name}`}
                 type="button"
                 className="storage-row"
+                title={db.lib ? `${db.name} · ${db.lib} (read-only)` : db.name}
                 onClick={() => void open({ store: 'db', name: db.name })}
               >
                 <DatabaseIcon />
                 <span className="storage-row-name">{db.name}</span>
+                {db.lib && (
+                  <span className="storage-chip storage-chip--lib" title={`Library: ${db.lib} (read-only)`}>
+                    <LockIcon />
+                    <span className="storage-chip-text">{db.lib}</span>
+                  </span>
+                )}
                 <ChevronIcon />
               </button>
             ) : (
@@ -815,15 +835,27 @@ function StorageTab({
                 key={`d:${db.name}`}
                 className="storage-row"
                 aria-disabled="true"
-                title={readOnlyText(db.status)}
+                title={
+                  db.lib ? `${db.name} · ${db.lib} · ${readOnlyText(db.status)}` : readOnlyText(db.status)
+                }
               >
                 <DatabaseIcon />
                 <span className="storage-row-name">{db.name}</span>
+                {db.lib && (
+                  <span className="storage-chip storage-chip--lib" title={`Library: ${db.lib}`}>
+                    <span className="storage-chip-text">{db.lib}</span>
+                  </span>
+                )}
                 <span className="storage-chip" data-tone="warn">
                   {readOnlyText(db.status)}
                 </span>
               </div>
             ),
+          )}
+          {untrackedText && (
+            <p className="storage-group-note" data-testid="storage-untracked">
+              {untrackedText}
+            </p>
           )}
         </div>
         <div className="storage-group">
@@ -891,27 +923,42 @@ function StorageTab({
     const tables = (dbView?.tables ?? []).filter((table) => table.name.toLowerCase().includes(query));
     const editable = tables.filter((table) => !table.readOnly);
     const readOnly = tables.filter((table) => table.readOnly);
-    const showReadOnly = readOnlyOpen || query !== '';
+    const isLibraryDb = Boolean(selectedDb?.lib);
+    const showReadOnly = readOnlyOpen || query !== '' || (isLibraryDb && editable.length === 0);
     body = dbView && (
       <>
-        <div className="storage-group">
-          <h3 className="storage-group-head">
-            {canWrite ? 'Editable' : 'Tables'} <span className="mono">{editable.length}</span>
-          </h3>
-          {editable.map((table) => (
-            <button
-              key={table.name}
-              type="button"
-              className="storage-row"
-              onClick={() => void openTable(table.name)}
-            >
-              <TableIcon />
-              <span className="storage-row-name">{table.name}</span>
-              <ChevronIcon />
-            </button>
-          ))}
-          {editable.length === 0 && <p className="storage-group-note">None.</p>}
-        </div>
+        {selectedDb?.lib && (
+          <p className="storage-banner" data-testid="storage-library-banner">
+            <span className="storage-chip">
+              <LockIcon />
+              library
+            </span>
+            <span>
+              Read-only: owned by <code className="mono">{selectedDb.lib}</code>. Tables and SQL SELECT reads
+              work; writes are refused.
+            </span>
+          </p>
+        )}
+        {(!isLibraryDb || editable.length > 0) && (
+          <div className="storage-group">
+            <h3 className="storage-group-head">
+              {canWrite ? 'Editable' : 'Tables'} <span className="mono">{editable.length}</span>
+            </h3>
+            {editable.map((table) => (
+              <button
+                key={table.name}
+                type="button"
+                className="storage-row"
+                onClick={() => void openTable(table.name)}
+              >
+                <TableIcon />
+                <span className="storage-row-name">{table.name}</span>
+                <ChevronIcon />
+              </button>
+            ))}
+            {editable.length === 0 && <p className="storage-group-note">None.</p>}
+          </div>
+        )}
         {readOnly.length > 0 && (
           <div className="storage-group" data-collapsed={showReadOnly ? undefined : ''}>
             <h3 className="storage-group-head">
@@ -1451,18 +1498,35 @@ function StorageTab({
                     <button
                       type="button"
                       className="storage-row"
-                      aria-label={`Open database ${database.name}`}
+                      aria-label={
+                        database.lib
+                          ? `Open database ${database.name} (${database.lib}, read-only)`
+                          : `Open database ${database.name}`
+                      }
                       aria-expanded={dbView?.name === database.name}
                       disabled={queryBusy || database.status !== 'ok'}
                       title={
                         database.status === 'ok'
-                          ? database.name
-                          : `${database.name}: ${readOnlyText(database.status)}`
+                          ? database.lib
+                            ? `${database.name} · ${database.lib} (read-only)`
+                            : database.name
+                          : database.lib
+                            ? `${database.name} · ${database.lib} · ${readOnlyText(database.status)}`
+                            : `${database.name}: ${readOnlyText(database.status)}`
                       }
                       onClick={() => void open({ store: 'db', name: database.name })}
                     >
                       <DatabaseIcon />
                       <span className="storage-source-name">{database.name}</span>
+                      {database.lib && (
+                        <span
+                          className="storage-source-state storage-source-state--lib"
+                          title={`Library: ${database.lib} (read-only)`}
+                        >
+                          <LockIcon />
+                          <span className="storage-source-lib">{shortLibraryLabel(database.lib)}</span>
+                        </span>
+                      )}
                     </button>
                     {dbView?.name === database.name && (
                       <ul className="storage-source-tables" aria-label={`Tables in ${database.name}`}>
@@ -1497,6 +1561,11 @@ function StorageTab({
                   </li>
                 ))}
               </ul>
+              {untrackedText && (
+                <p className="storage-source-note" data-testid="storage-browser-untracked">
+                  {untrackedText}
+                </p>
+              )}
             </section>
           </nav>
         )}

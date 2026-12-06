@@ -1,0 +1,64 @@
+// access flags 0x21
+// signature <T:Landroidx/room/RoomDatabase;>Ljava/lang/Object;
+// declaration: androidx/room/RoomDatabase$Builder<T extends androidx.room.RoomDatabase>
+public class androidx/room/RoomDatabase$Builder {
+
+  // access flags 0x9
+  public static INNERCLASS androidx/room/RoomDatabase$Builder androidx/room/RoomDatabase Builder
+
+  // access flags 0x12
+  // signature TT;
+  // declaration: instance extends T
+  private final Landroidx/room/RoomDatabase; instance
+
+  // access flags 0x12
+  private final Z earlyReturn
+
+  // access flags 0x1
+  // signature (TT;Z)V
+  // declaration: void <init>(T, boolean)
+  public <init>(Landroidx/room/RoomDatabase;Z)V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    ALOAD 0
+    ALOAD 1
+    PUTFIELD androidx/room/RoomDatabase$Builder.instance : Landroidx/room/RoomDatabase;
+    ALOAD 0
+    ILOAD 2
+    PUTFIELD androidx/room/RoomDatabase$Builder.earlyReturn : Z
+    RETURN
+    MAXSTACK = 2
+    MAXLOCALS = 3
+
+  // access flags 0x1
+  // signature ()TT;
+  // declaration: T build()
+  public build()Landroidx/room/RoomDatabase;
+    ALOAD 0
+    GETFIELD androidx/room/RoomDatabase$Builder.earlyReturn : Z
+    IFEQ L0
+    ALOAD 0
+    GETFIELD androidx/room/RoomDatabase$Builder.instance : Landroidx/room/RoomDatabase;
+    DUP
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/RoomHooks.built (Ljava/lang/Object;)V
+    ARETURN
+   L0
+    ALOAD 0
+    GETFIELD androidx/room/RoomDatabase$Builder.instance : Landroidx/room/RoomDatabase;
+    ASTORE 1
+    ALOAD 1
+    DUP
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/RoomHooks.built (Ljava/lang/Object;)V
+    ARETURN
+    MAXSTACK = 2
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  // signature ()Landroidx/room/RoomDatabase$Builder<TT;>;
+  // declaration: androidx.room.RoomDatabase$Builder<T> fallbackToDestructiveMigration()
+  public fallbackToDestructiveMigration()Landroidx/room/RoomDatabase$Builder;
+    ALOAD 0
+    ARETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+}

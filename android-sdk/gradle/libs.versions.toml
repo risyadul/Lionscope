@@ -31,8 +31,9 @@ rxandroid2 = "2.1.1"
 coroutines = "1.8.1"
 # compileOnly in both SDK artifacts (Lionscope.trackDatabase): the app brings its own Room. Only 2.7.x is verified.
 room = "2.7.2"
-# Sample app only: Room's annotation processor (the storage inspector demo, StorageActivity).
+# Sample app only: Room's annotation processor (the storage inspector demo, StorageActivity) and WorkManager library DB fixture.
 ksp = "2.2.0-2.0.2"
+work = "2.9.0"
 # SDK tests only: a real SQLite for the storage inspector's database side (DbInspector).
 sqliteJdbc = "3.41.2.2"
 
@@ -68,6 +69,7 @@ sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqliteJdbc" }
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 
 [plugins]

@@ -39,7 +39,7 @@ export const listStorageTool = defineTool({
   name: 'list_storage',
   title: 'List app storage',
   description:
-    'Lists the profiled app\'s SharedPreferences files (shared_prefs/*.xml, names without .xml) and the Room databases it registered with Lionscope.trackDatabase (status ok, or unsupported:closed / unsupported:driver). Needs a profiling session of an app with the Lionscope SDK 0.13.0+ and a server started with --allow-storage-read. Reads in the app\'s own process: nothing is copied off the device. "target" names the app link answering (device, app, link generation).',
+    'Lists the profiled app\'s SharedPreferences files (shared_prefs/*.xml, names without .xml) and tracked Room 2.x databases — registered automatically when the Lionscope Gradle plugin is applied or manually via Lionscope.trackDatabase (status ok, or unsupported:closed / unsupported:driver; on protocol 16 links, up to 32 app-first databases with optional lib, auto, and untracked overflow count; library databases are read-only in v1 and refuse writes with read_only:library). Needs a profiling session of an app with the Lionscope SDK 0.13.0+ and a server started with --allow-storage-read. Reads in the app\'s own process: nothing is copied off the device. "target" names the app link answering (device, app, link generation).',
   access: 'storage_read',
   input: z.object({}),
   annotations: READ_ONLY,

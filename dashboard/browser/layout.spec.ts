@@ -1,6 +1,13 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page, TestInfo } from '@playwright/test';
-import { ARCHIVE, DATABASE, LONG_PREFERENCE, LONG_TABLE } from './fixture/data.ts';
+import {
+  ARCHIVE,
+  DATABASE,
+  LIBRARY_COORDINATE,
+  LIBRARY_DATABASE,
+  LONG_PREFERENCE,
+  LONG_TABLE,
+} from './fixture/data.ts';
 
 async function bounds(locator: Locator) {
   const box = await locator.boundingBox();
@@ -157,6 +164,41 @@ test('long source names occupy separate rows under their database', async ({ pag
   );
   expect(item.x).toBeGreaterThan(database.x);
   expect(item.y).toBeGreaterThanOrEqual(database.y + database.height);
+  await noPageOverflow(page);
+});
+
+test('library databases show library label, read-only state, and untracked notice without overflow', async ({
+  page,
+}, info) => {
+  await ready(page);
+  const closeDrawer = page.getByRole('button', { name: 'Close the device screen' });
+  if (await closeDrawer.isVisible()) await closeDrawer.click();
+  await page.getByRole('button', { name: 'Load storage' }).click();
+  await expect(page.getByTestId('storage-untracked')).toHaveText('8 more databases not tracked');
+  await expect(page.getByTestId('storage-browser-untracked')).toHaveText('8 more databases not tracked');
+  await screenshot(page, info, 'stores with library db and untracked');
+
+  const sources = page.getByRole('navigation', { name: 'Storage sources' });
+  const libButton = sources.getByRole('button', {
+    name: `Open database ${LIBRARY_DATABASE} (${LIBRARY_COORDINATE}, read-only)`,
+    exact: true,
+  });
+  await expect(libButton).toBeVisible();
+  await expect(libButton).toHaveAttribute('title', `${LIBRARY_DATABASE} · ${LIBRARY_COORDINATE} (read-only)`);
+  const viewportWidth = page.viewportSize()?.width ?? 1440;
+  if (viewportWidth <= 1200) {
+    await expect(libButton.locator('.storage-source-lib')).toBeHidden();
+  } else {
+    await expect(libButton.locator('.storage-source-lib')).toBeVisible();
+  }
+  await libButton.click();
+
+  await expect(page.getByTestId('storage-library-banner')).toContainText(LIBRARY_COORDINATE);
+  await expect(page.getByRole('button', { name: /WorkSpec/ }).first()).toBeVisible();
+  await screenshot(page, info, 'library database read-only tables');
+
+  await page.getByRole('button', { name: 'Open table WorkSpec', exact: true }).click();
+  await expect(page.locator('.storage-banner')).toContainText('a library database (read-only in v1)');
   await noPageOverflow(page);
 });
 

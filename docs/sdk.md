@@ -57,16 +57,21 @@ Demo app: [`android-sdk/sample`](../android-sdk/sample).
 app's `OkHttpClient` (Retrofit, or Ktor's OkHttp engine) to get the
 [Network tab and mocks](features/network.md). OkHttp 4.x or 5.x comes from the app.
 
-**Storage (optional).** Preferences are discovered automatically. Register each Room instance the app uses:
+**Storage (optional).** Preferences are discovered automatically. With the Lionscope Gradle plugin applied, Room 2.x
+databases (including multiple app databases, in-memory databases, and library databases such as WorkManager's, which
+are read-only in v1) are registered automatically without per-database setup code. Without the plugin, or to give a
+database a custom name, register each Room instance explicitly:
 
 ```kotlin
 val db = Room.databaseBuilder(context, ShopDatabase::class.java, "shop.db").build()
 Lionscope.trackDatabase("shop.db", db)
 ```
 
-Lionscope uses that app-owned connection; Room remains an optional host dependency. Start the server with
-Storage read permission and, for edits or SQL mutations, write permission. See [Storage](features/storage.md)
-for setup, Query console behavior and the API/Room versions verified so far.
+Manual `Lionscope.trackDatabase` calls replace any automatic entry for the same instance so the manual name wins and
+the database is listed once. Lionscope uses that app-owned connection; Room remains an optional host dependency. Room
+3 (`androidx.room3`) and `SQLiteDriver` (`setDriver`) databases are not supported in v1. Start the server with Storage
+read permission and, for edits or SQL mutations, write permission. See [Storage](features/storage.md) for setup, Query
+console behavior and the API/Room versions verified so far.
 
 **Startup (automatic + optional hooks).** Cold, warm and hot launch milestones (process start, providers/app bind,
 first `Activity.onCreate`, first rendered frame / TTID, and `ComponentActivity` `FullyDrawnReporter` / TTFD) are
@@ -96,8 +101,8 @@ plugins {
 ```
 
 What the plugin does today (automatic OkHttp 4.x/5.x and `HttpURLConnection` capture, network exclusions, automatic
-AndroidX Navigation 2.7+ tracking, and opt-in `scope("all")` method probes are active; remaining library hooks and
-the `extended`/`boundary` default probe scopes follow in later issues):
+AndroidX Navigation 2.7+ tracking, automatic Room 2.x database registration, and opt-in `scope("all")` method probes are
+active; remaining library hooks and the `extended`/`boundary` default probe scopes follow in later issues):
 
 - **Variant selection and debuggable check.** Defaults to the `debug` build type. Every configured name in
   `lionscope { variants }` is validated against actual build types and variants (typos fail configuration), and every
@@ -155,11 +160,12 @@ the `extended`/`boundary` default probe scopes follow in later issues):
     invoke-free methods (`<= trivialMaxInstructions`, default 12), and methods over 8 000 instructions are skipped.
     Contributors changing method-probe ASM rules, filters, or supported AGP versions should also run
     `./gradlew :lionscope-gradle-plugin:corpusTest` (with JDK 17; see [Development](development.md#android-sdk)).
-- **Shared hook pass (`HookClassVisitorFactory`), automatic network capture, and Navigation auto-tracking.** Provides
-  the hook `AsmClassVisitorFactory` (`InstrumentationScope.ALL`, `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`) separately
-  from the method-probe pass, always excluding Lionscope's own SDK packages (`io.github.risyadul.lionscope` root
-  classes plus `probe`, `hooks`, `internal`, and `gradle`) while still allowing sibling packages such as the sample
-  app, together with the reusable exit-hook and call-site ASM helpers. Registers:
+- **Shared hook pass (`HookClassVisitorFactory`), automatic network capture, Navigation auto-tracking, and Room
+  auto-registration.** Provides the hook `AsmClassVisitorFactory` (`InstrumentationScope.ALL`,
+  `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`) separately from the method-probe pass, always excluding Lionscope's own SDK
+  packages (`io.github.risyadul.lionscope` root classes plus `probe`, `hooks`, `internal`, and `gradle`) while still
+  allowing sibling packages such as the sample app, together with the reusable exit-hook and call-site ASM helpers.
+  Registers:
   - `OkHttpInterceptorsHook` to inject an exit hook on `okhttp3.OkHttpClient.interceptors()` (calling
     `OkHttpHooks.interceptors(Object, List)`, gated by `lionscope.network.okhttp` and a resolved OkHttp 4.x or newer
     library in `libraries.json`, skipping OkHttp 3.x), `OkHttpExclusionHook` to mark `OkHttpClient` instances
@@ -174,6 +180,14 @@ the `extended`/`boundary` default probe scopes follow in later issues):
     `-jvm`) 2.7+ library in `libraries.json`. Covers `rememberNavController()`, `NavHostController`,
     `NavHostFragment`, custom `NavHostController` subclasses, and nested `NavHost`s, deduplicating with manual
     `Lionscope.trackNavigation(...)` calls; Navigation below 2.7, Navigation 3, and Voyager stay unhooked.
+  - `RoomBuildHook` to inject an exit hook on Room 2.x's `androidx.room.RoomDatabase$Builder.build()` (calling
+    `RoomHooks.built(Object)`, hooked on Room 2.5–2.8 and runtime-verified on Room 2.7.2), gated by
+    `lionscope.storage.autoRegister`. Registers file, in-memory, `setDriver` (`unsupported:driver`), and library
+    databases (read-only in v1, carrying `lib` from `LionscopeLibraries` and refusing writes with `read_only:library`),
+    keyed by instance as well as name so manual `Lionscope.trackDatabase(name, db)` wins (keeping `lib = null` so
+    manual registrations stay writable and never evicted), up to 32 databases app-first with an `untracked` overflow
+    count on protocol 16 links (16 on older links). Room 3 (`androidx.room3`) is left unhooked and reported in
+    `lionscopeReport<Variant>`.
 - **Instrumentation build report (`lionscopeReport<Variant>`).** A cacheable task inspects post-transform classes and
   `libraries.json` and writes `build/reports/lionscope/instrumentation-report-<variant>.txt` and `.json` listing
   injected hook counts, missed call sites rewritten by other bytecode plugins (such as Firebase Performance, New Relic,
@@ -192,17 +206,17 @@ the `extended`/`boundary` default probe scopes follow in later issues):
 
 The `lionscope {}` block declares the `network`, `storage`, `navigation`, `semantic`, and `methods` options.
 `network.okhttp`, `network.httpUrlConnection`, `network.urlOpenConnection`, `network.urlOpenConnectionProxy`,
-`network.urlOpenStream`, `network.excludePackages`, `network.excludeHosts`, and `navigation.autoTrack` take effect now,
-and `methods { scope("all") }` activates opt-in method probe injection with `include`, `exclude`, `deep`, and
-`trivialMaxInstructions` (while default `extended` and `boundary` scopes stay no-ops until `#84`). Because AGP
-registers the shared ASM hook transform whenever any registered hook is enabled in the DSL (even if its target library
-is absent from the classpath), skipping the ASM transform pass via DSL requires disabling every active hook
-(`network.okhttp = false`, `network.httpUrlConnection = false`, and `navigation.autoTrack = false`), or passing
-`-Plionscope.enabled=false`. The remaining hook options are accepted, validated (for example, rejecting Lionscope's own
-package in `methods.deep` or `methods.include`), wired into the shared hook pass parameters and build report, and take
-bytecode effect as their sibling instrumentation issues land. Passing `-Plionscope.enabled=false` turns off debug
-instrumentation (the shared hook pass, the method-probe pass, `lionscopeLibraries<Variant>`,
-`lionscopeBuildInfo<Variant>`, `lionscopeMethodLabels<Variant>`,
+`network.urlOpenStream`, `network.excludePackages`, `network.excludeHosts`, `storage.autoRegister`, and
+`navigation.autoTrack` take effect now, and `methods { scope("all") }` activates opt-in method probe injection with
+`include`, `exclude`, `deep`, and `trivialMaxInstructions` (while default `extended` and `boundary` scopes stay no-ops
+until `#84`). Because AGP registers the shared ASM hook transform whenever any registered hook is enabled in the DSL
+(even if its target library is absent from the classpath), skipping the ASM transform pass via DSL requires disabling
+every active hook (`network.okhttp = false`, `network.httpUrlConnection = false`, `storage.autoRegister = false`, and
+`navigation.autoTrack = false`), or passing `-Plionscope.enabled=false`. The remaining hook options are accepted,
+validated (for example, rejecting Lionscope's own package in `methods.deep` or `methods.include`), wired into the shared
+hook pass parameters and build report, and take bytecode effect as their sibling instrumentation issues land. Passing
+`-Plionscope.enabled=false` turns off debug instrumentation (the shared hook pass, the method-probe pass,
+`lionscopeLibraries<Variant>`, `lionscopeBuildInfo<Variant>`, `lionscopeMethodLabels<Variant>`,
 `lionscopeReport<Variant>`), the debug merged-manifest initializer warning, and the `lionscopeVerifySdk<Variant>`
 repository check (normal Gradle dependency resolution errors still surface) for one build while keeping debuggable
 variant validation, SDK dependency wiring, strict version checks, and release safety checks active:

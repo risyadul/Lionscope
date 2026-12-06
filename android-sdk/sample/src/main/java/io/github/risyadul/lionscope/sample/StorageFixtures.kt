@@ -87,6 +87,12 @@ abstract class ShopDatabase : RoomDatabase() {
             })
             .build()
 
+        fun buildInMemory(context: Context): ShopDatabase = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java)
+            .addCallback(object : Callback() {
+                override fun onCreate(db: SupportSQLiteDatabase) = seed(db)
+            })
+            .build()
+
         private fun seed(db: SupportSQLiteDatabase) {
             // Rows the app itself writes on first open (the inspector never runs these).
             db.execSQL("INSERT INTO item VALUES (1, 'Apple', 1.5, 10), (2, 'Bread', NULL, 5), (3, 'Milk', 0.0, 7)")
@@ -133,7 +139,7 @@ abstract class DriverDatabase : RoomDatabase() {
 @Database(entities = [Counter::class], version = 1, exportSchema = false)
 abstract class EdgeDatabase : RoomDatabase() {
     companion object {
-        fun build(context: Context): EdgeDatabase = Room.databaseBuilder(context, EdgeDatabase::class.java, "edge.db")
+        fun build(context: Context, name: String = "edge.db"): EdgeDatabase = Room.databaseBuilder(context, EdgeDatabase::class.java, name)
             .addCallback(object : Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     db.execSQL("CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT)")
