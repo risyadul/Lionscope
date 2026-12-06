@@ -336,7 +336,14 @@ lionscope {
 - **Span ring and Trace sections.** Calls at or above their span threshold (configurable in one place; defaults 2 ms
   app/boundary, 16 ms deep, 1 ms semantic) record into an 8 192-entry ring buffer with a `dropped` counter, batched on
   the sender thread into 64 KiB-bounded Protocol 16 `spans` messages with `{monoNs, wallMs}` clock anchors and
-  same-thread nested `parent` links. Internal semantic spans emit `android.os.Trace` sections on API 29+ while
+  same-thread nested `parent` links. Spans that measure asynchronous or cross-thread work (such as Glide/Coil `image`
+  loads and worker-thread `api` HTTP spans, whose `thread` records the initiating thread rather than synchronous
+  blocking execution) carry an optional `"async": true` flag on the wire (omitted on synchronous spans; ignored by
+  older Protocol 16 servers, while newer servers also treat legacy `kind: "image"` spans without `async` as async) so
+  concurrent async wall time is excluded from main-thread `selfMs`, `topLibraries`, and `mainThreadBlocked`, and
+  surfaced under `asyncWork` (or `network` for `api`). Blocking HTTP executed directly on the main thread
+  (`OkHttp.execute()` or `HttpURLConnection` on `main`) is not marked `async` and continues to count in
+  `mainThreadBlocked` and `topLibraries`. Internal semantic spans emit `android.os.Trace` sections on API 29+ while
   `Trace.isEnabled()` is true (sync or async with the span id as cookie, flagged `sectioned: true`) only for kinds the
   platform does not already trace (`api`, `image`, `task`, `compose`, `custom`; never `db` or `inflate`).
 - **Compose spans (`Composer.setTracer`).** When Compose runtime 1.2.0+ is present in an eligible instrumented build,

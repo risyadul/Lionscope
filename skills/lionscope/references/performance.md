@@ -9,9 +9,10 @@ without it.
 1. `get_summary --window 5m`: jank %, p90 frame time, stalls, the worst screens and layouts, and `recentVisits`
    (one headline and `id` per recent screen visit, with `recentVisitsTotal` and `recentVisitsTruncated`).
 2. `get_screen_summary` (or `get_screen_summary --visitId <id>` / `get_screen_summary --screen <name>`):
-   per-visit summary with time to ready, main-thread blocking, top libraries by main-thread span self time, HTTP
-   by library (marking third-party SDK traffic), DB queries, inflation, jank, unlinked background work,
-   carried-over spans, and warm-JIT overhead lower bound. Each finding carries `confidence`
+   per-visit summary with time to ready, main-thread blocking, top libraries by synchronous main-thread span self time
+   (excluding async spans such as Glide/Coil image loads), async work (`asyncWork`, with merged wall time and
+   per-library counts), HTTP by library (marking third-party SDK traffic), DB queries, inflation, jank, unlinked
+   background work, carried-over spans, and warm-JIT overhead lower bound. Each finding carries `confidence`
    (`measured` / `sampled` / `approximate`) and `sources`; treat overlaps as "during", not "caused by".
 3. `get_screen_timeline --visitId <id> --limit 100` to drill down into keyset-paged chronological spans
    (`--kind api,db`, `--thread main`, `--lib app`, `--thirdParty true`, `--minDurationMs 10`,
