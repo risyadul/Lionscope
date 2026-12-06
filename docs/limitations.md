@@ -32,6 +32,34 @@
   (the default), and composed after the SDK started. Composables are only those called from your code (and from
   libraries other than androidx Compose, Material and Navigation); a composable that lays nothing out (an effect, a
   `Dialog` call, a provider) has no node of its own, and a `Dialog`'s content appears in the dialog's window.
+- **Compose spans need `includeTraceMarkers` and can conflict with `runtime-tracing`.** Per-screen Compose spans and
+  per-composable counts rely on Compose runtime's internal `Composer.setTracer(CompositionTracer)` API (runtime
+  1.2.0+, `@InternalComposeTracingApi`, detected at runtime) together with Compose compiler 1.3.0+ trace markers
+  (`includeTraceMarkers`, enabled by default in the Kotlin Compose compiler plugin) inside an instrumented build
+  (the `io.github.risyadul.lionscope` Gradle plugin). If an app or module turns `includeTraceMarkers` off (for
+  example `composeCompiler { includeTraceMarkers.set(false) }` or `traceMarkersEnabled=false`), uses a Compose
+  compiler below 1.3.0, or runs on Compose runtime below 1.2.0, composables from that module emit no `compose` spans
+  on the Timeline or in Visit Summary main-thread self time, no per-composable counts or durations in per-visit
+  `methodStats`, and no Compose `android.os.Trace` sections during Perfetto capture; because the Gradle plugin's
+  method-probe pass intentionally skips `@Composable` functions, they do not fall back to `method` spans either
+  (composition work in that module is only visible indirectly inside enclosing non-composable spans or Perfetto
+  frame slices). `Composer.setTracer` stores a single process-wide tracer with no public chaining API: when an app
+  tracer or `androidx.compose.runtime:runtime-tracing` installs before `LionscopeInitializer`, Lionscope reads the
+  existing tracer reflectively (supported on Compose runtime 1.2.1–1.9.2) and chains callbacks to it, logging one
+  warning under tag `Lionscope` if the reflective read fails and installing without chaining; if `runtime-tracing`
+  or another library calls `Composer.setTracer` _after_ `LionscopeInitializer`, it replaces Lionscope's tracer and
+  Lionscope records no Compose spans or per-composable counts. Whether newer recomposition tracing in
+  `runtime-tracing` 1.13.0+ changes that conflict has not been verified. Spans record composables at or above the
+  1 ms semantic threshold (attaching the current screen `visit` when started on the main thread during an active visit)
+  while per-composable counts include sub-threshold invocations (up to 4 096 distinct composables per process, merged
+  into each visit's top 200 `methodStats` rows; Compose overflow flags `truncated` without inflating method-probe
+  `calls` or `untracked`). If an aborted composition (for example Live Edit error recovery) throws without calling
+  `traceEventEnd`, Lionscope unwinds the leaked frames and clears buffered phantom parent references on the next
+  main-thread Looper turn or `ScreenTracker` resolution, on a recording restart, or after 5 s of idle open-frame age
+  once recording has turned off (never while recording is active, so slow compositions longer than 5 s keep their root
+  span and parent links). Because deferred resets intentionally drop stack entries without calling
+  `Trace.endSection()`, an off-recording expiry or recording-restart epoch reset of a still-live composition can leave
+  its outer `android.os.Trace` sections open during a systrace or Perfetto capture.
 - **Live edits are for Views only.** Composables are read-only (their values come from code on every
   recomposition), and an edit lasts until it is reverted, the app sets the property itself or the view is
   recreated.

@@ -272,6 +272,16 @@ lionscope {
   same-thread nested `parent` links. Internal semantic spans emit `android.os.Trace` sections on API 29+ while
   `Trace.isEnabled()` is true (sync or async with the span id as cookie, flagged `sectioned: true`) only for kinds the
   platform does not already trace (`api`, `image`, `task`, `compose`, `custom`; never `db` or `inflate`).
+- **Compose spans (`Composer.setTracer`).** When Compose runtime 1.2.0+ is present in an eligible instrumented build,
+  the SDK installs a `CompositionTracer` (compile-only against `@InternalComposeTracingApi`, detected at runtime,
+  chaining to any previously installed tracer when readable and warning once if reflection fails) that records nested
+  `compose` spans at or above the 1 ms semantic threshold (allocating span ids lazily so sub-threshold events stay off
+  the span-ring lock, attaching the current `visit` on the main thread during an active visit, with library attribution
+  via `LionscopeLibraries` and API 29+ `Trace` sections when `Trace.isEnabled()` is true) and tracks per-composable
+  invocation counts and durations (including sub-threshold calls, up to 4 096 distinct composables) merged into
+  per-visit `methodStats` without inflating method-probe `calls` or `untracked`. Requires Compose compiler trace
+  markers (`includeTraceMarkers`, on by default) and can conflict with `androidx.compose.runtime:runtime-tracing` if
+  installed after Lionscope; see [Known limitations](limitations.md).
 - **Eligibility without `Context` and startup buffer.** Lazy bootstrap on the first probe call (or
   `LionscopeInitializer` when it runs first) touches no `Context` and performs no disk I/O: it reads
   `LionscopeBuildInfo.MAIN_PROCESS_NAME` once by class name, compares it with
