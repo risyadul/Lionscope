@@ -55,6 +55,7 @@ internal class TimelineRecorder(
     private val flushIntervalMs: Long = RecorderConfig.DEFAULT_FLUSH_INTERVAL_MS,
     private val tableBits: Int = MethodTable.DEFAULT_BITS,
     private val ringCapacity: Int = RecorderConfig.SPAN_RING_CAPACITY,
+    private val composeStatsMaxEntries: Int = ComposeStatsTable.DEFAULT_MAX_ENTRIES,
     private val calibrator: () -> CalibrationResult = { ProbeCalibrator.calibrate(nanoTime = nanoTime) },
     private val traceBridge: TraceBridge = AndroidTraceBridge,
     private val bindToProbe: Boolean = false,
@@ -132,6 +133,11 @@ internal class TimelineRecorder(
     var mode: Mode = Mode.OFF
         private set
 
+    /** Incremented each time recording starts fresh from [Mode.OFF] (used by Compose tracer stale-frame recovery). */
+    @Volatile
+    var recordingEpoch: Int = 0
+        private set
+
     /** Active screen visit id published by the main thread (one volatile write per screen transition; 0 = none). */
     @Volatile
     var currentVisitId: Int = 0
@@ -147,10 +153,18 @@ internal class TimelineRecorder(
         private set
 
     private val stateLock = ReentrantLock()
+    private val composeStatsLock = Any()
 
     private var table: MethodTable? = null
     private var snapshotter: MethodTable.Snapshotter? = null
     private var ring: SpanRing? = null
+
+    @Volatile
+    private var composeStats: ComposeStatsTable? = null
+    private var composeSnapshotter: ComposeStatsTable.Snapshotter? = null
+
+    @Volatile
+    private var cachedMainThread: Thread? = null
 
     private var link: LinkPort? = null
     private var sessionActive = false
@@ -306,6 +320,9 @@ internal class TimelineRecorder(
             table = null
             snapshotter = null
             ring = null
+            synchronized(composeStatsLock) {
+                composeStats = null
+            }
             stopProbeActionLocked(releaseBuffers = true)
         }
         applyProbeAction(action)
@@ -425,11 +442,56 @@ internal class TimelineRecorder(
         pending
     }
 
+    /** True when the recorder is eligible to trace this process (instrumented debug build in main process). */
+    internal fun isEligibleForTracing(): Boolean =
+        eligibility == Eligibility.CONFIRMED_MAIN || eligibility == Eligibility.PROVISIONAL
+
+    /** True while startup buffering or a verified Protocol 16 profiling session is active. */
+    internal fun isRecording(): Boolean = mode != Mode.OFF
+
+    /** Monotonic nanosecond clock matching [semanticSpans] and `spans` clock anchors. */
+    internal fun nowNanos(): Long = nanoTime()
+
+    /** True when the calling thread is the app's main thread (matching [SpanRing] thread attribution). */
+    internal fun isOnMainThread(): Boolean {
+        val override = isMainThread
+        if (override != null) return override()
+        var main = cachedMainThread
+        if (main == null) {
+            main = try {
+                android.os.Looper.getMainLooper()?.thread
+            } catch (_: Throwable) {
+                null
+            }
+            if (main != null) {
+                cachedMainThread = main
+            }
+        }
+        return main != null && Thread.currentThread() === main
+    }
+
+    /** Causal screen visit id for spans started on the main thread (0 when off main thread or outside a visit). */
+    internal fun currentMainThreadVisitId(): Int =
+        if (isOnMainThread()) currentVisitId else 0
+
+    /**
+     * Records one completed composable invocation into the lazy per-composable aggregate table (never acquires
+     * [stateLock]) and returns the table [ComposeStatsTable.Entry] (or null if off/full) for caller-side caching.
+     */
+    internal fun recordComposeAggregate(key: String, name: String, lib: String, durNs: Long): ComposeStatsTable.Entry? {
+        if (mode == Mode.OFF) return null
+        val stats = composeStats ?: ensureComposeStatsAllocated() ?: return null
+        return stats.record(key, name, lib, durNs)
+    }
+
     /** Exposed for deterministic unit tests and internal inspection; null until recording first turns on. */
     internal fun methodTable(): MethodTable? = table
 
     /** Exposed for deterministic unit tests and internal inspection; null until recording first turns on. */
     internal fun spanRing(): SpanRing? = ring
+
+    /** Exposed for deterministic unit tests; null until the first composable invocation is recorded. */
+    internal fun composeStatsTable(): ComposeStatsTable? = composeStats
 
     /** Exposed for regression tests verifying the sender parks instead of busy-spinning. */
     internal fun senderThreadForTest(): Thread? = senderThread
@@ -499,8 +561,9 @@ internal class TimelineRecorder(
         }
 
         if (currentMode == Mode.STARTUP_BUFFERING) {
-            // Walk the method table and resolve labels strictly off stateLock.
-            val produced = drainStartupTransitionsOffLock(snap, resolver, maxSeq = Long.MAX_VALUE)
+            // Walk the method and Compose tables and resolve labels strictly off stateLock.
+            val composeSnap = ensureComposeSnapshotter()
+            val produced = drainStartupTransitionsOffLock(snap, composeSnap, resolver, maxSeq = Long.MAX_VALUE)
             if (produced.isNotEmpty()) {
                 stateLock.withLock {
                     if (mode == Mode.STARTUP_BUFFERING && !startupExpired) {
@@ -519,8 +582,10 @@ internal class TimelineRecorder(
             return
         }
 
+        val composeSnap = ensureComposeSnapshotter()
         if (resetBaseline) {
             snap?.advanceBaseline()
+            composeSnap?.advanceBaseline()
         }
         if (dropUpTo > 0L) {
             drainAndDiscardPending(dropUpTo)
@@ -528,7 +593,7 @@ internal class TimelineRecorder(
 
         // Drain any remaining startup transitions (enqueued before SESSION_ACTIVE began) off-lock before live ones.
         val lateStartupStats = if (needStartupFlush && startupCutoff > 0L) {
-            drainStartupTransitionsOffLock(snap, resolver, maxSeq = startupCutoff)
+            drainStartupTransitionsOffLock(snap, composeSnap, resolver, maxSeq = startupCutoff)
         } else {
             emptyList()
         }
@@ -586,7 +651,8 @@ internal class TimelineRecorder(
 
         // Drain live visit transitions off-lock and flush live spans + methodStats.
         if (mode != Mode.SESSION_ACTIVE || sessionGeneration != activeGen) return
-        val liveStats = drainLiveTransitionsOffLock(snap, resolver, minExclusiveSeq = maxOf(dropUpTo, startupCutoff))
+        val liveComposeSnap = ensureComposeSnapshotter()
+        val liveStats = drainLiveTransitionsOffLock(snap, liveComposeSnap, resolver, minExclusiveSeq = maxOf(dropUpTo, startupCutoff))
         flushSpanRing(targetLink, activeGen)
         for (stats in liveStats) {
             if (mode != Mode.SESSION_ACTIVE || sessionGeneration != activeGen) return
@@ -608,6 +674,9 @@ internal class TimelineRecorder(
             dropStartupBuffersLocked()
             pendingTransitions.clear()
             ring?.clear()
+            synchronized(composeStatsLock) {
+                composeStats = null
+            }
             threadToInterrupt = senderThread
             action = stopProbeActionLocked(releaseBuffers = true)
         }
@@ -623,6 +692,9 @@ internal class TimelineRecorder(
         startupDataPending = false
         startupTransitionCutoffSeq = 0L
         startupDeadlineMonoNs = nanoTime() + startupWindowMs.coerceAtLeast(0L) * RecorderConfig.NANOS_PER_MS
+        if (mode == Mode.OFF) {
+            recordingEpoch++
+        }
         mode = Mode.STARTUP_BUFFERING
         ensureSenderStartedLocked()
         return startProbeActionLocked(keepRunningIfAlreadyOn = false)
@@ -662,6 +734,9 @@ internal class TimelineRecorder(
         spanSeq = 0
         calibration = null
         liveScreenSentInSession.set(false)
+        if (!wasBuffering) {
+            recordingEpoch++
+        }
         mode = Mode.SESSION_ACTIVE
         ensureSenderStartedLocked()
         return SessionStartPlan(
@@ -701,6 +776,9 @@ internal class TimelineRecorder(
             table = null
             snapshotter = null
             ring = null
+            synchronized(composeStatsLock) {
+                composeStats = null
+            }
         }
         return stopProbeActionLocked(releaseBuffers = unconfirmedSecondary)
     }
@@ -815,8 +893,28 @@ internal class TimelineRecorder(
         }
     }
 
+    private fun ensureComposeStatsAllocated(): ComposeStatsTable? = synchronized(composeStatsLock) {
+        if (mode == Mode.OFF || closed || eligibility == Eligibility.INELIGIBLE) return@synchronized null
+        composeStats ?: ComposeStatsTable(composeStatsMaxEntries).also { composeStats = it }
+    }
+
+    /** Sender-thread-only: returns a [ComposeStatsTable.Snapshotter] bound to the current [composeStats], or null. */
+    private fun ensureComposeSnapshotter(): ComposeStatsTable.Snapshotter? {
+        val current = composeStats
+        if (current == null) {
+            composeSnapshotter = null
+            return null
+        }
+        val existing = composeSnapshotter
+        if (existing != null && existing.table === current) {
+            return existing
+        }
+        return ComposeStatsTable.Snapshotter(current).also { composeSnapshotter = it }
+    }
+
     private fun drainStartupTransitionsOffLock(
         snap: MethodTable.Snapshotter?,
+        composeSnap: ComposeStatsTable.Snapshotter?,
         resolver: MethodLabelResolver?,
         maxSeq: Long,
     ): List<BufferedMethodStats> {
@@ -825,21 +923,12 @@ internal class TimelineRecorder(
             val head = pendingTransitions.peek() ?: break
             if (head.seq > maxSeq) break
             val transition = pendingTransitions.poll() ?: break
-            if (snap != null) {
+            if (snap != null || composeSnap != null) {
                 if (transition.previousVisit >= 1) {
-                    val diff = snap.snapshotDiff(MAX_METHOD_STATS_ROWS)
-                    val rows = resolveMethodStatsRows(diff, resolver)
-                    produced.add(
-                        BufferedMethodStats(
-                            visit = transition.previousVisit,
-                            truncated = diff.truncated,
-                            rows = rows,
-                            calls = diff.totalCalls,
-                            untracked = diff.untrackedCalls,
-                        ),
-                    )
+                    produced.add(buildVisitStats(transition.previousVisit, snap, composeSnap, resolver))
                 } else if (transition.newVisit > 1) {
-                    snap.advanceBaseline()
+                    snap?.advanceBaseline()
+                    composeSnap?.advanceBaseline()
                 }
             }
         }
@@ -848,6 +937,7 @@ internal class TimelineRecorder(
 
     private fun drainLiveTransitionsOffLock(
         snap: MethodTable.Snapshotter?,
+        composeSnap: ComposeStatsTable.Snapshotter?,
         resolver: MethodLabelResolver?,
         minExclusiveSeq: Long,
     ): List<BufferedMethodStats> {
@@ -855,25 +945,60 @@ internal class TimelineRecorder(
         while (true) {
             val transition = pendingTransitions.poll() ?: break
             if (transition.seq <= minExclusiveSeq) continue
-            if (snap != null) {
+            if (snap != null || composeSnap != null) {
                 if (transition.previousVisit >= 1) {
-                    val diff = snap.snapshotDiff(MAX_METHOD_STATS_ROWS)
-                    val rows = resolveMethodStatsRows(diff, resolver)
-                    produced.add(
-                        BufferedMethodStats(
-                            visit = transition.previousVisit,
-                            truncated = diff.truncated,
-                            rows = rows,
-                            calls = diff.totalCalls,
-                            untracked = diff.untrackedCalls,
-                        ),
-                    )
+                    produced.add(buildVisitStats(transition.previousVisit, snap, composeSnap, resolver))
                 } else if (transition.newVisit > 1) {
-                    snap.advanceBaseline()
+                    snap?.advanceBaseline()
+                    composeSnap?.advanceBaseline()
                 }
             }
         }
         return produced
+    }
+
+    private fun buildVisitStats(
+        visit: Int,
+        snap: MethodTable.Snapshotter?,
+        composeSnap: ComposeStatsTable.Snapshotter?,
+        resolver: MethodLabelResolver?,
+    ): BufferedMethodStats {
+        val methodDiff = snap?.snapshotDiff(MAX_METHOD_STATS_ROWS)
+        val methodRows = if (methodDiff != null) resolveMethodStatsRows(methodDiff, resolver) else emptyList()
+        val composeDiff = composeSnap?.snapshotDiff(MAX_METHOD_STATS_ROWS)
+        val composeRows = composeDiff?.rows ?: emptyList()
+
+        val mergedRows: List<MethodStatsRow>
+        val cutByMerge: Boolean
+        when {
+            composeRows.isEmpty() -> {
+                mergedRows = methodRows
+                cutByMerge = false
+            }
+            methodRows.isEmpty() -> {
+                mergedRows = composeRows
+                cutByMerge = false
+            }
+            else -> {
+                val combined = ArrayList<MethodStatsRow>(methodRows.size + composeRows.size)
+                combined.addAll(methodRows)
+                combined.addAll(composeRows)
+                combined.sortWith(ComposeStatsTable.ROW_ORDER)
+                cutByMerge = combined.size > MAX_METHOD_STATS_ROWS
+                mergedRows = if (cutByMerge) combined.subList(0, MAX_METHOD_STATS_ROWS).toList() else combined
+            }
+        }
+
+        val truncated = (methodDiff?.truncated == true) || (composeDiff?.truncated == true) || cutByMerge
+        val calls = methodDiff?.totalCalls ?: 0L
+        val untracked = methodDiff?.untrackedCalls ?: 0L
+        return BufferedMethodStats(
+            visit = visit,
+            truncated = truncated,
+            rows = mergedRows,
+            calls = calls,
+            untracked = untracked,
+        )
     }
 
     private fun flushSpanRing(targetLink: LinkPort, expectedGen: Int) {
