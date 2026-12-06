@@ -16,7 +16,8 @@ public final class HookRegistry {
             new OkHttpInterceptorsHook(),
             new OkHttpExclusionHook(),
             new UrlConnectionHook(),
-            new NavControllerConstructorHook()));
+            new NavControllerConstructorHook(),
+            new RoomBuildHook()));
 
     private final List<ClassHook> hooks;
 

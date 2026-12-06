@@ -152,6 +152,9 @@ public class LionscopeInstrumentationPlumbingTest {
         assertTrue(
                 "Expected NavHooks.created count in report:\n" + coldReportText,
                 coldReportText.contains("NavHooks.created: 1"));
+        assertTrue(
+                "Expected RoomHooks.built count in report:\n" + coldReportText,
+                coldReportText.contains("RoomHooks.built: 1"));
 
         LibraryTable table = LibraryTable.readJson(librariesJson);
         LibraryInfo okhttp = table.lookupClass("okhttp3.OkHttpClient");
@@ -511,6 +514,9 @@ public class LionscopeInstrumentationPlumbingTest {
                     }
                     navigation {
                         autoTrack.set(false)
+                    }
+                    storage {
+                        autoRegister.set(false)
                     }
                 }
                 dependencies {

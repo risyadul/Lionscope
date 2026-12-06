@@ -168,6 +168,15 @@ public final class TestProjectBuilder {
                     public static void created(Object navController) {}
                 }
                 """);
+        sources.put(
+                "io/github/risyadul/lionscope/hooks/RoomHooks.java",
+                """
+                package io.github.risyadul.lionscope.hooks;
+                public final class RoomHooks {
+                    private RoomHooks() {}
+                    public static void built(Object database) {}
+                }
+                """);
         if (debugSdk) {
             sources.put(
                     "io/github/risyadul/lionscope/LionscopeRuntime.java",
