@@ -8,6 +8,17 @@ export const DEFAULT_LOG_TAG = 'LionscopeOverhead';
 export const DEFAULT_SCREENS = ['MainActivity', 'ComposeShopActivity'];
 
 export const SAMPLE_VARIANTS = {
+  noop: {
+    id: 'noop',
+    buildType: 'overheadNoop',
+    gradleTask: ':sample:assembleOverheadNoop',
+    gradleProps: [],
+    apkRelPath: 'android-sdk/sample/build/outputs/apk/overheadNoop/sample-overheadNoop.apk',
+    pkg: `${SAMPLE_APP_BASE_ID}.overhead.noop`,
+    scope: null,
+    expectProbes: false,
+    label: 'no SDK, uninstrumented',
+  },
   plain: {
     id: 'plain',
     buildType: 'overheadPlain',
@@ -16,7 +27,8 @@ export const SAMPLE_VARIANTS = {
     apkRelPath: 'android-sdk/sample/build/outputs/apk/overheadPlain/sample-overheadPlain.apk',
     pkg: `${SAMPLE_APP_BASE_ID}.overhead.plain`,
     scope: null,
-    label: 'plain (uninstrumented)',
+    expectProbes: false,
+    label: 'SDK, probes off',
   },
   extended: {
     id: 'extended',
@@ -26,6 +38,7 @@ export const SAMPLE_VARIANTS = {
     apkRelPath: 'android-sdk/sample/build/outputs/apk/overheadExtended/sample-overheadExtended.apk',
     pkg: `${SAMPLE_APP_BASE_ID}.overhead.extended`,
     scope: 'extended',
+    expectProbes: true,
     label: 'extended scope',
   },
   boundary: {
@@ -36,6 +49,7 @@ export const SAMPLE_VARIANTS = {
     apkRelPath: 'android-sdk/sample/build/outputs/apk/overheadBoundary/sample-overheadBoundary.apk',
     pkg: `${SAMPLE_APP_BASE_ID}.overhead.boundary`,
     scope: 'boundary',
+    expectProbes: true,
     label: 'boundary scope',
   },
   all: {
@@ -46,6 +60,7 @@ export const SAMPLE_VARIANTS = {
     apkRelPath: 'android-sdk/sample/build/outputs/apk/overheadAll/sample-overheadAll.apk',
     pkg: `${SAMPLE_APP_BASE_ID}.overhead.all`,
     scope: 'all',
+    expectProbes: true,
     label: 'all scope',
   },
 };

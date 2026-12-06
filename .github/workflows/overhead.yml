@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: Candidate probe scope to benchmark against overheadPlain ('plain' runs a plain-vs-plain dry run)
+        description: Candidate probe scope to benchmark against overheadPlain ('plain' runs dry-run; 'noop' runs informational SDK-startup comparison)
         type: choice
         default: extended
         options:
@@ -13,6 +13,7 @@ on:
           - boundary
           - all
           - plain
+          - noop
       api_level:
         description: Android API level for the reference emulator (36 is gated; 28 is report-only)
         type: choice
@@ -90,6 +91,9 @@ jobs:
               ;;
             plain)
               echo "Plain-vs-plain dry run: skipping candidate build."
+              ;;
+            noop)
+              ./gradlew --console=plain --no-daemon :sample:assembleOverheadNoop
               ;;
           esac
 
