@@ -23,6 +23,7 @@ import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The OkHttp side of the network inspector: the only classes of the SDK that reference `okhttp3` / `okio` (OkHttp is
@@ -73,11 +74,19 @@ internal inline fun <T> NetworkCapture.guarded(where: String, fallback: T, block
 private class OkHttpExchange(
     private val capture: NetworkCapture,
     private val recording: NetworkCapture.Recording?,
+    spanHandle: NetworkCapture.ApiSpanHandle?,
     private val request: Request,
     private val rule: MockRule?,
     private val mockResponse: Response?,
     private val hostExcluded: Boolean,
 ) {
+    private val spanHandle = AtomicReference(spanHandle)
+
+    private fun endSpanOnce() {
+        val handle = spanHandle.getAndSet(null) ?: return
+        capture.guarded("span", Unit) { capture.endApiSpan(handle) }
+    }
+
     fun run(chain: Interceptor.Chain): Response {
         val prepared = mockResponse
         return if (rule != null && (prepared != null || rule.action != MockAction.RESPOND)) {
@@ -96,8 +105,11 @@ private class OkHttpExchange(
         } catch (e: RuntimeException) {
             failed(chain, e)
             throw e
+        } catch (t: Throwable) {
+            endSpanOnce()
+            throw t
         }
-        return capture.guarded("response", response) { onResponse(response, mocked = false) }
+        return finishResponse(response, mocked = false)
     }
 
     /** Delay (cancellable), then the rule's response or failure. */
@@ -113,6 +125,9 @@ private class OkHttpExchange(
         } catch (e: IOException) {
             failed(chain, e)
             throw e
+        } catch (t: Throwable) {
+            endSpanOnce()
+            throw t
         }
         // Only `respond` gets here, always with its prepared response.
         prepared ?: return proceed(chain)
@@ -120,7 +135,20 @@ private class OkHttpExchange(
             val now = System.currentTimeMillis()
             prepared.newBuilder().sentRequestAtMillis(now).receivedResponseAtMillis(now).build()
         }
-        return capture.guarded("response", response) { onResponse(response, mocked = true) }
+        return finishResponse(response, mocked = true)
+    }
+
+    private fun finishResponse(response: Response, mocked: Boolean): Response {
+        var handedToBodyTap = false
+        return try {
+            capture.guarded("response", response) {
+                val out = onResponse(response, mocked)
+                handedToBodyTap = out !== response
+                out
+            }
+        } finally {
+            if (!handedToBodyTap) endSpanOnce()
+        }
     }
 
     /**
@@ -157,6 +185,7 @@ private class OkHttpExchange(
     }
 
     private fun failed(chain: Interceptor.Chain, e: Throwable) {
+        endSpanOnce()
         val recording = recording ?: return
         capture.guarded("failure", Unit) {
             val canceled = capture.guarded("failure", false) { chain.call().isCanceled() }
@@ -189,6 +218,7 @@ private class OkHttpExchange(
         val contentType = body?.contentType()?.toString() ?: response.header(CONTENT_TYPE)
         val encoding = HttpBodies.encoding(response.header(CONTENT_ENCODING))
         val atHeaders = { raw: RawBody? ->
+            endSpanOnce()
             capture.sendResponse(
                 recording,
                 HttpResponseRecord(
@@ -209,7 +239,7 @@ private class OkHttpExchange(
         if (bodiless) return atHeaders(RawBody(0, contentType, null, false, null))
         val responseHostExcluded = hostExcluded || anyResponseHopHostExcluded(capture, response)
         val tap = BodyTap(
-            capture, recording, status, protocol, headers, headersMs, contentType, encoding, length,
+            capture, recording, spanHandle, status, protocol, headers, headersMs, contentType, encoding, length,
             captureBody = !responseHostExcluded,
         )
         return response.newBuilder().body(TappedResponseBody(body, tap)).build()
@@ -271,6 +301,7 @@ private class OkHttpExchange(
             val recording = capture.begin()
             if (recording == null && rule == null) return null
             val hostExcluded = capture.isHostExcluded(request.url.host)
+            var spanHandle: NetworkCapture.ApiSpanHandle? = null
             if (recording != null) {
                 val lib = if (capture.isProtocol16) {
                     capture.guarded("lib", null) { libResolver(request) }
@@ -291,8 +322,11 @@ private class OkHttpExchange(
                         lib = lib,
                     ),
                 )
+                spanHandle = capture.guarded("span", null) {
+                    capture.beginApiSpan(recording, request.method, url, lib)
+                }
             }
-            return OkHttpExchange(capture, recording, request, rule, mockResponse, hostExcluded)
+            return OkHttpExchange(capture, recording, spanHandle, request, rule, mockResponse, hostExcluded)
         }
 
         private fun mockResponse(request: Request, rule: MockRule): Response {
@@ -444,6 +478,7 @@ private class TapSource(delegate: Source, private val tap: BodyTap) : Forwarding
 private class BodyTap(
     private val capture: NetworkCapture,
     private val recording: NetworkCapture.Recording,
+    private val spanHandle: AtomicReference<NetworkCapture.ApiSpanHandle?>,
     private val status: Int,
     private val protocol: String?,
     private val headers: List<Pair<String, String>>,
@@ -482,6 +517,8 @@ private class BodyTap(
 
     fun finish(error: Throwable?) {
         if (!finished.compareAndSet(false, true)) return
+        val handle = spanHandle.getAndSet(null)
+        capture.guarded("span", Unit) { capture.endApiSpan(handle) }
         capture.guarded("body", Unit) {
             val durationMs = capture.elapsedMs(recording)
             val raw = synchronized(this) {

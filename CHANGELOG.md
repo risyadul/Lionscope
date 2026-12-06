@@ -8,6 +8,23 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Linked async `api` spans for captured OkHttp exchanges and `api` span hardening (`#108`, ADR 0005): emits an async
+  `api` span (`METHOD /path` without host, query or body, `lib`, `ref.http`, `startup`, and `Trace.beginAsyncSection` /
+  `endAsyncSection` on API 29+) from `LionscopeOkHttpInterceptor` (covering sync `execute()`, async `enqueue()`,
+  Retrofit, nested calls, mocks, failures, bodiless/streaming responses, and metadata-only excluded hosts) alongside
+  `HttpURLConnection` while Protocol 16 timeline recording is active; aligns span `startNs` to the exchange start
+  (`recording.startNanos`); binds live `api` spans to their session generation so spans finishing after a session change
+  are dropped rather than landing in the new session's ring and open live handles (including unclosed OkHttp response
+  bodies) are cancelled with their `Trace` async sections closed at session end; registers `TimelineRecorder`'s session
+  listener before `NetworkCapture`'s (and forces `startup = false` on live-session spans) so live exchanges welcomed
+  inside the 30 s startup window are never flagged `startup: true`; sets `visit` only when a span starts on the main
+  thread and omits `visit` on background threads so `SpanStore` and `screenSummary.ts` attribute background `api` spans
+  by monotonic interval (`during_visit` / `approximate`); captures the starting thread at `beginSpan` so cross-thread
+  finalization (reapers, disconnects, or off-thread body closes) never misattributes `thread`; gates `beginApiSpan` on
+  negotiated Protocol 16 during live sessions so v7–v15 exchanges never leak into the v16 startup buffer; fixes the
+  `apiSpanName` fallback for malformed URLs whose query string or fragment contains `/`; and documents the 1 ms
+  semantic span threshold for short exchanges such as zero-delay mocks or cache hits. See
+  [Network](docs/features/network.md) and [Known limitations](docs/limitations.md).
 - Automatic AndroidX Navigation 2.7+ tracking (`#81`, ADR 0005): registers `NavControllerConstructorHook` in the Gradle
   plugin's shared hook pass to inject a constructor exit hook on `androidx.navigation.NavController` calling
   `NavHooks.created(Object)`, gated by `lionscope.navigation.autoTrack` and the build-time library table

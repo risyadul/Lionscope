@@ -248,9 +248,8 @@ internal object LionscopeRuntime {
         layouts?.let(app::registerActivityLifecycleCallbacks)
         savedState?.let(app::registerActivityLifecycleCallbacks)
         startup?.let(app::registerActivityLifecycleCallbacks)
-        NetworkCapture.shared.attach(deviceLink)
         installDefaultLabelResolverIfUnset(app)
-        TimelineRecorder.shared.attach(deviceLink)
+        attachTimelineAndNetwork(deviceLink)
         link = deviceLink // Set before start(): a failed start must not lead to double registration on retry.
         startLink(deviceLink)
         Lionscope.installed = true
@@ -267,6 +266,19 @@ internal object LionscopeRuntime {
         lastTracked = WeakReference(null)
         lastIgnored = WeakReference(null)
         Lionscope.installed = false
+    }
+
+    /**
+     * Attaches [recorder] before [network] so verified Protocol 16 welcomes transition [TimelineRecorder] out of
+     * `STARTUP_BUFFERING` (and bump its session generation) before [NetworkCapture] begins live exchanges.
+     */
+    internal fun attachTimelineAndNetwork(
+        deviceLink: LinkPort,
+        recorder: TimelineRecorder = TimelineRecorder.shared,
+        network: NetworkCapture = NetworkCapture.shared,
+    ) {
+        recorder.attach(deviceLink)
+        network.attach(deviceLink)
     }
 
     /**
