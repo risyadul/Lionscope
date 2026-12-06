@@ -2,9 +2,11 @@ package io.github.risyadul.lionscope.gradle.probes;
 
 import com.android.build.api.instrumentation.InstrumentationParameters;
 import io.github.risyadul.lionscope.gradle.MethodScope;
+import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.provider.SetProperty;
+import org.gradle.api.tasks.Classpath;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFile;
 import org.gradle.api.tasks.PathSensitive;
@@ -51,4 +53,17 @@ public interface ProbeParameters extends InstrumentationParameters {
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
     RegularFileProperty getLibrariesFile();
+
+    /** @return Android SDK boot classpath ({@code android.jar}) used to index overridable platform boundary methods */
+    @Classpath
+    ConfigurableFileCollection getBootClasspath();
+
+    /**
+     * @return {@code true} when Sentry Android Gradle plugin ({@code io.sentry.android.gradle}) is applied in
+     *     this project, so Lionscope skips probing OkHttp's {@code RealCall.getResponseWithInterceptorChain*}
+     *     (Sentry's {@code ResponseWithInterceptorChainMethodVisitor} extends {@code GeneratorAdapter} and
+     *     hardcodes raw local slot 1).
+     */
+    @Input
+    Property<Boolean> getSentryPluginApplied();
 }

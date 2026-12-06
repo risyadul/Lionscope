@@ -43,6 +43,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 import org.gradle.api.artifacts.result.ResolvedDependencyResult;
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult;
 import org.gradle.api.attributes.Attribute;
+import org.gradle.api.provider.Property;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.TaskProvider;
 
@@ -128,7 +129,12 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
         AtomicBoolean declaredVersionsChecked = new AtomicBoolean(false);
         Set<String> seenVariantNames = new LinkedHashSet<>();
         Set<String> seenBuildTypeNames = new LinkedHashSet<>();
+        Set<String> selectedVariantNames = new TreeSet<>();
+        Set<String> selectedBuildTypeNames = new TreeSet<>();
         MissingSdkRepositoryAction missingRepoAction = new MissingSdkRepositoryAction(pluginVersion, isOffline);
+        Property<Boolean> sentryPluginApplied =
+                project.getObjects().property(Boolean.class).convention(false);
+        project.getPluginManager().withPlugin("io.sentry.android.gradle", applied -> sentryPluginApplied.set(true));
 
         androidComponents.onVariants(androidComponents.selector().all(), variant -> {
             validateExtensionOptions(extension);
@@ -145,6 +151,12 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
             }
 
             boolean selected = isVariantSelected(variant, selectedVariants);
+            if (selected) {
+                selectedVariantNames.add(variant.getName());
+                if (variant.getBuildType() != null) {
+                    selectedBuildTypeNames.add(variant.getBuildType());
+                }
+            }
             boolean debuggable = isVariantDebuggable(variant, buildTypeDebuggable);
 
             // Always enforce debuggable safety for selected variants, even when -Plionscope.enabled=false.
@@ -174,7 +186,7 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                             registerLibrariesTask(project, variant, verifySdkTask);
                     registerBuildInfoTask(project, variant, extension, pluginVersion);
                     registerHookPass(variant, extension, librariesTask);
-                    registerProbePass(variant, extension, librariesTask);
+                    registerProbePass(androidComponents, variant, extension, librariesTask, sentryPluginApplied);
                     registerMethodLabelsTask(project, variant, extension, librariesTask);
                     registerBuildReportTask(project, variant, extension, librariesTask, pluginVersion);
                 }
@@ -197,6 +209,21 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                                     + knownBuildTypes
                                     + "; available variants: "
                                     + knownVariants
+                                    + ".");
+                }
+            }
+            Set<String> disabledProbeVariants = extension.getMethods().getDisabledVariants().get();
+            for (String name : disabledProbeVariants) {
+                if (!configured.contains(name)
+                        && !selectedVariantNames.contains(name)
+                        && !selectedBuildTypeNames.contains(name)) {
+                    throw new GradleException(
+                            "Unknown or unselected Lionscope variant or build type '"
+                                    + name
+                                    + "' in lionscope { methods { disabledVariants } }. Selected variants: "
+                                    + selectedVariantNames
+                                    + "; selected build types: "
+                                    + selectedBuildTypeNames
                                     + ".");
                 }
             }
@@ -243,14 +270,32 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                                 + "') cannot be added to lionscope.methods.include.");
             }
         }
-        if (methods.getAppThresholdMs().get() < 0
-                || methods.getDeepThresholdMs().get() < 0
-                || methods.getSemanticThresholdMs().get() < 0) {
-            throw new GradleException("Lionscope method span thresholds must be non-negative.");
-        }
+        validateThresholdMs("appThresholdMs", methods.getAppThresholdMs().get());
+        validateThresholdMs("deepThresholdMs", methods.getDeepThresholdMs().get());
+        validateThresholdMs("semanticThresholdMs", methods.getSemanticThresholdMs().get());
         if (methods.getTrivialMaxInstructions().get() < 0) {
             throw new GradleException("lionscope.methods.trivialMaxInstructions must be non-negative.");
         }
+    }
+
+    private static void validateThresholdMs(String name, long value) {
+        if (value < 0 || value > MethodsOptions.MAX_THRESHOLD_MS) {
+            throw new GradleException(
+                    "Lionscope method span threshold '"
+                            + name
+                            + "' must be between 0 and "
+                            + MethodsOptions.MAX_THRESHOLD_MS
+                            + " ms (got "
+                            + value
+                            + ").");
+        }
+    }
+
+    private static boolean isMethodsEnabledForVariant(ApplicationVariant variant, MethodsOptions methods) {
+        if (!Boolean.TRUE.equals(methods.getEnabled().get())) {
+            return false;
+        }
+        return !isVariantSelected(variant, methods.getDisabledVariants().get());
     }
 
     private static boolean isLionscopeOwnPackage(String pkg) {
@@ -504,14 +549,18 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
     }
 
     private static void registerBuildInfoTask(
-            Project project, ApplicationVariant variant, LionscopeExtension extension, String pluginVersion) {
+            Project project,
+            ApplicationVariant variant,
+            LionscopeExtension extension,
+            String pluginVersion) {
         String capVariant = capitalize(variant.getName());
         NetworkOptions network = extension.getNetwork();
+        MethodsOptions methods = extension.getMethods();
         TaskProvider<LionscopeBuildInfoTask> buildInfoTask =
                 project.getTasks().register("lionscopeBuildInfo" + capVariant, LionscopeBuildInfoTask.class, task -> {
                     task.setGroup("lionscope");
                     task.setDescription(
-                            "Generates LionscopeBuildInfo (main process name and network exclusions) for variant '"
+                            "Generates LionscopeBuildInfo (main process name, network exclusions, scope, and span thresholds) for variant '"
                                     + variant.getName()
                                     + "'.");
                     task.getMergedManifest().set(variant.getArtifacts().get(SingleArtifact.MERGED_MANIFEST.INSTANCE));
@@ -520,6 +569,11 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                     task.getPluginVersion().set(pluginVersion);
                     task.getNetworkExcludePackages().set(network.getExcludePackages());
                     task.getNetworkExcludeHosts().set(network.getExcludeHosts());
+                    task.getMethodsEnabled().set(isMethodsEnabledForVariant(variant, methods));
+                    task.getMethodScope().set(methods.getScope());
+                    task.getAppThresholdMs().set(methods.getAppThresholdMs());
+                    task.getDeepThresholdMs().set(methods.getDeepThresholdMs());
+                    task.getSemanticThresholdMs().set(methods.getSemanticThresholdMs());
                 });
 
         SourceDirectories.Flat javaSources = variant.getSources().getJava();
@@ -570,13 +624,13 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
     }
 
     private static void registerProbePass(
+            ApplicationAndroidComponentsExtension androidComponents,
             ApplicationVariant variant,
             LionscopeExtension extension,
-            TaskProvider<LionscopeLibrariesTask> librariesTask) {
+            TaskProvider<LionscopeLibrariesTask> librariesTask,
+            Property<Boolean> sentryPluginApplied) {
         MethodsOptions methods = extension.getMethods();
-        if (methods.getScope().get() != MethodScope.ALL) {
-            // In issue #83, method probes are opt-in via methods.scope = all. Extended and boundary scopes
-            // and probes-on-by-default follow in issue #84 behind the overhead gate.
+        if (!isMethodsEnabledForVariant(variant, methods)) {
             return;
         }
         variant.getInstrumentation()
@@ -589,6 +643,8 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                     params.getMaxInstructions().set(ProbeConfig.DEFAULT_MAX_INSTRUCTIONS);
                     params.getSkipComposable().set(true);
                     params.getLibrariesFile().set(librariesTask.flatMap(LionscopeLibrariesTask::getMetadataFile));
+                    params.getBootClasspath().from(androidComponents.getSdkComponents().getBootClasspath());
+                    params.getSentryPluginApplied().set(sentryPluginApplied);
                     return Unit.INSTANCE;
                 });
         variant.getInstrumentation()
@@ -600,8 +656,8 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
             ApplicationVariant variant,
             LionscopeExtension extension,
             TaskProvider<LionscopeLibrariesTask> librariesTask) {
+        boolean probesEnabled = isMethodsEnabledForVariant(variant, extension.getMethods());
         String capVariant = capitalize(variant.getName());
-        boolean probesActive = extension.getMethods().getScope().get() == MethodScope.ALL;
         TaskProvider<LionscopeMethodLabelsTask> labelsTask = project.getTasks()
                 .register("lionscopeMethodLabels" + capVariant, LionscopeMethodLabelsTask.class, task -> {
                     task.setGroup("lionscope");
@@ -610,7 +666,7 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                                     + variant.getName()
                                     + "'.");
                     task.getLibrariesFile().set(librariesTask.flatMap(LionscopeLibrariesTask::getMetadataFile));
-                    task.getProbesOnly().set(probesActive);
+                    task.getProbesOnly().set(true);
                     task.getOutputFile()
                             .set(project.getLayout()
                                     .getBuildDirectory()
@@ -625,7 +681,7 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                         LionscopeMethodLabelsTask::getAllJars,
                         LionscopeMethodLabelsTask::getAllDirs);
 
-        if (probesActive) {
+        if (probesEnabled) {
             SourceDirectories.Layered assets = variant.getSources().getAssets();
             if (assets != null) {
                 assets.addGeneratedSourceDirectory(labelsTask, LionscopeMethodLabelsTask::getGeneratedAssetsDir);
@@ -650,13 +706,14 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
         StorageOptions storage = extension.getStorage();
         NavigationOptions navigation = extension.getNavigation();
         SemanticOptions semantic = extension.getSemantic();
+        MethodsOptions methods = extension.getMethods();
 
         TaskProvider<LionscopeBuildReportTask> reportTask = project.getTasks()
                 .register("lionscopeReport" + capVariant, LionscopeBuildReportTask.class, task -> {
                     task.setGroup("reporting");
                     task.setDescription(
-                            "Writes the Lionscope instrumentation build report (hook counts, missed call sites, "
-                                    + "and unhooked libraries) for variant '"
+                            "Writes the Lionscope instrumentation build report (hook counts, method probes, "
+                                    + "missed call sites, and unhooked libraries) for variant '"
                                     + variant.getName()
                                     + "'.");
                     task.getVariantName().set(variant.getName());
@@ -668,6 +725,11 @@ public class LionscopeGradlePlugin implements Plugin<Project> {
                     task.getSemanticSqlite().set(semantic.getSqlite());
                     task.getSemanticInflate().set(semantic.getInflate());
                     task.getSemanticImages().set(semantic.getImages());
+                    task.getMethodsEnabled().set(isMethodsEnabledForVariant(variant, methods));
+                    task.getMethodScope().set(methods.getScope());
+                    task.getAppThresholdMs().set(methods.getAppThresholdMs());
+                    task.getDeepThresholdMs().set(methods.getDeepThresholdMs());
+                    task.getSemanticThresholdMs().set(methods.getSemanticThresholdMs());
                     task.getLibrariesFile().set(librariesTask.flatMap(LionscopeLibrariesTask::getMetadataFile));
                     task.getTextReportFile()
                             .set(project.getLayout()

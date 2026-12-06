@@ -11,7 +11,7 @@ public abstract interface fixture/DefaultComputable {
   public default computeWithLambda(I)I
     TRYCATCHBLOCK L0 L1 L1 null
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
-    LSTORE 2
+    LSTORE 3
    L0
     ILOAD 1
     INVOKEDYNAMIC applyAsInt(I)Ljava/util/function/IntUnaryOperator; [
@@ -23,17 +23,17 @@ public abstract interface fixture/DefaultComputable {
       fixture/DefaultComputable.lambda$computeWithLambda$0(II)I itf,
       (I)I
     ]
-    ASTORE 4
-    ALOAD 4
+    ASTORE 2
+    ALOAD 2
     ALOAD 0
     INVOKEINTERFACE fixture/DefaultComputable.baseValue ()I (itf)
     INVOKEINTERFACE java/util/function/IntUnaryOperator.applyAsInt (I)I (itf)
-    LLOAD 2
+    LLOAD 3
     LDC -1250984198
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
     IRETURN
    L1
-    LLOAD 2
+    LLOAD 3
     LDC -1250984198
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
     ATHROW

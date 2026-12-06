@@ -25,25 +25,25 @@ public class fixture/ControlFlowTarget {
     TRYCATCHBLOCK L0 L1 L2 java/lang/IllegalStateException
     TRYCATCHBLOCK L0 L3 L3 null
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
-    LSTORE 2
+    LSTORE 3
    L0
     ILOAD 1
     BIPUSH 10
     INVOKESTATIC fixture/ControlFlowTarget.failOrReturn (ZI)I
    L1
-    LLOAD 2
+    LLOAD 3
     LDC 478174063
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
     IRETURN
    L2
-    ASTORE 4
+    ASTORE 2
     BIPUSH 42
-    LLOAD 2
+    LLOAD 3
     LDC 478174063
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
     IRETURN
    L3
-    LLOAD 2
+    LLOAD 3
     LDC 478174063
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
     ATHROW
@@ -76,12 +76,12 @@ public class fixture/ControlFlowTarget {
     TRYCATCHBLOCK L0 L1 L2 null
     TRYCATCHBLOCK L0 L3 L3 null
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
-    LSTORE 2
+    LSTORE 4
    L0
     ILOAD 1
     BIPUSH 21
     INVOKESTATIC fixture/ControlFlowTarget.failOrReturn (ZI)I
-    ISTORE 4
+    ISTORE 2
    L1
     ALOAD 0
     DUP
@@ -89,23 +89,23 @@ public class fixture/ControlFlowTarget {
     ICONST_1
     IADD
     PUTFIELD fixture/ControlFlowTarget.cleaned : I
-    ILOAD 4
-    LLOAD 2
+    ILOAD 2
+    LLOAD 4
     LDC -1844997326
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
     IRETURN
    L2
-    ASTORE 5
+    ASTORE 3
     ALOAD 0
     DUP
     GETFIELD fixture/ControlFlowTarget.cleaned : I
     ICONST_1
     IADD
     PUTFIELD fixture/ControlFlowTarget.cleaned : I
-    ALOAD 5
+    ALOAD 3
     ATHROW
    L3
-    LLOAD 2
+    LLOAD 4
     LDC -1844997326
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
     ATHROW
@@ -117,12 +117,12 @@ public class fixture/ControlFlowTarget {
     TRYCATCHBLOCK L0 L1 L2 null
     TRYCATCHBLOCK L0 L3 L3 null
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.i ()J
-    LSTORE 2
+    LSTORE 4
    L0
     ILOAD 1
     ICONST_1
     INVOKESTATIC fixture/ControlFlowTarget.failOrReturn (ZI)I
-    ISTORE 4
+    ISTORE 2
    L1
     ALOAD 0
     DUP
@@ -131,12 +131,12 @@ public class fixture/ControlFlowTarget {
     IADD
     PUTFIELD fixture/ControlFlowTarget.cleaned : I
     BIPUSH 99
-    LLOAD 2
+    LLOAD 4
     LDC 2064424425
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
     IRETURN
    L2
-    ASTORE 5
+    ASTORE 3
     ALOAD 0
     DUP
     GETFIELD fixture/ControlFlowTarget.cleaned : I
@@ -144,12 +144,12 @@ public class fixture/ControlFlowTarget {
     IADD
     PUTFIELD fixture/ControlFlowTarget.cleaned : I
     BIPUSH 99
-    LLOAD 2
+    LLOAD 4
     LDC 2064424425
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
     IRETURN
    L3
-    LLOAD 2
+    LLOAD 4
     LDC 2064424425
     INVOKESTATIC io/github/risyadul/lionscope/probe/Probe.o (JI)V
     ATHROW

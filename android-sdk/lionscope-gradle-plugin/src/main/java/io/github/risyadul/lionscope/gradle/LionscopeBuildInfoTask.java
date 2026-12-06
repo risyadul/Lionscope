@@ -24,10 +24,12 @@ import org.gradle.api.tasks.TaskAction;
 /**
  * Cacheable task ({@code lionscopeBuildInfo<Variant>}) that generates
  * {@code io.github.risyadul.lionscope.internal.LionscopeBuildInfo} holding the main process name read from
- * the variant's merged {@code AndroidManifest.xml}.
+ * the variant's merged {@code AndroidManifest.xml}, plus the configured method-probe scope and span
+ * thresholds.
  *
- * <p>The SDK recorder reads {@code LionscopeBuildInfo.MAIN_PROCESS_NAME} once by class name at startup so it
- * can check process eligibility on API 28+ without touching a {@code Context} or performing I/O.
+ * <p>The SDK recorder reads {@code LionscopeBuildInfo} once by class name at startup so it can check process
+ * eligibility on API 28+ and apply build-configured span thresholds without touching a {@code Context} or
+ * performing I/O.
  */
 @CacheableTask
 public abstract class LionscopeBuildInfoTask extends DefaultTask {
@@ -89,6 +91,47 @@ public abstract class LionscopeBuildInfoTask extends DefaultTask {
     public abstract SetProperty<String> getNetworkExcludeHosts();
 
     /**
+     * Whether the method-probe pass is enabled ({@code lionscope.methods.enabled}, default {@code true}).
+     * When {@code false}, {@code METHOD_SCOPE} is emitted as {@code "off"}.
+     *
+     * @return method-probe enable property
+     */
+    @Input
+    public abstract Property<Boolean> getMethodsEnabled();
+
+    /**
+     * Configured method-probe scope ({@code extended}, {@code boundary}, or {@code all}).
+     *
+     * @return method scope property
+     */
+    @Input
+    public abstract Property<MethodScope> getMethodScope();
+
+    /**
+     * Configured span threshold in milliseconds for app and boundary methods ({@code nanoTime()}).
+     *
+     * @return app/boundary threshold in milliseconds
+     */
+    @Input
+    public abstract Property<Long> getAppThresholdMs();
+
+    /**
+     * Configured span threshold in milliseconds for coarse-clock library and deep-scope methods.
+     *
+     * @return deep/library threshold in milliseconds
+     */
+    @Input
+    public abstract Property<Long> getDeepThresholdMs();
+
+    /**
+     * Configured span threshold in milliseconds for semantic spans.
+     *
+     * @return semantic span threshold in milliseconds
+     */
+    @Input
+    public abstract Property<Long> getSemanticThresholdMs();
+
+    /**
      * Output directory for the generated {@code LionscopeBuildInfo.java} source file.
      *
      * @return generated Java source directory
@@ -109,10 +152,26 @@ public abstract class LionscopeBuildInfoTask extends DefaultTask {
         String pluginVersion = getPluginVersion().get();
         Set<String> excludePackages = getNetworkExcludePackages().getOrElse(Collections.emptySet());
         Set<String> excludeHosts = getNetworkExcludeHosts().getOrElse(Collections.emptySet());
+        boolean methodsEnabled = Boolean.TRUE.equals(getMethodsEnabled().getOrElse(true));
+        MethodScope methodScope = getMethodScope().getOrElse(MethodScope.EXTENDED);
+        long appThresholdMs = Math.max(0L, getAppThresholdMs().getOrElse(MethodsOptions.DEFAULT_APP_THRESHOLD_MS));
+        long deepThresholdMs = Math.max(0L, getDeepThresholdMs().getOrElse(MethodsOptions.DEFAULT_DEEP_THRESHOLD_MS));
+        long semanticThresholdMs =
+                Math.max(0L, getSemanticThresholdMs().getOrElse(MethodsOptions.DEFAULT_SEMANTIC_THRESHOLD_MS));
         String mainProcessName = ManifestInspector.resolveMainProcessName(manifestPath, applicationId);
 
         String source = generateJavaSource(
-                mainProcessName, applicationId, variantName, pluginVersion, excludePackages, excludeHosts);
+                mainProcessName,
+                applicationId,
+                variantName,
+                pluginVersion,
+                excludePackages,
+                excludeHosts,
+                methodsEnabled,
+                methodScope,
+                appThresholdMs,
+                deepThresholdMs,
+                semanticThresholdMs);
         Path sourceRoot = getGeneratedSourceDir().get().getAsFile().toPath();
         Path javaFile = sourceRoot
                 .resolve(LionscopePackages.INTERNAL_PACKAGE.replace('.', '/'))
@@ -129,7 +188,11 @@ public abstract class LionscopeBuildInfoTask extends DefaultTask {
                 variantName,
                 pluginVersion,
                 Collections.emptySet(),
-                Collections.emptySet());
+                Collections.emptySet(),
+                MethodScope.EXTENDED,
+                MethodsOptions.DEFAULT_APP_THRESHOLD_MS,
+                MethodsOptions.DEFAULT_DEEP_THRESHOLD_MS,
+                MethodsOptions.DEFAULT_SEMANTIC_THRESHOLD_MS);
     }
 
     static String generateJavaSource(
@@ -139,8 +202,61 @@ public abstract class LionscopeBuildInfoTask extends DefaultTask {
             String pluginVersion,
             Set<String> networkExcludePackages,
             Set<String> networkExcludeHosts) {
+        return generateJavaSource(
+                mainProcessName,
+                applicationId,
+                variantName,
+                pluginVersion,
+                networkExcludePackages,
+                networkExcludeHosts,
+                MethodScope.EXTENDED,
+                MethodsOptions.DEFAULT_APP_THRESHOLD_MS,
+                MethodsOptions.DEFAULT_DEEP_THRESHOLD_MS,
+                MethodsOptions.DEFAULT_SEMANTIC_THRESHOLD_MS);
+    }
+
+    static String generateJavaSource(
+            String mainProcessName,
+            String applicationId,
+            String variantName,
+            String pluginVersion,
+            Set<String> networkExcludePackages,
+            Set<String> networkExcludeHosts,
+            MethodScope methodScope,
+            long appThresholdMs,
+            long deepThresholdMs,
+            long semanticThresholdMs) {
+        return generateJavaSource(
+                mainProcessName,
+                applicationId,
+                variantName,
+                pluginVersion,
+                networkExcludePackages,
+                networkExcludeHosts,
+                true,
+                methodScope,
+                appThresholdMs,
+                deepThresholdMs,
+                semanticThresholdMs);
+    }
+
+    static String generateJavaSource(
+            String mainProcessName,
+            String applicationId,
+            String variantName,
+            String pluginVersion,
+            Set<String> networkExcludePackages,
+            Set<String> networkExcludeHosts,
+            boolean methodsEnabled,
+            MethodScope methodScope,
+            long appThresholdMs,
+            long deepThresholdMs,
+            long semanticThresholdMs) {
         String encodedPackages = encodeNormalizedPackages(networkExcludePackages);
         String encodedHosts = encodeNormalizedHosts(networkExcludeHosts);
+        String scopeName = methodsEnabled
+                ? (methodScope == null ? MethodScope.EXTENDED : methodScope).name().toLowerCase(Locale.ROOT)
+                : "off";
         return "// Generated by Lionscope Gradle plugin (lionscopeBuildInfo); do not edit.\n"
                 + "package " + LionscopePackages.INTERNAL_PACKAGE + ";\n\n"
                 + "/**\n"
@@ -171,6 +287,16 @@ public abstract class LionscopeBuildInfoTask extends DefaultTask {
                 + "    public static final String NETWORK_EXCLUDE_HOSTS = \""
                 + LibraryTable.escapeJava(encodedHosts)
                 + "\";\n\n"
+                + "    /** Configured method-probe scope (extended, boundary, or all). */\n"
+                + "    public static final String METHOD_SCOPE = \""
+                + LibraryTable.escapeJava(scopeName)
+                + "\";\n\n"
+                + "    /** Configured span threshold in milliseconds for app and boundary methods. */\n"
+                + "    public static final long APP_THRESHOLD_MS = " + appThresholdMs + "L;\n\n"
+                + "    /** Configured span threshold in milliseconds for coarse-clock library and deep methods. */\n"
+                + "    public static final long DEEP_THRESHOLD_MS = " + deepThresholdMs + "L;\n\n"
+                + "    /** Configured span threshold in milliseconds for semantic spans. */\n"
+                + "    public static final long SEMANTIC_THRESHOLD_MS = " + semanticThresholdMs + "L;\n\n"
                 + "    private " + GENERATED_CLASS_SIMPLE_NAME + "() {}\n"
                 + "}\n";
     }
