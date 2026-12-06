@@ -8,6 +8,19 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Automatic AndroidX Navigation 2.7+ tracking (`#81`, ADR 0005): registers `NavControllerConstructorHook` in the Gradle
+  plugin's shared hook pass to inject a constructor exit hook on `androidx.navigation.NavController` calling
+  `NavHooks.created(Object)`, gated by `lionscope.navigation.autoTrack` and the build-time library table
+  (`androidx.navigation:navigation-runtime`, `-android`, or `-jvm` 2.7+; reporting older Navigation versions,
+  Navigation 3, and Voyager as unhooked); implements `NavHooks.created(Object)` in the debug SDK (preserving the
+  `lionscope-noop` ABI and `compileOnly` Navigation boundary) to defer tracking to the main thread via
+  `LionscopeRuntime.trackNavigation` so subclass constructors finish first, covering `rememberNavController()`,
+  `NavHostController`, `NavHostFragment`, custom `NavHostController` subclasses, and nested `NavHost`s while
+  deduplicating with manual `Lionscope.trackNavigation(...)` calls, verifying host attachment (Compose `NavHost`
+  subscription / `NavHostFragment` visibility) so unmounted hoisted controllers never shadow active screens, pruning
+  destroyed entries before the 32-controller cap, and ignoring pre-install, non-Activity, or unshown controllers; and
+  adds golden bytecode, Navigation TestKit matrix, SDK JVM, and sample emulator verification. See
+  [The SDK](docs/sdk.md).
 - Automatic `HttpURLConnection` / `HttpsURLConnection` network capture and network exclusions (`#78`, ADR 0005):
   `UrlConnectionHook` in `io.github.risyadul.lionscope` rewrites `URL.openConnection()`, `URL.openConnection(Proxy)`
   and `URL.openStream()` call sites (including `kotlin.io`, with per-method switches and a 1-instruction lookahead

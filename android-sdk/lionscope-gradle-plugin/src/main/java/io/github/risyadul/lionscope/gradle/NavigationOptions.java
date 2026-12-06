@@ -7,8 +7,9 @@ import org.gradle.api.provider.Property;
 /**
  * Navigation auto-tracking configuration under {@code lionscope { navigation { ... } }}.
  *
- * <p>Declared by the plugin skeleton and has no bytecode effect yet; takes effect once the automatic
- * {@code NavController} hook is added in a later issue.
+ * <p>Controls the callee-side constructor exit hook on {@code androidx.navigation.NavController} (Navigation
+ * 2.7+), covering {@code rememberNavController()}, {@code NavHostController}, {@code NavHostFragment}, and
+ * nested {@code NavHost}s without manual {@code Lionscope.trackNavigation(...)} calls.
  */
 public abstract class NavigationOptions {
 
@@ -25,7 +26,8 @@ public abstract class NavigationOptions {
     }
 
     /**
-     * Planned toggle for automatic {@code NavController} tracking (takes effect in the Navigation instrumentation issue).
+     * Enables or disables automatic {@code NavController} tracking via {@code NavHooks.created(Object)}
+     * (default {@code true}; gated on resolved AndroidX Navigation 2.7+).
      *
      * @return navigation auto-tracking toggle
      */
