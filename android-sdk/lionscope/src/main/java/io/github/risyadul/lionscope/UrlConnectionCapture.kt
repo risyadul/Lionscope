@@ -1,7 +1,6 @@
 package io.github.risyadul.lionscope
 
 import android.os.Build
-import io.github.risyadul.lionscope.probe.SemanticSpanRecorder
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -95,7 +94,7 @@ internal class UrlConnectionExchange(
     private var responseSent = false
 
     private var recording: NetworkCapture.Recording? = null
-    private var spanToken: SemanticSpanRecorder.Token? = null
+    private var spanToken: NetworkCapture.ApiSpanHandle? = null
     private var hostExcluded = false
     private var requestUrl: String = ""
     private var requestMethod: String = "GET"
@@ -353,7 +352,7 @@ internal class UrlConnectionExchange(
             val tapToClose: StreamBodyTap?
             val shouldCancelBeforeResponse: Boolean
             val rec: NetworkCapture.Recording?
-            val tokenToEnd: SemanticSpanRecorder.Token?
+            val tokenToEnd: NetworkCapture.ApiSpanHandle?
             synchronized(lock) {
                 if (!started || responseSent) return@guarded
                 tapToClose = responseTap
@@ -400,7 +399,7 @@ internal class UrlConnectionExchange(
         capture.guarded("abandon", Unit) {
             val tapToFinish: StreamBodyTap?
             val rec: NetworkCapture.Recording?
-            val tokenToEnd: SemanticSpanRecorder.Token?
+            val tokenToEnd: NetworkCapture.ApiSpanHandle?
             synchronized(lock) {
                 if (!started || responseSent) return@guarded
                 if (responseHeadersCaptured && responseTap != null) {
@@ -494,7 +493,7 @@ internal class UrlConnectionExchange(
             beginIfNeeded(deferRequestSend = false)
             sendRequestIfNeeded()
             val rec: NetworkCapture.Recording
-            val tokenToEnd: SemanticSpanRecorder.Token?
+            val tokenToEnd: NetworkCapture.ApiSpanHandle?
             synchronized(lock) {
                 if (responseSent) return@guarded
                 rec = recording ?: return@guarded
@@ -524,7 +523,7 @@ internal class UrlConnectionExchange(
 
     internal fun completeResponse(record: HttpResponseRecord, endNsOverride: Long? = null) {
         val rec: NetworkCapture.Recording
-        val tokenToEnd: SemanticSpanRecorder.Token?
+        val tokenToEnd: NetworkCapture.ApiSpanHandle?
         synchronized(lock) {
             if (responseSent) return
             rec = recording ?: return
@@ -567,7 +566,7 @@ internal class UrlConnectionExchange(
             val rec = capture.begin()
             recording = rec
             if (rec != null) {
-                spanToken = capture.beginApiSpan(requestMethod, requestUrl, lib, rec.id)
+                spanToken = capture.beginApiSpan(rec, requestMethod, requestUrl, lib)
                 shouldTrack = true
                 shouldSendImmediately = !deferRequestSend
             }

@@ -7,6 +7,7 @@ import java.net.URI
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The network inspector's state, without any OkHttp type (the interceptor in [LionscopeOkHttpInterceptor] feeds it):
@@ -62,6 +63,7 @@ internal class NetworkCapture(
 
     private val loggedFailures: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val loggedNotices: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+    private val openApiSpans: MutableSet<ApiSpanHandle> = Collections.newSetFromMap(ConcurrentHashMap())
     private val pendingUrlExchanges = PendingUrlExchanges(
         maxPending = maxPendingUrlExchanges,
         idleHeadersTimeoutMs = idleHeadersTimeoutMs,
@@ -175,22 +177,93 @@ internal class NetworkCapture(
     /** Resolves the third-party library coordinate owning [className], or null when app-owned or unknown. */
     fun resolveCallerLibrary(className: String?): String? = libraryResolver(className)
 
-    /** Begins an async `api` semantic span linked to [httpRef] (returns null immediately when timeline recording is off). */
-    fun beginApiSpan(method: String, url: String, lib: String?, httpRef: Int): SemanticSpanRecorder.Token? {
+    /**
+     * Begins an async `api` semantic span bound to [recording] (sharing [Recording.startNanos] and
+     * [Recording.generation]). Returns null when timeline recording is off or when the recording does not belong to
+     * an active Protocol 16 session.
+     */
+    fun beginApiSpan(recording: Recording, method: String, url: String, lib: String?): ApiSpanHandle? {
+        val eligible = synchronized(lock) { isActive && isProtocol16 && recording.generation == generation }
+        if (!eligible) return null
         val recorder = semanticSpansProvider() ?: return null
-        return recorder.beginSpan(
+        val token = recorder.beginSpan(
+            kind = SpanKind.API,
+            name = apiSpanName(method, url),
+            lib = lib,
+            async = true,
+            httpRef = recording.id,
+            startNsOverride = recording.startNanos,
+            startupOverride = false,
+        ) ?: return null
+        val handle = ApiSpanHandle(token, recording.generation)
+        if (openApiSpans.size < MAX_OPEN_API_SPANS) {
+            openApiSpans.add(handle)
+        }
+        // Re-check generation after registering so a concurrent onSession cannot miss cancelling this handle.
+        val stillSameSession = synchronized(lock) { isActive && isProtocol16 && recording.generation == generation }
+        if (!stillSameSession) {
+            openApiSpans.remove(handle)
+            handle.takeToken()?.let { recorder.cancelSpan(it) }
+            return null
+        }
+        return handle
+    }
+
+    /**
+     * Begins an async `api` semantic span without a live session [Recording] (e.g. startup buffering before a
+     * session connects). Returns null when timeline recording is off or when active on a link below Protocol 16.
+     */
+    fun beginApiSpan(
+        method: String,
+        url: String,
+        lib: String?,
+        httpRef: Int,
+        startNsOverride: Long? = null,
+    ): ApiSpanHandle? {
+        val blockedByLegacySession = synchronized(lock) { isActive && !isProtocol16 }
+        if (blockedByLegacySession) return null
+        val recorder = semanticSpansProvider() ?: return null
+        val token = recorder.beginSpan(
             kind = SpanKind.API,
             name = apiSpanName(method, url),
             lib = lib,
             async = true,
             httpRef = httpRef,
-        )
+            startNsOverride = startNsOverride,
+        ) ?: return null
+        return ApiSpanHandle(token, generation = null)
     }
 
-    /** Finishes an async `api` semantic span started by [beginApiSpan]. */
-    fun endApiSpan(token: SemanticSpanRecorder.Token?, endNsOverride: Long? = null) {
-        if (token == null) return
-        semanticSpansProvider()?.endSpan(token, endNsOverride = endNsOverride)
+    /**
+     * Finishes an async `api` semantic span started by [beginApiSpan]. If the session has ended or changed since the
+     * span began, closes its `Trace` async section without recording a stale span into the new session's ring.
+     */
+    fun endApiSpan(handle: ApiSpanHandle?, endNsOverride: Long? = null) {
+        if (handle == null) return
+        val token = handle.takeToken() ?: return
+        openApiSpans.remove(handle)
+        val recorder = semanticSpansProvider() ?: return
+        val sameSession = handle.generation == null ||
+            synchronized(lock) { isActive && isProtocol16 && handle.generation == generation }
+        if (sameSession) {
+            recorder.endSpan(token, endNsOverride = endNsOverride)
+        } else {
+            recorder.cancelSpan(token)
+        }
+    }
+
+    private fun cancelStaleApiSpans(currentGeneration: Int) {
+        if (openApiSpans.isEmpty()) return
+        val recorder = semanticSpansProvider()
+        val it = openApiSpans.iterator()
+        while (it.hasNext()) {
+            val handle = it.next()
+            val gen = handle.generation
+            if (gen != null && gen != currentGeneration) {
+                it.remove()
+                handle.takeToken()?.let { token -> recorder?.cancelSpan(token) }
+            }
+        }
     }
 
     /** The first active rule that matches, or null. */
@@ -236,13 +309,16 @@ internal class NetworkCapture(
         if (!active || isActive) {
             pendingUrlExchanges.finishAll()
         }
+        val newGeneration: Int
         synchronized(lock) {
             generation++
+            newGeneration = generation
             assembler.reset()
             mocks = emptyList()
             isActive = active && link.isServerVerified && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V7)
             isProtocol16 = isActive && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V16)
         }
+        cancelStaleApiSpans(newGeneration)
     }
 
     private fun onMocksMessage(message: GatewayMessage) {
@@ -264,9 +340,24 @@ internal class NetworkCapture(
     /** One exchange being recorded: [id] on the wire, [ts] its wall-clock start, [startNanos] its monotonic start. */
     class Recording(val id: Int, val ts: Long, val startNanos: Long, val generation: Int)
 
+    /**
+     * Session-bound, at-most-once handle for an in-flight `api` semantic span. Tracks the session [generation] it
+     * belongs to (null for startup-buffered spans) so session changes cancel it rather than leaking into a new
+     * session's ring or leaving an async `Trace` section open.
+     */
+    class ApiSpanHandle internal constructor(
+        token: SemanticSpanRecorder.Token,
+        val generation: Int?,
+    ) {
+        private val ref = AtomicReference<SemanticSpanRecorder.Token?>(token)
+
+        internal fun takeToken(): SemanticSpanRecorder.Token? = ref.getAndSet(null)
+    }
+
     companion object {
         private const val NANOS_PER_MS = 1_000_000.0
         private const val MAX_LOGGED_KINDS = 32
+        private const val MAX_OPEN_API_SPANS = 512
         private const val MOCKS_APPLIED_SIZE_HINT = 48
 
         /** The process-wide instance behind `Lionscope.okHttpInterceptor()`; attached when the SDK installs. */
@@ -278,17 +369,19 @@ internal class NetworkCapture(
                 URI(url).rawPath?.takeIf { it.isNotEmpty() } ?: "/"
             } catch (_: Exception) {
                 val schemeEnd = url.indexOf("://")
-                val pathStart = if (schemeEnd >= 0) url.indexOf('/', schemeEnd + 3) else -1
-                if (pathStart < 0) {
+                val authorityStart = if (schemeEnd >= 0) schemeEnd + 3 else 0
+                val slash = url.indexOf('/', authorityStart)
+                val query = url.indexOf('?', authorityStart)
+                val hash = url.indexOf('#', authorityStart)
+                val authorityEnd = listOf(slash, query, hash).filter { it >= 0 }.minOrNull() ?: url.length
+                if (schemeEnd < 0 || slash < 0 || slash != authorityEnd) {
                     "/"
                 } else {
-                    val query = url.indexOf('?', pathStart)
-                    val hash = url.indexOf('#', pathStart)
-                    val end = listOf(query, hash).filter { it >= 0 }.minOrNull() ?: url.length
-                    url.substring(pathStart, end).ifEmpty { "/" }
+                    val pathEnd = listOf(query, hash).filter { it >= 0 }.minOrNull() ?: url.length
+                    url.substring(slash, pathEnd).ifEmpty { "/" }
                 }
             }
-            return "$method $path"
+            return HttpText.replaceControls("$method $path")
         }
 
         /** Logs a contained runtime hook failure once per place and exception class without touching OkHttp types. */
