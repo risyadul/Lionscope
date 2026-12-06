@@ -97,6 +97,9 @@ export const GC_CRITICAL_MS = 200;
 /** Signed 64-bit integer max (`Long.MAX_VALUE`), matching wire validation for monotonic ns. */
 const MAX_SIGNED_INT64 = 9_223_372_036_854_775_807n;
 
+/** Fallback name emitted by the SDK recorder (`MethodLabelResolver.unresolvedMethodName`) for unresolved method ids. */
+const UNRESOLVED_METHOD_NAME = /^#-?\d+$/;
+
 // ---------------------------------------------------------------------------
 // Input contracts
 // ---------------------------------------------------------------------------
@@ -475,6 +478,7 @@ export type SummaryNoteCode =
   | 'emulator_software_renderer'
   | 'instrumentation_overhead'
   | 'method_stats_truncated'
+  | 'method_labels_unresolved'
   | 'spans_dropped'
   | 'spans_carried_over'
   | 'legacy_sdk'
@@ -2560,6 +2564,33 @@ export function summarizeScreenVisit(input: ScreenSummaryInput): ScreenSummary {
     notes.push({
       code: 'method_stats_truncated',
       message: `Method table reached capacity during this visit${untrackedPart}; aggregate counts are lower bounds.`,
+    });
+  }
+  const unresolvedSpanCount = attributedSpans.reduce(
+    (acc, item) =>
+      item.span.kind === 'method' && UNRESOLVED_METHOD_NAME.test(item.span.name) ? acc + 1 : acc,
+    0,
+  );
+  const unresolvedMethodStatsRows =
+    methodStats === null
+      ? 0
+      : methodStats.rows.reduce(
+          (acc, row) => (row.method !== undefined && UNRESOLVED_METHOD_NAME.test(row.method) ? acc + 1 : acc),
+          0,
+        );
+  if (unresolvedSpanCount > 0 || unresolvedMethodStatsRows > 0) {
+    const parts: string[] = [];
+    if (unresolvedSpanCount > 0) {
+      parts.push(`${unresolvedSpanCount} method ${unresolvedSpanCount === 1 ? 'span' : 'spans'}`);
+    }
+    if (unresolvedMethodStatsRows > 0) {
+      parts.push(
+        `${unresolvedMethodStatsRows} methodStats ${unresolvedMethodStatsRows === 1 ? 'row' : 'rows'}`,
+      );
+    }
+    notes.push({
+      code: 'method_labels_unresolved',
+      message: `${parts.join(' and ')} could not be resolved to method names (shown as #<id>); the packaged method-labels asset may be missing, corrupt, or truncated (check logcat tag Lionscope).`,
     });
   }
   if ((input.droppedSpans ?? 0) > 0) {
