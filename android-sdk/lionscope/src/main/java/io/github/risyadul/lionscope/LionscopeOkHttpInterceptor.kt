@@ -43,7 +43,7 @@ internal class LionscopeOkHttpInterceptor(
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        if (!capture.isActive) return chain.proceed(chain.request())
+        if (!capture.isCapturing()) return chain.proceed(chain.request())
         val exchange = capture.guarded("capture", null) { OkHttpExchange.begin(capture, chain, libResolver) }
             ?: return chain.proceed(chain.request())
         return exchange.run(chain)
@@ -303,7 +303,7 @@ private class OkHttpExchange(
             val hostExcluded = capture.isHostExcluded(request.url.host)
             var spanHandle: NetworkCapture.ApiSpanHandle? = null
             if (recording != null) {
-                val lib = if (capture.isProtocol16) {
+                val lib = if (capture.shouldResolveLib(recording)) {
                     capture.guarded("lib", null) { libResolver(request) }
                 } else {
                     null
@@ -318,8 +318,9 @@ private class OkHttpExchange(
                         headers = snapshot(request.headers),
                         body = request.body?.let { requestBody(request, it, hostExcluded) },
                         mockId = rule?.id,
-                        dropped = capture.takeDropped(),
+                        dropped = if (recording.isStartup) 0 else capture.takeDropped(),
                         lib = lib,
+                        startup = recording.isStartup,
                     ),
                 )
                 spanHandle = capture.guarded("span", null) {

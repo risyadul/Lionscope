@@ -35,7 +35,7 @@ internal object UrlConnectionCapture {
         if (connection == null || connection !is HttpURLConnection || connection is LionscopeUrlConnection) {
             return connection
         }
-        if (!capture.isActive) return connection
+        if (!capture.isCapturing()) return connection
         return capture.guarded("url-wrap", connection) {
             val callerClass = callerClassOverride
                 ?: NetworkExclusions.findCallerClassName(Thread.currentThread().stackTrace, skipOkHttp = false)
@@ -128,6 +128,8 @@ internal class UrlConnectionExchange(
     }
 
     internal fun isResponseSent(): Boolean = synchronized(lock) { responseSent }
+
+    internal fun isStartup(): Boolean = synchronized(lock) { recording?.isStartup == true }
 
     fun onSetRequestProperty(key: String?, value: String?) {
         if (key == null) return
@@ -481,8 +483,9 @@ internal class UrlConnectionExchange(
                 headers = requestHeadersSnapshot,
                 body = body,
                 mockId = null,
-                dropped = capture.takeDropped(),
+                dropped = if (rec.isStartup) 0 else capture.takeDropped(),
                 lib = lib,
+                startup = rec.isStartup,
             )
         }
         capture.sendRequest(rec, record)

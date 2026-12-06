@@ -1,22 +1,27 @@
 package io.github.risyadul.lionscope
 
+import android.os.Build
 import android.util.Log
 import io.github.risyadul.lionscope.probe.SemanticSpanRecorder
 import io.github.risyadul.lionscope.probe.TimelineRecorder
-import java.net.URI
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
 
 /**
- * The network inspector's state, without any OkHttp type (the interceptor in [LionscopeOkHttpInterceptor] feeds it):
- * whether capture is on, the rate cap, exchange ids, and the active mock rules.
+ * The network inspector's state, without any OkHttp type (the interceptor in [LionscopeOkHttpInterceptor] and
+ * [UrlConnectionCapture] feed it): whether live capture or the pre-session startup buffer is on, the live rate cap,
+ * exchange ids, and the active mock rules.
  *
- * Active only while the link is a welcomed profiling session at v7 whose welcome carried a valid link proof
- * ([LinkPort.isServerVerified]; [isActive], one volatile read for the interceptor's fast path). Mock rules arrive from the server per session and are cleared whenever the session
- * starts or ends. Everything here is called from app threads (the interceptor) or the link threads, never blocks
- * and never throws into callers.
+ * Live capture is active only while the link is a welcomed profiling session at v7+ whose welcome carried a valid link
+ * proof ([LinkPort.isServerVerified]; [isActive]). Before a verified profiling session connects, eligible debuggable
+ * main processes buffer startup exchanges from both OkHttp and `HttpURLConnection` in memory for up to 30 s
+ * ([StartupNetworkBuffer]: 256 exchanges, 2 MiB, 64 KiB text bodies), flushed with `startup: true` only into the first
+ * verified Protocol 16 profiling session and dropped otherwise. Mock rules arrive from the server per session (never
+ * applied to startup exchanges) and are cleared whenever the session starts or ends. Everything here is called from
+ * app threads or link threads, never blocks, and never throws into callers.
  */
 internal class NetworkCapture(
     private val nanoTime: () -> Long = System::nanoTime,
@@ -30,8 +35,36 @@ internal class NetworkCapture(
     idleHeadersTimeoutMs: Long = PendingUrlExchanges.DEFAULT_IDLE_HEADERS_TIMEOUT_MS,
     private val onRawRequest: ((HttpRequestRecord) -> Unit)? = null,
     private val onRawResponse: ((HttpResponseRecord) -> Unit)? = null,
+    private val apiLevel: Int = Build.VERSION.SDK_INT,
+    private val readBuildInfoMainProcess: () -> String? = StartupNetworkBuffer::reflectBuildInfoMainProcessName,
+    private val readApi28ProcessName: () -> String? = StartupNetworkBuffer::readAndroidProcessName,
+    startupWindowMs: Long = StartupNetworkBuffer.DEFAULT_STARTUP_WINDOW_MS,
+    startupMaxExchanges: Int = StartupNetworkBuffer.DEFAULT_MAX_EXCHANGES,
+    startupMaxBytes: Long = StartupNetworkBuffer.DEFAULT_MAX_BYTES,
+    enableStartupExpiryTimer: Boolean = true,
+    startupFlushChunkDelayMs: Long = StartupNetworkFlusher.DEFAULT_CHUNK_DELAY_MS,
+    startupFlushSleepNanos: (Long) -> Unit = LockSupport::parkNanos,
+    startupFlushThreadStarter: (Runnable) -> Thread = StartupNetworkFlusher.defaultThreadStarter,
+    private val elapsedSinceProcessStartMs: () -> Long = StartupNetworkBuffer::defaultElapsedSinceProcessStartMs,
 ) {
-    /** True while exchanges are recorded and mocks apply. */
+    internal enum class StartupEligibility {
+        /** Eligibility has not been evaluated yet. */
+        UNINITIALIZED,
+
+        /** No `LionscopeBuildInfo` on classpath and `confirmMainProcess` has not run. */
+        NO_BUILD_INFO,
+
+        /** API 23–27 with `LionscopeBuildInfo`: buffering provisionally until `confirmMainProcess` or 30 s expiry. */
+        PROVISIONAL,
+
+        /** Debuggable main process confirmed (API 28+ static match or `LionscopeRuntime.installIfEligible`). */
+        CONFIRMED_MAIN,
+
+        /** Secondary process or non-debuggable build; startup buffering stays permanently off. */
+        INELIGIBLE,
+    }
+
+    /** True while live exchanges are recorded and mocks apply (verified v7+ profiling session). */
     @Volatile
     var isActive = false
         private set
@@ -41,6 +74,19 @@ internal class NetworkCapture(
     var isProtocol16 = false
         private set
 
+    /** Current startup buffer process eligibility. */
+    @Volatile
+    var startupEligibility: StartupEligibility = StartupEligibility.UNINITIALIZED
+        private set
+
+    /** Fast-path flag: true while the pre-session startup network buffer is accepting exchanges. */
+    @Volatile
+    private var startupBufferingFast = false
+
+    /** Fast-path flag: true until [bootstrapStartupEligibility] has run once. */
+    @Volatile
+    private var needsBootstrapFast = true
+
     /** The active rule set, in the server's precedence order (immutable; replaced as a whole). */
     @Volatile
     var mocks: List<MockRule> = emptyList()
@@ -49,21 +95,61 @@ internal class NetworkCapture(
     @Volatile
     private var link: LinkPort? = null
 
-    /** Bumped on every session change, so a record started in one session is never sent on the next one. */
+    /** Bumped on every live session change, so a record started in one session is never sent on the next one. */
     @Volatile
     private var generation = 0
+
+    /** Generation recorded when startup buffering began (distinguishes startup recordings from live ones). */
+    private var startupGeneration = 0
 
     private val lock = Any()
     private val assembler = MockSetAssembler()
     private val nextId = AtomicInteger(0)
     private val dropped = AtomicInteger(0)
     private val bucket = TokenBucket(HTTP_EXCHANGES_PER_SECOND, HTTP_EXCHANGE_BURST, nanoTime)
+
+    private val startupBuffer = StartupNetworkBuffer(
+        windowMs = startupWindowMs,
+        maxExchanges = startupMaxExchanges,
+        maxBytes = startupMaxBytes,
+        nanoTime = nanoTime,
+        enableExpiryTimer = enableStartupExpiryTimer,
+        onBackgroundExpired = ::onStartupBackgroundExpired,
+    )
+
+    private val flusher = StartupNetworkFlusher(
+        lock = lock,
+        chunkDelayMs = startupFlushChunkDelayMs,
+        sleepNanos = startupFlushSleepNanos,
+        threadStarter = startupFlushThreadStarter,
+        onFailure = ::onSdkFailure,
+        isSessionStillValid = { targetLink, expectedGen ->
+            isActive && isProtocol16 && generation == expectedGen && link === targetLink
+        },
+    )
+
     // ConcurrentHashMap.newKeySet is API 24.
     private class NormalizedSetCache(val raw: Set<String>, val normalized: Set<String>)
 
     private val loggedFailures: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val loggedNotices: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
-    private val openApiSpans: MutableSet<ApiSpanHandle> = Collections.newSetFromMap(ConcurrentHashMap())
+    private val apiSpans = ApiSpanTracker(
+        semanticSpansProvider = semanticSpansProvider,
+        isLiveEligible = { rec -> synchronized(lock) { isActive && isProtocol16 && rec.generation == generation } },
+        isStartupEligible = { rec ->
+            synchronized(lock) {
+                rec.generation == startupGeneration &&
+                    (startupBufferingFast || (isActive && isProtocol16 && flusher.isFlushedSessionLocked(generation)))
+            }
+        },
+        isLiveGenerationActive = { gen -> synchronized(lock) { isActive && isProtocol16 && gen == generation } },
+        isStartupStillActive = {
+            synchronized(lock) {
+                startupBufferingFast || (isActive && isProtocol16 && flusher.isFlushedSessionLocked(generation))
+            }
+        },
+        isBlockedByLegacySession = { synchronized(lock) { isActive && !isProtocol16 } },
+    )
     private val pendingUrlExchanges = PendingUrlExchanges(
         maxPending = maxPendingUrlExchanges,
         idleHeadersTimeoutMs = idleHeadersTimeoutMs,
@@ -84,16 +170,105 @@ internal class NetworkCapture(
     }
 
     /**
-     * Starts recording an exchange: null when capture is off or over the rate cap (then counted and reported as
-     * `dropped` with the next recorded request).
+     * Fast-path check for OkHttp and `HttpURLConnection`: true when either live capture or the pre-session startup
+     * buffer is capturing exchanges. Evaluates `LionscopeBuildInfo` lazily once (zero `Context`, zero I/O).
+     */
+    fun isCapturing(): Boolean {
+        if (isActive) return true
+        if (startupBufferingFast) {
+            if (checkStartupExpiry()) return false
+            return startupBufferingFast || isActive
+        }
+        if (!needsBootstrapFast) return false
+        return bootstrapStartupEligibility()
+    }
+
+    /** True while the startup buffer is open and within its 30 s window (false once flushed, expired, or ineligible). */
+    fun isStartupBuffering(): Boolean {
+        if (!startupBufferingFast) return false
+        if (checkStartupExpiry()) return false
+        return startupBufferingFast
+    }
+
+    /** True when `httpRequest.lib` should be resolved (live Protocol 16 session or startup buffer). */
+    fun shouldResolveLib(recording: Recording): Boolean = recording.isStartup || isProtocol16
+
+    /**
+     * Called by `LionscopeRuntime.installIfEligible` once debuggable + main process is verified. Starts the 30 s
+     * startup buffer (including for manual `Lionscope.okHttpInterceptor()` without the Gradle plugin) unless already
+     * buffering, active, flushed, expired, or marked ineligible.
+     */
+    fun confirmMainProcess() {
+        synchronized(lock) {
+            if (startupEligibility == StartupEligibility.INELIGIBLE) return
+            startupEligibility = StartupEligibility.CONFIRMED_MAIN
+            needsBootstrapFast = false
+            if (!isActive && startupBuffer.state == StartupNetworkBuffer.State.IDLE) {
+                if (startupBuffer.start(nanoTime(), elapsedSinceProcessStartMs())) {
+                    startupGeneration = generation
+                    startupBufferingFast = true
+                }
+            }
+        }
+    }
+
+    /** Called when runtime checks prove this process is non-debuggable or not the main process. */
+    fun markIneligible() {
+        var hadStartup = false
+        val threadToStop: Thread?
+        synchronized(lock) {
+            hadStartup = startupBufferingFast
+            startupEligibility = StartupEligibility.INELIGIBLE
+            needsBootstrapFast = false
+            startupBufferingFast = false
+            startupBuffer.drop()
+            threadToStop = flusher.resetLocked()
+        }
+        flusher.stopThread(threadToStop)
+        if (hadStartup) {
+            apiSpans.cancelStartupOnly()
+            pendingUrlExchanges.finishStartupOnly()
+        }
+    }
+
+    /**
+     * Starts recording an exchange: null when neither live capture nor startup buffering is on, or when live capture
+     * is over the rate cap (counted and reported as `dropped` with the next recorded request).
      */
     fun begin(): Recording? {
-        if (!isActive) return null
-        if (!bucket.tryTake()) {
-            if (dropped.get() < MAX_HTTP_DROPPED) dropped.incrementAndGet()
-            return null
+        if (!isCapturing()) return null
+        if (isActive) {
+            if (!bucket.tryTake()) {
+                if (dropped.get() < MAX_HTTP_DROPPED) dropped.incrementAndGet()
+                return null
+            }
+            return Recording(nextExchangeId(), clock(), nanoTime(), generation, isStartup = false)
         }
-        return Recording(nextExchangeId(), clock(), nanoTime(), generation)
+        var expiredNow = false
+        val recording = synchronized(lock) {
+            if (isActive) {
+                if (!bucket.tryTake()) {
+                    if (dropped.get() < MAX_HTTP_DROPPED) dropped.incrementAndGet()
+                    return@synchronized null
+                }
+                return@synchronized Recording(nextExchangeId(), clock(), nanoTime(), generation, isStartup = false)
+            }
+            val now = nanoTime()
+            if (startupBufferingFast && startupBuffer.isBuffering(now)) {
+                Recording(nextExchangeId(), clock(), now, startupGeneration, isStartup = true)
+            } else {
+                if (startupBufferingFast) {
+                    expiredNow = true
+                    markStartupExpiredLocked()
+                }
+                null
+            }
+        }
+        if (expiredNow) {
+            apiSpans.cancelStartupOnly()
+            pendingUrlExchanges.finishStartupOnly()
+        }
+        return recording
     }
 
     /** The `dropped` count for the next `httpRequest`, reset by the call. */
@@ -104,20 +279,111 @@ internal class NetworkCapture(
     fun elapsedMs(recording: Recording): Double = (nanoTime() - recording.startNanos) / NANOS_PER_MS
 
     fun sendRequest(recording: Recording, record: HttpRequestRecord) {
-        val link = linkFor(recording) ?: return
-        onRawRequest?.invoke(record)
-        val originalValues = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V14)
-        val protocol16 = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V16)
-        link.sendV7(record.sizeHint()) {
-            HttpMessages.httpRequest(record, originalValues = originalValues, protocol16 = protocol16)
+        if (!recording.isStartup) {
+            val link = linkFor(recording) ?: return
+            onRawRequest?.invoke(record)
+            flusher.recordLiveLine()
+            val originalValues = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V14)
+            val protocol16 = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V16)
+            link.sendV7(record.sizeHint()) {
+                HttpMessages.httpRequest(record, originalValues = originalValues, protocol16 = protocol16)
+            }
+            return
+        }
+
+        val startupRecord = StartupNetworkBuffer.ensureStartupFlag(record)
+        var expiredNow = false
+        var directLink: LinkPort? = null
+        var directRecord: HttpRequestRecord? = null
+        var directGen = -1
+        var notifyRaw = false
+        synchronized(lock) {
+            val now = nanoTime()
+            if (startupBufferingFast && recording.generation == startupGeneration) {
+                if (startupBuffer.recordRequest(startupRecord, now)) {
+                    notifyRaw = true
+                } else if (startupBuffer.state == StartupNetworkBuffer.State.EXPIRED) {
+                    expiredNow = true
+                    markStartupExpiredLocked()
+                }
+            } else if (
+                isActive &&
+                isProtocol16 &&
+                flusher.isFlushedSessionLocked(generation) &&
+                recording.generation == startupGeneration
+            ) {
+                val targetLink = link
+                if (targetLink != null) {
+                    val toEmit = flusher.acceptLateRequestLocked(startupRecord, generation, targetLink)
+                    notifyRaw = true
+                    if (toEmit != null) {
+                        directLink = targetLink
+                        directRecord = toEmit
+                        directGen = generation
+                    }
+                }
+            }
+        }
+        if (notifyRaw) {
+            onRawRequest?.invoke(startupRecord)
+        }
+        if (expiredNow) {
+            apiSpans.cancelStartupOnly()
+            pendingUrlExchanges.finishStartupOnly()
+            return
+        }
+        val target = directLink
+        val emitRecord = directRecord
+        if (target != null && emitRecord != null) {
+            flusher.emitSingleRequest(target, emitRecord, directGen)
         }
     }
 
     fun sendResponse(recording: Recording, record: HttpResponseRecord) {
-        val link = linkFor(recording) ?: return
-        onRawResponse?.invoke(record)
-        val originalValues = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V14)
-        link.sendV7(record.sizeHint()) { HttpMessages.httpResponse(record, originalValues = originalValues) }
+        if (!recording.isStartup) {
+            val link = linkFor(recording) ?: return
+            onRawResponse?.invoke(record)
+            flusher.recordLiveLine()
+            val originalValues = DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V14)
+            link.sendV7(record.sizeHint()) { HttpMessages.httpResponse(record, originalValues = originalValues) }
+            return
+        }
+
+        var expiredNow = false
+        var directLink: LinkPort? = null
+        var notifyRaw = false
+        synchronized(lock) {
+            val now = nanoTime()
+            if (startupBufferingFast && recording.generation == startupGeneration) {
+                if (startupBuffer.recordResponse(record, now)) {
+                    notifyRaw = true
+                } else if (startupBuffer.state == StartupNetworkBuffer.State.EXPIRED) {
+                    expiredNow = true
+                    markStartupExpiredLocked()
+                }
+            } else if (isActive && isProtocol16 && recording.generation == startupGeneration) {
+                when (flusher.routeLateResponseLocked(record, generation)) {
+                    StartupNetworkFlusher.ResponseRoute.ATTACHED -> notifyRaw = true
+                    StartupNetworkFlusher.ResponseRoute.SEND_DIRECT -> {
+                        directLink = link
+                        notifyRaw = true
+                    }
+                    StartupNetworkFlusher.ResponseRoute.IGNORED -> Unit
+                }
+            }
+        }
+        if (notifyRaw) {
+            onRawResponse?.invoke(record)
+        }
+        if (expiredNow) {
+            apiSpans.cancelStartupOnly()
+            pendingUrlExchanges.finishStartupOnly()
+            return
+        }
+        val target = directLink
+        if (target != null) {
+            flusher.sendResponseOnLink(target, record)
+        }
     }
 
     /** True when [host] is configured under `lionscope { network { excludeHosts(...) } }` (metadata only, no bodies). */
@@ -172,42 +438,32 @@ internal class NetworkCapture(
 
     internal fun reapPendingUrlExchanges() = pendingUrlExchanges.reapCollected()
 
-    internal fun closePendingReaper() = pendingUrlExchanges.close()
+    internal fun startupBufferedCount(): Int = startupBuffer.size()
+
+    internal fun startupBufferedBytes(): Long = startupBuffer.bytesUsed()
+
+    internal fun startupEvictedCount(): Int = startupBuffer.evicted()
+
+    internal fun startupPendingFlushCount(): Int = synchronized(lock) { flusher.pendingCountLocked() }
+
+    internal fun closePendingReaper() {
+        val threadToStop = synchronized(lock) { flusher.closeLocked() }
+        flusher.stopThread(threadToStop)
+        startupBuffer.close()
+        pendingUrlExchanges.close()
+    }
 
     /** Resolves the third-party library coordinate owning [className], or null when app-owned or unknown. */
     fun resolveCallerLibrary(className: String?): String? = libraryResolver(className)
 
     /**
      * Begins an async `api` semantic span bound to [recording] (sharing [Recording.startNanos] and
-     * [Recording.generation]). Returns null when timeline recording is off or when the recording does not belong to
-     * an active Protocol 16 session.
+     * [Recording.generation]). Live recordings record with `startupOverride = false` bound to the active Protocol 16
+     * session; startup recordings record with `startupOverride = true` while startup buffering or flushed into the
+     * first verified Protocol 16 session.
      */
-    fun beginApiSpan(recording: Recording, method: String, url: String, lib: String?): ApiSpanHandle? {
-        val eligible = synchronized(lock) { isActive && isProtocol16 && recording.generation == generation }
-        if (!eligible) return null
-        val recorder = semanticSpansProvider() ?: return null
-        val token = recorder.beginSpan(
-            kind = SpanKind.API,
-            name = apiSpanName(method, url),
-            lib = lib,
-            async = true,
-            httpRef = recording.id,
-            startNsOverride = recording.startNanos,
-            startupOverride = false,
-        ) ?: return null
-        val handle = ApiSpanHandle(token, recording.generation)
-        if (openApiSpans.size < MAX_OPEN_API_SPANS) {
-            openApiSpans.add(handle)
-        }
-        // Re-check generation after registering so a concurrent onSession cannot miss cancelling this handle.
-        val stillSameSession = synchronized(lock) { isActive && isProtocol16 && recording.generation == generation }
-        if (!stillSameSession) {
-            openApiSpans.remove(handle)
-            handle.takeToken()?.let { recorder.cancelSpan(it) }
-            return null
-        }
-        return handle
-    }
+    fun beginApiSpan(recording: Recording, method: String, url: String, lib: String?): ApiSpanHandle? =
+        apiSpans.begin(recording, method, url, lib)
 
     /**
      * Begins an async `api` semantic span without a live session [Recording] (e.g. startup buffering before a
@@ -219,51 +475,14 @@ internal class NetworkCapture(
         lib: String?,
         httpRef: Int,
         startNsOverride: Long? = null,
-    ): ApiSpanHandle? {
-        val blockedByLegacySession = synchronized(lock) { isActive && !isProtocol16 }
-        if (blockedByLegacySession) return null
-        val recorder = semanticSpansProvider() ?: return null
-        val token = recorder.beginSpan(
-            kind = SpanKind.API,
-            name = apiSpanName(method, url),
-            lib = lib,
-            async = true,
-            httpRef = httpRef,
-            startNsOverride = startNsOverride,
-        ) ?: return null
-        return ApiSpanHandle(token, generation = null)
-    }
+    ): ApiSpanHandle? = apiSpans.beginUnbound(method, url, lib, httpRef, startNsOverride)
 
     /**
      * Finishes an async `api` semantic span started by [beginApiSpan]. If the session has ended or changed since the
      * span began, closes its `Trace` async section without recording a stale span into the new session's ring.
      */
     fun endApiSpan(handle: ApiSpanHandle?, endNsOverride: Long? = null) {
-        if (handle == null) return
-        val token = handle.takeToken() ?: return
-        openApiSpans.remove(handle)
-        val recorder = semanticSpansProvider() ?: return
-        val sameSession = handle.generation == null ||
-            synchronized(lock) { isActive && isProtocol16 && handle.generation == generation }
-        if (sameSession) {
-            recorder.endSpan(token, endNsOverride = endNsOverride)
-        } else {
-            recorder.cancelSpan(token)
-        }
-    }
-
-    private fun cancelStaleApiSpans(currentGeneration: Int) {
-        if (openApiSpans.isEmpty()) return
-        val recorder = semanticSpansProvider()
-        val it = openApiSpans.iterator()
-        while (it.hasNext()) {
-            val handle = it.next()
-            val gen = handle.generation
-            if (gen != null && gen != currentGeneration) {
-                it.remove()
-                handle.takeToken()?.let { token -> recorder?.cancelSpan(token) }
-            }
-        }
+        apiSpans.end(handle, endNsOverride)
     }
 
     /** The first active rule that matches, or null. */
@@ -294,6 +513,86 @@ internal class NetworkCapture(
         }
     }
 
+    private fun bootstrapStartupEligibility(): Boolean = synchronized(lock) {
+        if (isActive) return true
+        if (!needsBootstrapFast) return startupBufferingFast
+        needsBootstrapFast = false
+        if (startupEligibility != StartupEligibility.UNINITIALIZED) {
+            return startupBufferingFast
+        }
+        val mainProcess = try {
+            readBuildInfoMainProcess()
+        } catch (_: Throwable) {
+            null
+        }
+        if (mainProcess.isNullOrEmpty()) {
+            startupEligibility = StartupEligibility.NO_BUILD_INFO
+            return false
+        }
+        if (apiLevel >= 28) {
+            val current = try {
+                readApi28ProcessName()
+            } catch (_: Throwable) {
+                null
+            }
+            if (current == mainProcess) {
+                startupEligibility = StartupEligibility.CONFIRMED_MAIN
+                if (startupBuffer.start(nanoTime(), elapsedSinceProcessStartMs())) {
+                    startupGeneration = generation
+                    startupBufferingFast = true
+                }
+            } else {
+                startupEligibility = StartupEligibility.INELIGIBLE
+            }
+        } else {
+            startupEligibility = StartupEligibility.PROVISIONAL
+            if (startupBuffer.start(nanoTime(), elapsedSinceProcessStartMs())) {
+                startupGeneration = generation
+                startupBufferingFast = true
+            }
+        }
+        startupBufferingFast
+    }
+
+    private fun checkStartupExpiry(): Boolean {
+        val expiredNow = synchronized(lock) {
+            if (!startupBufferingFast) return false
+            if (startupBuffer.expireIfDue(nanoTime())) {
+                markStartupExpiredLocked()
+                true
+            } else {
+                false
+            }
+        }
+        if (expiredNow) {
+            apiSpans.cancelStartupOnly()
+            pendingUrlExchanges.finishStartupOnly()
+        }
+        return expiredNow
+    }
+
+    private fun onStartupBackgroundExpired() {
+        val shouldFinishPending = synchronized(lock) {
+            if (startupBufferingFast) {
+                markStartupExpiredLocked()
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldFinishPending) {
+            apiSpans.cancelStartupOnly()
+            pendingUrlExchanges.finishStartupOnly()
+        }
+    }
+
+    private fun markStartupExpiredLocked() {
+        startupBufferingFast = false
+        if (startupEligibility == StartupEligibility.PROVISIONAL) {
+            startupEligibility = StartupEligibility.INELIGIBLE
+        }
+    }
+
     private fun linkFor(recording: Recording): LinkPort? =
         if (isActive && recording.generation == generation) link else null
 
@@ -306,20 +605,121 @@ internal class NetworkCapture(
     }
 
     private fun onSession(link: LinkPort, active: Boolean) {
-        if (!active || isActive) {
+        val verifiedV7 = active && link.isServerVerified && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V7)
+        val verifiedV16 = verifiedV7 && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V16)
+
+        // When ending or replacing an active live session, finalize live pending URL exchanges before bumping
+        // generation so their responses can still enqueue on the closing link.
+        if ((!active && isActive) || (verifiedV7 && isActive)) {
             pendingUrlExchanges.finishAll()
         }
-        val newGeneration: Int
-        synchronized(lock) {
-            generation++
-            newGeneration = generation
-            assembler.reset()
-            mocks = emptyList()
-            isActive = active && link.isServerVerified && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V7)
-            isProtocol16 = isActive && DeviceLink.speaks(link.negotiatedVersion, DEVICE_PROTOCOL_V16)
+        val transition = synchronized(lock) {
+            if (!verifiedV7) deactivateSessionLocked() else activateSessionLocked(verifiedV16)
         }
-        cancelStaleApiSpans(newGeneration)
+
+        flusher.stopThread(transition.threadToStop)
+        if (transition.cancelLiveSpans || transition.cancelStartupSpans) {
+            apiSpans.cancelStale(transition.generation, cancelStartup = transition.cancelStartupSpans)
+        }
+        if (transition.finishDroppedStartup) {
+            pendingUrlExchanges.finishStartupOnly()
+        }
+        if (transition.flushGen >= 0) {
+            flusher.flushInitialAndSchedule(link, transition.flushGen)
+        }
     }
+
+    private fun deactivateSessionLocked(): SessionTransition {
+        assembler.reset()
+        mocks = emptyList()
+        if (!isActive) {
+            // Unverified or pre-v7 link connected/disconnected while startup buffering is running:
+            // never flush startup data to it, and leave the startup buffer intact until a verified v16
+            // session connects or the 30 s startup window expires.
+            return SessionTransition(generation = generation)
+        }
+        generation++
+        isActive = false
+        isProtocol16 = false
+        return SessionTransition(
+            generation = generation,
+            threadToStop = flusher.resetLocked(),
+            cancelLiveSpans = true,
+            cancelStartupSpans = true,
+        )
+    }
+
+    private fun activateSessionLocked(verifiedV16: Boolean): SessionTransition {
+        generation++
+        assembler.reset()
+        mocks = emptyList()
+        val threadToStop = flusher.resetLocked()
+        isActive = true
+        isProtocol16 = verifiedV16
+
+        if (!verifiedV16) {
+            // Verified v7..v15 session: never flush v16 startup exchanges to an older server; drop startup buffer.
+            val wasBuffering = startupBufferingFast
+            startupBufferingFast = false
+            startupBuffer.drop()
+            return SessionTransition(
+                generation = generation,
+                threadToStop = threadToStop,
+                finishDroppedStartup = wasBuffering,
+                cancelLiveSpans = true,
+                cancelStartupSpans = true,
+            )
+        }
+
+        if (startupEligibility == StartupEligibility.PROVISIONAL) {
+            startupEligibility = StartupEligibility.CONFIRMED_MAIN
+        }
+        val wasBuffering = startupBufferingFast
+        val snapshot = if (wasBuffering) startupBuffer.takeForFlush(nanoTime()) else null
+        startupBufferingFast = false
+        return when {
+            snapshot != null -> {
+                flusher.prepareLocked(snapshot, generation)
+                SessionTransition(
+                    generation = generation,
+                    threadToStop = threadToStop,
+                    flushGen = generation,
+                    cancelLiveSpans = true,
+                    cancelStartupSpans = false,
+                )
+            }
+            wasBuffering -> {
+                // Startup window expired right before this verified v16 session connected.
+                markStartupExpiredLocked()
+                SessionTransition(
+                    generation = generation,
+                    threadToStop = threadToStop,
+                    finishDroppedStartup = true,
+                    cancelLiveSpans = true,
+                    cancelStartupSpans = true,
+                )
+            }
+            else -> {
+                // A session started without startup buffering active: never start startup buffering later.
+                startupBuffer.drop()
+                SessionTransition(
+                    generation = generation,
+                    threadToStop = threadToStop,
+                    cancelLiveSpans = true,
+                    cancelStartupSpans = true,
+                )
+            }
+        }
+    }
+
+    private class SessionTransition(
+        val generation: Int,
+        val threadToStop: Thread? = null,
+        val finishDroppedStartup: Boolean = false,
+        val flushGen: Int = -1,
+        val cancelLiveSpans: Boolean = false,
+        val cancelStartupSpans: Boolean = false,
+    )
 
     private fun onMocksMessage(message: GatewayMessage) {
         val applied = synchronized(lock) {
@@ -337,8 +737,18 @@ internal class NetworkCapture(
         }
     }
 
-    /** One exchange being recorded: [id] on the wire, [ts] its wall-clock start, [startNanos] its monotonic start. */
-    class Recording(val id: Int, val ts: Long, val startNanos: Long, val generation: Int)
+    /**
+     * One exchange being recorded: [id] on the wire, [ts] its wall-clock start, [startNanos] its monotonic start,
+     * [generation] the capture generation it began in, and [isStartup] whether it was captured in the pre-session
+     * startup buffer.
+     */
+    class Recording(
+        val id: Int,
+        val ts: Long,
+        val startNanos: Long,
+        val generation: Int,
+        val isStartup: Boolean = false,
+    )
 
     /**
      * Session-bound, at-most-once handle for an in-flight `api` semantic span. Tracks the session [generation] it
@@ -348,6 +758,7 @@ internal class NetworkCapture(
     class ApiSpanHandle internal constructor(
         token: SemanticSpanRecorder.Token,
         val generation: Int?,
+        val isStartup: Boolean = false,
     ) {
         private val ref = AtomicReference<SemanticSpanRecorder.Token?>(token)
 
@@ -357,57 +768,18 @@ internal class NetworkCapture(
     companion object {
         private const val NANOS_PER_MS = 1_000_000.0
         private const val MAX_LOGGED_KINDS = 32
-        private const val MAX_OPEN_API_SPANS = 512
         private const val MOCKS_APPLIED_SIZE_HINT = 48
 
-        /** The process-wide instance behind `Lionscope.okHttpInterceptor()`; attached when the SDK installs. */
+        /** The process-wide instance behind `Lionscope.okHttpInterceptor()` and auto-capture; attached on SDK install. */
         val shared = NetworkCapture()
 
         /** Span name `"METHOD /path"` without query string so sensitive parameters never enter Trace section names. */
-        internal fun apiSpanName(method: String, url: String): String {
-            val path = try {
-                URI(url).rawPath?.takeIf { it.isNotEmpty() } ?: "/"
-            } catch (_: Exception) {
-                val schemeEnd = url.indexOf("://")
-                val authorityStart = if (schemeEnd >= 0) schemeEnd + 3 else 0
-                val slash = url.indexOf('/', authorityStart)
-                val query = url.indexOf('?', authorityStart)
-                val hash = url.indexOf('#', authorityStart)
-                val authorityEnd = listOf(slash, query, hash).filter { it >= 0 }.minOrNull() ?: url.length
-                if (schemeEnd < 0 || slash < 0 || slash != authorityEnd) {
-                    "/"
-                } else {
-                    val pathEnd = listOf(query, hash).filter { it >= 0 }.minOrNull() ?: url.length
-                    url.substring(slash, pathEnd).ifEmpty { "/" }
-                }
-            }
-            return HttpText.replaceControls("$method $path")
-        }
+        internal fun apiSpanName(method: String, url: String): String = ApiSpanTracker.apiSpanName(method, url)
 
         /** Logs a contained runtime hook failure once per place and exception class without touching OkHttp types. */
         @JvmStatic
         fun logHookFailure(where: String, t: Throwable) {
             shared.onSdkFailure(where, t)
         }
-    }
-}
-
-/** At most [perSecond] takes per second on average, [burst] at once; [nanoTime] is monotonic. */
-internal class TokenBucket(private val perSecond: Int, private val burst: Int, private val nanoTime: () -> Long) {
-    private var tokens = burst.toDouble()
-    private var lastNanos = nanoTime()
-
-    @Synchronized
-    fun tryTake(): Boolean {
-        val now = nanoTime()
-        tokens = minOf(burst.toDouble(), tokens + (now - lastNanos) * perSecond / NANOS_PER_SECOND)
-        lastNanos = now
-        if (tokens < 1.0) return false
-        tokens -= 1.0
-        return true
-    }
-
-    private companion object {
-        const val NANOS_PER_SECOND = 1_000_000_000.0
     }
 }

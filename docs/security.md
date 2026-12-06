@@ -106,13 +106,23 @@
   Lionscope server adb trusts: before welcoming the session's link, the server makes a random key for that app
   process and hands it over with `adb shell am broadcast` to the SDK's `LinkKeyReceiver`, which is guarded by
   `android.permission.DUMP` (only the shell and the system hold it, so no other app can set the key). The welcome
-  then carries an HMAC-SHA256 of a fresh nonce from the SDK's hello under that key, and the SDK records requests and
-  accepts mock rules only when it checks out. An app listening on that port in place of the server therefore gets
-  no network data, can't inject mocks and can't edit views (0.9.0); it can still receive the screens, frames, stalls
-  and Inspector view trees described above. Requests are kept in memory only (10 minutes, 32 MB) and never written to disk;
-  bodies follow the enabled-by-default Network bodies permission and client restrictions. Mock rules are sent to the app only on its session link,
-  are cleared when the session stops, and need enabled device-control permission when an agent sets them (they change what
-  the app sees).
+  then carries an HMAC-SHA256 of a fresh nonce from the SDK's hello under that key, and the SDK sends recorded
+  requests and accepts mock rules only when it checks out. Before a verified profiling session connects, eligible
+  debuggable main processes buffer cold-start OkHttp and `HttpURLConnection` exchanges in app memory only (never
+  on disk) for up to 30 s from process start (anchored via `Process.getStartUptimeMillis()` on API 24+, falling
+  back to buffer start on API 23), capped at 256 exchanges and 2 MiB total (text bodies up to 64 KiB each, honoring
+  `excludePackages` and `excludeHosts`); on API 28+ process eligibility checks `LionscopeBuildInfo` against
+  `Application.getProcessName()` with no `Context` or I/O, while API 23–27 buffers provisionally until
+  `LionscopeInitializer` confirms the main process or the 30 s window expires. Buffered startup exchanges are
+  flushed (marked `startup: true`) only into the first verified Protocol 16 profiling session within that window
+  and are never sent to an unverified listener, an inspect-only link, or a pre-protocol-16 server; otherwise they
+  are dropped from memory when the 30 s window ends. An app listening on that port in place of the server
+  therefore gets no network data (live or startup), can't inject mocks and can't edit views (0.9.0); it can still
+  receive the screens, frames, stalls and Inspector view trees described above. Requests are kept in memory only
+  (10 minutes, 32 MB) and never written to disk; bodies — including startup request and response bodies — follow
+  the enabled-by-default Network bodies permission (ADR 0004) and client restrictions. Mock rules are sent to the
+  app only on its session link, are cleared when the session stops, and need enabled device-control permission
+  when an agent sets them (they change what the app sees).
 - Location (0.10.0): coordinates are checked (WGS 84 ranges) and sent to the device as fixed-point numbers in fixed
   commands. On a physical device the shell's mock-location permission is set only while Lionscope moves it and is
   restored to its previous mode afterwards. The dashboard's CSP allows images from `https://tile.openstreetmap.org`

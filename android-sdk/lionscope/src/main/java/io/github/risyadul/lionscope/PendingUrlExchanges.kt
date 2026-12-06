@@ -152,6 +152,23 @@ internal class PendingUrlExchanges(
         finishAllOutOfLock(toFinish)
     }
 
+    /** Finalizes only currently tracked startup-buffered exchanges, leaving live exchanges untouched. */
+    fun finishStartupOnly() {
+        val toFinish = ArrayList<UrlConnectionExchange>()
+        synchronized(lock) {
+            if (entries.isEmpty()) return
+            val iter = entries.entries.iterator()
+            while (iter.hasNext()) {
+                val exchange = iter.next().key
+                if (exchange.isStartup()) {
+                    iter.remove()
+                    toFinish.add(exchange)
+                }
+            }
+        }
+        finishAllOutOfLock(toFinish)
+    }
+
     /** Stops the background reaper thread cleanly (used in test teardown). */
     fun close() {
         val thread: Thread?

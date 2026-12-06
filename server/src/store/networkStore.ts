@@ -162,11 +162,19 @@ export class NetworkStore {
     return { orphans: this.orphans, duplicates: this.duplicates };
   }
 
-  /** A call started at `ts` (laptop clock, already clamped into the session). */
-  request(link: object, ts: number, message: SdkHttpRequest, protocolVersion = DEVICE_PROTOCOL_V7): void {
-    if (this.ended) return;
+  /** A call started at `ts` (laptop clock, already clamped into the session). Returns its server id if kept. */
+  request(
+    link: object,
+    ts: number,
+    message: SdkHttpRequest,
+    protocolVersion = DEVICE_PROTOCOL_V7,
+  ): number | null {
+    if (this.ended) return null;
     let ids = this.links.get(link);
-    if (ids?.has(message.id)) return this.duplicate('httpRequest');
+    if (ids?.has(message.id)) {
+      this.duplicate('httpRequest');
+      return null;
+    }
     this.seen += 1;
     const originalValues = protocolVersion >= DEVICE_PROTOCOL_V14;
     const protocol16 = protocolVersion >= DEVICE_PROTOCOL_V16;
@@ -207,7 +215,11 @@ export class NetworkStore {
     this.entries.set(detail.id, entry);
     this.bytes += entry.bytes;
     this.prune();
-    if (this.entries.has(detail.id)) this.announce(detail);
+    if (this.entries.has(detail.id)) {
+      this.announce(detail);
+      return detail.id;
+    }
+    return null;
   }
 
   /** The call ended: completed (a status), or failed (`error`). */
