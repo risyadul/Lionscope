@@ -7,8 +7,8 @@ import org.gradle.api.provider.Property;
 /**
  * Semantic hook configuration under {@code lionscope { semantic { ... } }}.
  *
- * <p>Declared by the plugin skeleton and has no bytecode effect yet; takes effect once semantic hooks
- * are added in a later issue.
+ * <p>Controls SupportSQLite execution hooks ({@code SqliteHook}), layout inflation call-site hooks
+ * ({@code InflateHook}), and Glide/Coil image-loader builder hooks ({@code ImageHook}).
  */
 public abstract class SemanticOptions {
 
@@ -29,7 +29,8 @@ public abstract class SemanticOptions {
     }
 
     /**
-     * Planned toggle for SupportSQLite statement span hooks (takes effect in the semantic hooks issue).
+     * Toggle for SupportSQLite execution span hooks on {@code FrameworkSQLiteDatabase} and
+     * {@code FrameworkSQLiteStatement}.
      *
      * @return SQLite hook toggle
      */
@@ -38,7 +39,8 @@ public abstract class SemanticOptions {
     }
 
     /**
-     * Planned toggle for layout inflation call-site span hooks (takes effect in the semantic hooks issue).
+     * Toggle for layout inflation call-site span hooks on {@code LayoutInflater.inflate} and
+     * {@code Activity.setContentView}.
      *
      * @return inflate hook toggle
      */
@@ -47,7 +49,7 @@ public abstract class SemanticOptions {
     }
 
     /**
-     * Planned toggle for image loader (Glide/Coil) span hooks (takes effect in the semantic hooks issue).
+     * Toggle for image loader (Glide 4.x, Coil 2.x, Coil 3.x) builder listener hooks.
      *
      * @return image loader hook toggle
      */

@@ -98,11 +98,23 @@ public class HookClassVisitorFactoryTest {
         Path emptyLibsFile = tmp.newFile("libraries-default-empty.json").toPath();
         LibraryTable.empty().writeJson(emptyLibsFile);
 
-        // UrlConnectionHook instruments app/library classes (including kotlin.io) while skipping SDK/APM classes.
+        // UrlConnectionHook + InflateHook instrument app/library classes while skipping SDK classes.
         TestHookFactory defaultNoOkHttp = newFactory(emptyLibsFile.toFile(), HookRegistry.defaultRegistry());
         assertTrue(defaultNoOkHttp.isInstrumentable(classData("com.example.app.MainActivity")));
         assertTrue(defaultNoOkHttp.isInstrumentable(classData("kotlin.io.TextStreamsKt")));
         assertFalse(defaultNoOkHttp.isInstrumentable(classData("io.github.risyadul.lionscope.hooks.UrlHooks")));
+        assertFalse(defaultNoOkHttp.isInstrumentable(classData("io.github.risyadul.lionscope.hooks.SqliteHooks")));
+        assertFalse(defaultNoOkHttp.isInstrumentable(classData("io.github.risyadul.lionscope.hooks.InflateHooks")));
+        assertFalse(defaultNoOkHttp.isInstrumentable(classData("io.github.risyadul.lionscope.hooks.ImageHooks")));
+        assertTrue(defaultNoOkHttp.isInstrumentable(classData("androidx.sqlite.db.framework.FrameworkSQLiteDatabase")));
+        assertTrue(defaultNoOkHttp.isInstrumentable(classData("androidx.sqlite.db.framework.FrameworkSQLiteStatement")));
+        assertTrue(defaultNoOkHttp.isInstrumentable(classData("com.bumptech.glide.GlideBuilder")));
+        assertTrue(defaultNoOkHttp.isInstrumentable(classData("com.bumptech.glide.request.SingleRequest")));
+        assertTrue(defaultNoOkHttp.isInstrumentable(classData("coil.ImageLoader$Builder")));
+        assertTrue(defaultNoOkHttp.isInstrumentable(classData("coil3.ImageLoader$Builder")));
+
+        // With semanticInflate off, UrlConnectionHook still skips APM packages and respects excludePackages.
+        defaultNoOkHttp.getParameters().get().getSemanticInflate().set(false);
         assertFalse(defaultNoOkHttp.isInstrumentable(
                 classData("com.google.firebase.perf.network.FirebasePerfUrlConnection")));
         assertFalse(defaultNoOkHttp.isInstrumentable(
@@ -113,12 +125,19 @@ public class HookClassVisitorFactoryTest {
         assertFalse(defaultNoOkHttp.isInstrumentable(classData("com.example.analytics.Tracker")));
         assertTrue(defaultNoOkHttp.isInstrumentable(classData("com.example.analytics2.Other")));
 
-        // Turning httpUrlConnection off with no OkHttp on classpath leaves all classes uninstrumented.
+        // Turning httpUrlConnection + navigation + storage + all semantic hooks off with no OkHttp leaves all classes uninstrumented.
         defaultNoOkHttp.getParameters().get().getNetworkHttpUrlConnection().set(false);
+        defaultNoOkHttp.getParameters().get().getNavigationAutoTrack().set(false);
+        defaultNoOkHttp.getParameters().get().getStorageAutoRegister().set(false);
+        defaultNoOkHttp.getParameters().get().getSemanticSqlite().set(false);
+        defaultNoOkHttp.getParameters().get().getSemanticImages().set(false);
         assertFalse(defaultNoOkHttp.isInstrumentable(classData("com.example.app.MainActivity")));
         assertFalse(defaultNoOkHttp.isInstrumentable(classData("okhttp3.OkHttpClient")));
+        assertFalse(defaultNoOkHttp.isInstrumentable(classData("androidx.sqlite.db.framework.FrameworkSQLiteDatabase")));
+        assertFalse(defaultNoOkHttp.isInstrumentable(classData("com.bumptech.glide.GlideBuilder")));
+        assertFalse(defaultNoOkHttp.isInstrumentable(classData("com.bumptech.glide.request.SingleRequest")));
 
-        // With OkHttp 4+ on classpath and httpUrlConnection off, OkHttpInterceptorsHook instruments ONLY OkHttpClient.
+        // With OkHttp 4+ on classpath and other call-site hooks off, OkHttpInterceptorsHook instruments ONLY OkHttpClient.
         Path okhttp4LibsFile = tmp.newFile("libraries-okhttp4.json").toPath();
         new LibraryTable(
                         Map.of(
@@ -128,6 +147,7 @@ public class HookClassVisitorFactoryTest {
                 .writeJson(okhttp4LibsFile);
         TestHookFactory defaultOkHttp4 = newFactory(okhttp4LibsFile.toFile(), HookRegistry.defaultRegistry());
         defaultOkHttp4.getParameters().get().getNetworkHttpUrlConnection().set(false);
+        defaultOkHttp4.getParameters().get().getSemanticInflate().set(false);
         assertTrue(defaultOkHttp4.isInstrumentable(classData("okhttp3.OkHttpClient")));
         assertFalse(defaultOkHttp4.isInstrumentable(classData("okhttp3.OkHttpClient$Builder")));
         assertFalse(defaultOkHttp4.isInstrumentable(classData("androidx.navigation.NavController")));
@@ -144,7 +164,7 @@ public class HookClassVisitorFactoryTest {
         assertFalse(defaultOkHttp4.isInstrumentable(classData("com.example.app.MainActivity")));
         assertFalse(defaultOkHttp4.isInstrumentable(classData("io.github.risyadul.lionscope.Lionscope")));
 
-        // With Navigation 2.7+ on classpath and httpUrlConnection off, NavControllerConstructorHook
+        // With Navigation 2.7+ on classpath and call-site hooks off, NavControllerConstructorHook
         // instruments ONLY androidx.navigation.NavController.
         Path nav27LibsFile = tmp.newFile("libraries-nav27.json").toPath();
         new LibraryTable(
@@ -155,11 +175,12 @@ public class HookClassVisitorFactoryTest {
                 .writeJson(nav27LibsFile);
         TestHookFactory defaultNav27 = newFactory(nav27LibsFile.toFile(), HookRegistry.defaultRegistry());
         defaultNav27.getParameters().get().getNetworkHttpUrlConnection().set(false);
+        defaultNav27.getParameters().get().getSemanticInflate().set(false);
         assertTrue(defaultNav27.isInstrumentable(classData("androidx.navigation.NavController")));
         assertFalse(defaultNav27.isInstrumentable(classData("androidx.navigation.NavHostController")));
         assertFalse(defaultNav27.isInstrumentable(classData("okhttp3.OkHttpClient")));
 
-        // With Navigation 2.6.x on classpath and httpUrlConnection off, NavController stays uninstrumented.
+        // With Navigation 2.6.x on classpath and call-site hooks off, NavController stays uninstrumented.
         Path nav26LibsFile = tmp.newFile("libraries-nav26.json").toPath();
         new LibraryTable(
                         Map.of(
@@ -169,6 +190,7 @@ public class HookClassVisitorFactoryTest {
                 .writeJson(nav26LibsFile);
         TestHookFactory defaultNav26 = newFactory(nav26LibsFile.toFile(), HookRegistry.defaultRegistry());
         defaultNav26.getParameters().get().getNetworkHttpUrlConnection().set(false);
+        defaultNav26.getParameters().get().getSemanticInflate().set(false);
         assertFalse(defaultNav26.isInstrumentable(classData("androidx.navigation.NavController")));
     }
 

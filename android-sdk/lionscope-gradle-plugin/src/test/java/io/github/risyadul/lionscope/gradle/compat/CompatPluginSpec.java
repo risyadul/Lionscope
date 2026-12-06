@@ -277,6 +277,29 @@ public enum CompatPluginSpec {
                                     + "), actual calls="
                                     + calls);
                 }
+                // Issue #82: Verify Lionscope SqliteHooks coexist with Sentry's SQLite instrumentation in DEX
+                // across both apply orders without D8 warnings.
+                var sqliteDbInvocations =
+                        result.dex().invocationsFrom("androidx.sqlite.db.framework.FrameworkSQLiteDatabase");
+                var sqliteStmtInvocations =
+                        result.dex().invocationsFrom("androidx.sqlite.db.framework.FrameworkSQLiteStatement");
+                if (!sqliteDbInvocations.contains("io.github.risyadul.lionscope.hooks.SqliteHooks.beginQuery")
+                        || !sqliteDbInvocations.contains("io.github.risyadul.lionscope.hooks.SqliteHooks.beginSql")
+                        || !sqliteDbInvocations.contains("io.github.risyadul.lionscope.hooks.SqliteHooks.end")) {
+                    throw new AssertionError(
+                            "Expected FrameworkSQLiteDatabase to invoke SqliteHooks in "
+                                    + result.scenario().id()
+                                    + ", invocations were: "
+                                    + sqliteDbInvocations);
+                }
+                if (!sqliteStmtInvocations.contains("io.github.risyadul.lionscope.hooks.SqliteHooks.beginStatement")
+                        || !sqliteStmtInvocations.contains("io.github.risyadul.lionscope.hooks.SqliteHooks.end")) {
+                    throw new AssertionError(
+                            "Expected FrameworkSQLiteStatement to invoke SqliteHooks in "
+                                    + result.scenario().id()
+                                    + ", invocations were: "
+                                    + sqliteStmtInvocations);
+                }
             });
         }
     },

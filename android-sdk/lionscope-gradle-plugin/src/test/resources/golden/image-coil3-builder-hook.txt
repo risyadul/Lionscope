@@ -1,0 +1,49 @@
+// access flags 0x31
+public final class coil3/ImageLoader$Builder {
+
+  // access flags 0x19
+  public final static INNERCLASS coil3/ImageLoader$Builder coil3/ImageLoader Builder
+  // access flags 0x609
+  public static abstract INNERCLASS coil3/EventListener$Factory coil3/EventListener Factory
+
+  // access flags 0x2
+  private Lcoil3/EventListener$Factory; eventListenerFactory
+
+  // access flags 0x1
+  public <init>()V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    RETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  public eventListenerFactory(Lcoil3/EventListener$Factory;)Lcoil3/ImageLoader$Builder;
+    ALOAD 0
+    ALOAD 1
+    PUTFIELD coil3/ImageLoader$Builder.eventListenerFactory : Lcoil3/EventListener$Factory;
+    ALOAD 0
+    ARETURN
+    MAXSTACK = 2
+    MAXLOCALS = 2
+
+  // access flags 0x11
+  public final build()Lcoil3/ImageLoader;
+    ALOAD 0
+    GETFIELD coil3/ImageLoader$Builder.eventListenerFactory : Lcoil3/EventListener$Factory;
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/ImageHooks.wrapCoil3EventListenerFactory (Ljava/lang/Object;)Ljava/lang/Object;
+    CHECKCAST coil3/EventListener$Factory
+    ASTORE 1
+    ALOAD 1
+    IFNONNULL L0
+    GETSTATIC coil3/EventListener$Factory.NONE : Lcoil3/EventListener$Factory;
+    ASTORE 1
+   L0
+    NEW coil3/ImageLoader
+    DUP
+    ALOAD 1
+    INVOKESPECIAL coil3/ImageLoader.<init> (Lcoil3/EventListener$Factory;)V
+    ARETURN
+    MAXSTACK = 3
+    MAXLOCALS = 2
+}

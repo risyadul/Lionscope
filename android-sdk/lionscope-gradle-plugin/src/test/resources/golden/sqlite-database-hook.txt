@@ -1,0 +1,175 @@
+// access flags 0x31
+public final class androidx/sqlite/db/framework/FrameworkSQLiteDatabase {
+
+  // access flags 0x0
+  INNERCLASS androidx/sqlite/db/framework/FrameworkSQLiteDatabase$1 null null
+
+  // access flags 0x1
+  public Z failNext
+
+  // access flags 0x1
+  public <init>()V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    ALOAD 0
+    ICONST_0
+    PUTFIELD androidx/sqlite/db/framework/FrameworkSQLiteDatabase.failNext : Z
+    RETURN
+    MAXSTACK = 2
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  public compileStatement(Ljava/lang/String;)Landroidx/sqlite/db/SupportSQLiteStatement;
+    NEW androidx/sqlite/db/framework/FrameworkSQLiteStatement
+    DUP
+    ALOAD 1
+    INVOKESPECIAL androidx/sqlite/db/framework/FrameworkSQLiteStatement.<init> (Ljava/lang/String;)V
+    DUP
+    ALOAD 1
+    SWAP
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.onCompileStatement (Ljava/lang/String;Ljava/lang/Object;)V
+    ARETURN
+    MAXSTACK = 3
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public query(Ljava/lang/String;)Landroid/database/Cursor;
+    ALOAD 0
+    NEW androidx/sqlite/db/framework/FrameworkSQLiteDatabase$1
+    DUP
+    ALOAD 0
+    ALOAD 1
+    INVOKESPECIAL androidx/sqlite/db/framework/FrameworkSQLiteDatabase$1.<init> (Landroidx/sqlite/db/framework/FrameworkSQLiteDatabase;Ljava/lang/String;)V
+    INVOKEVIRTUAL androidx/sqlite/db/framework/FrameworkSQLiteDatabase.query (Landroidx/sqlite/db/SupportSQLiteQuery;)Landroid/database/Cursor;
+    ARETURN
+    MAXSTACK = 5
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public query(Landroidx/sqlite/db/SupportSQLiteQuery;)Landroid/database/Cursor;
+    TRYCATCHBLOCK L0 L1 L1 null
+    ALOAD 0
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.beginQuery (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+    ASTORE 2
+   L0
+    ALOAD 0
+    GETFIELD androidx/sqlite/db/framework/FrameworkSQLiteDatabase.failNext : Z
+    IFEQ L2
+    NEW java/lang/IllegalStateException
+    DUP
+    LDC "query boom"
+    INVOKESPECIAL java/lang/IllegalStateException.<init> (Ljava/lang/String;)V
+    ATHROW
+   L2
+    ACONST_NULL
+    ALOAD 2
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ARETURN
+   L1
+    ALOAD 2
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ATHROW
+    MAXSTACK = 3
+    MAXLOCALS = 3
+
+  // access flags 0x1
+  public query(Landroidx/sqlite/db/SupportSQLiteQuery;Landroid/os/CancellationSignal;)Landroid/database/Cursor;
+    TRYCATCHBLOCK L0 L1 L1 null
+    ALOAD 0
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.beginQuery (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+    ASTORE 3
+   L0
+    ACONST_NULL
+    ALOAD 3
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ARETURN
+   L1
+    ALOAD 3
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ATHROW
+    MAXSTACK = 2
+    MAXLOCALS = 4
+
+  // access flags 0x1
+  public execSQL(Ljava/lang/String;)V
+    TRYCATCHBLOCK L0 L1 L1 null
+    ALOAD 0
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.beginSql (Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;
+    ASTORE 2
+   L0
+    ALOAD 0
+    GETFIELD androidx/sqlite/db/framework/FrameworkSQLiteDatabase.failNext : Z
+    IFEQ L2
+    NEW java/lang/IllegalStateException
+    DUP
+    LDC "exec boom"
+    INVOKESPECIAL java/lang/IllegalStateException.<init> (Ljava/lang/String;)V
+    ATHROW
+   L2
+    ALOAD 2
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    RETURN
+   L1
+    ALOAD 2
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ATHROW
+    MAXSTACK = 3
+    MAXLOCALS = 3
+
+  // access flags 0x1
+  public execSQL(Ljava/lang/String;[Ljava/lang/Object;)V
+    TRYCATCHBLOCK L0 L1 L1 null
+    ALOAD 0
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.beginSql (Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;
+    ASTORE 3
+   L0
+    ALOAD 3
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    RETURN
+   L1
+    ALOAD 3
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ATHROW
+    MAXSTACK = 2
+    MAXLOCALS = 4
+
+  // access flags 0x1
+  public insert(Ljava/lang/String;ILandroid/content/ContentValues;)J
+    TRYCATCHBLOCK L0 L1 L1 null
+    ALOAD 0
+    ALOAD 1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.beginInsert (Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;
+    ASTORE 4
+   L0
+    LDC 42
+    ALOAD 4
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    LRETURN
+   L1
+    ALOAD 4
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/SqliteHooks.end (Ljava/lang/Object;)V
+    ATHROW
+    MAXSTACK = 3
+    MAXLOCALS = 5
+
+  // access flags 0x1
+  public delete(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)I
+    ALOAD 0
+    NEW java/lang/StringBuilder
+    DUP
+    INVOKESPECIAL java/lang/StringBuilder.<init> ()V
+    LDC "DELETE FROM "
+    INVOKEVIRTUAL java/lang/StringBuilder.append (Ljava/lang/String;)Ljava/lang/StringBuilder;
+    ALOAD 1
+    INVOKEVIRTUAL java/lang/StringBuilder.append (Ljava/lang/String;)Ljava/lang/StringBuilder;
+    INVOKEVIRTUAL java/lang/StringBuilder.toString ()Ljava/lang/String;
+    INVOKEVIRTUAL androidx/sqlite/db/framework/FrameworkSQLiteDatabase.compileStatement (Ljava/lang/String;)Landroidx/sqlite/db/SupportSQLiteStatement;
+    INVOKEINTERFACE androidx/sqlite/db/SupportSQLiteStatement.executeUpdateDelete ()I (itf)
+    IRETURN
+    MAXSTACK = 3
+    MAXLOCALS = 4
+}

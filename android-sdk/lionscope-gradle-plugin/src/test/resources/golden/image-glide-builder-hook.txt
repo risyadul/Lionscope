@@ -1,0 +1,42 @@
+// access flags 0x31
+public final class com/bumptech/glide/GlideBuilder {
+
+  // access flags 0x1
+  public <init>()V
+    ALOAD 0
+    INVOKESPECIAL java/lang/Object.<init> ()V
+    RETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+
+  // access flags 0x0
+  build(Landroid/content/Context;)Lcom/bumptech/glide/Glide;
+    ALOAD 0
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/ImageHooks.onGlideBuild (Ljava/lang/Object;)V
+    NEW com/bumptech/glide/Glide
+    DUP
+    INVOKESPECIAL com/bumptech/glide/Glide.<init> ()V
+    ARETURN
+    MAXSTACK = 2
+    MAXLOCALS = 2
+
+  // access flags 0x0
+  // signature (Landroid/content/Context;Ljava/util/List<*>;Lcom/bumptech/glide/module/AppGlideModule;)Lcom/bumptech/glide/Glide;
+  // declaration: com.bumptech.glide.Glide build(android.content.Context, java.util.List<?>, com.bumptech.glide.module.AppGlideModule)
+  build(Landroid/content/Context;Ljava/util/List;Lcom/bumptech/glide/module/AppGlideModule;)Lcom/bumptech/glide/Glide;
+    ALOAD 0
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/ImageHooks.onGlideBuild (Ljava/lang/Object;)V
+    NEW com/bumptech/glide/Glide
+    DUP
+    INVOKESPECIAL com/bumptech/glide/Glide.<init> ()V
+    ARETURN
+    MAXSTACK = 2
+    MAXLOCALS = 4
+
+  // access flags 0x1
+  public setLogLevel(I)Lcom/bumptech/glide/GlideBuilder;
+    ALOAD 0
+    ARETURN
+    MAXSTACK = 1
+    MAXLOCALS = 2
+}

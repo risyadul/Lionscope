@@ -228,7 +228,9 @@ public final class InstrumentationReportAnalyzer {
             }
             if ((matchesBaseArtifact(group, artifact, "com.github.bumptech.glide", "glide")
                             || matchesBaseArtifact(group, artifact, "io.coil-kt", "coil")
-                            || matchesBaseArtifact(group, artifact, "io.coil-kt.coil3", "coil"))
+                            || matchesBaseArtifact(group, artifact, "io.coil-kt", "coil-base")
+                            || matchesBaseArtifact(group, artifact, "io.coil-kt.coil3", "coil")
+                            || matchesBaseArtifact(group, artifact, "io.coil-kt.coil3", "coil-core"))
                     && !switches.semanticImages) {
                 out.add(new InstrumentationReport.UnhookedLibrary(
                         coord, lib.getVersion(), "Disabled by lionscope.semantic.images = false"));

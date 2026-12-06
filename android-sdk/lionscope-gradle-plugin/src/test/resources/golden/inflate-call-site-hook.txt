@@ -1,0 +1,66 @@
+// access flags 0x21
+public class fixture/SampleActivity extends android/app/Activity {
+
+  // access flags 0x9
+  public static INNERCLASS android/view/ViewGroup$LayoutParams android/view/ViewGroup LayoutParams
+
+  // access flags 0x1
+  public <init>()V
+    ALOAD 0
+    INVOKESPECIAL android/app/Activity.<init> ()V
+    RETURN
+    MAXSTACK = 1
+    MAXLOCALS = 1
+
+  // access flags 0x1
+  public setContentView(I)V
+    ALOAD 0
+    ILOAD 1
+    INVOKESPECIAL android/app/Activity.setContentView (I)V
+    RETURN
+    MAXSTACK = 2
+    MAXLOCALS = 2
+
+  // access flags 0x1
+  public render(Landroid/view/LayoutInflater;Lorg/xmlpull/v1/XmlPullParser;Landroid/app/Dialog;)V
+    ALOAD 0
+    BIPUSH 101
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/InflateHooks.setContentView (Landroid/app/Activity;I)V
+    ALOAD 1
+    SIPUSH 202
+    ACONST_NULL
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/InflateHooks.inflate (Landroid/view/LayoutInflater;ILandroid/view/ViewGroup;)Landroid/view/View;
+    ASTORE 4
+    ALOAD 1
+    SIPUSH 203
+    ACONST_NULL
+    ICONST_0
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/InflateHooks.inflate (Landroid/view/LayoutInflater;ILandroid/view/ViewGroup;Z)Landroid/view/View;
+    POP
+    ALOAD 1
+    ALOAD 2
+    ACONST_NULL
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/InflateHooks.inflate (Landroid/view/LayoutInflater;Lorg/xmlpull/v1/XmlPullParser;Landroid/view/ViewGroup;)Landroid/view/View;
+    POP
+    ALOAD 1
+    ALOAD 2
+    ACONST_NULL
+    ICONST_1
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/InflateHooks.inflate (Landroid/view/LayoutInflater;Lorg/xmlpull/v1/XmlPullParser;Landroid/view/ViewGroup;Z)Landroid/view/View;
+    POP
+    ALOAD 0
+    ALOAD 4
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/InflateHooks.setContentView (Landroid/app/Activity;Landroid/view/View;)V
+    ALOAD 0
+    ALOAD 4
+    NEW android/view/ViewGroup$LayoutParams
+    DUP
+    INVOKESPECIAL android/view/ViewGroup$LayoutParams.<init> ()V
+    INVOKESTATIC io/github/risyadul/lionscope/hooks/InflateHooks.setContentView (Landroid/app/Activity;Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
+    ALOAD 3
+    SIPUSH 303
+    INVOKEVIRTUAL android/app/Dialog.setContentView (I)V
+    RETURN
+    MAXSTACK = 4
+    MAXLOCALS = 5
+}
