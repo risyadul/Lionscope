@@ -67,10 +67,21 @@ Decided by the owner on 2026-12-05.
 4. **Default method-probe scope in debug builds: `extended`.** Every scope skips Lionscope's own packages and
    the hot language runtime: `java.`, `javax.`, `sun.`, `kotlin.`, `kotlinx.coroutines.`,
    `androidx.compose.runtime.` and `androidx.collection.` (the spike's base list). `extended` also skips every
-   class in `androidx.`, `com.google.protobuf.` and `okio.`, and probes all other library code, third-party
+   class in `androidx.`, `com.google.android.material.` (added in `#84` after the `:sample` hot-package report
+   showed Material Components accounting for 39 526 / 99.7 % of probed calls), `com.google.protobuf.` and `okio.`,
+   and probes all other library code, third-party
    SDKs included. The skip list always wins: a class in a skipped package is never probed, boundary methods
-   included. **Boundary tracing** (`boundary`) is the lighter mode, `all` drops the three extended skips, and
-   the `deep` option includes a named skipped package in full (never Lionscope's own). The extended build the
+   included. **Boundary tracing** (`boundary`) is the lighter mode, `all` drops the four extended skips, and
+   the `deep` option includes a named skipped package in full (never Lionscope's own). **Clock and threshold split
+   (settled in `#84`):** app and local classes, `include` packages, and boundary methods of non-skipped library
+   classes use `System.nanoTime()` (`Probe.i()` / `Probe.o(long, int)`) with the 2 ms (`appThresholdMs`) threshold;
+   non-boundary external library methods in `extended` and `all` — as well as `deep` opted-in packages — use the
+   coarse clock (`Probe.ci()` / `Probe.co(long, int)`) with the 16 ms (`deepThresholdMs`) threshold; the skip list
+   still always wins, boundary methods included. In the spike's extended build, one List screen made about 27 254
+   probed calls (15 379 on Compose), and on the physical Xiaomi 12T `pairNanoTime` cost 382.5 ns/op against
+   39.0 ns/op for `pairCoarse` (9.8×): keeping non-boundary library methods on the coarse clock avoids adding
+   ~10 ms/screen of `nanoTime()` probe overhead while preserving exact timing on low-volume app and boundary
+   methods. The extended build the
    spike measured skipped 9 named `androidx` packages plus `com.google.protobuf` and `okio` (11 entries in
    all), and still traced the other `androidx` packages, so the shipped list probes a subset of what was
    measured; the overhead gate (see [Risks](#risks)) runs on the shipped list before PR 16, the method-scope
@@ -118,7 +129,14 @@ are decided.
 10. The plugin and the SDK are released with one version, and a mismatch fails the build.
 11. The `extended` scope is exactly the list in Decision 4.
 12. The overhead gate in [Risks](#risks): 80 interleaved cold starts per screen and build on the API 36
-    reference emulator; a median change under +5 % and a 95 % upper bound under +10 %.
+    reference emulator comparing the candidate probe scope against the full debug SDK (`:lionscope`, hooks and
+    semantic spans active) with only the method-probe pass disabled for the plain baseline via
+    `lionscope { methods { disabledVariants.add("overheadPlain") } }` (so `overheadPlain` stays probe-free even
+    without a CLI flag, and `scripts/overhead/run.mjs` enforces an APK probe guard before measuring), not
+    `:lionscope-noop`, so the gate isolates probe cost; a median change under +5 % and a 95 % upper bound under
+    +10 %. SDK startup cost (`:lionscope-noop` against the full SDK with probes off) is measured with the
+    report-only `scripts/overhead/run.mjs --info-noop` command, reported separately in the verification record
+    as information, and never gated.
 13. Storage lists up to 32 databases on protocol 16 links, with a count of the rest, and 16 on older links.
 14. The spike evidence moves to `docs/verification/`; the PR plan stays in this ADR.
 
@@ -333,12 +351,21 @@ injected, so a later agent can call the same bodies.
   while off), supporting the two-clock split and the 2 ms / 16 ms thresholds; the ticker reached 863 ticks/s idle
   (p50 0.56 ms, p99 1.30 ms, max 1.65–4.07 ms) and 822 ticks/s under 4 busy threads (p50 0.57 ms, p99 3.01 ms,
   p999 5.22 ms, max 3.53–13.32 ms), though ticker CPU was higher than on emulators at 5.54–7.10 % of one core
-  idle (4.54–6.32 % loaded). Any threshold or ticker-cadence revisions based on this data are handled in PR 16
-  (`#84`).
+  idle (4.54–6.32 % loaded). In PR 16 (`#84`), the threshold review kept **2 ms** (app/boundary), **16 ms**
+  (deep/library), **1 ms** (semantic), and the **1 ms** ticker sleep unchanged for v1 (keeping `CLOCK_LOCK` so the
+  no-zero-or-stale-start guarantee across restarts holds); the "about 10 ms" coarse-clock lag holds through `p999`
+  on the Xiaomi 12T (loaded maxima up to 13.32 ms, still under 16 ms), and the 5.54–7.10 % ticker CPU cost while
+  recording — along with a 2 ms ticker sleep option — is recorded here and in `docs/limitations.md` as a known cost
+  and future tuning point (requiring a fresh physical-device measurement before switching). See
+  [Probe scopes, threshold review, and overhead gate, 6 December 2026](../verification/probe-scopes-overhead-gate-2026-12-06.md).
 - **Thresholds.** 2 ms for method spans in app and boundary methods (`nanoTime()`), 16 ms (one frame) for
-  deep-scope method spans (coarse clock), and 1 ms for semantic spans. The recorder PR (PR 8) measures both
-  clocks on physical devices, and the thresholds are revisited with that data before PR 16, the method-scope
-  PR, merges. A hot-package report (calls per package at session end) suggests skip entries.
+  non-boundary library and `deep`-scope method spans (coarse clock), and 1 ms for semantic spans (configurable via
+  `lionscope { methods { ... } }` and carried into the SDK via `LionscopeBuildInfo`). Revisited with `#76`'s
+  Xiaomi 12T physical-device numbers in `#84` and kept unchanged for v1 (see
+  [Probe scopes, threshold review, and overhead gate, 6 December 2026](../verification/probe-scopes-overhead-gate-2026-12-06.md)).
+  A session-end hot-package report (accumulated strictly on the recorder's sender thread and emitted via `Log.i`
+  under tag `Lionscope`, alongside the build-time `[Method probes]` summary in the instrumentation report) lists
+  the hottest packages and suggests `exclude` entries.
 - **When it is on.** The recorder is off (one volatile read per exit) until the runtime is eligible: main
   process, debuggable, and a profiling session or the startup window. Its static initializer touches no
   `Context` and does no I/O, because instrumented code runs in `attachBaseContext` and ContentProviders before
@@ -854,11 +881,15 @@ API 28, plain build as control):
   5–8 % change could pass unseen.
   Mitigation: the overhead gate, run with the harness (PR 7) on the shipped scope before the method-scope PR
   (PR 16) merges and again for each later change to the default scope. On the API 36 reference emulator it
-  runs 80 interleaved cold starts per screen for the plain and the candidate build, four times the spike's n,
+  runs 80 interleaved cold starts per screen for the plain baseline (the full debug SDK `:lionscope` with hooks
+  and semantic spans active and only method probes disabled, not `:lionscope-noop`, so the gate isolates probe
+  cost) and the candidate build, four times the spike's n,
   which roughly halves the intervals. That is about 320 launches, roughly 11 minutes at the spike's 2 s per
   launch, plus warm-up rounds and the builds. The candidate passes when, for TotalTime and time to ready on
   both screens, the median change is under +5 % and the upper bound of its 95 % interval is under +10 %. It
-  fails when any lower bound is above +5 %. Anything else goes to the owner with the numbers. API 28 runs at n
+  fails when any lower bound is above +5 %. Anything else goes to the owner with the numbers. SDK startup cost
+  (`:lionscope-noop` against the full SDK with probes off) is reported separately in the verification record as
+  information and is not gated. API 28 runs at n
   = 32 and is reported, not gated. Also: a per-build off switch, an overhead note worded as a lower bound, and
   a hot-package report that suggests skip entries.
 - **Coarse clock.** The ticker woke 171–214 times per second in the spike (nominally 1 000; each 1 ms sleep

@@ -218,6 +218,70 @@ LIONSCOPE_TESTKIT_DIR="$HOME/.gradle/lionscope-testkit" ./gradlew :lionscope-gra
   `failed lock verification` lines in logcat. (Pure plain-`OkHttpClient` auto-capture without a manual interceptor and
   third-party `lib` attribution are verified in `OkHttpAutoCaptureTest` under both OkHttp 4.12 and OkHttp 5.4.)
 
+## Update for `#84` (Method probes on by default: `ProbeClassVisitorFactory`)
+
+With method probes enabled by default in `extended` scope, `io.github.risyadul.lionscope` now registers both
+`HookClassVisitorFactory` and `ProbeClassVisitorFactory` in AGP's `visitorsList` and packages
+`assets/lionscope/method-labels.tsv` into every instrumented debug APK. `CompatHarness` now verifies both
+factories' apply-order positions, `Probe.i` / `Probe.o` invocations in DEX on `MainActivity` (and on
+`CompatHiltActivity` / `CompatHiltFragment` in Hilt scenarios), and `assets/lionscope/method-labels.tsv` in the
+packaged APK across all 14 matrix rows.
+
+### Sentry `lionscope-first` local-slot finding and guard
+
+During `#84` verification, Sentry Android Gradle plugin `6.28.0` (`ResponseWithInterceptorChainMethodVisitor`,
+which instruments `okhttp3.internal.connection.RealCall.getResponseWithInterceptorChain$okhttp`) failed D8 in
+`lionscope-first` apply order (`Expected object at local index 1, but was primitive long`). Inspecting Sentry's
+bytecode confirmed the root cause: Sentry's `ResponseWithInterceptorChainMethodVisitor` extends ASM's
+`GeneratorAdapter` (`LocalVariablesSorter`), which remaps non-parameter locals in first-seen instruction order
+starting at slot 1, while `visitAddSentryInterceptor` writes `originalVisitor.visitVarInsn(ALOAD, 1)` directly. Any
+upstream visitor inserting an entry `LSTORE` causes Sentry's own `GeneratorAdapter` to remap that `long` onto
+slot 1.
+
+- **Fix (Sentry conflict guard):** Per ADR 0005 Confirmed Decision 7, when `io.sentry.android.gradle` is applied in
+  the project, Lionscope skips probing `RealCall.getResponseWithInterceptorChain*` while keeping
+  `OkHttpInterceptorsHook` and all other probes active.
+- **Hardening (`ProbeMethodAdapter`):** Independently, `ProbeMethodAdapter` was updated to allocate its
+  `long startLocal` strictly above original locals via `computeNextLocalSlot(MethodNode)` instead of
+  `LocalVariablesSorter`, eliminating all local-slot renumbering by Lionscope across other downstream visitors.
+
+### Full TestKit matrix results — `#84` (14/14 passed)
+
+Command:
+
+```sh
+cd android-sdk
+LIONSCOPE_TESTKIT_DIR="$HOME/.gradle/lionscope-testkit" ./gradlew --max-workers=2 :lionscope-gradle-plugin:compatTest --rerun-tasks
+```
+
+Outcome: **BUILD SUCCESSFUL** in 5m 15s (14 passed, 0 failed, 0 unexpected D8 warnings\*, 0 upload tasks executed).
+
+| Scenario                          | Apply order       | Duration | Unexpected D8 warnings\* | Verified Lionscope + third-party transforms in DEX                                                        |
+| --------------------------------- | ----------------- | -------: | -----------------------: | --------------------------------------------------------------------------------------------------------- |
+| Firebase Performance              | `lionscope-first` |   24.8 s |                        0 | `HookClassVisitorFactory`, `ProbeClassVisitorFactory`, `Probe.i/o` (`MainActivity`), `FirebasePerf*`, TSV |
+| Firebase Performance              | `other-first`     |    7.5 s |                        0 | `FirebasePerf*`, `HookClassVisitorFactory`, `ProbeClassVisitorFactory`, `Probe.i/o` (`MainActivity`), TSV |
+| Sentry                            | `lionscope-first` |   17.8 s |                        0 | `OkHttpHooks.interceptors`, `Probe.i/o` (`MainActivity`), `SentryOkHttpInterceptor` chain order, TSV      |
+| Sentry                            | `other-first`     |    6.4 s |                        0 | `SentryOkHttpInterceptor` chain order, `OkHttpHooks.interceptors`, `Probe.i/o` (`MainActivity`), TSV      |
+| Hilt                              | `lionscope-first` |   35.6 s |                        0 | `Probe.i/o` on `MainActivity`, `CompatHiltActivity`, `CompatHiltFragment` + `Hilt_*` supers, TSV          |
+| Hilt                              | `other-first`     |   12.0 s |                        0 | `Hilt_*` supers + `Probe.i/o` on `MainActivity`, `CompatHiltActivity`, `CompatHiltFragment`, TSV          |
+| kotlinx-serialization & Parcelize | `lionscope-first` |   30.3 s |                        0 | `Probe.i/o` (`MainActivity`), `CompatSerializablePayload$$serializer`, `CompatParcelablePayload$Creator`  |
+| kotlinx-serialization & Parcelize | `other-first`     |    5.2 s |                        0 | `CompatSerializablePayload$$serializer`, `CompatParcelablePayload$Creator`, `Probe.i/o` (`MainActivity`)  |
+| JaCoCo                            | `lionscope-first` |   53.4 s |                        0 | `Probe.i/o` (`MainActivity`), `CompatNetworkFixtures.$jacocoInit` (post-ASM), TSV                         |
+| JaCoCo                            | `other-first`     |   13.8 s |                        0 | `Probe.i/o` (`MainActivity`), `CompatNetworkFixtures.$jacocoInit` (post-ASM), TSV                         |
+| New Relic APM                     | `lionscope-first` |   27.5 s |                        0 | `Probe.i/o` (`MainActivity`), `URLConnectionInstrumentation`, `OkHttp3Instrumentation`, `SQLite*`, TSV    |
+| New Relic APM                     | `other-first`     |   10.1 s |                        0 | `Probe.i/o` (`MainActivity`), `URLConnectionInstrumentation`, `OkHttp3Instrumentation`, `SQLite*`, TSV    |
+| All 6 plugins together            | `lionscope-first` |   36.7 s |                        0 | `Hook` + `Probe` before Firebase/Sentry/Hilt + NR + JaCoCo; all 6 plugins + `Probe.i/o` + TSV verified    |
+| All 6 plugins together            | `other-first`     |   31.1 s |                        0 | Firebase/Sentry/Hilt before `Hook` + `Probe` + NR + JaCoCo; all 6 plugins + `Probe.i/o` + TSV verified    |
+
+### Sample app all-6-plugins builds (`#84`)
+
+- `./gradlew --max-workers=2 :sample:assembleDebug -PsampleCompatPlugins=all -PsampleCompatOrder=lionscope-first`:
+  **BUILD SUCCESSFUL** (`HookClassVisitorFactory`, `ProbeClassVisitorFactory` recorded ahead of Firebase Perf,
+  Sentry, and Hilt, followed by New Relic and JaCoCo; 0 unexpected D8 warnings\*).
+- `./gradlew --max-workers=2 :sample:assembleDebug -PsampleCompatPlugins=all -PsampleCompatOrder=other-first`:
+  **BUILD SUCCESSFUL** (3m 4s; Firebase Perf, Sentry, and Hilt recorded ahead of `HookClassVisitorFactory` and
+  `ProbeClassVisitorFactory`, followed by New Relic and JaCoCo; 0 unexpected D8 warnings\*).
+
 ## CI split and adding rows in later hook PRs
 
 - **Required PR job (`Android SDK` in `.github/workflows/ci.yml`):** runs `:lionscope-gradle-plugin:compatSmokeTest`
