@@ -153,6 +153,7 @@ describe('protocol 16 constants and golden fixtures', () => {
           visit: 1,
           sectioned: true,
           startup: true,
+          async: true,
           kind: 'api',
           name: 'GET /catalog',
           lib: 'com.squareup.okhttp3:okhttp',

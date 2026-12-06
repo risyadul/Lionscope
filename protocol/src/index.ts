@@ -923,6 +923,7 @@ const sdkSpanSchema = z
     visit: visitId.optional(),
     sectioned: z.literal(true).optional(),
     startup: z.literal(true).optional(),
+    async: z.literal(true).optional(),
     kind: z.enum(SPAN_KINDS),
     name: textOf(MAX_SPAN_NAME_CHARS),
     lib: libLabel.optional(),
