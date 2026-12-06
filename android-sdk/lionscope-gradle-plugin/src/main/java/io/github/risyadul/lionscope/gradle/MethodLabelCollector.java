@@ -210,7 +210,8 @@ public final class MethodLabelCollector {
                         final String methodOwner = owner;
                         final String methodLibrary = library;
                         return new MethodVisitor(Opcodes.ASM9) {
-                            private boolean sawProbeExit = false;
+                            private boolean sawPreciseExit = false;
+                            private boolean sawCoarseExit = false;
 
                             @Override
                             public void visitMethodInsn(
@@ -219,21 +220,24 @@ public final class MethodLabelCollector {
                                     String targetName,
                                     String targetDescriptor,
                                     boolean isInterface) {
-                                if (!sawProbeExit
-                                        && opcode == Opcodes.INVOKESTATIC
+                                if (opcode == Opcodes.INVOKESTATIC
                                         && ProbeMethodAdapter.PROBE_OWNER.equals(targetOwner)
-                                        && ProbeMethodAdapter.EXIT_DESCRIPTOR.equals(targetDescriptor)
-                                        && ("o".equals(targetName) || "co".equals(targetName))) {
-                                    sawProbeExit = true;
+                                        && ProbeMethodAdapter.EXIT_DESCRIPTOR.equals(targetDescriptor)) {
+                                    if ("o".equals(targetName)) {
+                                        sawPreciseExit = true;
+                                    } else if ("co".equals(targetName)) {
+                                        sawCoarseExit = true;
+                                    }
                                 }
                             }
 
                             @Override
                             public void visitEnd() {
-                                if (sawProbeExit) {
+                                if (sawPreciseExit || sawCoarseExit) {
                                     int id = MethodIdHash.computeId(methodOwner, name, descriptor);
                                     String label = MethodIdHash.formatLabel(methodOwner, name, descriptor);
-                                    out.add(new MethodLabelEntry(id, label, methodLibrary));
+                                    boolean coarse = !sawPreciseExit && sawCoarseExit;
+                                    out.add(new MethodLabelEntry(id, label, methodLibrary, coarse));
                                 }
                             }
                         };
