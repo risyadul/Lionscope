@@ -109,10 +109,15 @@ internal object LionscopeRuntime {
         initializerUptimeMs: Long = SystemClock.uptimeMillis(),
         initializerWallMs: Long = System.currentTimeMillis(),
         startLink: (DeviceLink) -> Unit = DeviceLink::start,
+        recorder: TimelineRecorder = TimelineRecorder.shared,
     ) {
         if (link != null) return
         // First: a composition can only be inspected if inspection was on when it was first composed.
         ComposeSupport.install(app)
+        val main = HandlerScheduler(Handler(Looper.getMainLooper()))
+        if (recorder.isEligibleForTracing()) {
+            ComposeTracerSupport.install(app.packageName, recorder, mainScheduler = main)
+        }
         val processName = ProcessInfo.currentProcessName() ?: app.packageName
         val deviceLink = DeviceLink(
             helloLine = { nonce ->
@@ -129,9 +134,8 @@ internal object LionscopeRuntime {
                     anchor = ClockAnchor(monoNs, wallMs),
                 )
             },
-            suppressV16ScreenResend = { TimelineRecorder.shared.hasPendingStartupScreenVisits() },
+            suppressV16ScreenResend = { recorder.hasPendingStartupScreenVisits() },
         )
-        val main = HandlerScheduler(Handler(Looper.getMainLooper()))
         val ownership = AppOwnership(app.packageName)
         lateinit var screens: ScreenTracker
         val frames = if (Build.VERSION.SDK_INT >= 24) {
@@ -179,7 +183,7 @@ internal object LionscopeRuntime {
             layoutEvents = layouts,
             periodicFallback = frames == null,
             ownership = ownership,
-            onVisitChanged = TimelineRecorder.shared::onScreenTransition,
+            onVisitChanged = recorder::onScreenTransition,
         )
         // Built before any registration: a failure here leaves the SDK without diagnostics, never half-registered.
         val diagnostics = try {
@@ -224,8 +228,8 @@ internal object LionscopeRuntime {
         savedState?.let(app::registerActivityLifecycleCallbacks)
         startup?.let(app::registerActivityLifecycleCallbacks)
         NetworkCapture.shared.attach(deviceLink)
-        installDefaultLabelResolverIfUnset(app)
-        TimelineRecorder.shared.attach(deviceLink)
+        installDefaultLabelResolverIfUnset(app, recorder)
+        recorder.attach(deviceLink)
         link = deviceLink // Set before start(): a failed start must not lead to double registration on retry.
         startLink(deviceLink)
         Lionscope.installed = true
@@ -240,6 +244,7 @@ internal object LionscopeRuntime {
         startupTracker = null
         navigation = null
         lastTracked = WeakReference(null)
+        ComposeTracerSupport.resetForTesting()
         Lionscope.installed = false
     }
 

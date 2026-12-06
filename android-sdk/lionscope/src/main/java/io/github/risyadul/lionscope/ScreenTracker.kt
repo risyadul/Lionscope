@@ -158,6 +158,9 @@ internal class ScreenTracker(
 
     private fun emit() {
         emitPending.set(false)
+        // Top-level main-thread Looper dispatch (outside any composition): unwind any stale Compose frames left by an
+        // aborted composition that threw without running traceEventEnd.
+        ComposeTracerSupport.onMainThreadFrameBoundary()
         topActivityClassName = resolver.topActivity?.javaClass?.name
         var target: Any? = null
         var screen = resolver.resolve(isShown, describe = { picked, kind ->

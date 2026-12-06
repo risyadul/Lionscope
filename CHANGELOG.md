@@ -8,6 +8,18 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Compose spans and per-composable counts via the composition tracer (`#85`, ADR 0005): installs a runtime-detected
+  `CompositionTracer` via `Composer.setTracer` (Compose runtime 1.2.0+, `@InternalComposeTracingApi`, `compileOnly` so
+  apps without Compose never load Compose classes, chaining to any previously installed tracer when readable and
+  warning once on reflective fallback) in eligible instrumented builds to emit nested `compose` semantic spans at or
+  above the 1 ms threshold (allocating span ids lazily with a primitive per-thread stack so sub-threshold events avoid
+  the span-ring lock and `Token` allocation, attaching main-thread causal `visit` ids, recovering stale frames after
+  aborted compositions without dropping live compositions over 5 s or closing unrelated `Trace` sections, with library
+  attribution via `LionscopeLibraries`, startup buffering, and API 29+ `android.os.Trace` sections when
+  `Trace.isEnabled()` is true) and track bounded per-composable counts and durations (including sub-threshold calls,
+  up to 4 096 distinct composables) merged into per-visit `methodStats` without inflating method-probe `calls` or
+  `untracked`. Documents `includeTraceMarkers`, `androidx.compose.runtime:runtime-tracing`, and stale-frame recovery
+  limits in [Known limitations](docs/limitations.md) and [The SDK](docs/sdk.md).
 - Automatic `HttpURLConnection` / `HttpsURLConnection` network capture and network exclusions (`#78`, ADR 0005):
   `UrlConnectionHook` in `io.github.risyadul.lionscope` rewrites `URL.openConnection()`, `URL.openConnection(Proxy)`
   and `URL.openStream()` call sites (including `kotlin.io`, with per-method switches and a 1-instruction lookahead

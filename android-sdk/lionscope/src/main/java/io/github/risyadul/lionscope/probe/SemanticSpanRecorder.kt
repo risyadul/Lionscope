@@ -97,14 +97,24 @@ internal class SemanticSpanRecorder(
         val startup: Boolean,
     )
 
-    private class ActiveStack {
+    private inner class ActiveStack {
         var ids = IntArray(16)
         var starts = LongArray(16)
         var depth = 0
 
         fun peekParent(childStartNs: Long): Int {
             for (i in depth - 1 downTo 0) {
-                if (starts[i] <= childStartNs) return ids[i]
+                if (starts[i] <= childStartNs) {
+                    var id = ids[i]
+                    if (id == 0) {
+                        // Lazy synchronous frame (e.g. Compose): allocate the parent's span id only when a child
+                        // actually needs it so sub-threshold frames never take SpanRing's lock.
+                        val ring = ringProvider() ?: return 0
+                        id = ring.allocateSpanId()
+                        ids[i] = id
+                    }
+                    return id
+                }
             }
             return 0
         }
@@ -120,6 +130,20 @@ internal class SemanticSpanRecorder(
             depth++
         }
 
+        /** Pushes a synchronous frame without pre-allocating a span id (id stays 0 until a child needs it). */
+        fun pushLazy(startNs: Long): Int {
+            if (depth == ids.size) {
+                if (depth >= MAX_ACTIVE_STACK_DEPTH) return -1
+                ids = ids.copyOf(ids.size * 2)
+                starts = starts.copyOf(starts.size * 2)
+            }
+            val handle = depth
+            ids[handle] = 0
+            starts[handle] = startNs
+            depth++
+            return handle
+        }
+
         fun pop(id: Int) {
             for (i in depth - 1 downTo 0) {
                 if (ids[i] == id) {
@@ -128,6 +152,39 @@ internal class SemanticSpanRecorder(
                     return
                 }
             }
+        }
+
+        /** Pops a lazy frame pushed via [pushLazy] and returns its lazily allocated span id (or 0 if unused). */
+        fun popLazy(handle: Int, expectedStartNs: Long): Int {
+            if (handle < 0 || handle >= depth || starts[handle] != expectedStartNs) return 0
+            val allocatedId = ids[handle]
+            depth = handle
+            return allocatedId
+        }
+
+        /**
+         * Unwinds leaked lazy frames starting at [handle] (e.g. after an aborted Compose composition) and returns any
+         * lazily allocated span ids from those unwound frames (or null if none were allocated).
+         */
+        fun resetToLazy(handle: Int, expectedStartNs: Long): IntArray? {
+            if (handle < 0 || handle >= depth || starts[handle] != expectedStartNs) return null
+            var allocatedCount = 0
+            for (i in handle until depth) {
+                if (ids[i] >= 1) allocatedCount++
+            }
+            val abortedIds = if (allocatedCount > 0) {
+                val out = IntArray(allocatedCount)
+                var outIdx = 0
+                for (i in handle until depth) {
+                    val id = ids[i]
+                    if (id >= 1) out[outIdx++] = id
+                }
+                out
+            } else {
+                null
+            }
+            depth = handle
+            return abortedIds
         }
     }
 
@@ -260,6 +317,74 @@ internal class SemanticSpanRecorder(
             startup = isStartupMode(),
             httpRef = httpRef,
         )
+    }
+
+    /**
+     * Zero-allocation, lock-free synchronous frame entry for high-frequency callers (Compose tracing).
+     * Does not allocate a `Token` or acquire `SpanRing`'s lock; span id allocation is deferred until
+     * [endLazySyncSpan] passes [thresholdNs] or a child span resolves this frame as its parent.
+     */
+    internal fun pushLazySyncFrame(startNs: Long): Int = activeStacks.get()!!.pushLazy(startNs)
+
+    /** Emits `Trace.beginSection` on API 29+ when [kind] is trace-sectioned and `Trace.isEnabled()` is true. */
+    internal fun beginTraceSectionIfEnabled(kind: SpanKind, name: String): Boolean {
+        if (!shouldEmitTraceSection(kind) || !trace.isEnabled()) return false
+        trace.beginSection(truncateTraceName(name))
+        return true
+    }
+
+    /** True while the recorder is in pre-session startup buffering mode. */
+    internal fun isStartupModeNow(): Boolean = isStartupMode()
+
+    /**
+     * Completes a lazy synchronous span started via [pushLazySyncFrame]. Always pops the active stack and closes
+     * any open `Trace` section; only acquires `SpanRing`'s lock when recording is active and `durNs >= thresholdNs`.
+     */
+    internal fun endLazySyncSpan(
+        handle: Int,
+        kind: SpanKind,
+        name: String,
+        lib: String?,
+        startNs: Long,
+        endNs: Long,
+        sectioned: Boolean,
+        startup: Boolean,
+        visit: Int = 0,
+    ) {
+        val stack = activeStacks.get()
+        val allocatedId = stack?.popLazy(handle, startNs) ?: 0
+        if (sectioned) {
+            trace.endSection()
+        }
+        if (!isRecording()) return
+        val dur = (endNs - startNs).coerceAtLeast(0L)
+        if (dur < thresholdNs()) return
+        val ring = ringProvider() ?: return
+        val parent = stack?.peekParent(startNs) ?: 0
+        ring.recordSemanticSpan(
+            id = allocatedId.takeIf { it >= 1 },
+            parent = parent,
+            visit = visit,
+            kind = kind,
+            name = name,
+            lib = lib,
+            startNs = startNs,
+            durNs = dur,
+            sectioned = sectioned,
+            startup = startup,
+        )
+    }
+
+    /**
+     * Unwinds stale lazy synchronous frames after an aborted composition without calling `Trace.endSection()` (Compose's
+     * own `trace { }` unwind already closes sections on throw, so deferred `endSection()` calls would close unrelated
+     * sections) and scrubs any buffered spans that pointed at those aborted frame ids.
+     */
+    internal fun resetLazySyncFrames(bottomHandle: Int, bottomStartNs: Long) {
+        val abortedIds = activeStacks.get()?.resetToLazy(bottomHandle, bottomStartNs)
+        if (abortedIds != null) {
+            ringProvider()?.clearDanglingParents(abortedIds)
+        }
     }
 
     companion object {
