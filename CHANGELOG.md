@@ -291,6 +291,16 @@ All notable changes to Lionscope are documented here. The format is based on
   visit summaries without resetting live metric buffers, and clamp screen starts so they never precede the previous
   closed visit's end.
 
+### Fixed
+
+- Per-screen summary and SDK spans (`#127`): propagate the optional `async: true` flag on Protocol 16 `spans` messages
+  for asynchronous spans (`GlideImageTracker`, `Coil2ImageTracker`, `Coil3ImageTracker`, worker-thread `ApiSpanTracker`,
+  and any caller recording with `async = true`), exclude non-blocking main-thread async spans (including legacy pre-flag
+  `kind: "image"` spans) from main-thread `selfMs`, `topLibraries`, `mainThreadBlocked`, and main-thread DB counts while
+  keeping blocking main-thread HTTP (`kind: "api"` on `main`) and worker-thread nested child subtraction intact, surface
+  non-HTTP async spans in `get_screen_summary.asyncWork` (and the dashboard Visit Summary, without double counting them
+  in `backgroundWork`) with merged `wallMs`, summed `totalDurationMs`, and per-library totals.
+
 ## [0.14.0] - 2026-12-03
 
 ### Added

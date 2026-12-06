@@ -1087,6 +1087,7 @@ describe('screen summary and timeline agent tools', () => {
         id: span.id,
         ...(span.parent !== undefined ? { parent: span.parent } : {}),
         ...(span.sdkVisitId !== undefined ? { visit: span.visitId ?? 0 } : {}),
+        ...(span.async ? { async: true as const } : {}),
         kind: span.kind,
         name: span.name,
         ...(span.lib !== undefined ? { lib: span.lib } : {}),
@@ -1131,6 +1132,7 @@ describe('screen summary and timeline agent tools', () => {
           expected.mainThreadBlocked,
         );
         expect(actual.topLibraries, `seed=${seed} visit=${visit.id}`).toEqual(expected.topLibraries);
+        expect(actual.asyncWork, `seed=${seed} visit=${visit.id}`).toEqual(expected.asyncWork);
         expect(actual.network, `seed=${seed} visit=${visit.id}`).toEqual(expected.network);
         expect(actual.db, `seed=${seed} visit=${visit.id}`).toEqual(expected.db);
         expect(actual.inflation, `seed=${seed} visit=${visit.id}`).toEqual(expected.inflation);
@@ -1904,5 +1906,221 @@ describe('recorded api spans preferred over wall-clock fallback (#108)', () => {
     } finally {
       await server.close();
     }
+  });
+});
+
+describe('async spans excluded from main-thread self time (#127)', () => {
+  it('excludes 8 concurrent Glide image spans started on main from topLibraries and mainThreadBlocked and reports them in asyncWork (#127)', async () => {
+    const t0 = 1_792_520_000_000;
+    const monoBase = 7_000_000_000_000n;
+    const ms = 1_000_000n;
+    const visit: ScreenVisitRecord = {
+      id: 1,
+      sdkVisitId: 1,
+      linkId: 1,
+      screen: { name: 'Gallery', className: `${PKG}.ui.GalleryFragment`, kind: 'fragment' },
+      start: t0,
+      end: t0 + 2_000,
+      startMonoNs: monoBase.toString(),
+      endMonoNs: (monoBase + 2_000n * ms).toString(),
+      approximate: false,
+    };
+
+    const glideLib = 'com.github.bumptech.glide:glide';
+    const glideSpans: StoredSpan[] = Array.from({ length: 8 }, (_, idx) => {
+      const startOffsetMs = 100 + idx * 20;
+      const durationMs = 1_000;
+      return makeStoredSpan(idx + 1, {
+        sdkVisitId: 1,
+        visitId: 1,
+        visitAttribution: 'causal',
+        confidence: 'measured',
+        // Mix explicit `async: true` (new SDK) and omitted `async` (old v16 SDK) to verify both paths.
+        ...(idx < 4 ? { async: true } : {}),
+        kind: 'image',
+        name: `glide:photo_${idx}.webp (320x240, REMOTE)`,
+        lib: glideLib,
+        library: makeLibraryEntry(glideLib, 2),
+        thread: 'main',
+        startNs: (monoBase + BigInt(startOffsetMs) * ms).toString(),
+        durNs: (BigInt(durationMs) * ms).toString(),
+        ts: t0 + startOffsetMs,
+        endTs: t0 + startOffsetMs + durationMs,
+        durationMs,
+      });
+    });
+
+    const appSpan = makeStoredSpan(100, {
+      sdkVisitId: 1,
+      visitId: 1,
+      visitAttribution: 'causal',
+      confidence: 'measured',
+      kind: 'method',
+      name: `${PKG}.GalleryAdapter.onBindViewHolder`,
+      lib: PKG,
+      library: makeLibraryEntry(PKG, 1),
+      thread: 'main',
+      startNs: (monoBase + 50n * ms).toString(),
+      durNs: (50n * ms).toString(),
+      ts: t0 + 50,
+      endTs: t0 + 100,
+      durationMs: 50,
+    });
+
+    const agent = fakeAgent(
+      {},
+      {
+        now: t0 + 2_500,
+        session: {
+          ...RUNNING,
+          sdk: {
+            connected: true,
+            sdkVersion: '0.15.0',
+            processName: PKG,
+            apiLevel: 36,
+            framesActive: true,
+            protocolVersion: DEVICE_PROTOCOL_V16,
+            network: 'active',
+          },
+        },
+      },
+    );
+    agent.screenVisits = [visit];
+    agent.spans = [...glideSpans, appSpan];
+
+    const summary = await runTool(agent, 'get_screen_summary', { visitId: 1 });
+    expect(summary.topLibraries.available).toBe(true);
+    expect(summary.topLibraries.totalMainThreadSelfMs).toBeCloseTo(50, 3);
+    expect(summary.topLibraries.libraries.map((entry: { lib: string }) => entry.lib)).toEqual(['app']);
+    expect(summary.topLibraries.libraries.some((entry: { lib: string }) => entry.lib === glideLib)).toBe(
+      false,
+    );
+
+    expect(summary.mainThreadBlocked.mainThreadSpanMs).toBeCloseTo(50, 3);
+    expect(summary.mainThreadBlocked.longestMainThreadSpan).toMatchObject({
+      name: `${PKG}.GalleryAdapter.onBindViewHolder`,
+      lib: 'app',
+      ms: 50,
+    });
+
+    expect(summary.asyncWork).toMatchObject({
+      spanCount: 8,
+      imageCount: 8,
+      wallMs: 1_140,
+      totalDurationMs: 8_000,
+      maxDurationMs: 1_000,
+      duringVisitCount: 0,
+      confidence: 'measured',
+    });
+    expect(summary.asyncWork.byLibrary).toHaveLength(1);
+    expect(summary.asyncWork.byLibrary[0]).toMatchObject({
+      lib: glideLib,
+      thirdParty: true,
+      spanCount: 8,
+      imageCount: 8,
+      wallMs: 1_140,
+      totalDurationMs: 8_000,
+      maxDurationMs: 1_000,
+    });
+    expect(summary.findings.some((f: { category: string }) => f.category === 'async_work')).toBe(true);
+
+    // Timeline keeps the 8 image spans visible and flags them async: true while sync app work omits async.
+    const timeline = await runTool(agent, 'get_screen_timeline', { visitId: 1 });
+    expect(timeline.spans).toHaveLength(9);
+    const timelineImages = timeline.spans.filter((s: { kind: string }) => s.kind === 'image');
+    expect(timelineImages).toHaveLength(8);
+    expect(timelineImages.every((s: { async?: boolean }) => s.async === true)).toBe(true);
+    const timelineApp = timeline.spans.find((s: { kind: string }) => s.kind === 'method');
+    expect(timelineApp.async).toBeUndefined();
+  });
+
+  it('keeps blocking main-thread HTTP api spans counted in topLibraries and mainThreadBlocked (#127)', async () => {
+    const t0 = 1_792_521_000_000;
+    const monoBase = 7_100_000_000_000n;
+    const ms = 1_000_000n;
+    const visit: ScreenVisitRecord = {
+      id: 1,
+      sdkVisitId: 1,
+      linkId: 1,
+      screen: { name: 'Checkout', className: `${PKG}.ui.CheckoutFragment`, kind: 'fragment' },
+      start: t0,
+      end: t0 + 1_000,
+      startMonoNs: monoBase.toString(),
+      endMonoNs: (monoBase + 1_000n * ms).toString(),
+      approximate: false,
+    };
+    const okhttpLib = 'com.squareup.okhttp3:okhttp';
+    const blockingApiSpan = makeStoredSpan(1, {
+      sdkVisitId: 1,
+      visitId: 1,
+      visitAttribution: 'causal',
+      confidence: 'measured',
+      async: true,
+      kind: 'api',
+      name: 'POST /v1/pay',
+      lib: okhttpLib,
+      library: makeLibraryEntry(okhttpLib, 2),
+      thread: 'main',
+      startNs: (monoBase + 50n * ms).toString(),
+      durNs: (180n * ms).toString(),
+      ts: t0 + 50,
+      endTs: t0 + 230,
+      durationMs: 180,
+    });
+    const appSpan = makeStoredSpan(2, {
+      sdkVisitId: 1,
+      visitId: 1,
+      visitAttribution: 'causal',
+      confidence: 'measured',
+      kind: 'method',
+      name: `${PKG}.CheckoutFragment.submit`,
+      lib: PKG,
+      library: makeLibraryEntry(PKG, 1),
+      thread: 'main',
+      startNs: (monoBase + 250n * ms).toString(),
+      durNs: (20n * ms).toString(),
+      ts: t0 + 250,
+      endTs: t0 + 270,
+      durationMs: 20,
+    });
+
+    const agent = fakeAgent(
+      {},
+      {
+        now: t0 + 1_200,
+        session: {
+          ...RUNNING,
+          sdk: {
+            connected: true,
+            sdkVersion: '0.15.0',
+            processName: PKG,
+            apiLevel: 36,
+            framesActive: true,
+            protocolVersion: DEVICE_PROTOCOL_V16,
+            network: 'active',
+          },
+        },
+      },
+    );
+    agent.screenVisits = [visit];
+    agent.spans = [blockingApiSpan, appSpan];
+
+    const summary = await runTool(agent, 'get_screen_summary', { visitId: 1 });
+    expect(summary.topLibraries.totalMainThreadSelfMs).toBeCloseTo(200, 3);
+    expect(summary.topLibraries.libraries.map((entry: { lib: string }) => entry.lib)).toEqual([
+      okhttpLib,
+      'app',
+    ]);
+    expect(summary.mainThreadBlocked.mainThreadSpanMs).toBeCloseTo(200, 3);
+    expect(summary.mainThreadBlocked.longestMainThreadSpan).toMatchObject({
+      name: 'POST /v1/pay',
+      kind: 'api',
+      ms: 180,
+    });
+    expect(summary.asyncWork.spanCount).toBe(0);
+
+    const timeline = await runTool(agent, 'get_screen_timeline', { visitId: 1 });
+    const apiItem = timeline.spans.find((s: { kind: string }) => s.kind === 'api');
+    expect(apiItem.async).toBeUndefined();
   });
 });

@@ -533,6 +533,7 @@ describe('golden device messages through the gateway', () => {
       confidence: 'measured',
       sectioned: true,
       startup: true,
+      async: true,
       kind: 'api',
       name: 'GET /config',
       lib: 'com.squareup.okhttp3:okhttp',
@@ -788,6 +789,7 @@ describe('golden device messages through the gateway', () => {
       lib: 'com.squareup.okhttp3:okhttp',
       sectioned: true,
       startup: true,
+      async: true,
       visitAttribution: 'causal',
     });
     expect(visit1Spans[1]).toMatchObject({

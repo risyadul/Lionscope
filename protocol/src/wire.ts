@@ -2421,6 +2421,12 @@ export interface SdkSpan {
   sectioned?: true;
   /** True when flushed from the pre-session startup buffer. */
   startup?: true;
+  /**
+   * True when the span measures asynchronous or cross-thread work (e.g. Glide/Coil image loads or
+   * worker-thread HTTP requests) whose `thread` records the initiating thread rather than
+   * synchronous blocking execution; omitted on synchronous spans.
+   */
+  async?: true;
   kind: SpanKind;
   name: string;
   lib?: string;

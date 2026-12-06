@@ -251,6 +251,7 @@ export interface TimelineSpanItem {
   approximate: boolean;
   sectioned?: true;
   startup?: true;
+  async?: true;
   ref?: SdkSpanRef;
   http?: VisitHttpSummary;
 }

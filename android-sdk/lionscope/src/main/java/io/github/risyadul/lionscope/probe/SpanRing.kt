@@ -85,6 +85,7 @@ internal class SpanRing(
                 durNs = durNs.coerceAtLeast(0L),
                 sectioned = false,
                 startup = startup,
+                async = false,
                 httpRef = 0,
             )
         }
@@ -103,9 +104,13 @@ internal class SpanRing(
         durNs: Long,
         sectioned: Boolean = false,
         startup: Boolean = isStartupMode(),
+        async: Boolean = false,
         httpRef: Int = 0,
     ): Int {
         val resolvedTid = tid ?: resolveThreadId()
+        // Blocking main-thread HTTP (`OkHttp.execute()` / `HttpURLConnection` on main) genuinely blocks
+        // the main thread even though `ApiSpanTracker` passes `async = true` for cross-thread Trace safety.
+        val effectiveAsync = async && !(kind == SpanKind.API && resolvedTid == MAIN_TID)
         return synchronized(ringLock) {
             val spanId = if (id != null && id >= 1) id else nextIdLocked()
             writeLocked(
@@ -121,6 +126,7 @@ internal class SpanRing(
                 durNs = durNs.coerceAtLeast(0L),
                 sectioned = sectioned,
                 startup = startup,
+                async = effectiveAsync,
                 httpRef = httpRef.coerceAtLeast(0),
             )
             spanId
@@ -140,6 +146,7 @@ internal class SpanRing(
         durNs: Long,
         sectioned: Boolean,
         startup: Boolean,
+        async: Boolean,
         httpRef: Int,
     ) {
         if (count == capacity) {
@@ -166,6 +173,7 @@ internal class SpanRing(
         var f = 0
         if (sectioned) f = f or FLAG_SECTIONED
         if (startup) f = f or FLAG_STARTUP
+        if (async) f = f or FLAG_ASYNC
         flags[slot] = f.toByte()
         httpRefs[slot] = httpRef
 
@@ -250,6 +258,7 @@ internal class SpanRing(
                         durNs = durNs[slot],
                         sectioned = (f and FLAG_SECTIONED) != 0,
                         startup = (f and FLAG_STARTUP) != 0,
+                        async = (f and FLAG_ASYNC) != 0,
                         httpRef = httpRefs[slot],
                     ),
                 )
@@ -293,6 +302,7 @@ internal class SpanRing(
                     visit = item.visit.takeIf { it >= 1 },
                     sectioned = item.sectioned,
                     startup = item.startup,
+                    async = item.async,
                     lib = resolvedLib,
                     ref = item.httpRef.takeIf { it >= 1 }?.let { SpanRef(http = it) },
                 ),
@@ -321,6 +331,7 @@ internal class SpanRing(
         val durNs: Long,
         val sectioned: Boolean,
         val startup: Boolean,
+        val async: Boolean,
         val httpRef: Int,
     ) {
         val endNs: Long
@@ -339,6 +350,7 @@ internal class SpanRing(
         const val MAIN_TID = 0
         private const val FLAG_SECTIONED = 1
         private const val FLAG_STARTUP = 2
+        private const val FLAG_ASYNC = 4
         private val SPAN_KINDS = SpanKind.values()
 
         private val cachedMainThread: Thread? by lazy {
@@ -372,10 +384,11 @@ internal class SpanRing(
             if (spans.size < 2) return
             val byTid = HashMap<Int, ArrayList<RawSpan>>()
             for (span in spans) {
-                // Async image loads overlap concurrently on the main thread (e.g. multiple RecyclerView tiles or
-                // Glide + Coil) without forming a call-stack parent/child relationship; exclude them from inferred
-                // same-thread parenting so they neither nest under each other nor steal synchronous main-thread spans.
-                if (span.kind == SpanKind.IMAGE) continue
+                // Async image loads and main-thread-initiated async spans overlap concurrently without forming
+                // a synchronous call-stack parent/child relationship; exclude them from inferred same-thread
+                // parenting so they neither nest under each other nor steal synchronous main-thread spans
+                // (while keeping nested worker-thread API calls, such as OkHttp token refresh, parent-linked).
+                if (span.kind == SpanKind.IMAGE || (span.async && span.tid == MAIN_TID)) continue
                 byTid.getOrPut(span.tid) { ArrayList() }.add(span)
             }
             for (group in byTid.values) {
