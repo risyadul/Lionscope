@@ -134,7 +134,10 @@ active):
   check process eligibility, exclusions, and build-configured thresholds without a `Context` or I/O.
 - **Cache-safe method id → label table (`lionscopeMethodLabels<Variant>`).** A cacheable task scans the variant's
   classes directly (`ScopedArtifact.CLASSES`, `Scope.ALL`) together with `libraries.json` and writes the deterministic
-  id → label table of post-transform methods carrying `Probe.o` / `Probe.co` exit calls to
+  compact v2 id → label table (`# lionscope-method-labels v2`, with interned library, package, and class tables,
+  parameter descriptors omitted unless a method name is overloaded among probed methods in its class, and method rows
+  ordered by retention priority: app methods, then precise-probed library methods, then coarse-probed library methods)
+  of post-transform methods carrying `Probe.o` / `Probe.co` exit calls to
   `build/outputs/lionscope/<variant>/method-labels.tsv` AND packages it into every instrumented debug APK as the
   generated Android asset `assets/lionscope/method-labels.tsv` (DEFLATE-compressed by AGP inside the APK; never
   packaged into release builds), avoiding visitor side effects so the table stays complete and identical when ASM
@@ -329,10 +332,16 @@ lionscope {
   new methods into `untracked` and marking `methodStats` as `truncated: true`. At each screen-visit boundary the main
   thread publishes only the new visit id (one volatile write); the recorder's background sender thread walks only used
   slots, diffs against the previous snapshot (~1 MB), resets per-slot maxes, resolves the top 200 rows at encode time
-  via `AssetMethodLabelResolver` (loading `assets/lionscope/method-labels.tsv` lazily on the sender thread from the
-  app `Context`, never on the main thread or probe path; attributing app methods to the app package and library methods
-  to their Maven coordinate, and falling back to `"#<signed-int>"` with `lib: "unknown"` in `methodStats` and `lib`
-  omitted on spans if the asset is missing, corrupt, or an id is absent), and sends `methodStats`.
+  via `AssetMethodLabelResolver` (loading `assets/lionscope/method-labels.tsv` lazily on the background
+  `lionscope-recorder` sender thread from the app `Context`, never on the main thread or probe hot path; keeping
+  interned package/class/member tables under a 250 000-entry / 32 Mi-char retained budget so a full 250 000-method
+  table fits in memory — ~9.5 MiB retained / ~30–60 MiB transient load heap on realistic shared method names, up to
+  ~25 MiB retained / ~75–86 MiB transient load heap if all 250 000 member strings are unique, with parse-only maps
+  released before final arrays are built — dropping coarse-probed library methods before precise library and app
+  methods under either budget if a cap is ever hit, flagging truncation both via `Log.w` and in the session-end
+  hot-package report, attributing app methods to the app package and library methods to their Maven coordinate, and
+  falling back to `"#<signed-int>"` with `lib: "unknown"` in `methodStats` and `lib` omitted on spans if the asset is
+  missing, corrupt, or an id is absent), and sends `methodStats`.
 - **Span ring and Trace sections.** Calls at or above their span threshold (configurable in one place; defaults 2 ms
   app/boundary, 16 ms deep, 1 ms semantic) record into an 8 192-entry ring buffer with a `dropped` counter, batched on
   the sender thread into 64 KiB-bounded Protocol 16 `spans` messages with `{monoNs, wallMs}` clock anchors and
