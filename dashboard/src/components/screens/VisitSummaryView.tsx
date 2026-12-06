@@ -555,6 +555,56 @@ export function VisitSummaryView({
             </section>
           )}
 
+          {/* Async work (image loads & non-HTTP async spans excluded from main-thread self time) */}
+          {data.asyncWork.spanCount > 0 && (
+            <section
+              className="sv-section"
+              data-confidence={data.asyncWork.confidence}
+              aria-label="Async work during visit"
+            >
+              <div className="sv-section-head">
+                <h3 className="overline">
+                  {data.asyncWork.imageCount === data.asyncWork.spanCount
+                    ? 'Async · images'
+                    : data.asyncWork.imageCount > 0
+                      ? 'Async · images & other'
+                      : 'Async · other'}
+                </h3>
+                {data.asyncWork.confidence === 'approximate' ? (
+                  <span className="sv-tag sv-tag--approx">approx</span>
+                ) : (
+                  <span className="sv-section-meta mono">
+                    {data.asyncWork.spanCount} {data.asyncWork.spanCount === 1 ? 'span' : 'spans'} ·{' '}
+                    {formatMsCompact(data.asyncWork.wallMs)} wall
+                  </span>
+                )}
+              </div>
+              <p className="sv-kv-line mono">
+                {data.asyncWork.confidence === 'approximate' ? (
+                  <span>
+                    <strong>
+                      {data.asyncWork.spanCount} {data.asyncWork.spanCount === 1 ? 'span' : 'spans'}
+                    </strong>{' '}
+                    ({formatMsCompact(data.asyncWork.wallMs)} wall
+                    {data.asyncWork.maxDurationMs !== null
+                      ? ` · max ${formatMsCompact(data.asyncWork.maxDurationMs)}`
+                      : ''}
+                    )
+                  </span>
+                ) : (
+                  data.asyncWork.maxDurationMs !== null && (
+                    <span>max {formatMsCompact(data.asyncWork.maxDurationMs)}</span>
+                  )
+                )}
+                {data.asyncWork.byLibrary.slice(0, 4).map((entry) => (
+                  <span key={entry.lib} title={entry.lib}>
+                    {shortLibraryName(entry.lib)} {entry.spanCount} ({formatMsCompact(entry.wallMs)} wall)
+                  </span>
+                ))}
+              </p>
+            </section>
+          )}
+
           {/* Unlinked background work ("during this visit", never "caused by") */}
           {data.backgroundWork.spanCount > 0 && (
             <section className="sv-section" aria-label="Unlinked background work during visit">

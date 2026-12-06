@@ -1511,7 +1511,7 @@ internal class TimelineRecorder(
             // Conservative upper bound covering JSON keys, punctuation, decimal timestamps, and UTF-8 name/lib bytes.
             val nameBytes = StackFrames.utf8Length(span.name)
             val libBytes = span.lib?.let(StackFrames::utf8Length) ?: 0
-            return 160 + nameBytes + libBytes
+            return 176 + nameBytes + libBytes
         }
     }
 }

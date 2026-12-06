@@ -35,6 +35,12 @@ test('Profiler Visits -> Summary -> Wide Span Timeline -> paging -> HTTP detail 
   // Click visit #14 -> Summary opens in Profiler's side panel.
   await page.locator('button[data-visit-id="14"]').click();
   await expect(page.getByText('Top libraries · main-thread self time')).toBeVisible();
+  const asyncSection = page.getByRole('region', { name: 'Async work during visit' });
+  await expect(asyncSection).toBeVisible();
+  await expect(asyncSection).toContainText('Async · images');
+  await expect(asyncSection).toContainText('8 spans · 1.14 s wall');
+  await expect(asyncSection).toContainText('max 1.00 s');
+  await expect(asyncSection).toContainText('glide 8 (1.14 s wall)');
   await expect(page.getByText(/Method stats truncated at top 200 rows · 47 methods untracked/)).toBeVisible();
   await noPageOverflow(page);
   await screenshot(page, info, 'screen-summary');
@@ -306,5 +312,37 @@ test('Perfetto approximate and truncated findings are visually distinct without 
   await expect(canvas.getByText(/truncated before visit end/i)).toBeVisible();
   await noPageOverflow(page);
   await screenshot(page, info, 'perfetto-approx-timeline');
+  expect(errors).toEqual([]);
+});
+
+test('Async work section renders approximate badge and mixed heading without overflow (#127)', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await page.goto('/?scenario=screen-timeline&state=async-approx');
+  await page.evaluate(() => document.fonts.ready);
+  await page.locator('button[data-visit-id="14"]').click();
+
+  const asyncSection = page.getByRole('region', { name: 'Async work during visit' });
+  await expect(asyncSection).toBeVisible();
+  await expect(asyncSection).toHaveAttribute('data-confidence', 'approximate');
+  const heading = asyncSection.locator('h3');
+  const approxBadge = asyncSection.locator('.sv-tag--approx');
+  await expect(heading).toHaveText('Async · images & other');
+  await expect(approxBadge).toHaveText('approx');
+  // The approx badge must stay on the heading row rather than wrapping onto its own line.
+  const headingBox = await heading.boundingBox();
+  const badgeBox = await approxBadge.boundingBox();
+  expect(headingBox).not.toBeNull();
+  expect(badgeBox).not.toBeNull();
+  expect(Math.abs(badgeBox!.y - headingBox!.y)).toBeLessThan(headingBox!.height);
+  await expect(asyncSection).toContainText('9 spans (1.28 s wall · max 980 ms)');
+  await expect(asyncSection).toContainText('coil 7 (1.12 s wall)');
+  await expect(asyncSection).toContainText('sdk 2 (360 ms wall)');
+
+  await noPageOverflow(page);
+  await screenshot(page, info, 'async-approx-summary');
   expect(errors).toEqual([]);
 });

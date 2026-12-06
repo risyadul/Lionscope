@@ -59,6 +59,7 @@ class RecorderEncoderFixtureTest {
             lib = "com.squareup.okhttp3:okhttp",
             visit = 1,
             sectioned = true,
+            async = true,
             httpRef = 15,
             tid = 4120,
         )

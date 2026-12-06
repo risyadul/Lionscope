@@ -4,6 +4,7 @@ import {
   attributeSpansToVisit,
   computeSpanSelfTime,
   FINDING_CONFIDENCES,
+  isAsyncSpan,
   isThirdPartyLibrary,
   parseMonoNs,
   screenVisitFromSpan,
@@ -175,6 +176,8 @@ function assertSummaryInvariants(summary: ScreenSummary): void {
     ...summary.mainThreadBlocked.notes,
     summary.topLibraries.headline,
     ...summary.topLibraries.notes,
+    summary.asyncWork.headline,
+    ...summary.asyncWork.notes,
     summary.network.headline,
     ...summary.network.notes,
     summary.db.headline,
@@ -1931,5 +1934,298 @@ describe('review regression tests (bugs 1-6 and nits 7-10)', () => {
       },
     });
     expect(resolvedOnly.notes.some((n) => n.code === 'method_labels_unresolved')).toBe(false);
+  });
+});
+
+describe('async spans excluded from main-thread self time (#127)', () => {
+  it('classifies async spans via explicit async: true flag and falls back to kind === image for old SDKs', () => {
+    expect(isAsyncSpan({ kind: 'image', async: true })).toBe(true);
+    expect(isAsyncSpan({ kind: 'image' })).toBe(true); // old v16 SDK without async flag
+    expect(isAsyncSpan({ kind: 'api', async: true })).toBe(true);
+    expect(isAsyncSpan({ kind: 'task', async: true })).toBe(true);
+    expect(isAsyncSpan({ kind: 'method' })).toBe(false);
+    expect(isAsyncSpan({ kind: 'db' })).toBe(false);
+  });
+
+  it('excludes concurrent Glide and Coil image spans started on main from topLibraries and mainThreadBlocked', () => {
+    const glideLib = 'com.github.bumptech.glide:glide';
+    const coilLib = 'io.coil-kt:coil';
+    const glideSpans = Array.from({ length: 8 }, (_, idx) =>
+      makeSpan(idx + 1, {
+        visit: 1,
+        kind: 'image',
+        async: true,
+        name: `glide:tile_${idx}.webp (300x300, REMOTE)`,
+        lib: glideLib,
+        thread: 'main',
+        startNs: (MONO_0 + BigInt(100 + idx * 25) * MS).toString(),
+        durNs: (1000n * MS).toString(),
+      }),
+    );
+    // Legacy old-SDK Coil image span (no `async` field on wire)
+    const legacyCoilSpan = makeSpan(20, {
+      visit: 1,
+      kind: 'image',
+      name: 'coil:banner.webp (1080x400, NETWORK)',
+      lib: coilLib,
+      thread: 'main',
+      startNs: (MONO_0 + 150n * MS).toString(),
+      durNs: (600n * MS).toString(),
+    });
+    // Synchronous app span on main thread
+    const appSpan = makeSpan(30, {
+      visit: 1,
+      kind: 'method',
+      name: 'com.example.shop.GalleryAdapter.onBindViewHolder',
+      lib: 'com.example.shop',
+      thread: 'main',
+      startNs: (MONO_0 + 20n * MS).toString(),
+      durNs: (50n * MS).toString(),
+    });
+
+    const summary = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { packageName: 'com.example.shop', protocolVersion: 16 },
+      spans: [...glideSpans, legacyCoilSpan, appSpan],
+    });
+
+    assertSummaryInvariants(summary);
+    expect(summary.topLibraries.available).toBe(true);
+    expect(summary.topLibraries.totalMainThreadSelfMs).toBeCloseTo(50, 3);
+    expect(summary.topLibraries.libraries.map((l) => l.lib)).toEqual(['app']);
+
+    expect(summary.mainThreadBlocked.mainThreadSpanMs).toBeCloseTo(50, 3);
+    expect(summary.mainThreadBlocked.longestMainThreadSpan).toMatchObject({
+      name: 'com.example.shop.GalleryAdapter.onBindViewHolder',
+      lib: 'app',
+      ms: 50,
+    });
+
+    // 8 Glide spans span [100, 1275] ms = 1175 ms wall; Coil [150, 750] ms is inside that window.
+    expect(summary.asyncWork).toMatchObject({
+      spanCount: 9,
+      imageCount: 9,
+      wallMs: 1175,
+      totalDurationMs: 8600,
+      maxDurationMs: 1000,
+      duringVisitCount: 0,
+      confidence: 'measured',
+      sources: ['sdk_spans'],
+    });
+    expect(summary.asyncWork.byLibrary.map((entry) => entry.lib)).toEqual([glideLib, coilLib]);
+    expect(summary.asyncWork.byLibrary[0]).toMatchObject({
+      lib: glideLib,
+      thirdParty: true,
+      spanCount: 8,
+      imageCount: 8,
+      wallMs: 1175,
+      totalDurationMs: 8000,
+      maxDurationMs: 1000,
+    });
+    expect(summary.asyncWork.byLibrary[1]).toMatchObject({
+      lib: coilLib,
+      thirdParty: true,
+      spanCount: 1,
+      imageCount: 1,
+      wallMs: 600,
+      totalDurationMs: 600,
+      maxDurationMs: 600,
+    });
+    expect(summary.findings.some((f) => f.category === 'async_work')).toBe(true);
+  });
+
+  it('keeps synchronous main-thread work and blocking main-thread HTTP counted while excluding non-blocking async spans', () => {
+    const spans = [
+      // Synchronous main-thread app work
+      makeSpan(1, {
+        visit: 1,
+        kind: 'method',
+        name: 'com.example.shop.ImageDecode.decodeSync',
+        lib: 'com.example.shop',
+        thread: 'main',
+        startNs: (MONO_0 + 10n * MS).toString(),
+        durNs: (45n * MS).toString(),
+      }),
+      // Synchronous main-thread Glide setup method span
+      makeSpan(2, {
+        visit: 1,
+        kind: 'method',
+        name: 'com.bumptech.glide.RequestManager.load',
+        lib: 'com.github.bumptech.glide:glide',
+        thread: 'main',
+        startNs: (MONO_0 + 60n * MS).toString(),
+        durNs: (15n * MS).toString(),
+      }),
+      // Async task started on main thread: excluded from topLibraries, visible in asyncWork
+      makeSpan(3, {
+        visit: 1,
+        kind: 'task',
+        async: true,
+        name: 'PrefetchJob',
+        lib: 'com.example.prefetch:sdk',
+        thread: 'main',
+        startNs: (MONO_0 + 80n * MS).toString(),
+        durNs: (400n * MS).toString(),
+      }),
+      // Blocking main-thread HTTP (OkHttp execute() / HttpURLConnection on main): MUST still count
+      // even if an SDK marked it async: true (or omitted async on an old SDK).
+      makeSpan(4, {
+        visit: 1,
+        kind: 'api',
+        async: true,
+        name: 'GET /feed',
+        lib: 'com.squareup.okhttp3:okhttp',
+        thread: 'main',
+        startNs: (MONO_0 + 90n * MS).toString(),
+        durNs: (300n * MS).toString(),
+      }),
+      makeSpan(6, {
+        visit: 1,
+        kind: 'api',
+        name: 'GET /legacy-sync',
+        lib: 'com.squareup.okhttp3:okhttp',
+        thread: 'main',
+        startNs: (MONO_0 + 400n * MS).toString(),
+        durNs: (100n * MS).toString(),
+      }),
+      // Async DB span started on main: does not inflate mainThreadCount
+      makeSpan(5, {
+        visit: 1,
+        kind: 'db',
+        async: true,
+        name: 'SELECT * FROM items',
+        lib: 'androidx.room:room-runtime',
+        thread: 'main',
+        startNs: (MONO_0 + 100n * MS).toString(),
+        durNs: (120n * MS).toString(),
+      }),
+    ];
+
+    const summary = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { packageName: 'com.example.shop', protocolVersion: 16 },
+      spans,
+    });
+
+    assertSummaryInvariants(summary);
+    expect(summary.topLibraries.totalMainThreadSelfMs).toBeCloseTo(460, 3);
+    expect(summary.topLibraries.libraries.map((l) => ({ lib: l.lib, selfMs: l.selfMs }))).toEqual([
+      { lib: 'com.squareup.okhttp3:okhttp', selfMs: 400 },
+      { lib: 'app', selfMs: 45 },
+      { lib: 'com.github.bumptech.glide:glide', selfMs: 15 },
+    ]);
+    expect(summary.mainThreadBlocked.mainThreadSpanMs).toBeCloseTo(460, 3);
+    expect(summary.mainThreadBlocked.longestMainThreadSpan).toMatchObject({
+      name: 'GET /feed',
+      kind: 'api',
+      lib: 'com.squareup.okhttp3:okhttp',
+      ms: 300,
+    });
+    expect(summary.network.requestCount).toBe(2);
+    expect(summary.db.queryCount).toBe(1);
+    expect(summary.db.mainThreadCount).toBe(0);
+    // asyncWork includes the async task and async db, not sync methods and not api spans.
+    expect(summary.asyncWork.spanCount).toBe(2);
+    expect(summary.asyncWork.imageCount).toBe(0);
+    expect(summary.asyncWork.byLibrary.map((entry) => entry.lib)).toEqual([
+      'com.example.prefetch:sdk',
+      'androidx.room:room-runtime',
+    ]);
+  });
+
+  it('does not let an async child subtract wall time from a synchronous parent on main in computeSpanSelfTime', () => {
+    const syncParent = makeSpan(1, {
+      kind: 'method',
+      thread: 'main',
+      startNs: (MONO_0 + 0n).toString(),
+      durNs: (100n * MS).toString(),
+    });
+    const asyncChild = makeSpan(2, {
+      parent: 1,
+      kind: 'image',
+      async: true,
+      thread: 'main',
+      startNs: (MONO_0 + 10n * MS).toString(),
+      durNs: (80n * MS).toString(),
+    });
+    const selfMap = computeSpanSelfTime([syncParent, asyncChild]);
+    expect(selfMap.get(1)).toBe(100n * MS);
+    expect(selfMap.get(2)).toBe(80n * MS);
+  });
+
+  it('preserves worker-thread child subtraction for nested async api spans in computeSpanSelfTime and backgroundWork', () => {
+    for (const asyncProp of [undefined, true] as const) {
+      const asyncFields = asyncProp === true ? { async: true as const } : {};
+      const spans = [
+        makeSpan(1, {
+          kind: 'api',
+          name: 'GET /feed',
+          lib: 'com.squareup.okhttp3:okhttp',
+          thread: 4120,
+          ...asyncFields,
+          startNs: (MONO_0 + 100n * MS).toString(),
+          durNs: (300n * MS).toString(),
+        }),
+        makeSpan(2, {
+          parent: 1,
+          kind: 'api',
+          name: 'GET /token',
+          lib: 'com.squareup.okhttp3:okhttp',
+          thread: 4120,
+          ...asyncFields,
+          startNs: (MONO_0 + 120n * MS).toString(),
+          durNs: (80n * MS).toString(),
+        }),
+        makeSpan(3, {
+          parent: 1,
+          kind: 'method',
+          name: 'com.example.shop.AuthInterceptor.intercept',
+          lib: 'com.example.shop',
+          thread: 4120,
+          startNs: (MONO_0 + 210n * MS).toString(),
+          durNs: (40n * MS).toString(),
+        }),
+      ];
+
+      const selfMap = computeSpanSelfTime(spans);
+      expect(selfMap.get(1)).toBe(180n * MS);
+      expect(selfMap.get(2)).toBe(80n * MS);
+      expect(selfMap.get(3)).toBe(40n * MS);
+
+      const summary = summarizeScreenVisit({
+        visit: makeVisit(),
+        env: { packageName: 'com.example.shop', protocolVersion: 16 },
+        spans,
+      });
+      assertSummaryInvariants(summary);
+      expect(summary.backgroundWork.spanCount).toBe(3);
+      expect(summary.backgroundWork.totalSpanMs).toBeCloseTo(300, 3);
+    }
+  });
+
+  it('marks asyncWork approximate for unlinked worker-thread image spans without double counting in backgroundWork', () => {
+    const bgImage = makeSpan(1, {
+      kind: 'image',
+      async: true,
+      name: 'coil:thumb.webp (128x128, DISK)',
+      lib: 'io.coil-kt:coil',
+      thread: 4851,
+      startNs: (MONO_0 + 50n * MS).toString(),
+      durNs: (250n * MS).toString(),
+    });
+
+    const summary = summarizeScreenVisit({
+      visit: makeVisit(),
+      env: { packageName: 'com.example.shop', protocolVersion: 16 },
+      spans: [bgImage],
+    });
+
+    assertSummaryInvariants(summary);
+    expect(summary.asyncWork.spanCount).toBe(1);
+    expect(summary.asyncWork.duringVisitCount).toBe(1);
+    expect(summary.asyncWork.confidence).toBe('approximate');
+    expect(summary.asyncWork.notes.some((n) => n.includes('unlinked background async'))).toBe(true);
+    expect(summary.backgroundWork.spanCount).toBe(0);
+    expect(summary.backgroundWork.totalSpanMs).toBe(0);
   });
 });

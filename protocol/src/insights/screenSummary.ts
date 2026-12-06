@@ -1,11 +1,11 @@
 /**
  * Pure per-screen-visit summary engine (ADR 0005), shared by the dashboard and MCP tools.
  *
- * Produces structured findings (time to ready, main-thread blocking, top libraries by main-thread
- * span self time, network by library with third-party marking, database, layout inflation, jank,
- * GC, and unlinked background work) where every finding carries a `confidence` (`measured`,
- * `sampled`, or `approximate`) and its `sources`. Overlaps are always worded "during", never
- * "caused by".
+ * Produces structured findings (time to ready, main-thread blocking, top libraries by synchronous
+ * main-thread span self time, async work such as image loads, network by library with third-party
+ * marking, database, layout inflation, jank, GC, and unlinked background work) where every finding
+ * carries a `confidence` (`measured`, `sampled`, or `approximate`) and its `sources`. Overlaps are
+ * always worded "during", never "caused by".
  *
  * Works on old-SDK input (device protocol < 16) from screens, stalls, inflation, HTTP, and frames
  * alone, and never depends on Perfetto (Perfetto fields are optional inputs enriched later).
@@ -69,6 +69,7 @@ export type FindingCategory =
   | 'time_to_ready'
   | 'main_thread_blocked'
   | 'top_libraries'
+  | 'async_work'
   | 'network'
   | 'db'
   | 'inflation'
@@ -436,6 +437,43 @@ export interface GcFinding extends FindingBase {
   freedBytes: number | null;
 }
 
+export interface AsyncLibrarySummary {
+  lib: string;
+  thirdParty: boolean;
+  spanCount: number;
+  /** Number of `kind === 'image'` spans in this library. */
+  imageCount: number;
+  /** Union wall-clock time covered by spans in this library (ms); merges concurrent overlap. */
+  wallMs: number;
+  /** Sum of individual async span durations across concurrent requests (ms). */
+  totalDurationMs: number;
+  /** Longest single async span in this library (ms). */
+  maxDurationMs: number;
+  topSpan: { name: string; kind: SpanKind; ms: number } | null;
+}
+
+export interface AsyncWorkFinding extends FindingBase {
+  spanCount: number;
+  /** Number of `kind === 'image'` async spans during this visit. */
+  imageCount: number;
+  /** Union wall-clock time during which at least one async span was in flight (ms). */
+  wallMs: number;
+  /** Sum of individual async span durations across concurrent requests (ms). */
+  totalDurationMs: number;
+  /** Longest single async span (ms), or null when `spanCount === 0`. */
+  maxDurationMs: number | null;
+  /** Unlinked background async spans matched only by monotonic time window (approximate). */
+  duringVisitCount: number;
+  slowestSpan: {
+    name: string;
+    kind: SpanKind;
+    lib: string;
+    thirdParty: boolean;
+    ms: number;
+  } | null;
+  byLibrary: AsyncLibrarySummary[];
+}
+
 export interface BackgroundLibrarySummary {
   lib: string;
   thirdParty: boolean;
@@ -518,6 +556,7 @@ export interface ScreenSummary {
   timeToReady: TimeToReadyFinding;
   mainThreadBlocked: MainThreadBlockedFinding;
   topLibraries: TopLibrariesFinding;
+  asyncWork: AsyncWorkFinding;
   network: NetworkFinding;
   db: DbFinding;
   inflation: InflationFinding;
@@ -548,6 +587,29 @@ export interface AttributedSpan {
   ownWork: boolean;
   /** True when the span started in this visit and ended after `visit.exitMonoNs`. */
   carriedOver: boolean;
+}
+
+/**
+ * Returns whether a span represents asynchronous or cross-thread work whose duration is wall-clock
+ * time rather than synchronous execution blocking `span.thread`.
+ *
+ * Checks the Protocol 16 `async: true` flag and falls back to `kind === 'image'` so legacy v16 SDKs
+ * without `async` remain compatible.
+ */
+export function isAsyncSpan(span: Pick<SdkSpan, 'kind' | 'async'>): boolean {
+  return span.async === true || span.kind === 'image';
+}
+
+/**
+ * Returns whether a main-thread span measures non-blocking async wall time (such as Glide/Coil
+ * image loads or async tasks) rather than synchronous main-thread blocking.
+ *
+ * Blocking main-thread HTTP (`kind === 'api'` on `thread === 'main'`, e.g. OkHttp `execute()` or
+ * `HttpURLConnection` on main) genuinely blocks the main thread and is never excluded, regardless
+ * of whether an SDK set `async: true`.
+ */
+function isNonBlockingMainAsync(span: Pick<SdkSpan, 'kind' | 'thread' | 'async'>): boolean {
+  return span.thread === 'main' && span.kind !== 'api' && isAsyncSpan(span);
 }
 
 /** Parses a non-negative 64-bit decimal nanosecond string without precision loss; returns null if invalid. */
@@ -720,10 +782,19 @@ export function computeSpanSelfTime(spans: readonly SdkSpan[]): Map<number, bigi
 
   const childrenByParent = new Map<number, { start: bigint; end: bigint }[]>();
   for (const entry of parsed.values()) {
+    // Mirror the SDK's `SpanRing.linkSameThreadParents` rule: ignore non-blocking async links on
+    // the main thread, while keeping worker-thread nesting (e.g. nested OkHttp calls and probes).
+    if (isNonBlockingMainAsync(entry.span)) continue;
     const parentId = entry.span.parent;
     if (parentId === undefined || parentId === entry.span.id) continue;
     const parent = parsed.get(parentId);
-    if (parent === undefined || parent.span.thread !== entry.span.thread) continue;
+    if (
+      parent === undefined ||
+      parent.span.thread !== entry.span.thread ||
+      isNonBlockingMainAsync(parent.span)
+    ) {
+      continue;
+    }
     const list = childrenByParent.get(parentId);
     const interval = { start: entry.start, end: entry.end };
     if (list) list.push(interval);
@@ -1239,7 +1310,7 @@ function evaluateTopLibraries(
     sources: ['sdk_spans'],
     headline: `Top main-thread self time during this visit (${formatMs(totalMainThreadSelfMs)} total): ${topPreview}`,
     notes: [
-      'Ranked by main-thread span self time; work below the span threshold counts toward its parent span.',
+      'Ranked by synchronous main-thread span self time; async spans (such as image loads) are excluded and work below the span threshold counts toward its parent span.',
     ],
   };
 }
@@ -1603,7 +1674,7 @@ function evaluateDb(
   for (const item of dbSpans) {
     const ms = nsToMs(item.durNs);
     const { lib, thirdParty } = resolveLibraryLabel(item.span.lib, appPackageName, APP_LIBRARY_LABEL);
-    const isMain = item.span.thread === 'main';
+    const isMain = item.span.thread === 'main' && !isAsyncSpan(item.span);
 
     totalMs += ms;
     if (isMain) {
@@ -2298,12 +2369,172 @@ function evaluateGc(
   };
 }
 
+function evaluateAsyncWork(
+  attributedSpans: readonly AttributedSpan[],
+  appPackageName: string | null | undefined,
+  legacySdk: boolean,
+): AsyncWorkFinding {
+  // HTTP `api` spans already have their own dedicated `network` section.
+  const asyncSpans = attributedSpans.filter((item) => isAsyncSpan(item.span) && item.span.kind !== 'api');
+
+  if (asyncSpans.length === 0) {
+    return {
+      spanCount: 0,
+      imageCount: 0,
+      wallMs: 0,
+      totalDurationMs: 0,
+      maxDurationMs: null,
+      duringVisitCount: 0,
+      slowestSpan: null,
+      byLibrary: [],
+      confidence: legacySdk ? 'approximate' : 'measured',
+      sources: legacySdk ? [] : ['sdk_spans'],
+      headline: 'No async image or task spans recorded during this visit',
+      notes: [],
+    };
+  }
+
+  interface AsyncLibAcc {
+    lib: string;
+    thirdParty: boolean;
+    spanCount: number;
+    imageCount: number;
+    intervals: { start: bigint; end: bigint }[];
+    totalNs: bigint;
+    maxNs: bigint;
+    topSpan: { name: string; kind: SpanKind; durNs: bigint } | null;
+  }
+
+  const allIntervals: { start: bigint; end: bigint }[] = [];
+  const byLibMap = new Map<string, AsyncLibAcc>();
+  let imageCount = 0;
+  let duringVisitCount = 0;
+  let totalNs = 0n;
+  let maxNs = -1n;
+  let slowestSpan: AsyncWorkFinding['slowestSpan'] = null;
+
+  for (const item of asyncSpans) {
+    const isImage = item.span.kind === 'image';
+    if (isImage) imageCount += 1;
+    if (!item.ownWork) duringVisitCount += 1;
+
+    allIntervals.push({ start: item.startNs, end: item.endNs });
+    totalNs += item.durNs;
+
+    const { lib, thirdParty } = resolveLibraryLabel(item.span.lib, appPackageName, APP_LIBRARY_LABEL);
+    const ms = nsToMs(item.durNs);
+    if (item.durNs > maxNs) {
+      maxNs = item.durNs;
+      slowestSpan = {
+        name: item.span.name,
+        kind: item.span.kind,
+        lib,
+        thirdParty,
+        ms,
+      };
+    }
+
+    let acc = byLibMap.get(lib);
+    if (!acc) {
+      acc = {
+        lib,
+        thirdParty,
+        spanCount: 0,
+        imageCount: 0,
+        intervals: [],
+        totalNs: 0n,
+        maxNs: 0n,
+        topSpan: null,
+      };
+      byLibMap.set(lib, acc);
+    }
+    acc.spanCount += 1;
+    if (isImage) acc.imageCount += 1;
+    acc.intervals.push({ start: item.startNs, end: item.endNs });
+    acc.totalNs += item.durNs;
+    if (item.durNs > acc.maxNs) acc.maxNs = item.durNs;
+    if (acc.topSpan === null || item.durNs > acc.topSpan.durNs) {
+      acc.topSpan = { name: item.span.name, kind: item.span.kind, durNs: item.durNs };
+    }
+  }
+
+  const wallMs = nsToMs(intervalUnionNs(allIntervals));
+  const totalDurationMs = nsToMs(totalNs);
+  const maxDurationMs = maxNs >= 0n ? nsToMs(maxNs) : null;
+
+  const byLibrary: AsyncLibrarySummary[] = [...byLibMap.values()]
+    .map((acc) => ({
+      lib: acc.lib,
+      thirdParty: acc.thirdParty,
+      spanCount: acc.spanCount,
+      imageCount: acc.imageCount,
+      wallMs: nsToMs(intervalUnionNs(acc.intervals)),
+      totalDurationMs: nsToMs(acc.totalNs),
+      maxDurationMs: nsToMs(acc.maxNs),
+      topSpan:
+        acc.topSpan === null
+          ? null
+          : { name: acc.topSpan.name, kind: acc.topSpan.kind, ms: nsToMs(acc.topSpan.durNs) },
+    }))
+    .sort(
+      (a, b) =>
+        b.wallMs - a.wallMs ||
+        b.totalDurationMs - a.totalDurationMs ||
+        b.spanCount - a.spanCount ||
+        a.lib.localeCompare(b.lib),
+    );
+
+  const topLibs = byLibrary
+    .slice(0, 3)
+    .map((entry) => entry.lib)
+    .join(', ');
+
+  const kindLabel =
+    imageCount === asyncSpans.length
+      ? `${asyncSpans.length} async image ${asyncSpans.length === 1 ? 'span' : 'spans'}`
+      : imageCount > 0
+        ? `${asyncSpans.length} async ${asyncSpans.length === 1 ? 'span' : 'spans'} (${imageCount} image)`
+        : `${asyncSpans.length} async ${asyncSpans.length === 1 ? 'span' : 'spans'}`;
+  const timingSummary =
+    maxDurationMs !== null
+      ? `${formatMs(wallMs)} wall, ${formatMs(maxDurationMs)} slowest`
+      : `${formatMs(wallMs)} wall`;
+
+  const notes = [
+    'Async spans (such as image loads) measure wall-clock time from the initiating thread, not synchronous blocking; they are excluded from main-thread self time and topLibraries, and wallMs merges concurrent overlap.',
+  ];
+  if (duringVisitCount > 0) {
+    notes.push(
+      `${duringVisitCount} unlinked background async ${duringVisitCount === 1 ? 'span' : 'spans'} overlapped during this visit without a causal visit link (approximate).`,
+    );
+  }
+
+  return {
+    spanCount: asyncSpans.length,
+    imageCount,
+    wallMs,
+    totalDurationMs,
+    maxDurationMs,
+    duringVisitCount,
+    slowestSpan,
+    byLibrary,
+    confidence: duringVisitCount > 0 ? 'approximate' : 'measured',
+    sources: ['sdk_spans'],
+    headline: `${kindLabel} during this visit (${timingSummary}; ${topLibs})`,
+    notes,
+  };
+}
+
 function evaluateBackgroundWork(
   attributedSpans: readonly AttributedSpan[],
   selfNsById: ReadonlyMap<number, bigint>,
   appPackageName: string | null | undefined,
 ): BackgroundWorkFinding {
-  const unlinkedBg = attributedSpans.filter((item) => item.attribution === 'during_visit');
+  // Exclude spans already accounted for in `asyncWork` to avoid double counting unlinked worker-thread
+  // image/async spans, while keeping unlinked worker-thread `api` and synchronous spans here.
+  const unlinkedBg = attributedSpans.filter(
+    (item) => item.attribution === 'during_visit' && !(isAsyncSpan(item.span) && item.span.kind !== 'api'),
+  );
   if (unlinkedBg.length === 0) {
     return {
       spanCount: 0,
@@ -2409,7 +2640,9 @@ export function summarizeScreenVisit(input: ScreenSummaryInput): ScreenSummary {
   // Scope spans to this visit and derive self times across the full span graph (including cross-visit parents).
   const attributedSpans = attributeSpansToVisit(visit, spansInput);
   const selfNsById = computeSpanSelfTime(spansInput);
-  const mainThreadSpans = attributedSpans.filter((item) => item.span.thread === 'main' && item.ownWork);
+  const mainThreadSpans = attributedSpans.filter(
+    (item) => item.span.thread === 'main' && item.ownWork && !isNonBlockingMainAsync(item.span),
+  );
 
   // Scope legacy / wall-clock streams to this visit.
   const visitStalls: StallSample[] = [];
@@ -2486,6 +2719,8 @@ export function summarizeScreenVisit(input: ScreenSummaryInput): ScreenSummary {
     input.topLibrariesLimit ?? DEFAULT_TOP_LIBRARIES_LIMIT,
     legacySdk,
   );
+
+  const asyncWork = evaluateAsyncWork(attributedSpans, appPackageName, legacySdk);
 
   const db = evaluateDb(attributedSpans, appPackageName, legacySdk, spansInput.length > 0 || !legacySdk);
   const inflation = evaluateInflation(spansInput, attributedSpans, visitInflates, appPackageName, legacySdk);
@@ -2667,6 +2902,17 @@ export function summarizeScreenVisit(input: ScreenSummaryInput): ScreenSummary {
     });
   }
 
+  if (asyncWork.spanCount > 0) {
+    findings.push({
+      category: 'async_work',
+      severity: 'info',
+      headline: asyncWork.headline,
+      confidence: asyncWork.confidence,
+      sources: asyncWork.sources,
+      notes: asyncWork.notes,
+    });
+  }
+
   if (network.requestCount > 0) {
     const severity: FindingSeverity =
       network.failedCount > 0 || network.errorStatusCount > 0 ? 'warning' : 'info';
@@ -2809,6 +3055,7 @@ export function summarizeScreenVisit(input: ScreenSummaryInput): ScreenSummary {
     timeToReady,
     mainThreadBlocked,
     topLibraries,
+    asyncWork,
     network,
     db,
     inflation,
