@@ -13,22 +13,29 @@ Activity or Fragment has a public zero-arg `getScreen()` that returns an object 
 The sample app's `ScreenName.kt` is an example of this convention; the SDK reads it through reflection, so no
 shared interface is required.
 
-**Navigation Compose.** A single-Activity Compose app is one Activity to the SDK. Tell it about your
-`NavController` and every destination becomes a screen (the Screens lane, per-screen jank, stalls, the Inspector's
-screen and owner):
+**Navigation Compose.** A single-Activity Compose app is one Activity to the SDK. With the
+[Gradle plugin](#gradle-plugin-iogithubrisyadullionscope) (unreleased), AndroidX Navigation 2.7+ (`rememberNavController()`,
+`NavHostController`, `NavHostFragment`, custom `NavHostController` subclasses, and nested `NavHost`s) is tracked
+automatically without any app code (existing manual calls stay safe and deduplicated; disable with
+`lionscope { navigation { autoTrack.set(false) } }`). Without the plugin, tell the SDK about your `NavController`
+manually so every destination becomes a screen (the Screens lane, per-screen jank, stalls, the Inspector's screen
+and owner):
 
 ```kotlin
 val navController = rememberNavController()
-Lionscope.trackNavigation(navController) // once per controller; repeated calls are free
+Lionscope.trackNavigation(navController) // once per controller; repeated calls are free (not needed with the plugin)
 NavHost(navController, startDestination = "catalog") { /* ... */ }
 ```
 
 The screen is the destination's **route pattern**, never its arguments: `product/{id}` (query placeholders are
 dropped from the name), or for a type-safe route its class name (`ProductDetail`); a `dialog()` destination is a
-dialog. It applies while no Fragment of your app is on top, and with nested NavHosts the innermost shown one wins
-(track each). `lionscope-noop` has the same call, so it compiles in release builds. In Kotlin Multiplatform
+dialog. It applies while no Fragment of your app is on top (including for `NavHostFragment`), and with nested
+NavHosts the innermost shown one wins (tracked automatically by the plugin, or call `trackNavigation` on each
+without it). A controller created before the SDK is installed (before `LionscopeInitializer`) is ignored, as an
+early manual call is, and a controller that is never shown in a resumed Activity is harmless. `lionscope-noop` has
+the same call and hook ABI stub, so release builds compile unchanged. In Kotlin Multiplatform
 (Compose Multiplatform with `org.jetbrains.androidx.navigation:navigation-compose`), the SDK is an Android
-dependency, so call it from `androidMain`, e.g. through an `expect`/`actual` function:
+dependency; without the plugin, call it from `androidMain`, e.g. through an `expect`/`actual` function:
 
 ```kotlin
 // commonMain
@@ -88,9 +95,9 @@ plugins {
 }
 ```
 
-What the plugin does today (automatic OkHttp 4.x/5.x and `HttpURLConnection` capture, network exclusions, and opt-in
-`scope("all")` method probes are active; remaining library hooks and the `extended`/`boundary` default probe scopes
-follow in later issues):
+What the plugin does today (automatic OkHttp 4.x/5.x and `HttpURLConnection` capture, network exclusions, automatic
+AndroidX Navigation 2.7+ tracking, and opt-in `scope("all")` method probes are active; remaining library hooks and
+the `extended`/`boundary` default probe scopes follow in later issues):
 
 - **Variant selection and debuggable check.** Defaults to the `debug` build type. Every configured name in
   `lionscope { variants }` is validated against actual build types and variants (typos fail configuration), and every
@@ -148,26 +155,32 @@ follow in later issues):
     invoke-free methods (`<= trivialMaxInstructions`, default 12), and methods over 8 000 instructions are skipped.
     Contributors changing method-probe ASM rules, filters, or supported AGP versions should also run
     `./gradlew :lionscope-gradle-plugin:corpusTest` (with JDK 17; see [Development](development.md#android-sdk)).
-- **Shared hook pass (`HookClassVisitorFactory`) and automatic network capture.** Provides the hook
-  `AsmClassVisitorFactory` (`InstrumentationScope.ALL`, `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`) separately from
-  the method-probe pass, always excluding Lionscope's own SDK packages (`io.github.risyadul.lionscope` root
+- **Shared hook pass (`HookClassVisitorFactory`), automatic network capture, and Navigation auto-tracking.** Provides
+  the hook `AsmClassVisitorFactory` (`InstrumentationScope.ALL`, `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`) separately
+  from the method-probe pass, always excluding Lionscope's own SDK packages (`io.github.risyadul.lionscope` root
   classes plus `probe`, `hooks`, `internal`, and `gradle`) while still allowing sibling packages such as the sample
-  app, together with the reusable exit-hook and call-site ASM helpers. Registers `OkHttpInterceptorsHook` to inject
-  an exit hook on `okhttp3.OkHttpClient.interceptors()` (calling `OkHttpHooks.interceptors(Object, List)`, gated by
-  `lionscope.network.okhttp` and a resolved OkHttp 4.x or newer library in `libraries.json`, skipping OkHttp 3.x),
-  `OkHttpExclusionHook` to mark `OkHttpClient` instances constructed inside `lionscope.network.excludePackages`,
-  and `UrlConnectionHook` to rewrite `URL.openConnection()`, `URL.openConnection(Proxy)` and `URL.openStream()`
-  call sites (including `kotlin.io`) to `io.github.risyadul.lionscope.hooks.UrlHooks` while respecting
-  `lionscope.network.httpUrlConnection`, the three per-method switches, `lionscope.network.excludePackages`, known
-  APM SDK own packages, and a 1-instruction lookahead that avoids double-wrapping sites already instrumented by
-  another APM plugin.
+  app, together with the reusable exit-hook and call-site ASM helpers. Registers:
+  - `OkHttpInterceptorsHook` to inject an exit hook on `okhttp3.OkHttpClient.interceptors()` (calling
+    `OkHttpHooks.interceptors(Object, List)`, gated by `lionscope.network.okhttp` and a resolved OkHttp 4.x or newer
+    library in `libraries.json`, skipping OkHttp 3.x), `OkHttpExclusionHook` to mark `OkHttpClient` instances
+    constructed inside `lionscope.network.excludePackages`, and `UrlConnectionHook` to rewrite `URL.openConnection()`,
+    `URL.openConnection(Proxy)` and `URL.openStream()` call sites (including `kotlin.io`) to
+    `io.github.risyadul.lionscope.hooks.UrlHooks` while respecting `lionscope.network.httpUrlConnection`, the three
+    per-method switches, `lionscope.network.excludePackages`, known APM SDK own packages, and a 1-instruction lookahead
+    that avoids double-wrapping sites already instrumented by another APM plugin.
+  - `NavControllerConstructorHook` to inject a constructor exit hook on `androidx.navigation.NavController` (calling
+    `NavHooks.created(Object)`, which defers tracking to the main thread so subclass constructors finish first), gated
+    by `lionscope.navigation.autoTrack` and a resolved `androidx.navigation:navigation-runtime` (or KMP `-android` /
+    `-jvm`) 2.7+ library in `libraries.json`. Covers `rememberNavController()`, `NavHostController`,
+    `NavHostFragment`, custom `NavHostController` subclasses, and nested `NavHost`s, deduplicating with manual
+    `Lionscope.trackNavigation(...)` calls; Navigation below 2.7, Navigation 3, and Voyager stay unhooked.
 - **Instrumentation build report (`lionscopeReport<Variant>`).** A cacheable task inspects post-transform classes and
   `libraries.json` and writes `build/reports/lionscope/instrumentation-report-<variant>.txt` and `.json` listing
   injected hook counts, missed call sites rewritten by other bytecode plugins (such as Firebase Performance, New Relic,
   Dynatrace, or AppDynamics), and libraries found on the classpath but not hooked (such as OkHttp 3.x, Room 3,
-  Navigation 3, Voyager, Ktor CIO, Cronet, or libraries disabled in `lionscope {}`). Console warnings are printed when
-  the task executes; on `UP-TO-DATE` or `FROM-CACHE` builds the full findings remain in the `.txt` and `.json` report
-  files.
+  Navigation below 2.7, Navigation 3, Voyager, Ktor CIO, Cronet, or libraries disabled in `lionscope {}`). Console
+  warnings are printed when the task executes; on `UP-TO-DATE` or `FROM-CACHE` builds the full findings remain in the
+  `.txt` and `.json` report files.
 - **Release safety checks (`lionscopeCheck<Variant>` and `lionscopeCheck<Variant>Bundle`).** For every
   non-instrumented variant, `lionscopeCheck<Variant>` is wired to `assemble<Variant>` (inspecting the packaged APK) and
   `lionscopeCheck<Variant>Bundle` is wired to `bundle<Variant>` (inspecting the packaged AAB directly, including any
@@ -179,13 +192,17 @@ follow in later issues):
 
 The `lionscope {}` block declares the `network`, `storage`, `navigation`, `semantic`, and `methods` options.
 `network.okhttp`, `network.httpUrlConnection`, `network.urlOpenConnection`, `network.urlOpenConnectionProxy`,
-`network.urlOpenStream`, `network.excludePackages`, and `network.excludeHosts` take effect now, and
-`methods { scope("all") }` activates opt-in method probe injection with `include`, `exclude`, `deep`, and
-`trivialMaxInstructions` (while default `extended` and `boundary` scopes stay no-ops until `#84`). The remaining hook
-options are accepted, validated (for example, rejecting Lionscope's own package in `methods.deep` or `methods.include`),
-wired into the shared hook pass parameters and build report, and take bytecode effect as their sibling instrumentation
-issues land. Passing `-Plionscope.enabled=false` turns off debug instrumentation (the shared hook pass, the method-probe
-pass, `lionscopeLibraries<Variant>`, `lionscopeBuildInfo<Variant>`, `lionscopeMethodLabels<Variant>`,
+`network.urlOpenStream`, `network.excludePackages`, `network.excludeHosts`, and `navigation.autoTrack` take effect now,
+and `methods { scope("all") }` activates opt-in method probe injection with `include`, `exclude`, `deep`, and
+`trivialMaxInstructions` (while default `extended` and `boundary` scopes stay no-ops until `#84`). Because AGP
+registers the shared ASM hook transform whenever any registered hook is enabled in the DSL (even if its target library
+is absent from the classpath), skipping the ASM transform pass via DSL requires disabling every active hook
+(`network.okhttp = false`, `network.httpUrlConnection = false`, and `navigation.autoTrack = false`), or passing
+`-Plionscope.enabled=false`. The remaining hook options are accepted, validated (for example, rejecting Lionscope's own
+package in `methods.deep` or `methods.include`), wired into the shared hook pass parameters and build report, and take
+bytecode effect as their sibling instrumentation issues land. Passing `-Plionscope.enabled=false` turns off debug
+instrumentation (the shared hook pass, the method-probe pass, `lionscopeLibraries<Variant>`,
+`lionscopeBuildInfo<Variant>`, `lionscopeMethodLabels<Variant>`,
 `lionscopeReport<Variant>`), the debug merged-manifest initializer warning, and the `lionscopeVerifySdk<Variant>`
 repository check (normal Gradle dependency resolution errors still surface) for one build while keeping debuggable
 variant validation, SDK dependency wiring, strict version checks, and release safety checks active:

@@ -149,6 +149,9 @@ public class LionscopeInstrumentationPlumbingTest {
         assertTrue(
                 "Expected OkHttpHooks.interceptors count in report:\n" + coldReportText,
                 coldReportText.contains("OkHttpHooks.interceptors: 1"));
+        assertTrue(
+                "Expected NavHooks.created count in report:\n" + coldReportText,
+                coldReportText.contains("NavHooks.created: 1"));
 
         LibraryTable table = LibraryTable.readJson(librariesJson);
         LibraryInfo okhttp = table.lookupClass("okhttp3.OkHttpClient");
@@ -505,6 +508,9 @@ public class LionscopeInstrumentationPlumbingTest {
                     network {
                         okhttp.set(false)
                         httpUrlConnection.set(false)
+                    }
+                    navigation {
+                        autoTrack.set(false)
                     }
                 }
                 dependencies {

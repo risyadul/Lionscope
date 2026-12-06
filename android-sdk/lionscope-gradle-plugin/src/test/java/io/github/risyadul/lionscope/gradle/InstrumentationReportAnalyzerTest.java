@@ -130,4 +130,79 @@ public class InstrumentationReportAnalyzerTest {
                 "Expected unparseable version reason, got: " + entry.getReason(),
                 entry.getReason().contains("could not be parsed"));
     }
+
+    @Test
+    public void reportsUnsupportedAndUnparseableNavigationVersionsAsUnhooked() throws Exception {
+        LibraryTable unsupported = new LibraryTable(
+                Map.of(
+                        "androidx.navigation:navigation-runtime",
+                        new LibraryInfo("androidx.navigation", "navigation-runtime", "2.6.0")),
+                Map.of("androidx.navigation", "androidx.navigation:navigation-runtime"));
+        InstrumentationReport unsupportedReport = InstrumentationReportAnalyzer.analyze(
+                "debug",
+                "0.14.0",
+                List.of(),
+                List.of(),
+                unsupported,
+                InstrumentationReportAnalyzer.HookSwitches.allEnabled());
+        assertEquals(1, unsupportedReport.getUnhookedLibraries().size());
+        assertTrue(
+                "Expected Navigation 2.7+ requirement, got: "
+                        + unsupportedReport.getUnhookedLibraries().get(0).getReason(),
+                unsupportedReport.getUnhookedLibraries().get(0).getReason().contains("Navigation 2.7+"));
+
+        LibraryTable unsupportedMajor3 = new LibraryTable(
+                Map.of(
+                        "androidx.navigation:navigation-runtime",
+                        new LibraryInfo("androidx.navigation", "navigation-runtime", "3.7.0")),
+                Map.of("androidx.navigation", "androidx.navigation:navigation-runtime"));
+        InstrumentationReport major3Report = InstrumentationReportAnalyzer.analyze(
+                "debug",
+                "0.14.0",
+                List.of(),
+                List.of(),
+                unsupportedMajor3,
+                InstrumentationReportAnalyzer.HookSwitches.allEnabled());
+        assertEquals(1, major3Report.getUnhookedLibraries().size());
+        assertTrue(
+                "Expected Navigation 3.7.0 to be reported as unhooked, got: "
+                        + major3Report.getUnhookedLibraries().get(0).getReason(),
+                major3Report.getUnhookedLibraries().get(0).getReason().contains("Navigation 2.7+"));
+
+        LibraryTable unparseable = new LibraryTable(
+                Map.of(
+                        "androidx.navigation:navigation-runtime-android",
+                        new LibraryInfo("androidx.navigation", "navigation-runtime-android", "2.beta")),
+                Map.of("androidx.navigation", "androidx.navigation:navigation-runtime-android"));
+        InstrumentationReport unparseableReport = InstrumentationReportAnalyzer.analyze(
+                "debug",
+                "0.14.0",
+                List.of(),
+                List.of(),
+                unparseable,
+                InstrumentationReportAnalyzer.HookSwitches.allEnabled());
+        assertEquals(1, unparseableReport.getUnhookedLibraries().size());
+        assertTrue(
+                "Expected unparseable Navigation version reason, got: "
+                        + unparseableReport.getUnhookedLibraries().get(0).getReason(),
+                unparseableReport.getUnhookedLibraries().get(0).getReason().contains("could not be parsed"));
+
+        // Navigation 2.7+ with autoTrack enabled must NOT be reported as unhooked.
+        LibraryTable supported = new LibraryTable(
+                Map.of(
+                        "androidx.navigation:navigation-runtime-android",
+                        new LibraryInfo("androidx.navigation", "navigation-runtime-android", "2.9.0")),
+                Map.of("androidx.navigation", "androidx.navigation:navigation-runtime-android"));
+        InstrumentationReport supportedReport = InstrumentationReportAnalyzer.analyze(
+                "debug",
+                "0.14.0",
+                List.of(),
+                List.of(),
+                supported,
+                InstrumentationReportAnalyzer.HookSwitches.allEnabled());
+        assertTrue(
+                "Expected Navigation 2.9.0 to be hooked without unhooked entry, got: "
+                        + supportedReport.getUnhookedLibraries(),
+                supportedReport.getUnhookedLibraries().isEmpty());
+    }
 }

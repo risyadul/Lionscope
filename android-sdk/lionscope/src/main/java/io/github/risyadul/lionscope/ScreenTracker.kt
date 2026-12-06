@@ -106,6 +106,9 @@ internal class ScreenTracker(
         if (emitPending.compareAndSet(false, true)) main.post(emitRunnable)
     }
 
+    /** Whether [target] (when it is a Fragment) is currently shown; non-Fragment targets return true. */
+    internal fun isFragmentShown(target: Any): Boolean = isShown(target)
+
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = guarded {
         fragmentHooks?.register(activity)
     }
