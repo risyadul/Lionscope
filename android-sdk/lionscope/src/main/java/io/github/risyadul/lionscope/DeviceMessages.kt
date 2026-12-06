@@ -464,6 +464,7 @@ internal object DeviceMessages {
             span.visit?.takeIf { it >= 1 }?.let { json.name("visit").value(it) }
             if (span.sectioned) json.name("sectioned").value(true)
             if (span.startup) json.name("startup").value(true)
+            if (span.async) json.name("async").value(true)
             json.name("kind").value(span.kind.wire)
                 .name("name").value(WireText.required(span.name, MAX_SPAN_NAME_CHARS))
             WireText.clean(span.lib, MAX_LIB_NAME_CHARS)?.let { json.name("lib").value(it) }

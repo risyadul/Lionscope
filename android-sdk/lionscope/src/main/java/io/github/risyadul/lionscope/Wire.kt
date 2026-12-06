@@ -573,6 +573,7 @@ internal data class SdkSpan(
     val visit: Int? = null,
     val sectioned: Boolean = false,
     val startup: Boolean = false,
+    val async: Boolean = false,
     val lib: String? = null,
     val ref: SpanRef? = null,
 )

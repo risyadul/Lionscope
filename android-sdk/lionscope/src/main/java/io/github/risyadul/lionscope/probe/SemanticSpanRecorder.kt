@@ -345,6 +345,7 @@ internal class SemanticSpanRecorder(
             durNs = dur,
             sectioned = token.sectioned,
             startup = token.startup,
+            async = token.async,
             httpRef = ref,
         )
     }
@@ -389,6 +390,7 @@ internal class SemanticSpanRecorder(
             durNs = clampedDur,
             sectioned = sectioned,
             startup = startupOverride ?: isStartupMode(),
+            async = async,
             httpRef = httpRef,
         )
     }

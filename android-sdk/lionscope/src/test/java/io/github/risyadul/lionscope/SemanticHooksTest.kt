@@ -1537,6 +1537,123 @@ class SemanticHooksTest {
         assertFalse(unterminatedBracket.contains("hunter2"))
     }
 
+    @Test
+    fun asyncImageAndTaskSpansCarryAsyncFlagOnWireWhileSyncSpansOmitIt() {
+        onMainThread = true
+        visitId = 15
+
+        // Synchronous DB span on main thread.
+        val dbTok = SqliteHooks.beginSql(Any(), "SELECT id FROM items")
+        clock.addAndGet(2_000_000L)
+        SqliteHooks.end(dbTok)
+
+        // Glide async image span started on main.
+        val glideListener = GlideImageTracker.listenerForTest()
+        val glideReq = fakeGlideRequest()
+        val glideTarget = fakeGlideTarget(glideReq)
+        ImageHooks.onGlideRequestStarted(glideReq, glideTarget, "https://cdn.example.com/async-flag.webp")
+
+        // Coil 2 async image span started on main.
+        val coil2Factory = ImageHooks.wrapCoil2EventListenerFactory(null) as Coil2EventListener.Factory
+        val coil2Req = Coil2ImageRequest.Builder(FakeContext()).data("https://cdn.example.com/c2.webp").build()
+        val coil2Listener = coil2Factory.create(coil2Req)
+        coil2Listener.onStart(coil2Req)
+
+        // Coil 3 async image span started on main.
+        val coil3Factory = ImageHooks.wrapCoil3EventListenerFactory(null) as Coil3EventListener.Factory
+        val coil3Req = Coil3ImageRequest.Builder(FakeContext()).data("https://cdn.example.com/c3.webp").build()
+        val coil3Listener = coil3Factory.create(coil3Req)
+        coil3Listener.onStart(coil3Req)
+
+        // Generic async task span started on main overlapping a synchronous method span.
+        val asyncTaskTok = recorder.beginSpan(SpanKind.TASK, "PrefetchTask", lib = "com.example.lib:prefetch", async = true)
+        assertNotNull(asyncTaskTok)
+        clock.addAndGet(1_000_000L)
+        ring.recordMethodSpan(42, clock.get(), 2_000_000L)
+        clock.addAndGet(3_000_000L)
+
+        glideListener.onResourceReady(
+            FixedSizeDrawable(120, 80),
+            "https://cdn.example.com/async-flag.webp",
+            glideTarget,
+            GlideDataSource.REMOTE,
+            true,
+        )
+        coil2Listener.onCancel(coil2Req)
+        coil3Listener.onCancel(coil3Req)
+        recorder.endSpan(asyncTaskTok)
+
+        // Blocking main-thread API span (OkHttp execute() / HttpURLConnection on main) stays non-async on wire
+        // and still parents nested synchronous main-thread work.
+        clock.addAndGet(1_000_000L)
+        val mainApiTok = recorder.beginSpan(SpanKind.API, "GET /blocking-main", lib = "com.squareup.okhttp3:okhttp", async = true)
+        assertNotNull(mainApiTok)
+        clock.addAndGet(1_000_000L)
+        ring.recordMethodSpan(43, clock.get(), 2_000_000L)
+        clock.addAndGet(3_000_000L)
+        recorder.endSpan(mainApiTok)
+
+        // Worker-thread API span keeps async=true on wire.
+        onMainThread = false
+        currentTid = 4120
+        val workerApiTok = recorder.beginSpan(SpanKind.API, "GET /worker", lib = "com.squareup.okhttp3:okhttp", async = true)
+        assertNotNull(workerApiTok)
+        clock.addAndGet(2_000_000L)
+        recorder.endSpan(workerApiTok)
+
+        val drained = ring.drain(16).spans
+        assertEquals(9, drained.size)
+        val byKind = drained.groupBy { it.kind }
+
+        val imageSpans = byKind.getValue(SpanKind.IMAGE)
+        assertEquals(3, imageSpans.size)
+        for (span in imageSpans) {
+            assertTrue("Expected async=true for ${span.name}", span.async)
+            assertNull("Async image span must stay unparented", span.parent)
+        }
+
+        val taskSpan = byKind.getValue(SpanKind.TASK).single()
+        assertTrue("Expected async=true for async task span", taskSpan.async)
+        assertNull("Async task span must stay unparented", taskSpan.parent)
+
+        val apiSpans = byKind.getValue(SpanKind.API)
+        val mainApiSpan = apiSpans.single { it.name == "GET /blocking-main" }
+        val workerApiSpan = apiSpans.single { it.name == "GET /worker" }
+        assertFalse("Blocking main-thread API span must not be marked async", mainApiSpan.async)
+        assertTrue("Worker-thread API span must be marked async", workerApiSpan.async)
+
+        val dbSpan = byKind.getValue(SpanKind.DB).single()
+        assertFalse("Sync DB span must not be marked async", dbSpan.async)
+
+        val methodSpans = byKind.getValue(SpanKind.METHOD)
+        assertEquals(2, methodSpans.size)
+        val methodUnderAsyncTask = methodSpans.single { it.name == "#42" }
+        val methodUnderMainApi = methodSpans.single { it.name == "#43" }
+        assertFalse("Sync method span must not be marked async", methodUnderAsyncTask.async)
+        assertNull("Sync method span must not be parented under overlapping async task", methodUnderAsyncTask.parent)
+        assertFalse("Sync method span must not be marked async", methodUnderMainApi.async)
+        assertEquals("Sync method span inside blocking main-thread API should parent under it", mainApiSpan.id, methodUnderMainApi.parent)
+
+        // Wire JSON emits `"async":true` for async spans and omits `"async"` for synchronous spans.
+        val line = DeviceMessages.spans(ClockAnchor(clock.get(), 1_792_516_397_500L), seq = 1, dropped = 0, spans = drained)
+        @Suppress("UNCHECKED_CAST")
+        val parsed = (TestJson.parse(line) as Map<String, Any?>)["spans"] as List<Map<String, Any?>>
+        val asyncWire = parsed.filter {
+            it["kind"] == "image" || it["kind"] == "task" || it["name"] == "GET /worker"
+        }
+        assertEquals(5, asyncWire.size)
+        for (entry in asyncWire) {
+            assertEquals("Expected wire async:true on ${entry["name"]}", true, entry["async"])
+        }
+        val syncWire = parsed.filter {
+            it["kind"] == "db" || it["kind"] == "method" || it["name"] == "GET /blocking-main"
+        }
+        assertEquals(4, syncWire.size)
+        for (entry in syncWire) {
+            assertFalse("Expected sync span ${entry["name"]} to omit async key", entry.containsKey("async"))
+        }
+    }
+
     private fun instantiateNamedSingleRequest(): GlideRequest {
         val classBytes = cachedSingleRequestBytes
         val loader = object : ClassLoader(GlideRequest::class.java.classLoader) {

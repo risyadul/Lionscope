@@ -822,6 +822,7 @@ class DeviceMessagesTest {
         visit = (this["visit"] as Double?)?.toInt(),
         sectioned = this["sectioned"] == true,
         startup = this["startup"] == true,
+        async = this["async"] == true,
         lib = this["lib"] as String?,
         ref = (this["ref"] as Map<*, *>?)?.let { SpanRef(http = (it["http"] as Double?)?.toInt()) },
     )
