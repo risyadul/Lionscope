@@ -4,7 +4,7 @@
  * remembered per viewer; the URL wins.
  */
 
-export type ViewMode = 'profile' | 'inspect' | 'network' | 'storage' | 'device';
+export type ViewMode = 'profile' | 'inspect' | 'network' | 'storage' | 'device' | 'report';
 
 export const VIEW_MODES: readonly { id: ViewMode; label: string; description: string }[] = [
   { id: 'profile', label: 'Profiler', description: 'Charts, screens, stalls, layouts and logcat' },
@@ -15,6 +15,11 @@ export const VIEW_MODES: readonly { id: ViewMode; label: string; description: st
     id: 'device',
     label: 'Device',
     description: 'The device screen alone, e.g. while an AI agent operates it',
+  },
+  {
+    id: 'report',
+    label: 'Report',
+    description: 'Profiling report brief, saved snapshots, and per-screen flame view',
   },
 ];
 

@@ -255,5 +255,14 @@ test('Storage and Network mirrors start shown and remember independent choices',
     await page.getByRole('button', { name: 'Device', exact: true }).click();
     await expect(page.locator('.device-col')).not.toHaveAttribute('data-collapsed');
   }
+  await page.getByRole('button', { name: 'Report', exact: true }).click();
+  await expect(page.locator('.device-col')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Screen', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Storage', exact: true }).click();
+  if (overlay) {
+    await expect(page.getByRole('button', { name: 'Screen', exact: true })).toBeVisible();
+  } else {
+    await expect(page.locator('.device-col')).toBeVisible();
+  }
   await noPageOverflow(page);
 });

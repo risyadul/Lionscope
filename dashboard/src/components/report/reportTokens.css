@@ -1,0 +1,178 @@
+/*
+ * Scoped Editorial Performance Brief design tokens for the Profiling Report workspace (?view=report).
+ * All variables are strictly scoped under `.report-root` so Live Profiler tokens never shift.
+ * Uses bundled IBM Plex Sans + IBM Plex Mono (zero external font requests; strict font-src 'self').
+ */
+@import '@fontsource/ibm-plex-sans/latin-400.css';
+@import '@fontsource/ibm-plex-sans/latin-500.css';
+@import '@fontsource/ibm-plex-sans/latin-600.css';
+@import '@fontsource/ibm-plex-sans/latin-700.css';
+@import '@fontsource/ibm-plex-mono/latin-400.css';
+@import '@fontsource/ibm-plex-mono/latin-500.css';
+@import '@fontsource/ibm-plex-mono/latin-600.css';
+
+/* Static Base UI scrollbar utility required by <CSPProvider disableStyleElements> under style-src 'self'. */
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.report-root {
+  color-scheme: light;
+
+  --rpt-font-sans: 'IBM Plex Sans', ui-sans-serif, -apple-system, 'Segoe UI', sans-serif;
+  --rpt-font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  /* Editorial Light palette (warm paper ground, crisp white editorial cards, >= 4.5:1 ink contrast) */
+  --rpt-bg: #f5f4f0;
+  --rpt-surface: #ffffff;
+  --rpt-surface-alt: #faf9f6;
+  --rpt-surface-sunk: #efede7;
+  --rpt-surface-hover: #f3f1eb;
+  --rpt-border: #e3dfd5;
+  --rpt-border-strong: #cbc5b8;
+
+  --rpt-ink: #14171c;
+  --rpt-ink-2: #434b57;
+  --rpt-muted: #596270;
+  --rpt-ink-inverse: #ffffff;
+
+  --rpt-brand: #d7262f;
+  --rpt-brand-soft: rgba(215, 38, 47, 0.09);
+  --rpt-brand-border: rgba(215, 38, 47, 0.24);
+  --rpt-focus: #1f6feb;
+
+  --rpt-good: #0d7a36;
+  --rpt-good-bg: rgba(13, 122, 54, 0.09);
+  --rpt-good-border: rgba(13, 122, 54, 0.26);
+  --rpt-warn: #9a4f00;
+  --rpt-warn-bg: rgba(168, 86, 0, 0.1);
+  --rpt-warn-border: rgba(168, 86, 0, 0.28);
+  --rpt-crit: #c4232d;
+  --rpt-crit-bg: rgba(196, 35, 45, 0.1);
+  --rpt-crit-border: rgba(196, 35, 45, 0.26);
+  --rpt-info: #1b63c9;
+  --rpt-info-bg: rgba(27, 99, 201, 0.09);
+  --rpt-info-border: rgba(27, 99, 201, 0.26);
+
+  /* Categorical attribution hues (CVD-safe, never red brand) */
+  --rpt-cat-sdk: #c96818;
+  --rpt-cat-app: #236fd1;
+  --rpt-cat-androidx: #1b8c6b;
+  --rpt-cat-inflate: #b18200;
+  --rpt-cat-db: #0f8575;
+  --rpt-cat-gc: #6b52cf;
+  --rpt-cat-other: #68717f;
+
+  --rpt-shadow: 0 1px 2px rgba(20, 23, 28, 0.04), 0 8px 24px -16px rgba(20, 23, 28, 0.12);
+  --rpt-shadow-pop: 0 2px 6px rgba(20, 23, 28, 0.08), 0 16px 40px -12px rgba(20, 23, 28, 0.22);
+  --rpt-radius-lg: 12px;
+  --rpt-radius-md: 8px;
+  --rpt-radius-sm: 6px;
+
+  /* Harmonize shared embedded components (FlameView, SpanInspectorPanel) inside .report-root */
+  --surface: var(--rpt-surface);
+  --surface-sunk: var(--rpt-surface-sunk);
+  --surface-raised: var(--rpt-surface);
+  --plane: var(--rpt-bg);
+  --hover-wash: rgba(20, 23, 28, 0.045);
+  --active-wash: rgba(20, 23, 28, 0.085);
+  --ink: var(--rpt-ink);
+  --ink-2: var(--rpt-ink-2);
+  --ink-muted: var(--rpt-muted);
+  --ink-inverse: var(--rpt-ink-inverse);
+  --rule: var(--rpt-border);
+  --rule-strong: var(--rpt-border-strong);
+  --focus: var(--rpt-focus);
+  --brand: var(--rpt-brand);
+  --good: var(--rpt-good);
+  --good-wash: var(--rpt-good-bg);
+  --jank: #c26a00;
+  --jank-text: var(--rpt-warn);
+  --jank-wash: var(--rpt-warn-bg);
+  --critical: var(--rpt-crit);
+  --critical-wash: var(--rpt-crit-bg);
+
+  font-family: var(--rpt-font-sans);
+  background: var(--rpt-bg);
+  color: var(--rpt-ink);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.report-root[data-report-theme='dark'] {
+  color-scheme: dark;
+
+  --rpt-bg: #0d1117;
+  --rpt-surface: #151b23;
+  --rpt-surface-alt: #19212b;
+  --rpt-surface-sunk: #10151c;
+  --rpt-surface-hover: #1e2733;
+  --rpt-border: #26303d;
+  --rpt-border-strong: #374556;
+
+  --rpt-ink: #edf1f7;
+  --rpt-ink-2: #b5bfd0;
+  --rpt-muted: #8b95a5;
+  --rpt-ink-inverse: #0d1117;
+
+  --rpt-brand: #f0434b;
+  --rpt-brand-soft: rgba(240, 67, 75, 0.14);
+  --rpt-brand-border: rgba(240, 67, 75, 0.34);
+  --rpt-focus: #58a6ff;
+
+  --rpt-good: #3fb96c;
+  --rpt-good-bg: rgba(63, 185, 108, 0.14);
+  --rpt-good-border: rgba(63, 185, 108, 0.32);
+  --rpt-warn: #f0a429;
+  --rpt-warn-bg: rgba(240, 164, 41, 0.14);
+  --rpt-warn-border: rgba(240, 164, 41, 0.32);
+  --rpt-crit: #f26c72;
+  --rpt-crit-bg: rgba(242, 108, 114, 0.15);
+  --rpt-crit-border: rgba(242, 108, 114, 0.34);
+  --rpt-info: #58a6ff;
+  --rpt-info-bg: rgba(88, 166, 255, 0.14);
+  --rpt-info-border: rgba(88, 166, 255, 0.32);
+
+  --rpt-cat-sdk: #e58a3c;
+  --rpt-cat-app: #4e97ef;
+  --rpt-cat-androidx: #34b892;
+  --rpt-cat-inflate: #dfb02c;
+  --rpt-cat-db: #2ab7a4;
+  --rpt-cat-gc: #9583ec;
+  --rpt-cat-other: #7c8798;
+
+  --rpt-shadow: 0 1px 0 rgba(255, 255, 255, 0.03), 0 12px 30px -14px rgba(0, 0, 0, 0.55);
+  --rpt-shadow-pop: 0 0 0 1px rgba(237, 241, 247, 0.08), 0 18px 42px -12px rgba(0, 0, 0, 0.72);
+
+  --surface: var(--rpt-surface);
+  --surface-sunk: var(--rpt-surface-sunk);
+  --surface-raised: var(--rpt-surface-alt);
+  --plane: var(--rpt-bg);
+  --hover-wash: rgba(237, 241, 247, 0.06);
+  --active-wash: rgba(237, 241, 247, 0.11);
+  --ink: var(--rpt-ink);
+  --ink-2: var(--rpt-ink-2);
+  --ink-muted: var(--rpt-muted);
+  --ink-inverse: var(--rpt-ink-inverse);
+  --rule: var(--rpt-border);
+  --rule-strong: var(--rpt-border-strong);
+  --focus: var(--rpt-focus);
+  --brand: var(--rpt-brand);
+  --good: var(--rpt-good);
+  --good-wash: var(--rpt-good-bg);
+  --jank: #f0a429;
+  --jank-text: var(--rpt-warn);
+  --jank-wash: var(--rpt-warn-bg);
+  --critical: var(--rpt-crit);
+  --critical-wash: var(--rpt-crit-bg);
+  --viz-thread-io: #4cc3e0;
+  --viz-thread-io-wash: rgba(76, 195, 224, 0.16);
+}

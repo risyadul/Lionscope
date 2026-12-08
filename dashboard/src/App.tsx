@@ -1,4 +1,15 @@
-import { Activity, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Activity,
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { HttpExchange, SdkOptions } from '@lionscope/protocol/wire';
 import { DEFAULT_SDK_OPTIONS, isValidSerial, STALL_THRESHOLDS_MS } from '@lionscope/protocol/wire';
 import { exchangesInWindow, summarizeAppStartups } from '@lionscope/protocol/insights';
@@ -92,6 +103,7 @@ import {
 import './styles/app.css';
 
 const DEFAULT_WINDOW_MS = 5 * 60_000;
+const ReportWorkspace = lazy(() => import('./components/report/ReportWorkspace.tsx'));
 
 /** Marks a start/stop request until the server answers with `session` or `error`. */
 interface PendingRequest {
@@ -159,6 +171,10 @@ export function App() {
   const now = useNow(windowMs <= 60_000 ? 250 : 1000);
   const chartsRef = useRef<HTMLDivElement>(null);
   const [viewMode, setViewMode] = useViewMode();
+  const [hasVisitedReport, setHasVisitedReport] = useState(viewMode === 'report');
+  if (viewMode === 'report' && !hasVisitedReport) {
+    setHasVisitedReport(true);
+  }
   const deviceColumn = useDeviceColumn(
     viewMode === 'inspect' || viewMode === 'device',
     viewMode === 'network' || viewMode === 'storage' ? viewMode : null,
@@ -275,7 +291,7 @@ export function App() {
   // The Device view is for watching the live screen: leaving for it ends inspect mode.
   const changeView = useCallback(
     (next: ViewMode) => {
-      if (next === 'device') exitInspect();
+      if (next === 'device' || next === 'report') exitInspect();
       setViewMode(next);
     },
     [exitInspect, setViewMode],
@@ -594,11 +610,12 @@ export function App() {
     } else setSelectedScreen(null);
   };
   useEscape(
-    isStallDetailOpen ||
-      isNetworkDetailOpen ||
-      showWideTimeline ||
-      isVisitSummaryOpen ||
-      selectedScreen !== null,
+    viewMode !== 'report' &&
+      (isStallDetailOpen ||
+        isNetworkDetailOpen ||
+        showWideTimeline ||
+        isVisitSummaryOpen ||
+        selectedScreen !== null),
     handleEscape,
   );
   const hasInflateData = series.inflates.length > 0;
@@ -708,6 +725,7 @@ export function App() {
               />
             }
             deviceToggle={
+              viewMode !== 'report' &&
               deviceColumn.mode === 'overlay' && (
                 <DeviceToggle isOpen={deviceColumn.isOpen} onOpenChange={deviceColumn.setOpen} />
               )
@@ -790,25 +808,29 @@ export function App() {
               data-view={viewMode}
               data-focus={showWideTimeline ? 'timeline' : undefined}
             >
-              <DeviceColumn
-                mode={deviceColumn.mode}
-                isOpen={deviceColumn.isOpen}
-                onOpenChange={deviceColumn.setOpen}
-                subtitle={emulator !== null ? emulatorLabel(emulator) : serial}
-                isPinned={deviceColumn.isPinned}
-              >
-                <DevicePanel
-                  target={selection.target}
-                  device={serial === null ? null : (state.devices?.find((d) => d.serial === serial) ?? null)}
-                  hasDeviceList={state.devices !== null}
-                  isOnline={isOpen}
-                  isVisible={deviceColumn.isVisible}
-                  pending={emulatorActions.pending}
-                  isInSession={isInSession}
-                  onBoot={emulatorActions.boot}
-                  onShutdown={emulatorActions.shutdown}
-                />
-              </DeviceColumn>
+              <Activity mode={viewMode === 'report' ? 'hidden' : 'visible'}>
+                <DeviceColumn
+                  mode={deviceColumn.mode}
+                  isOpen={deviceColumn.isOpen}
+                  onOpenChange={deviceColumn.setOpen}
+                  subtitle={emulator !== null ? emulatorLabel(emulator) : serial}
+                  isPinned={deviceColumn.isPinned}
+                >
+                  <DevicePanel
+                    target={selection.target}
+                    device={
+                      serial === null ? null : (state.devices?.find((d) => d.serial === serial) ?? null)
+                    }
+                    hasDeviceList={state.devices !== null}
+                    isOnline={isOpen}
+                    isVisible={viewMode !== 'report' && deviceColumn.isVisible}
+                    pending={emulatorActions.pending}
+                    isInSession={isInSession}
+                    onBoot={emulatorActions.boot}
+                    onShutdown={emulatorActions.shutdown}
+                  />
+                </DeviceColumn>
+              </Activity>
               {/* The Inspector and Device views hide the charts: effects torn down (no plots), renders frozen (no
               work per clock tick), state kept (logcat filters, Clear, the CPU mode are there when you come back). */}
               <Activity mode={viewMode === 'profile' ? 'visible' : 'hidden'}>
@@ -862,6 +884,7 @@ export function App() {
                               onPause={pause}
                               onResume={() => setPaused(null)}
                               cursorX={cursorX}
+                              onOpenReport={() => changeView('report')}
                             />
                           }
                           overlay={overlay}
@@ -911,8 +934,12 @@ export function App() {
                   onOpenInNetwork={openHttpInNetwork}
                 />
               )}
-              <Activity mode={viewMode === 'device' || showWideTimeline ? 'hidden' : 'visible'}>
-                <Frozen isFrozen={viewMode === 'device' || showWideTimeline}>
+              <Activity
+                mode={
+                  viewMode === 'device' || viewMode === 'report' || showWideTimeline ? 'hidden' : 'visible'
+                }
+              >
+                <Frozen isFrozen={viewMode === 'device' || viewMode === 'report' || showWideTimeline}>
                   <SidePanel
                     tab={sideTab}
                     lockedTab={
@@ -1073,6 +1100,25 @@ export function App() {
                   />
                 </Frozen>
               </Activity>
+              {hasVisitedReport && (
+                <Activity mode={viewMode === 'report' ? 'visible' : 'hidden'}>
+                  <Suspense
+                    fallback={
+                      <div className="report-loading-fallback" role="status">
+                        Loading Profiling Report…
+                      </div>
+                    }
+                  >
+                    <ReportWorkspace
+                      isVisible={viewMode === 'report'}
+                      isOnline={isOpen}
+                      isSessionActive={isActive}
+                      sessionKey={sessionKey}
+                      onOpenProfiler={() => changeView('profile')}
+                    />
+                  </Suspense>
+                </Activity>
+              )}
             </main>
           </div>
           {wirelessDialogId !== null && (

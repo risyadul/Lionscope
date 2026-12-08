@@ -157,6 +157,19 @@
 .workspace:is([data-view='storage'], [data-view='network']) > .side {
   min-width: 0;
 }
+.workspace[data-view='report'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.report-loading-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  padding: 24px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
 @media (max-width: 1024px) {
   .app-shell {
     flex-direction: column;

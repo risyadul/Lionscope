@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { VIEW_MODES, type ViewMode } from '../../lib/viewMode.ts';
-import { ChartIcon, InspectIcon, PhoneIcon } from '../device/icons.tsx';
+import { ChartIcon, InspectIcon, PhoneIcon, ReportIcon } from '../device/icons.tsx';
 
 const ICONS: Record<ViewMode, ReactNode> = {
   profile: <ChartIcon />,
@@ -8,6 +8,7 @@ const ICONS: Record<ViewMode, ReactNode> = {
   device: <PhoneIcon />,
   network: <span aria-hidden="true">⇄</span>,
   storage: <span aria-hidden="true">▤</span>,
+  report: <ReportIcon />,
 };
 
 type Props = {

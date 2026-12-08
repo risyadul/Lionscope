@@ -17,6 +17,7 @@ type Props = {
   onPause: () => void;
   onResume: () => void;
   cursorX: Signal<number | null>;
+  onOpenReport?: () => void;
 };
 
 function CursorReadout({ cursorX, isPaused, pausedAt }: Pick<Props, 'cursorX' | 'isPaused' | 'pausedAt'>) {
@@ -46,6 +47,7 @@ export function WindowControls({
   onPause,
   onResume,
   cursorX,
+  onOpenReport,
 }: Props) {
   return (
     <>
@@ -68,6 +70,16 @@ export function WindowControls({
             <rect x="6.1" y="1" width="2.4" height="8" rx="0.6" fill="currentColor" />
           </svg>
           Pause
+        </button>
+      )}
+      {onOpenReport && (
+        <button
+          type="button"
+          className="btn"
+          onClick={onOpenReport}
+          title="Open the Profiling Report workspace for this session"
+        >
+          Open Report
         </button>
       )}
     </>

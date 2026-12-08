@@ -6,6 +6,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 export default defineConfig({
   testDir: '.',
   testMatch: '*.spec.ts',
+  globalSetup: './globalSetup.ts',
   outputDir: `${root}test-results/ui`,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

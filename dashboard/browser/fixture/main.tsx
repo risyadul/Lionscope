@@ -16,6 +16,7 @@ import { useDeviceColumn } from '../../src/hooks/useDeviceColumn.ts';
 import { createFixtureServices, stats } from './data.ts';
 import { NetworkFixture } from './NetworkFixture.tsx';
 import { PermissionsFixture } from './PermissionsFixture.tsx';
+import { ReportFixture } from './ReportFixture.tsx';
 import { ScreenTimelineFixture } from './ScreenTimelineFixture.tsx';
 import { StartupFixture } from './StartupFixture.tsx';
 import { WirelessFixture } from './WirelessFixture.tsx';
@@ -24,16 +25,20 @@ const services = createFixtureServices();
 const query = new URLSearchParams(location.search);
 
 function StorageFixture() {
-  const [workspace, setWorkspace] = useState<'storage' | 'network'>(
-    query.get('workspace') === 'network' ? 'network' : 'storage',
+  const [workspace, setWorkspace] = useState<'storage' | 'network' | 'report'>(
+    query.get('workspace') === 'network'
+      ? 'network'
+      : query.get('workspace') === 'report'
+        ? 'report'
+        : 'storage',
   );
-  const device = useDeviceColumn(false, workspace);
+  const device = useDeviceColumn(false, workspace === 'report' ? null : workspace);
   const state = useDashboardState();
   return (
     <div className="fixture-shell">
       <header className="fixture-header">
         <h1>Synthetic layout regression</h1>
-        <DeviceToggle isOpen={device.isOpen} onOpenChange={device.setOpen} />
+        {workspace !== 'report' && <DeviceToggle isOpen={device.isOpen} onOpenChange={device.setOpen} />}
       </header>
       <div className="fixture-workspace">
         <nav className="fixture-navigation" aria-label="Fixture workspaces">
@@ -53,17 +58,27 @@ function StorageFixture() {
           >
             Network
           </button>
+          <button
+            type="button"
+            className="btn"
+            aria-pressed={workspace === 'report'}
+            onClick={() => setWorkspace('report')}
+          >
+            Report
+          </button>
         </nav>
-        <DeviceColumn
-          mode={device.mode}
-          isOpen={device.isOpen}
-          onOpenChange={device.setOpen}
-          subtitle="Synthetic emulator"
-        >
-          <div className="fixture-device" role="img" aria-label="Synthetic emulator placeholder">
-            Synthetic emulator
-          </div>
-        </DeviceColumn>
+        {workspace !== 'report' && (
+          <DeviceColumn
+            mode={device.mode}
+            isOpen={device.isOpen}
+            onOpenChange={device.setOpen}
+            subtitle="Synthetic emulator"
+          >
+            <div className="fixture-device" role="img" aria-label="Synthetic emulator placeholder">
+              Synthetic emulator
+            </div>
+          </DeviceColumn>
+        )}
         <main className="fixture-main">
           <div className="fixture-storage" hidden={workspace !== 'storage'}>
             <StoragePanel
@@ -76,6 +91,9 @@ function StorageFixture() {
           </div>
           {workspace === 'network' && (
             <p className="fixture-note">Synthetic Network workspace for mirror state checks.</p>
+          )}
+          {workspace === 'report' && (
+            <p className="fixture-note">Synthetic Report workspace with device mirror hidden.</p>
           )}
         </main>
       </div>
@@ -114,6 +132,8 @@ function Fixture() {
       return <StartupFixture />;
     case 'screen-timeline':
       return <ScreenTimelineFixture stateParam={query.get('state')} />;
+    case 'report':
+      return <ReportFixture stateParam={query.get('state')} />;
     default:
       return <StorageFixture />;
   }

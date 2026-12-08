@@ -254,8 +254,8 @@ describe('View switch', () => {
     expect(option('Layout Inspector').getAttribute('aria-checked')).toBe('true');
     expect(document.activeElement).toBe(option('Layout Inspector'));
     fireEvent.keyDown(option('Layout Inspector'), { key: 'End' });
-    expect(option('Device').getAttribute('aria-checked')).toBe('true');
-    fireEvent.keyDown(option('Device'), { key: 'ArrowRight' });
+    expect(option('Report').getAttribute('aria-checked')).toBe('true');
+    fireEvent.keyDown(option('Report'), { key: 'ArrowRight' });
     expect(option('Profiler').getAttribute('aria-checked')).toBe('true');
   });
 
@@ -279,5 +279,54 @@ describe('View switch', () => {
     });
     expect(option('Layout Inspector').getAttribute('aria-checked')).toBe('true');
     expect(sent.filter((m) => m.type === 'inspect')).toEqual([{ type: 'inspect', serial: 'emulator-5554' }]);
+  });
+
+  it('does not mount Report workspace on initial Profiler load and hides device/side panels when visiting Report', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/reports/live')) {
+        return new Response(JSON.stringify({ error: 'No profiling session recorded yet' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/reports')) {
+        return new Response(
+          JSON.stringify({
+            reports: [],
+            totalBytes: 0,
+            limits: { maxSavedReports: 50, maxReportsTotalBytes: 268435456, maxReportBytes: 16777216 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    setup();
+    // Visiting `/` mounts 0 Report DOM nodes and issues 0 `/api/reports` requests.
+    expect(document.querySelector('[data-testid="report-workspace"]')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Quick "Open Report" CTA in Profiler switches cleanly to ?view=report.
+    fireEvent.click(screen.getByRole('button', { name: 'Open Report' }));
+    expect(workspace().dataset.view).toBe('report');
+    expect(window.location.search).toBe('?view=report');
+    expect(isShown('.instrument')).toBe(false);
+    expect(isShown('.side')).toBe(false);
+    expect(isShown('.device-col')).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Screen' })).toBeNull();
+
+    expect(await screen.findByTestId('report-workspace')).toBeTruthy();
+    expect(await screen.findByTestId('report-empty-state')).toBeTruthy();
+
+    // Switching back to Profiler keeps Report mounted inside hidden Activity and restores live charts.
+    fireEvent.click(option('Profiler'));
+    expect(workspace().dataset.view).toBe('profile');
+    expect(isShown('.instrument')).toBe(true);
+    expect(isShown('.device-col')).toBe(true);
+    expect(isShown('[data-testid="report-workspace"]')).toBe(false);
+    expect(document.querySelector('[data-testid="report-workspace"]')).not.toBeNull();
   });
 });

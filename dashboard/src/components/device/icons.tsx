@@ -124,3 +124,12 @@ export const PinIcon = () => (
     <circle cx="7" cy="5.9" r="1.3" />
   </Icon>
 );
+
+/** A brief document with summary bars: the Profiling Report workspace. */
+export const ReportIcon = () => (
+  <Icon>
+    <path d="M3 1.75h5.25L11 4.5v7.75H3z" />
+    <path d="M8.25 1.75V4.5H11" />
+    <path d="M5 7h4M5 9.5h2.75" />
+  </Icon>
+);
