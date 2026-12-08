@@ -1211,7 +1211,7 @@ const appStartupRunSchema = z
     ]),
     activity: boundedText(256).nullable(),
     ttidMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
-    ttfdMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
+    ttfdMs: durationMs.nullable(),
     amStart: z
       .object({
         launchState: z.enum(['cold', 'warm', 'hot', 'unknown']).nullable(),
@@ -1231,7 +1231,7 @@ const appStartupRunSchema = z
       .optional(),
     displayedMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
     displayedTotalMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
-    fullyDrawnLogMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
+    fullyDrawnLogMs: durationMs.nullable(),
     source: z.enum(['adb', 'sdk']),
     phases: z.array(appStartupPhaseSchema).max(MAX_STARTUP_PHASES),
     milestones: z.array(appStartupMilestoneSchema).max(MAX_STARTUP_MILESTONES),
@@ -1495,7 +1495,7 @@ export const reportKpisSchema = z
     thirdPartyMainThreadSelfMs: nonNegNumber.nullable(),
     thirdPartyMainThreadSharePercent: percent.nullable(),
     coldStartTtidMedianMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
-    coldStartTtfdMedianMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
+    coldStartTtfdMedianMs: durationMs.nullable(),
     crashCount: nonNegInt,
     transactionFailureCount: nonNegInt,
     maxSavedStateBytes: intByteCount.nullable(),
@@ -1585,8 +1585,8 @@ const startupTypeSummarySchema = z
     minTtidMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
     medianTtidMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
     maxTtidMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
-    latestTtfdMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
-    medianTtfdMs: z.number().nonnegative().max(MAX_STARTUP_DURATION_MS).nullable(),
+    latestTtfdMs: durationMs.nullable(),
+    medianTtfdMs: durationMs.nullable(),
   })
   .strict() satisfies z.ZodType<StartupTypeSummary>;
 

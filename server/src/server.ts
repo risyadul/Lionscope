@@ -42,10 +42,12 @@ import type { CollectorIntervals } from './session/profilingSession.ts';
 import type { Permissions } from '@lionscope/protocol';
 import { PermissionSettings } from './permissions.ts';
 import { handlePermissions, PERMISSIONS_PATH } from './http/permissions.ts';
+import { handleReportsHttp, handlesReportsPath } from './http/reports.ts';
 import { handleScreenVisitsHttp, SCREENS_API_PREFIX } from './http/screenVisits.ts';
 import { handlesSystemTracePath, handleSystemTrace } from './http/systemTrace.ts';
 import { SystemTraceService } from './perfetto/systemTraceService.ts';
 import type { SystemTraceServiceOptions } from './perfetto/systemTraceService.ts';
+import { ReportStore } from './reports/reportStore.ts';
 
 export interface LionscopeServerOptions {
   savePermissions?: (permissions: Readonly<Permissions>) => Promise<void>;
@@ -82,6 +84,8 @@ export interface LionscopeServerOptions {
   uiHelperJarPath?: string;
   /** Optional overrides for Perfetto system trace capture (tests pass fake resolver/spawner/store). */
   systemTraceOptions?: Omit<SystemTraceServiceOptions, 'adb'>;
+  /** Override saved profiling reports directory (defaults to `${LIONSCOPE_STATE_DIR || ~/.lionscope}/reports`). */
+  reportsDir?: string;
 }
 
 export interface LionscopeServer {
@@ -94,6 +98,7 @@ export interface LionscopeServer {
   readonly manager: SessionManager;
   readonly emulators: EmulatorManager;
   readonly systemTrace: SystemTraceService;
+  readonly reports: ReportStore;
   /** What the agent tools run against (`lionscope mcp` calls them in-process). */
   readonly agent: AgentBaseContext;
 }
@@ -124,6 +129,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
   // Device settings this server changed: restored on session stop, emulator shutdown, and server close.
   const deviceSettings = new DeviceSettings({ adb: options.adb });
   const systemTrace = new SystemTraceService({ adb: options.adb, ...options.systemTraceOptions });
+  const reports = new ReportStore({ ...(options.reportsDir ? { dir: options.reportsDir } : {}) });
   const diffBaselines = new DiffBaselines();
   const emulatorHost = options.emulatorHost ?? createEmulatorHost(options.adb.path);
   const emulators = new EmulatorManager({
@@ -339,6 +345,20 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       await agentHttp.handle(req, res, pathname);
       return;
     }
+    if (handlesReportsPath(pathname)) {
+      await handleReportsHttp(req, res, pathname, {
+        port: address?.port ?? 0,
+        allowedOrigins: () => allowedOrigins,
+        permissions: () => permissions.value,
+        sessions: manager,
+        emulators,
+        systemTrace,
+        store: reports,
+        serverVersion: SERVER_VERSION,
+        now: Date.now,
+      });
+      return;
+    }
     if (pathname.startsWith(SCREENS_API_PREFIX)) {
       handleScreenVisitsHttp(req, res, pathname, {
         port: address?.port ?? 0,
@@ -413,6 +433,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     manager,
     emulators,
     systemTrace,
+    reports,
     agent,
     get address() {
       return address;

@@ -129,6 +129,8 @@ export class SdkBridge {
   private current: SdkStatus = DISCONNECTED_SDK;
   private active: LinkEntry | null = null;
   private linkedOnce = false;
+  /** Last negotiated device protocol version on a verified link; retained across link close and `stop()`. */
+  private lastNegotiatedProtocolVersion: number | null = null;
   private readonly pending = new Set<LinkEntry>();
   private readonly frames = new SdkFrameAggregator();
   private readonly clockAnchorMapper: ClockAnchorMapper;
@@ -161,6 +163,16 @@ export class SdkBridge {
   /** A verified link was live at some point of this session (it stays true after the link drops). */
   get everLinked(): boolean {
     return this.linkedOnce;
+  }
+
+  /** Last negotiated device protocol version on a verified link, retained across link drops and `stop()`. */
+  get lastProtocolVersion(): number | null {
+    return this.lastNegotiatedProtocolVersion;
+  }
+
+  /** Total frames FrameMetrics reported dropped over this session. */
+  get droppedFramesCount(): number {
+    return this.droppedFrames;
   }
 
   /** The verified live link (Inspector snapshots are asked of it), null while there is none. */
@@ -298,6 +310,7 @@ export class SdkBridge {
     // The app reconnected (or restarted): the screen span and gfxinfo pause carry over to the new link.
     previous?.link.close();
     this.linkedOnce = true;
+    this.lastNegotiatedProtocolVersion = entry.link.protocolVersion;
     const previousLinkId = this.current.linkGeneration ?? 0;
     const linkGeneration = previousLinkId + 1;
     // Calls still open on the old link get no response anymore.
