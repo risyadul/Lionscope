@@ -387,6 +387,33 @@ export function buildSnapshotVisitList(snapshot: ReportSnapshotV1): ScreenVisitL
   }));
 }
 
+function wallStartInVisit(ts: number, enterTs: number, exitTs: number | null): boolean {
+  if (ts < enterTs) return false;
+  if (exitTs === null) return true;
+  if (exitTs === enterTs) return ts === enterTs;
+  return ts < exitTs;
+}
+
+function collectVisitSummaryHttp(snapshot: ReportSnapshotV1, entry: ReportVisitEntry): ReportHttpSummary[] {
+  const visitLinkedIds = new Set<number>();
+  for (const span of entry.spans) {
+    if (span.refHttp !== undefined) visitLinkedIds.add(span.refHttp);
+  }
+  const allLinkedIds = new Set<number>();
+  for (const visit of snapshot.visits) {
+    for (const span of visit.spans) {
+      if (span.refHttp !== undefined) allLinkedIds.add(span.refHttp);
+    }
+  }
+  return snapshot.streams.http
+    .filter(
+      (item) =>
+        visitLinkedIds.has(item.id) ||
+        (!allLinkedIds.has(item.id) && wallStartInVisit(item.ts, entry.enterTs, entry.exitTs)),
+    )
+    .sort((a, b) => a.ts - b.ts || a.id - b.id);
+}
+
 /** Builds a `ScreenVisitSummaryResponse` from a `ReportSnapshotV1` for offline inspector tabs. */
 export function buildSnapshotVisitSummary(
   snapshot: ReportSnapshotV1,
@@ -395,7 +422,7 @@ export function buildSnapshotVisitSummary(
   const entry = snapshot.visits.find((v) => v.id === visitId);
   if (!entry) return null;
 
-  const linkedHttp = collectLinkedHttp(entry, snapshot.streams.http).map(httpExchangeToVisitSummary);
+  const visitHttp = collectVisitSummaryHttp(snapshot, entry).map(httpExchangeToVisitSummary);
   const methodStats = resolveCompactMethodStats(entry.methodStats, snapshot.tables);
   const perfetto = sanitizeOfflinePerfetto(entry.perfetto);
 
@@ -408,9 +435,9 @@ export function buildSnapshotVisitSummary(
       exitedAt: entry.exitTs !== null ? safeIsoString(entry.exitTs) : null,
       approximate: entry.approximate,
     },
-    requestsTotal: linkedHttp.length,
+    requestsTotal: visitHttp.length,
     requestsTruncated: false,
-    requests: linkedHttp,
+    requests: visitHttp,
     ...(methodStats !== null ? { methodStats } : {}),
     ...(perfetto !== undefined ? { perfetto } : {}),
     bodiesAvailable: false,

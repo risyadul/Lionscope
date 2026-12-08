@@ -383,37 +383,25 @@ function buildThreadForest(
       return a.id - b.id;
     });
 
-    let best1: PreparedSpan | null = null;
-    let best2: PreparedSpan | null = null;
+    let maxSyncEncloser: PreparedSpan | null = null;
 
     for (let i = 0; i < sorted.length; i++) {
       const span = sorted[i]!;
-      const isUnparentedApi = span.kind === 'api' && !parentMap.has(span.id);
-      if (isUnparentedApi) {
-        let encloser: PreparedSpan | null = null;
-        if (best1 !== null && best1.id !== span.id && best1.endNs >= span.endNs) {
-          encloser = best1;
-        } else if (best2 !== null && best2.id !== span.id && best2.endNs >= span.endNs) {
-          encloser = best2;
-        }
-        if (encloser !== null) {
-          const note = `Unparented main-thread API span inside ${encloser.name} (#130); duration overlaps enclosing sync span.`;
+      if (span.kind === 'api') {
+        if (!parentMap.has(span.id) && maxSyncEncloser !== null && maxSyncEncloser.endNs >= span.endNs) {
+          const note = `Unparented main-thread API span inside ${maxSyncEncloser.name} (#130); duration overlaps enclosing sync span.`;
           span.unparentedMainApi = true;
           span.unparentedMainApiNote = note;
           unparentedMainApi.set(span.id, {
             spanId: span.id,
-            enclosingSpanId: encloser.id,
-            enclosingSpanName: encloser.name,
+            enclosingSpanId: maxSyncEncloser.id,
+            enclosingSpanName: maxSyncEncloser.name,
           });
         }
+        continue;
       }
-      if (span.durNs > 0n) {
-        if (best1 === null || span.endNs > best1.endNs) {
-          best2 = best1;
-          best1 = span;
-        } else if (best2 === null || span.endNs > best2.endNs) {
-          best2 = span;
-        }
+      if (span.durNs > 0n && (maxSyncEncloser === null || span.endNs > maxSyncEncloser.endNs)) {
+        maxSyncEncloser = span;
       }
     }
   }
@@ -981,13 +969,24 @@ export function findFlameNodeAt(
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1;
     const node = row[mid]!;
-    if (worldX < node.x0 - tolerance) {
+    if (worldX < node.x0) {
       hi = mid - 1;
-    } else if (worldX > node.x1 + tolerance) {
+    } else if (
+      worldX > node.x1 ||
+      (worldX === node.x1 && mid + 1 < row.length && row[mid + 1]!.x0 === worldX)
+    ) {
       lo = mid + 1;
     } else {
       return node;
     }
+  }
+  if (tolerance > 0) {
+    const left = hi >= 0 ? row[hi]! : null;
+    const right = lo < row.length ? row[lo]! : null;
+    const leftDist = left !== null ? worldX - left.x1 : Infinity;
+    const rightDist = right !== null ? right.x0 - worldX : Infinity;
+    if (leftDist <= rightDist && leftDist <= tolerance) return left;
+    if (rightDist <= tolerance) return right;
   }
   return null;
 }

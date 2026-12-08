@@ -185,11 +185,7 @@ export function FlameSymbolTable({ rows, selectedSymbolKey, onSelectSymbol }: Fl
             const item = row.original;
             const isSelected = item.key === selectedSymbolKey;
             return (
-              <tr
-                key={item.key}
-                className={isSelected ? 'sv-row--selected' : undefined}
-                aria-selected={isSelected}
-              >
+              <tr key={item.key} data-selected={isSelected || undefined}>
                 {row.getAllCells().map((cell, idx) => {
                   const isNum =
                     cell.column.id === 'spanCount' ||
@@ -386,11 +382,7 @@ export function FlameSpanTable({
             const item = row.original;
             const isSelected = item.id === selectedSpanId;
             return (
-              <tr
-                key={item.seqId}
-                className={isSelected ? 'sv-row--selected' : undefined}
-                aria-selected={isSelected}
-              >
+              <tr key={item.seqId} data-selected={isSelected || undefined}>
                 {row.getAllCells().map((cell, idx) => {
                   const isNum =
                     cell.column.id === 'startOffsetMs' ||

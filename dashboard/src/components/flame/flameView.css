@@ -442,6 +442,16 @@
   border-bottom: 1px solid var(--rule);
 }
 
+/* Base UI CSPProvider disableStyleElements scrollbar helper ---------------- */
+
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Touch / narrow density per DESIGN.md ------------------------------------- */
 
 @media (max-width: 640px), (any-pointer: coarse) {

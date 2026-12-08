@@ -493,6 +493,69 @@ describe('buildLeftHeavyFlameGraph (#138)', () => {
     const apiNode = flame.layout.nodesById.get(flame.layout.nodeIdBySpanId.get(2)!)!;
     expect(apiNode.unparentedMainApi).toBe(true);
     expect(apiNode.unparentedMainApiNote).toContain('HomeActivity.onCreate');
+
+    // WARN-001: overlapping unparented main-thread api spans must NOT flag each other as enclosing sync spans
+    const apiOnlySpans: CompactReportSpan[] = [
+      makeSpan({
+        id: 10,
+        parent: null,
+        kind: 'api',
+        nameIdx: 4,
+        libIdx: 2,
+        startMs: 0,
+        durMs: 90,
+        selfMs: 90,
+      }),
+      makeSpan({
+        id: 11,
+        parent: null,
+        kind: 'api',
+        nameIdx: 4,
+        libIdx: 2,
+        startMs: 5,
+        durMs: 80,
+        selfMs: 80,
+      }),
+    ];
+    const apiOnlyFlame = buildLeftHeavyFlameGraph(apiOnlySpans, tables, { thread: 'main' });
+    expect(apiOnlyFlame.unparentedMainApi.size).toBe(0);
+
+    // WARN-001: an outer long api span must not displace an actual enclosing lifecycle span
+    const nestedWithOuterApi: CompactReportSpan[] = [
+      makeSpan({
+        id: 20,
+        parent: null,
+        kind: 'api',
+        nameIdx: 4,
+        libIdx: 2,
+        startMs: 0,
+        durMs: 120,
+        selfMs: 120,
+      }),
+      makeSpan({
+        id: 21,
+        parent: null,
+        kind: 'lifecycle',
+        nameIdx: 0,
+        libIdx: 0,
+        startMs: 10,
+        durMs: 90,
+        selfMs: 90,
+      }),
+      makeSpan({
+        id: 22,
+        parent: null,
+        kind: 'api',
+        nameIdx: 4,
+        libIdx: 2,
+        startMs: 20,
+        durMs: 20,
+        selfMs: 20,
+      }),
+    ];
+    const nestedFlame = buildLeftHeavyFlameGraph(nestedWithOuterApi, tables, { thread: 'main' });
+    expect(nestedFlame.unparentedMainApi.has(20)).toBe(false);
+    expect(nestedFlame.unparentedMainApi.get(22)?.enclosingSpanName).toBe('HomeActivity.onCreate');
   });
 
   it('preserves distinct #<id> keys for unresolved method labels (#132) and breaks parent cycles', () => {
@@ -611,6 +674,78 @@ describe('buildLeftHeavyFlameGraph (#138)', () => {
     expect(largeLayout.totalNodeCount).toBe(25_000);
     const target = findFlameNodeAt(largeLayout.rows[0]!, 12_345 * 0.02 + 0.005);
     expect(target?.primarySpanId).toBe(12_346);
+  });
+
+  it('does not let wide bars swallow adjacent narrow/sub-1.5px siblings when hit-testing with tolerance (BLOCK-002)', () => {
+    const tables = makeTables();
+    // Contiguous Left-Heavy siblings: wide = [0, 99.8], narrow = [99.8, 100.0] (width 0.2ms < tolerance 0.234ms)
+    const spans: CompactReportSpan[] = [
+      makeSpan({
+        id: 1,
+        parent: null,
+        kind: 'lifecycle',
+        nameIdx: 0,
+        libIdx: 0,
+        startMs: 0,
+        durMs: 99.8,
+        selfMs: 99.8,
+      }),
+      makeSpan({
+        id: 2,
+        parent: null,
+        kind: 'inflate',
+        nameIdx: 1,
+        libIdx: 1,
+        startMs: 100,
+        durMs: 0.2,
+        selfMs: 0.2,
+      }),
+    ];
+    const flame = buildLeftHeavyFlameGraph(spans, tables, { thread: 'main' });
+    const row = flame.layout.rows[0]!;
+    expect(row).toHaveLength(2);
+    const [wide, narrow] = row;
+    expect(wide!.x1).toBeCloseTo(99.8, 4);
+    expect(narrow!.x0).toBeCloseTo(99.8, 4);
+    expect(narrow!.x1).toBeCloseTo(100.0, 4);
+
+    const tolerance = (1.5 / 640) * 100; // 0.234375 ms > narrow bar width (0.2 ms)
+    expect(findFlameNodeAt(row, 99.92, tolerance)?.id).toBe(narrow!.id);
+    expect(findFlameNodeAt(row, 99.8, tolerance)?.id).toBe(narrow!.id);
+    expect(findFlameNodeAt(row, 99.79, tolerance)?.id).toBe(wide!.id);
+    expect(findFlameNodeAt(row, 50, tolerance)?.id).toBe(wide!.id);
+
+    // Gap tolerance still snaps to the closer neighbor when pointer is in empty whitespace
+    const gappedLayout = buildTimeOrderFlameLayout(
+      [
+        makeSpan({
+          id: 10,
+          parent: null,
+          kind: 'method',
+          nameIdx: 2,
+          libIdx: 0,
+          startMs: 0,
+          durMs: 10,
+          selfMs: 10,
+        }),
+        makeSpan({
+          id: 11,
+          parent: null,
+          kind: 'method',
+          nameIdx: 3,
+          libIdx: 0,
+          startMs: 12,
+          durMs: 8,
+          selfMs: 8,
+        }),
+      ],
+      tables,
+      { thread: 'main', visitDurationMs: 25 },
+    );
+    const gappedRow = gappedLayout.rows[0]!;
+    expect(findFlameNodeAt(gappedRow, 10.3, 0.5)?.primarySpanId).toBe(10);
+    expect(findFlameNodeAt(gappedRow, 11.7, 0.5)?.primarySpanId).toBe(11);
+    expect(findFlameNodeAt(gappedRow, 11.0, 0.5)).toBeNull();
   });
 });
 
@@ -755,5 +890,121 @@ describe('FlameView UI integration (#138)', () => {
     expect(screen.getByText(/Truncated at top 1 rows/i)).toBeTruthy();
     expect(screen.getByText(/17 methods untracked/i)).toBeTruthy();
     expect(screen.getByText('#42')).toBeTruthy();
+
+    // WARN-003: selected rows in FlameSymbolTable and FlameSpanTable carry data-selected="true"
+    fireEvent.click(screen.getByRole('tab', { name: /Symbols/i }));
+    const selectedSymbolRow = screen.getByRole('button', { name: /HomeActivity\.onCreate/i }).closest('tr');
+    expect(selectedSymbolRow?.getAttribute('data-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: /Spans/i }));
+    const selectedSpanRow = screen.getByRole('button', { name: /HomeActivity\.onCreate/i }).closest('tr');
+    expect(selectedSpanRow?.getAttribute('data-selected')).toBe('true');
+  });
+
+  it('selects background worker thread when filters.thread is background and resets thread on Clear (WARN-004)', () => {
+    const tables = makeTables();
+    const compactSpans: CompactReportSpan[] = [
+      makeSpan({
+        id: 1,
+        parent: null,
+        kind: 'lifecycle',
+        nameIdx: 0,
+        libIdx: 0,
+        thread: 'main',
+        startMs: 0,
+        durMs: 50,
+        selfMs: 50,
+      }),
+      makeSpan({
+        id: 2,
+        parent: null,
+        kind: 'task',
+        nameIdx: 13,
+        libIdx: 0,
+        thread: 77,
+        startMs: 5,
+        durMs: 30,
+        selfMs: 30,
+      }),
+    ];
+    const response: VisitFlameResponse = {
+      visit: {
+        id: 8,
+        sdkVisitId: 8,
+        screen: { name: 'Home', className: 'com.example.HomeActivity', kind: 'activity' },
+        enterTs: 1_700_000_000_000,
+        exitTs: 1_700_000_000_100,
+        enteredAt: '2026-01-01T00:00:00.000Z',
+        exitedAt: '2026-01-01T00:00:00.100Z',
+        enterMonoNs: '0',
+        exitMonoNs: (100n * MS).toString(),
+        durationMs: 100,
+        ongoing: false,
+        approximate: false,
+        legacySdk: false,
+      },
+      totalSpans: 2,
+      returnedSpans: 2,
+      truncated: false,
+      threads: ['main', 77],
+      kinds: { lifecycle: 1, task: 1 },
+      tables,
+      spans: compactSpans,
+      dbLabelsAvailable: true,
+    };
+
+    const bgOnlySpans = compactSpans.filter((s) => s.thread !== 'main');
+    const bgState: VisitFlameState = {
+      mode: 'snapshot',
+      status: 'ready',
+      data: response,
+      filteredSpans: bgOnlySpans,
+      spans: bgOnlySpans.map((s) => resolveCompactSpan(s, tables)),
+      allSpans: compactSpans.map((s) => resolveCompactSpan(s, tables)),
+      totalSpans: 2,
+      loadedSpans: 2,
+      truncated: false,
+      partialLabel: null,
+      capabilities: resolveVisitCapabilities('snapshot'),
+      error: null,
+      reload: () => {},
+    };
+
+    const onFiltersChange = vi.fn();
+    const { rerender } = render(
+      createElement(FlameView, {
+        flameState: bgState,
+        filters: { ...DEFAULT_TIMELINE_FILTERS, thread: 'background' },
+        onFiltersChange,
+        selectedSpanId: null,
+        onSelectSpan: () => {},
+      }),
+    );
+
+    // Must resolve to tid 77 rather than main when filters.thread === 'background'
+    const threadSelect = screen.getByLabelText('Flame thread') as HTMLSelectElement;
+    expect(threadSelect.value).toBe('77');
+    expect(screen.getByText('WorkerJob.run')).toBeTruthy();
+
+    // Switching to tid 77 with an active filter and clicking Clear resets both filters and requestedThread to main
+    const fullState: VisitFlameState = {
+      ...bgState,
+      filteredSpans: compactSpans,
+      spans: compactSpans.map((s) => resolveCompactSpan(s, tables)),
+    };
+    rerender(
+      createElement(FlameView, {
+        flameState: fullState,
+        filters: { ...DEFAULT_TIMELINE_FILTERS, minDurationMs: 1 },
+        onFiltersChange,
+        selectedSpanId: null,
+        onSelectSpan: () => {},
+      }),
+    );
+    fireEvent.change(threadSelect, { target: { value: '77' } });
+    expect(threadSelect.value).toBe('77');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(onFiltersChange).toHaveBeenCalledWith(DEFAULT_TIMELINE_FILTERS);
+    expect(threadSelect.value).toBe('main');
   });
 });

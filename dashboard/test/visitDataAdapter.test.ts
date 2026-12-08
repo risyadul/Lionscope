@@ -494,6 +494,56 @@ describe('visitDataAdapter: live vs offline snapshot parity (#138)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('includes unlinked wall-clock HTTP exchanges in buildSnapshotVisitSummary while excluding other-visit linked requests (WARN-002)', () => {
+    const snapshot = makeSnapshot();
+    const unlinkedInWindow: ReportHttpSummary = {
+      ...makeHttpSummary(),
+      id: 502,
+      ts: 1_700_000_000_050,
+      url: 'https://api.example.test/unlinked-in-visit',
+    };
+    const outsideWindow: ReportHttpSummary = {
+      ...makeHttpSummary(),
+      id: 503,
+      ts: 1_700_000_000_250,
+      url: 'https://api.example.test/after-visit',
+    };
+    const linkedToOtherVisit: ReportHttpSummary = {
+      ...makeHttpSummary(),
+      id: 504,
+      ts: 1_700_000_000_060,
+      url: 'https://api.example.test/other-visit-owned',
+    };
+    const otherVisit: ReportVisitEntry = {
+      ...snapshot.visits[0]!,
+      id: 13,
+      sdkVisitId: 13,
+      enterTs: 1_700_000_000_200,
+      exitTs: 1_700_000_000_400,
+      spans: [
+        {
+          ...snapshot.visits[0]!.spans[1]!,
+          seqId: 202,
+          id: 99,
+          refHttp: 504,
+        },
+      ],
+    };
+    const enrichedSnapshot: ReportSnapshotV1 = {
+      ...snapshot,
+      visits: [snapshot.visits[0]!, otherVisit],
+      streams: {
+        ...snapshot.streams,
+        http: [outsideWindow, linkedToOtherVisit, unlinkedInWindow, snapshot.streams.http[0]!],
+      },
+    };
+
+    const summary = buildSnapshotVisitSummary(enrichedSnapshot, 12)!;
+    // Should contain linked #501 + unlinked wall-clock #502, sorted by ts, excluding #503 (outside) & #504 (linked to visit 13)
+    expect(summary.requests.map((r) => r.id)).toEqual([501, 502]);
+    expect(summary.requestsTotal).toBe(2);
+  });
+
   it('produces identical hydrated spans and Left-Heavy graphs across live and offline adapters', async () => {
     const snapshot = makeSnapshot({ truncated: true, totalSpans: 8400, withPerfetto: true });
     const offlineFlamePayload = buildSnapshotVisitFlame(snapshot, 12)!;

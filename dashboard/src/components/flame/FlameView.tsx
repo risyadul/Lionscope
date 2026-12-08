@@ -1,4 +1,5 @@
 import { useCallback, useId, useMemo, useState, type CSSProperties } from 'react';
+import { CSPProvider } from '@base-ui/react/csp-provider';
 import { Tabs } from '@base-ui/react/tabs';
 import { AlertTriangle, Download, Info, Layers, RotateCcw } from 'lucide-react';
 import type { ReportHttpSummary } from '@lionscope/protocol/report';
@@ -25,6 +26,7 @@ import { Segmented, type SegmentedOption } from '../ui/Segmented.tsx';
 import { Select } from '../ui/Select.tsx';
 import { FlameCanvas } from './FlameCanvas.tsx';
 import { FlameSpanTable, FlameSymbolTable, MethodStatsTable } from './FlameTables.tsx';
+import '../screens/screenVisits.css';
 import './flameView.css';
 
 export type FlameViewMode = 'time-order' | 'left-heavy' | 'side-by-side';
@@ -82,18 +84,29 @@ export function FlameView({
     initialViewMode === 'time-order' ? 'spans' : 'symbols',
   );
 
-  const availableThreads = useMemo(
-    () => selectFlameThreads(filteredSpans, data?.threads ?? []),
-    [filteredSpans, data?.threads],
-  );
+  const availableThreads = useMemo(() => {
+    const all = selectFlameThreads(filteredSpans, data?.threads ?? []);
+    return filters.thread === 'background' ? all.filter((t) => t !== 'main') : all;
+  }, [filteredSpans, data?.threads, filters.thread]);
 
   const activeThread: 'main' | number = useMemo(() => {
     if (typeof filters.thread === 'number') return filters.thread;
     if (filters.thread === 'main') return 'main';
+    if (filters.thread === 'background') {
+      if (requestedThread !== 'main' && availableThreads.includes(requestedThread)) {
+        return requestedThread;
+      }
+      return availableThreads[0] ?? 'main';
+    }
     if (availableThreads.includes(requestedThread)) return requestedThread;
     if (availableThreads.includes('main')) return 'main';
     return availableThreads[0] ?? 'main';
   }, [filters.thread, availableThreads, requestedThread]);
+
+  const handleClearFilters = useCallback(() => {
+    setRequestedThread('main');
+    onFiltersChange(DEFAULT_TIMELINE_FILTERS);
+  }, [onFiltersChange]);
 
   const httpById = useMemo(() => {
     const map = new Map<number, ReportHttpSummary>();
@@ -260,379 +273,373 @@ export function FlameView({
   }
 
   return (
-    <section className="sv-canvas fl-view" aria-label="Visit flame view">
-      {/* Header Bar */}
-      <header className="sv-canvas-bar fl-header">
-        <div className="fl-header-left">
-          {onClose && (
-            <button type="button" className="btn sv-btn-compact" onClick={onClose}>
-              ← Back
-            </button>
-          )}
-          <div className="sv-canvas-title">
-            <span className="screen-swatch" data-color={screenColor(screenName)} aria-hidden="true" />
-            <span>{screenName}</span>
-            {visitId !== null && <span className="sv-tag mono">Visit #{visitId}</span>}
-            {capabilities.isOffline && <span className="sv-tag sv-tag--approx">Offline snapshot</span>}
-            {partialLabel && (
-              <span className="sv-tag sv-tag--3p" role="status" title="Visit span payload was capped">
-                <AlertTriangle size={11} aria-hidden="true" />
-                <span>{partialLabel}</span>
+    <CSPProvider disableStyleElements>
+      <section className="sv-canvas fl-view" aria-label="Visit flame view">
+        {/* Header Bar */}
+        <header className="sv-canvas-bar fl-header">
+          <div className="fl-header-left">
+            {onClose && (
+              <button type="button" className="btn sv-btn-compact" onClick={onClose}>
+                ← Back
+              </button>
+            )}
+            <div className="sv-canvas-title">
+              <span className="screen-swatch" data-color={screenColor(screenName)} aria-hidden="true" />
+              <span>{screenName}</span>
+              {visitId !== null && <span className="sv-tag mono">Visit #{visitId}</span>}
+              {capabilities.isOffline && <span className="sv-tag sv-tag--approx">Offline snapshot</span>}
+              {partialLabel && (
+                <span className="sv-tag sv-tag--3p" role="status" title="Visit span payload was capped">
+                  <AlertTriangle size={11} aria-hidden="true" />
+                  <span>{partialLabel}</span>
+                </span>
+              )}
+              <span className="sv-canvas-meta mono">
+                {formatMsCompact(visitDurationMs)}
+                {enteredAt ? ` · ${formatClockIso(enteredAt)}` : ''}
+              </span>
+            </div>
+          </div>
+
+          <div className="fl-header-right">
+            <Segmented
+              options={VIEW_MODE_OPTIONS}
+              value={viewMode}
+              onChange={handleViewModeChange}
+              label="Flame visualization mode"
+            />
+
+            {canExportPerfetto && (
+              <button
+                type="button"
+                className="btn sv-btn-compact sv-export-btn"
+                aria-describedby={exportNoticeId}
+                aria-busy={exportingPerfetto || undefined}
+                disabled={exportingPerfetto}
+                onClick={handleExportPerfetto}
+              >
+                <Download size={13} aria-hidden="true" />
+                <span>{exportingPerfetto ? 'Exporting…' : 'Export .pftrace'}</span>
+              </button>
+            )}
+
+            {!capabilities.isOffline && isRecording && (
+              <span className="sv-recording-badge" role="status">
+                <span className="sv-recording-dot" aria-hidden="true" />
+                Session recording
               </span>
             )}
-            <span className="sv-canvas-meta mono">
-              {formatMsCompact(visitDurationMs)}
-              {enteredAt ? ` · ${formatClockIso(enteredAt)}` : ''}
-            </span>
+          </div>
+
+          {canExportPerfetto && (
+            <div className="sv-timeline-export-meta">
+              <p id={exportNoticeId} className="sv-timeline-export-notice">
+                {perfetto?.exportNotice || DEFAULT_PERFETTO_EXPORT_NOTICE}
+              </p>
+              {exportPerfettoError && (
+                <p className="sv-perfetto-error sv-timeline-export-error" role="alert">
+                  {exportPerfettoError}
+                </p>
+              )}
+            </div>
+          )}
+        </header>
+
+        {/* Filter Bar */}
+        <div className="sv-filters" role="region" aria-label="Flame filters">
+          <div className="sv-kind-chips" role="group" aria-label="Filter by span kind">
+            <button
+              type="button"
+              className="sv-kind-chip"
+              aria-pressed={filters.kind === 'all'}
+              onClick={() => onFiltersChange({ ...filters, kind: 'all' })}
+            >
+              All
+            </button>
+            {FILTERABLE_SPAN_KINDS.map((kind) => {
+              const meta = SPAN_KIND_META[kind];
+              const count = data?.kinds[kind];
+              if (
+                data &&
+                count === undefined &&
+                filters.kind !== kind &&
+                !['lifecycle', 'inflate', 'compose', 'api', 'db', 'image', 'task', 'method'].includes(kind)
+              ) {
+                return null;
+              }
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  className="sv-kind-chip"
+                  aria-pressed={filters.kind === kind}
+                  style={{ '--span-hue': meta.hueVar } as CSSProperties}
+                  title={`${meta.label}${count !== undefined ? ` (${count})` : ''}`}
+                  onClick={() => onFiltersChange({ ...filters, kind: filters.kind === kind ? 'all' : kind })}
+                >
+                  <span className="sv-kind-swatch" aria-hidden="true" />
+                  {meta.code}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="sv-filter-controls">
+            <Select
+              aria-label="Flame thread"
+              value={String(activeThread)}
+              onChange={(e) => {
+                const nextThread = parseFlameThread(e.target.value);
+                setRequestedThread(nextThread);
+                if (filters.thread !== 'all') {
+                  onFiltersChange({ ...filters, thread: nextThread });
+                }
+              }}
+            >
+              {availableThreads.length === 0 ? (
+                <option value="main">main</option>
+              ) : (
+                availableThreads.map((t) => (
+                  <option key={String(t)} value={String(t)}>
+                    {t === 'main' ? 'main (UI)' : `tid ${t}`}
+                  </option>
+                ))
+              )}
+            </Select>
+
+            <button
+              type="button"
+              className="sv-toggle-chip"
+              aria-pressed={filters.thirdPartyOnly}
+              onClick={() => onFiltersChange({ ...filters, thirdPartyOnly: !filters.thirdPartyOnly })}
+            >
+              3P only
+            </button>
+
+            <Select
+              aria-label="Minimum span duration"
+              value={String(filters.minDurationMs)}
+              onChange={(e) => onFiltersChange({ ...filters, minDurationMs: Number(e.target.value) })}
+            >
+              {MIN_DURATIONS.map((ms) => (
+                <option key={ms} value={String(ms)}>
+                  ≥ {ms} ms
+                </option>
+              ))}
+            </Select>
+
+            <input
+              type="search"
+              className="sv-lib-input"
+              aria-label="Filter by library"
+              placeholder="Filter lib…"
+              value={filters.lib}
+              onChange={(e) => onFiltersChange({ ...filters, lib: e.target.value })}
+            />
+
+            <label className="sv-check">
+              <input
+                type="checkbox"
+                checked={filters.includeBackground}
+                onChange={(e) => onFiltersChange({ ...filters, includeBackground: e.target.checked })}
+              />
+              <span>During-visit bg</span>
+            </label>
+
+            {hasActiveFilters && (
+              <button type="button" className="btn sv-btn-compact" onClick={handleClearFilters}>
+                <RotateCcw size={12} aria-hidden="true" />
+                <span>Clear</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="fl-header-right">
-          <Segmented
-            options={VIEW_MODE_OPTIONS}
-            value={viewMode}
-            onChange={handleViewModeChange}
-            label="Flame visualization mode"
-          />
-
-          {canExportPerfetto && (
-            <button
-              type="button"
-              className="btn sv-btn-compact sv-export-btn"
-              aria-describedby={exportNoticeId}
-              aria-busy={exportingPerfetto || undefined}
-              disabled={exportingPerfetto}
-              onClick={handleExportPerfetto}
-            >
-              <Download size={13} aria-hidden="true" />
-              <span>{exportingPerfetto ? 'Exporting…' : 'Export .pftrace'}</span>
-            </button>
-          )}
-
-          {!capabilities.isOffline && isRecording && (
-            <span className="sv-recording-badge" role="status">
-              <span className="sv-recording-dot" aria-hidden="true" />
-              Session recording
-            </span>
-          )}
-        </div>
-
-        {canExportPerfetto && (
-          <div className="sv-timeline-export-meta">
-            <p id={exportNoticeId} className="sv-timeline-export-notice">
-              {perfetto?.exportNotice || DEFAULT_PERFETTO_EXPORT_NOTICE}
-            </p>
-            {exportPerfettoError && (
-              <p className="sv-perfetto-error sv-timeline-export-error" role="alert">
-                {exportPerfettoError}
-              </p>
+        {/* Notices + #130 subtle info callout */}
+        {(notices.length > 0 || leftHeavy.unparentedMainApi.size > 0) && (
+          <div className="fl-notices">
+            {notices.length > 0 && (
+              <div className="sv-notice-strip" role="status">
+                <strong>Notice:</strong> {notices.join(' · ')}
+              </div>
+            )}
+            {leftHeavy.unparentedMainApi.size > 0 && (
+              <div className="fl-info-strip" role="note">
+                <Info size={13} aria-hidden="true" />
+                <span>
+                  {leftHeavy.unparentedMainApi.size} unparented main-thread{' '}
+                  {leftHeavy.unparentedMainApi.size === 1 ? 'API span overlaps' : 'API spans overlap'} an
+                  enclosing synchronous main-thread span (#130).
+                </span>
+              </div>
             )}
           </div>
         )}
-      </header>
 
-      {/* Filter Bar */}
-      <div className="sv-filters" role="region" aria-label="Flame filters">
-        <div className="sv-kind-chips" role="group" aria-label="Filter by span kind">
-          <button
-            type="button"
-            className="sv-kind-chip"
-            aria-pressed={filters.kind === 'all'}
-            onClick={() => onFiltersChange({ ...filters, kind: 'all' })}
-          >
-            All
-          </button>
-          {FILTERABLE_SPAN_KINDS.map((kind) => {
-            const meta = SPAN_KIND_META[kind];
-            const count = data?.kinds[kind];
-            if (
-              data &&
-              count === undefined &&
-              filters.kind !== kind &&
-              !['lifecycle', 'inflate', 'compose', 'api', 'db', 'image', 'task', 'method'].includes(kind)
-            ) {
-              return null;
-            }
-            return (
-              <button
-                key={kind}
-                type="button"
-                className="sv-kind-chip"
-                aria-pressed={filters.kind === kind}
-                style={{ '--span-hue': meta.hueVar } as CSSProperties}
-                title={`${meta.label}${count !== undefined ? ` (${count})` : ''}`}
-                onClick={() => onFiltersChange({ ...filters, kind: filters.kind === kind ? 'all' : kind })}
-              >
-                <span className="sv-kind-swatch" aria-hidden="true" />
-                {meta.code}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="sv-filter-controls">
-          <Select
-            aria-label="Flame thread"
-            value={String(activeThread)}
-            onChange={(e) => {
-              const nextThread = parseFlameThread(e.target.value);
-              setRequestedThread(nextThread);
-              if (filters.thread !== 'all') {
-                onFiltersChange({ ...filters, thread: nextThread });
-              }
-            }}
-          >
-            {availableThreads.length === 0 ? (
-              <option value="main">main</option>
-            ) : (
-              availableThreads.map((t) => (
-                <option key={String(t)} value={String(t)}>
-                  {t === 'main' ? 'main (UI)' : `tid ${t}`}
-                </option>
-              ))
-            )}
-          </Select>
-
-          <button
-            type="button"
-            className="sv-toggle-chip"
-            aria-pressed={filters.thirdPartyOnly}
-            onClick={() => onFiltersChange({ ...filters, thirdPartyOnly: !filters.thirdPartyOnly })}
-          >
-            3P only
-          </button>
-
-          <Select
-            aria-label="Minimum span duration"
-            value={String(filters.minDurationMs)}
-            onChange={(e) => onFiltersChange({ ...filters, minDurationMs: Number(e.target.value) })}
-          >
-            {MIN_DURATIONS.map((ms) => (
-              <option key={ms} value={String(ms)}>
-                ≥ {ms} ms
-              </option>
-            ))}
-          </Select>
-
-          <input
-            type="search"
-            className="sv-lib-input"
-            aria-label="Filter by library"
-            placeholder="Filter lib…"
-            value={filters.lib}
-            onChange={(e) => onFiltersChange({ ...filters, lib: e.target.value })}
-          />
-
-          <label className="sv-check">
-            <input
-              type="checkbox"
-              checked={filters.includeBackground}
-              onChange={(e) => onFiltersChange({ ...filters, includeBackground: e.target.checked })}
-            />
-            <span>During-visit bg</span>
-          </label>
-
-          {hasActiveFilters && (
-            <button
-              type="button"
-              className="btn sv-btn-compact"
-              onClick={() => onFiltersChange(DEFAULT_TIMELINE_FILTERS)}
-            >
-              <RotateCcw size={12} aria-hidden="true" />
-              <span>Clear</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Notices + #130 subtle info callout */}
-      {(notices.length > 0 || leftHeavy.unparentedMainApi.size > 0) && (
-        <div className="fl-notices">
-          {notices.length > 0 && (
-            <div className="sv-notice-strip" role="status">
-              <strong>Notice:</strong> {notices.join(' · ')}
-            </div>
-          )}
-          {leftHeavy.unparentedMainApi.size > 0 && (
-            <div className="fl-info-strip" role="note">
-              <Info size={13} aria-hidden="true" />
-              <span>
-                {leftHeavy.unparentedMainApi.size} unparented main-thread{' '}
-                {leftHeavy.unparentedMainApi.size === 1 ? 'API span overlaps' : 'API spans overlap'} an
-                enclosing synchronous main-thread span (#130).
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Body States */}
-      {status === 'loading' && data === null ? (
-        <div className="sv-body">
-          <div className="sv-loading" role="status" aria-live="polite">
-            <div className="sv-loading-row">
-              <span className="sv-spinner" aria-hidden="true" />
-              <span>Loading flame data…</span>
-            </div>
-          </div>
-        </div>
-      ) : status === 'error' && data === null ? (
-        <div className="sv-body">
-          <div className="sv-state-panel" data-tone="critical" role="alert">
-            <p className="sv-state-title">Could not load flame view</p>
-            <p>{error ?? 'Flame data is unavailable for this visit.'}</p>
-            {!capabilities.isOffline && (
-              <div className="sv-state-actions">
-                <button type="button" className="btn sv-btn-compact" onClick={reload}>
-                  Retry
-                </button>
+        {/* Body States */}
+        {status === 'loading' && data === null ? (
+          <div className="sv-body">
+            <div className="sv-loading" role="status" aria-live="polite">
+              <div className="sv-loading-row">
+                <span className="sv-spinner" aria-hidden="true" />
+                <span>Loading flame data…</span>
               </div>
-            )}
+            </div>
           </div>
-        </div>
-      ) : data === null || totalSpans === 0 ? (
-        <div className="sv-body">
-          <div className="sv-state-panel">
-            <p className="sv-state-title">No spans recorded for this visit</p>
-            <p>{data?.note ?? 'This visit completed without emitting any protocol 16 spans.'}</p>
-          </div>
-        </div>
-      ) : filteredSpans.length === 0 ? (
-        <div className="sv-body">
-          <div className="sv-state-panel">
-            <p className="sv-state-title">No spans match these filters</p>
-            <p>
-              {totalSpans} {totalSpans === 1 ? 'span was' : 'spans were'} recorded for this visit, but none
-              matched the active filters.
-            </p>
-            {hasActiveFilters && (
-              <div className="sv-state-actions">
-                <button
-                  type="button"
-                  className="btn sv-btn-compact"
-                  onClick={() => onFiltersChange(DEFAULT_TIMELINE_FILTERS)}
-                >
-                  Clear filters
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="fl-content">
-          {/* Canvas Panes */}
-          <div className="fl-panes" data-view-mode={viewMode}>
-            {(viewMode === 'time-order' || viewMode === 'side-by-side') && (
-              <FlameCanvas
-                layout={timeOrderLayout}
-                title="Time Order"
-                selectedNodeId={effectiveTimeNodeId}
-                highlightedSymbolKey={highlightedSymbolKey}
-                onSelectNode={handleSelectTimeNode}
-                emptyMessage={`No synchronous spans on ${activeThread === 'main' ? 'main' : `tid ${activeThread}`}.`}
-              />
-            )}
-            {(viewMode === 'left-heavy' || viewMode === 'side-by-side') && (
-              <FlameCanvas
-                layout={leftHeavy.layout}
-                title="Left-Heavy"
-                selectedNodeId={effectiveLeftNodeId}
-                highlightedSymbolKey={highlightedSymbolKey}
-                onSelectNode={handleSelectLeftNode}
-                emptyMessage={`No synchronous spans on ${activeThread === 'main' ? 'main' : `tid ${activeThread}`}.`}
-              />
-            )}
-          </div>
-
-          {/* Async work during visit strip (#127 / #131) */}
-          {activeThread === 'main' && leftHeavy.asyncSpans.length > 0 && (
-            <section className="fl-async-strip" aria-label="Async work during visit">
-              <div className="fl-async-head">
-                <div className="fl-async-title">
-                  <Layers size={13} aria-hidden="true" />
-                  <span className="overline">Async work during visit</span>
-                  <span className="sv-tag mono">{leftHeavy.asyncSpans.length}</span>
+        ) : status === 'error' && data === null ? (
+          <div className="sv-body">
+            <div className="sv-state-panel" data-tone="critical" role="alert">
+              <p className="sv-state-title">Could not load flame view</p>
+              <p>{error ?? 'Flame data is unavailable for this visit.'}</p>
+              {!capabilities.isOffline && (
+                <div className="sv-state-actions">
+                  <button type="button" className="btn sv-btn-compact" onClick={reload}>
+                    Retry
+                  </button>
                 </div>
-                <span className="sv-head-meta mono">
-                  Wall {formatMsCompact(leftHeavy.asyncWallMs)} · Excluded from main-thread blocking (#131)
-                </span>
-              </div>
-              <div className="fl-async-list">
-                {leftHeavy.asyncSpans.map((item) => {
-                  const isSelected = item.id === selectedSpanId;
-                  return (
-                    <button
-                      key={item.seqId}
-                      type="button"
-                      className="fl-async-chip mono"
-                      aria-pressed={isSelected}
-                      style={{ '--span-hue': SPAN_KIND_META[item.kind].hueVar } as CSSProperties}
-                      title={`${item.name} · ${formatMsCompact(item.durationMs)} · ${item.lib}`}
-                      onClick={() => handleSelectSpanFromTable(item.id)}
-                    >
-                      <span className="sv-kind-swatch" aria-hidden="true" />
-                      <span className="fl-async-name">{item.name}</span>
-                      <span className="fl-async-dur">{formatMsCompact(item.durationMs)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Synced Accessible Tables (Base UI Tabs + TanStack Table Leaf Components) */}
-          <Tabs.Root
-            className="fl-tabs"
-            value={tableTab}
-            onValueChange={(next) => {
-              if (next === 'symbols' || next === 'spans' || next === 'methods') {
-                setTableTab(next);
-              }
-            }}
-          >
-            <Tabs.List className="fl-tab-list" aria-label="Flame data tables">
-              <Tabs.Tab className="fl-tab" value="symbols">
-                <span>Symbols</span>
-                <span className="sv-tag mono">{leftHeavy.symbols.length}</span>
-              </Tabs.Tab>
-              <Tabs.Tab className="fl-tab" value="spans">
-                <span>Spans</span>
-                <span className="sv-tag mono">{spans.length}</span>
-              </Tabs.Tab>
-              {resolvedMethodStats && (
-                <Tabs.Tab className="fl-tab" value="methods">
-                  <span>Method stats</span>
-                  <span className="sv-tag mono">{resolvedMethodStats.rows.length}</span>
-                  {resolvedMethodStats.truncated && <span className="sv-tag sv-tag--3p">truncated</span>}
-                </Tabs.Tab>
               )}
-            </Tabs.List>
+            </div>
+          </div>
+        ) : data === null || totalSpans === 0 ? (
+          <div className="sv-body">
+            <div className="sv-state-panel">
+              <p className="sv-state-title">No spans recorded for this visit</p>
+              <p>{data?.note ?? 'This visit completed without emitting any protocol 16 spans.'}</p>
+            </div>
+          </div>
+        ) : filteredSpans.length === 0 ? (
+          <div className="sv-body">
+            <div className="sv-state-panel">
+              <p className="sv-state-title">No spans match these filters</p>
+              <p>
+                {totalSpans} {totalSpans === 1 ? 'span was' : 'spans were'} recorded for this visit, but none
+                matched the active filters.
+              </p>
+              {hasActiveFilters && (
+                <div className="sv-state-actions">
+                  <button type="button" className="btn sv-btn-compact" onClick={handleClearFilters}>
+                    Clear filters
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="fl-content">
+            {/* Canvas Panes */}
+            <div className="fl-panes" data-view-mode={viewMode}>
+              {(viewMode === 'time-order' || viewMode === 'side-by-side') && (
+                <FlameCanvas
+                  layout={timeOrderLayout}
+                  title="Time Order"
+                  selectedNodeId={effectiveTimeNodeId}
+                  highlightedSymbolKey={highlightedSymbolKey}
+                  onSelectNode={handleSelectTimeNode}
+                  emptyMessage={`No synchronous spans on ${activeThread === 'main' ? 'main' : `tid ${activeThread}`}.`}
+                />
+              )}
+              {(viewMode === 'left-heavy' || viewMode === 'side-by-side') && (
+                <FlameCanvas
+                  layout={leftHeavy.layout}
+                  title="Left-Heavy"
+                  selectedNodeId={effectiveLeftNodeId}
+                  highlightedSymbolKey={highlightedSymbolKey}
+                  onSelectNode={handleSelectLeftNode}
+                  emptyMessage={`No synchronous spans on ${activeThread === 'main' ? 'main' : `tid ${activeThread}`}.`}
+                />
+              )}
+            </div>
 
-            <Tabs.Panel className="fl-tab-panel" value="symbols">
-              <FlameSymbolTable
-                rows={leftHeavy.symbols}
-                selectedSymbolKey={highlightedSymbolKey}
-                onSelectSymbol={handleSelectSymbolRow}
-              />
-            </Tabs.Panel>
-
-            <Tabs.Panel className="fl-tab-panel" value="spans">
-              <FlameSpanTable
-                spans={spans}
-                selectedSpanId={selectedSpanId}
-                unparentedMainApiIds={unparentedMainApiIds}
-                onSelectSpan={handleSelectSpanFromTable}
-              />
-            </Tabs.Panel>
-
-            {resolvedMethodStats && (
-              <Tabs.Panel className="fl-tab-panel" value="methods">
-                <MethodStatsTable methodStats={resolvedMethodStats} />
-              </Tabs.Panel>
+            {/* Async work during visit strip (#127 / #131) */}
+            {activeThread === 'main' && leftHeavy.asyncSpans.length > 0 && (
+              <section className="fl-async-strip" aria-label="Async work during visit">
+                <div className="fl-async-head">
+                  <div className="fl-async-title">
+                    <Layers size={13} aria-hidden="true" />
+                    <span className="overline">Async work during visit</span>
+                    <span className="sv-tag mono">{leftHeavy.asyncSpans.length}</span>
+                  </div>
+                  <span className="sv-head-meta mono">
+                    Wall {formatMsCompact(leftHeavy.asyncWallMs)} · Excluded from main-thread blocking (#131)
+                  </span>
+                </div>
+                <div className="fl-async-list">
+                  {leftHeavy.asyncSpans.map((item) => {
+                    const isSelected = item.id === selectedSpanId;
+                    return (
+                      <button
+                        key={item.seqId}
+                        type="button"
+                        className="fl-async-chip mono"
+                        aria-pressed={isSelected}
+                        style={{ '--span-hue': SPAN_KIND_META[item.kind].hueVar } as CSSProperties}
+                        title={`${item.name} · ${formatMsCompact(item.durationMs)} · ${item.lib}`}
+                        onClick={() => handleSelectSpanFromTable(item.id)}
+                      >
+                        <span className="sv-kind-swatch" aria-hidden="true" />
+                        <span className="fl-async-name">{item.name}</span>
+                        <span className="fl-async-dur">{formatMsCompact(item.durationMs)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
             )}
-          </Tabs.Root>
-        </div>
-      )}
-    </section>
+
+            {/* Synced Accessible Tables (Base UI Tabs + TanStack Table Leaf Components) */}
+            <Tabs.Root
+              className="fl-tabs"
+              value={tableTab}
+              onValueChange={(next) => {
+                if (next === 'symbols' || next === 'spans' || next === 'methods') {
+                  setTableTab(next);
+                }
+              }}
+            >
+              <Tabs.List className="fl-tab-list" aria-label="Flame data tables">
+                <Tabs.Tab className="fl-tab" value="symbols">
+                  <span>Symbols</span>
+                  <span className="sv-tag mono">{leftHeavy.symbols.length}</span>
+                </Tabs.Tab>
+                <Tabs.Tab className="fl-tab" value="spans">
+                  <span>Spans</span>
+                  <span className="sv-tag mono">{spans.length}</span>
+                </Tabs.Tab>
+                {resolvedMethodStats && (
+                  <Tabs.Tab className="fl-tab" value="methods">
+                    <span>Method stats</span>
+                    <span className="sv-tag mono">{resolvedMethodStats.rows.length}</span>
+                    {resolvedMethodStats.truncated && <span className="sv-tag sv-tag--3p">truncated</span>}
+                  </Tabs.Tab>
+                )}
+              </Tabs.List>
+
+              <Tabs.Panel className="fl-tab-panel" value="symbols">
+                <FlameSymbolTable
+                  rows={leftHeavy.symbols}
+                  selectedSymbolKey={highlightedSymbolKey}
+                  onSelectSymbol={handleSelectSymbolRow}
+                />
+              </Tabs.Panel>
+
+              <Tabs.Panel className="fl-tab-panel" value="spans">
+                <FlameSpanTable
+                  spans={spans}
+                  selectedSpanId={selectedSpanId}
+                  unparentedMainApiIds={unparentedMainApiIds}
+                  onSelectSpan={handleSelectSpanFromTable}
+                />
+              </Tabs.Panel>
+
+              {resolvedMethodStats && (
+                <Tabs.Panel className="fl-tab-panel" value="methods">
+                  <MethodStatsTable methodStats={resolvedMethodStats} />
+                </Tabs.Panel>
+              )}
+            </Tabs.Root>
+          </div>
+        )}
+      </section>
+    </CSPProvider>
   );
 }
