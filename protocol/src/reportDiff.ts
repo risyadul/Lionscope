@@ -490,19 +490,23 @@ export function detectComparisonWarnings(
     });
   }
 
-  if (bEnv.deviceProtocolVersion !== aEnv.deviceProtocolVersion || bEnv.sdkConnected !== aEnv.sdkConnected) {
-    const beforeProto =
-      bEnv.deviceProtocolVersion !== null
-        ? `v${bEnv.deviceProtocolVersion}`
-        : bEnv.sdkConnected
-          ? 'SDK (unknown protocol)'
-          : 'ADB-only';
-    const afterProto =
-      aEnv.deviceProtocolVersion !== null
-        ? `v${aEnv.deviceProtocolVersion}`
-        : aEnv.sdkConnected
-          ? 'SDK (unknown protocol)'
-          : 'ADB-only';
+  const beforeHasSdk = bEnv.sdkConnected || bEnv.deviceProtocolVersion !== null;
+  const afterHasSdk = aEnv.sdkConnected || aEnv.deviceProtocolVersion !== null;
+
+  const beforeProto =
+    bEnv.deviceProtocolVersion !== null
+      ? `v${bEnv.deviceProtocolVersion}`
+      : bEnv.sdkConnected
+        ? 'SDK (unknown protocol)'
+        : 'ADB-only';
+  const afterProto =
+    aEnv.deviceProtocolVersion !== null
+      ? `v${aEnv.deviceProtocolVersion}`
+      : aEnv.sdkConnected
+        ? 'SDK (unknown protocol)'
+        : 'ADB-only';
+
+  if (beforeProto !== afterProto) {
     warnings.push({
       code: 'different_sdk_protocol',
       severity: 'warning',
@@ -527,7 +531,7 @@ export function detectComparisonWarnings(
         afterValue: differing.map((k) => `${k}=${String(aOpts[k])}`).join(', '),
       });
     }
-  } else if ((bOpts === null) !== (aOpts === null) && bEnv.sdkConnected && aEnv.sdkConnected) {
+  } else if ((bOpts === null) !== (aOpts === null) && beforeHasSdk && afterHasSdk) {
     warnings.push({
       code: 'different_sdk_options',
       severity: 'warning',
@@ -577,7 +581,7 @@ export function detectComparisonWarnings(
 
   if (
     (bEnv.sdkVersion !== null && aEnv.sdkVersion !== null && bEnv.sdkVersion !== aEnv.sdkVersion) ||
-    ((bEnv.sdkVersion === null) !== (aEnv.sdkVersion === null) && bEnv.sdkConnected && aEnv.sdkConnected)
+    ((bEnv.sdkVersion === null) !== (aEnv.sdkVersion === null) && beforeHasSdk && afterHasSdk)
   ) {
     warnings.push({
       code: 'different_sdk_version',

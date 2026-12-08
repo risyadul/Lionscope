@@ -1083,6 +1083,61 @@ describe('detectComparisonWarnings', () => {
     }
   });
 
+  it('does not emit a false different_sdk_protocol warning for stopped vs live snapshots on the same protocol', () => {
+    const stoppedBaseline = makeSnapshot({
+      environment: {
+        ...makeSnapshot().environment,
+        sdkConnected: false,
+        deviceProtocolVersion: 16,
+      },
+    });
+    const liveAfter = makeSnapshot({
+      id: 'live',
+      environment: {
+        ...makeSnapshot().environment,
+        sdkConnected: true,
+        deviceProtocolVersion: 16,
+      },
+    });
+    expect(detectComparisonWarnings(stoppedBaseline, liveAfter)).toEqual([]);
+
+    // Genuine protocol mismatch between a stopped v15 snapshot and live v16 still warns.
+    const stoppedOlder = makeSnapshot({
+      environment: {
+        ...makeSnapshot().environment,
+        sdkConnected: false,
+        deviceProtocolVersion: 15,
+      },
+    });
+    expect(detectComparisonWarnings(stoppedOlder, liveAfter)).toContainEqual(
+      expect.objectContaining({
+        code: 'different_sdk_protocol',
+        severity: 'warning',
+        beforeValue: 'v15',
+        afterValue: 'v16',
+      }),
+    );
+
+    // One-sided sdkOptions/sdkVersion differences still trigger when both sides used an SDK.
+    const stoppedMissingMeta = makeSnapshot({
+      environment: {
+        ...makeSnapshot().environment,
+        sdkConnected: false,
+        deviceProtocolVersion: 16,
+        sdkOptions: null,
+        sdkVersion: null,
+      },
+    });
+    const missingMetaWarnings = detectComparisonWarnings(stoppedMissingMeta, liveAfter);
+    expect(missingMetaWarnings.some((w) => w.code === 'different_sdk_protocol')).toBe(false);
+    expect(missingMetaWarnings).toContainEqual(
+      expect.objectContaining({ code: 'different_sdk_options', severity: 'warning' }),
+    );
+    expect(missingMetaWarnings).toContainEqual(
+      expect.objectContaining({ code: 'different_sdk_version', severity: 'info' }),
+    );
+  });
+
   it('triggers all info-level condition-mismatch warnings and sorts by severity', () => {
     // different_device_serial (same model across two units)
     {
