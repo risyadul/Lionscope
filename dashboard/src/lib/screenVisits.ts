@@ -12,12 +12,36 @@ import type {
   SdkSpanRef,
   SpanKind,
 } from '@lionscope/protocol/wire';
+import type { ScreenSummary, SpanAttribution } from '@lionscope/protocol/insights';
 import type {
-  PerfettoSlowFramePhase,
-  PerfettoThreadState,
-  ScreenSummary,
-  SpanAttribution,
-} from '@lionscope/protocol/insights';
+  NormalizedThreadState,
+  PerfettoJankSource,
+  ReportVisitPerfetto,
+  TimelineCpuFramePhase,
+  TimelineGcEvent,
+  TimelineGcWait,
+  TimelineJankCategory,
+  TimelineJankFrame,
+  TimelineSlowCpuFrame,
+  TimelineThreadStateSegment,
+  VisitSummaryPerfettoMeta,
+  VisitTimelinePerfetto,
+} from '@lionscope/protocol/report';
+
+export type {
+  NormalizedThreadState,
+  PerfettoJankSource,
+  ReportVisitPerfetto,
+  TimelineCpuFramePhase,
+  TimelineGcEvent,
+  TimelineGcWait,
+  TimelineJankCategory,
+  TimelineJankFrame,
+  TimelineSlowCpuFrame,
+  TimelineThreadStateSegment,
+  VisitSummaryPerfettoMeta,
+  VisitTimelinePerfetto,
+};
 
 export type WindowParam = '1m' | '5m' | '10m';
 
@@ -92,120 +116,6 @@ export interface VisitMethodStatsSummary {
     totalMs: number | null;
     maxMs: number | null;
   }[];
-}
-
-export type PerfettoJankSource = 'frame_timeline' | 'sdk_frame_metrics' | 'sdk_only';
-export type NormalizedThreadState = 'running' | 'runnable' | 'sleeping' | 'io_wait';
-export type TimelineJankCategory = 'app' | 'surfaceflinger' | 'other';
-
-export interface VisitSummaryPerfettoMeta {
-  captureId: string;
-  apiLevel: number;
-  jankSource: PerfettoJankSource;
-  exportUrl: string;
-  exportNotice: string;
-  vsyncPeriodMs: number | null;
-  approximate: boolean;
-  truncated: boolean;
-  truncatedSections: readonly string[];
-  window: {
-    startOffsetMs: number;
-    endOffsetMs: number;
-  };
-}
-
-export interface TimelineJankFrame {
-  token: string;
-  monoNs: string;
-  startOffsetMs: number;
-  durationMs: number;
-  jankType: string;
-  presentType: string;
-  appJank: boolean;
-  sfJank: boolean;
-  category: TimelineJankCategory;
-}
-
-export interface TimelineCpuFramePhase {
-  name: string;
-  normalizedPhase: string;
-  thread: 'ui' | 'render';
-  startOffsetMs: number;
-  durationMs: number;
-}
-
-export interface TimelineSlowCpuFrame {
-  frameId: number;
-  monoNs: string;
-  startOffsetMs: number;
-  durationMs: number;
-  phases: readonly TimelineCpuFramePhase[];
-}
-
-export interface TimelineThreadStateSegment {
-  startOffsetMs: number;
-  durationMs: number;
-  state: NormalizedThreadState;
-  rawState: string;
-  blockedFunction?: string;
-}
-
-export interface TimelineGcEvent {
-  monoNs: string;
-  startOffsetMs: number;
-  durationMs: number;
-  pauseMs: number | null;
-  kind: string;
-  freedBytes: number | null;
-}
-
-export interface TimelineGcWait {
-  monoNs: string;
-  startOffsetMs: number;
-  durationMs: number;
-  name: string;
-}
-
-export interface VisitTimelinePerfetto {
-  captureId: string;
-  apiLevel: number;
-  jankSource: PerfettoJankSource;
-  exportUrl: string;
-  exportNotice: string;
-  vsyncPeriodMs: number | null;
-  approximate: boolean;
-  truncated: boolean;
-  truncatedSections: readonly string[];
-  window: {
-    startOffsetMs: number;
-    endOffsetMs: number;
-  };
-  frameTimeline: {
-    totalFrames: number;
-    appJankFrames: number;
-    surfaceFlingerJankFrames: number;
-    otherJankFrames: number;
-    truncated: boolean;
-    jankFrames: readonly TimelineJankFrame[];
-  } | null;
-  cpuFrames: {
-    totalFrames: number;
-    slowCpuFrames: number;
-    vsyncPeriodMs: number;
-    vsyncPeriodEstimated: boolean;
-    truncated: boolean;
-    phases: readonly PerfettoSlowFramePhase[];
-    slowFrames: readonly TimelineSlowCpuFrame[];
-  } | null;
-  threadState: {
-    summary: PerfettoThreadState;
-    truncated: boolean;
-    segments: readonly TimelineThreadStateSegment[];
-  } | null;
-  gcEvents: readonly TimelineGcEvent[];
-  gcEventsTruncated: boolean;
-  gcWaits: readonly TimelineGcWait[];
-  gcWaitsTruncated: boolean;
 }
 
 export interface ScreenVisitSummaryResponse extends ScreenSummary {

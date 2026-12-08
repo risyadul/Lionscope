@@ -10,7 +10,8 @@
     "./wire": "./src/wire.ts",
     "./storage-values": "./src/storageValues.ts",
     "./storage-sql": "./src/storageSql.ts",
-    "./insights": "./src/insights/index.ts"
+    "./insights": "./src/insights/index.ts",
+    "./report": "./src/report.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"
