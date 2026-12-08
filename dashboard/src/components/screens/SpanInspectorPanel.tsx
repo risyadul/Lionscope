@@ -1,13 +1,15 @@
 import { useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { Info } from 'lucide-react';
+import { isUnresolvedMethodLabel } from '../../lib/flameGraph.ts';
 import {
   formatBytesCompact,
   formatMsCompact,
   SPAN_KIND_META,
   spanHueVar,
+  type ReportVisitPerfetto,
   type ScreenVisitListItem,
   type TimelineSpanItem,
   type VisitHttpSummary,
-  type VisitTimelinePerfetto,
 } from '../../lib/screenVisits.ts';
 import type { VisitSummaryState } from '../../hooks/useScreenVisits.ts';
 import type { SystemTraceCaptureControl } from '../../hooks/useSystemTraceCapture.ts';
@@ -24,12 +26,16 @@ interface Props {
   deviceApiLevel?: number | null;
   canCaptureTrace?: boolean;
   captureControl?: SystemTraceCaptureControl;
-  timelinePerfetto?: VisitTimelinePerfetto | null;
+  timelinePerfetto?: ReportVisitPerfetto | null;
+  /** True when inspecting an offline report snapshot: hides Open in Network, Capture Perfetto, and Export .pftrace. */
+  offline?: boolean;
+  /** Span IDs flagged as unparented main-thread API spans inside an enclosing sync span (#130). */
+  unparentedMainApiIds?: ReadonlySet<number>;
   onSelectSpan: (spanId: number) => void;
   /** Primary API span action (default #3): opens HTTP detail inside Profiler. */
   onInspectHttp: (http: VisitHttpSummary) => void;
-  /** Secondary API span action (default #3): opens the dedicated Network workspace. */
-  onOpenInNetwork: (http: VisitHttpSummary) => void;
+  /** Secondary API span action (default #3): opens the dedicated Network workspace (hidden in offline mode). */
+  onOpenInNetwork?: (http: VisitHttpSummary) => void;
 }
 
 function httpStatusClass(http: VisitHttpSummary): string {
@@ -52,6 +58,8 @@ export function SpanInspectorPanel({
   canCaptureTrace = false,
   captureControl,
   timelinePerfetto = null,
+  offline = false,
+  unparentedMainApiIds,
   onSelectSpan,
   onInspectHttp,
   onOpenInNetwork,
@@ -135,10 +143,12 @@ export function SpanInspectorPanel({
             <SpanDetailBody
               span={selectedSpan}
               parentSpan={parentSpan}
-              bodiesAvailable={bodiesAvailable}
+              bodiesAvailable={offline ? false : bodiesAvailable}
+              offline={offline}
+              isUnparentedMainApi={unparentedMainApiIds?.has(selectedSpan.id) ?? false}
               onSelectParent={parentSpan ? () => onSelectSpan(parentSpan.id) : undefined}
               onInspectHttp={onInspectHttp}
-              onOpenInNetwork={onOpenInNetwork}
+              onOpenInNetwork={offline ? undefined : onOpenInNetwork}
             />
           )}
         </div>
@@ -159,11 +169,12 @@ export function SpanInspectorPanel({
             visitIndex={0}
             totalVisits={1}
             deviceApiLevel={deviceApiLevel}
-            canCaptureTrace={canCaptureTrace}
-            captureControl={captureControl}
+            canCaptureTrace={offline ? false : canCaptureTrace}
+            captureControl={offline ? undefined : captureControl}
             timelinePerfetto={timelinePerfetto}
             onSelectHttp={onInspectHttp}
             embeddedInInspector
+            offline={offline}
           />
         </div>
       </div>
@@ -175,6 +186,8 @@ function SpanDetailBody({
   span,
   parentSpan,
   bodiesAvailable,
+  offline,
+  isUnparentedMainApi,
   onSelectParent,
   onInspectHttp,
   onOpenInNetwork,
@@ -182,13 +195,16 @@ function SpanDetailBody({
   span: TimelineSpanItem;
   parentSpan: TimelineSpanItem | null;
   bodiesAvailable: boolean;
+  offline: boolean;
+  isUnparentedMainApi: boolean;
   onSelectParent?: () => void;
   onInspectHttp: (http: VisitHttpSummary) => void;
-  onOpenInNetwork: (http: VisitHttpSummary) => void;
+  onOpenInNetwork?: (http: VisitHttpSummary) => void;
 }) {
   const meta = SPAN_KIND_META[span.kind];
   const kindBadge = meta.code === meta.label.toUpperCase() ? meta.code : `${meta.code} · ${meta.label}`;
   const linkedHttp = span.http ?? null;
+  const unresolvedLabel = isUnresolvedMethodLabel(span.name);
 
   return (
     <div className="sv-inspector">
@@ -207,6 +223,20 @@ function SpanDetailBody({
           {span.carriedOver && <span className="sv-tag sv-tag--3p">CARRIED OVER</span>}
           {span.attribution === 'during_visit' && (
             <span className="sv-tag sv-tag--approx">DURING VISIT · APPROX</span>
+          )}
+          {unresolvedLabel && (
+            <span className="sv-tag sv-tag--approx" title="Unresolved method label (#132)">
+              UNRESOLVED
+            </span>
+          )}
+          {isUnparentedMainApi && (
+            <span
+              className="fl-info-pill"
+              title="Unparented main-thread API span inside an enclosing synchronous span (#130)"
+            >
+              <Info size={11} aria-hidden="true" />
+              <span>Unparented API</span>
+            </span>
           )}
         </div>
 
@@ -264,7 +294,13 @@ function SpanDetailBody({
               </>
             )}
             <dt>Bodies</dt>
-            <dd>{bodiesAvailable ? 'Allowed by Network bodies permission' : 'Hidden by Permissions'}</dd>
+            <dd>
+              {offline
+                ? 'Not stored in offline report snapshots'
+                : bodiesAvailable
+                  ? 'Allowed by Network bodies permission'
+                  : 'Hidden by Permissions'}
+            </dd>
           </dl>
           <div className="sv-http-actions">
             <button
@@ -274,9 +310,15 @@ function SpanDetailBody({
             >
               Inspect HTTP detail
             </button>
-            <button type="button" className="btn sv-btn-compact" onClick={() => onOpenInNetwork(linkedHttp)}>
-              Open in Network
-            </button>
+            {!offline && onOpenInNetwork && (
+              <button
+                type="button"
+                className="btn sv-btn-compact"
+                onClick={() => onOpenInNetwork(linkedHttp)}
+              >
+                Open in Network
+              </button>
+            )}
           </div>
         </div>
       ) : (

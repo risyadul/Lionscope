@@ -118,6 +118,11 @@ export interface VisitMethodStatsSummary {
   }[];
 }
 
+export type SummaryPerfettoMeta = Omit<VisitSummaryPerfettoMeta, 'exportUrl' | 'exportNotice'> & {
+  exportUrl?: string;
+  exportNotice?: string;
+};
+
 export interface ScreenVisitSummaryResponse extends ScreenSummary {
   visit: ScreenSummary['visit'] & {
     sdkVisitId: number | null;
@@ -129,7 +134,7 @@ export interface ScreenVisitSummaryResponse extends ScreenSummary {
   requestsTruncated: boolean;
   requests: VisitHttpSummary[];
   methodStats?: VisitMethodStatsSummary | null;
-  perfetto?: VisitSummaryPerfettoMeta;
+  perfetto?: SummaryPerfettoMeta;
   bodiesAvailable: boolean;
   dbLabelsAvailable: boolean;
   dbLabelsNote?: string;

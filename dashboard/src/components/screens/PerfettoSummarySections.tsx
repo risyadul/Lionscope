@@ -14,8 +14,8 @@ import {
 import {
   formatBytesCompact,
   formatMsCompact,
-  type VisitSummaryPerfettoMeta,
-  type VisitTimelinePerfetto,
+  type ReportVisitPerfetto,
+  type SummaryPerfettoMeta,
 } from '../../lib/screenVisits.ts';
 import { usePftraceExport } from '../../hooks/usePftraceExport.ts';
 import type { SystemTraceCaptureControl } from '../../hooks/useSystemTraceCapture.ts';
@@ -26,12 +26,15 @@ export function PerfettoTraceCard({
   canCaptureTrace,
   captureControl,
   onExport,
+  offline = false,
 }: {
-  perfetto: VisitSummaryPerfettoMeta | undefined;
+  perfetto: SummaryPerfettoMeta | undefined;
   deviceApiLevel: number | null;
   canCaptureTrace: boolean;
   captureControl?: SystemTraceCaptureControl;
   onExport?: (url: string, captureId: string) => void | Promise<void>;
+  /** True when inspecting an offline report snapshot (hides Capture Perfetto & Export .pftrace). */
+  offline?: boolean;
 }) {
   const noticeId = useId();
   const {
@@ -39,18 +42,18 @@ export function PerfettoTraceCard({
     error: exportError,
     exportTrace,
   } = usePftraceExport({
-    resetKey: perfetto?.exportUrl ?? null,
+    resetKey: offline ? null : (perfetto?.exportUrl ?? null),
     onExport,
   });
   const apiSupport = isPerfettoApiSupported(perfetto?.apiLevel ?? deviceApiLevel);
 
   // State 1: Overlapping parsed Perfetto trace present.
   if (perfetto !== undefined) {
-    const canDownload = isSafeExportUrl(perfetto.exportUrl);
+    const canDownload = !offline && isSafeExportUrl(perfetto.exportUrl);
     const isCpuOnly = perfetto.jankSource !== 'frame_timeline';
     const noticeText = perfetto.exportNotice || DEFAULT_PERFETTO_EXPORT_NOTICE;
     const handleExport = () => {
-      if (!canDownload || exporting) return;
+      if (!canDownload || !perfetto.exportUrl || exporting) return;
       void exportTrace(perfetto.exportUrl, perfetto.captureId);
     };
 
@@ -100,9 +103,17 @@ export function PerfettoTraceCard({
             end).
           </p>
         )}
-        <p id={noticeId} className="sv-perfetto-disclosure">
-          {noticeText}
-        </p>
+        {canDownload && (
+          <p id={noticeId} className="sv-perfetto-disclosure">
+            {noticeText}
+          </p>
+        )}
+        {!canDownload && offline && (
+          <p className="sv-perfetto-disclosure">
+            Embedded Perfetto summary from saved report snapshot (raw <code className="mono">.pftrace</code>{' '}
+            export is live-only).
+          </p>
+        )}
         {exportError && (
           <p className="sv-perfetto-error" role="alert">
             {exportError}
@@ -132,7 +143,8 @@ export function PerfettoTraceCard({
 
   // State 3: API 29+ (or unknown API) with no overlapping trace — one quiet optional card.
   const phase = captureControl?.phase ?? 'idle';
-  const showCaptureButton = canCaptureTrace && captureControl !== undefined && apiSupport === 'supported';
+  const showCaptureButton =
+    !offline && canCaptureTrace && captureControl !== undefined && apiSupport === 'supported';
 
   return (
     <section className="sv-perfetto-card sv-perfetto-card--empty" aria-label="Optional system trace">
@@ -163,11 +175,17 @@ export function PerfettoTraceCard({
           ))}
       </div>
       <p className="sv-perfetto-disclosure">
-        No Perfetto trace overlaps this visit. Summaries and span timelines work from SDK data alone;
-        capturing a trace adds FrameTimeline jank, main-thread scheduler states, ART GC, and{' '}
-        <code className="mono">.pftrace</code> export.
+        {offline ? (
+          'No Perfetto trace was embedded for this visit in the saved report snapshot.'
+        ) : (
+          <>
+            No Perfetto trace overlaps this visit. Summaries and span timelines work from SDK data alone;
+            capturing a trace adds FrameTimeline jank, main-thread scheduler states, ART GC, and{' '}
+            <code className="mono">.pftrace</code> export.
+          </>
+        )}
       </p>
-      {captureControl?.needsTraceProcessorConfirm && (
+      {!offline && captureControl?.needsTraceProcessorConfirm && (
         <div className="sv-perfetto-action-row" role="status">
           <span>
             Trace saved on disk; one-time <code className="mono">trace_processor_shell</code> download needed
@@ -198,8 +216,8 @@ export function PerfettoSlowFramePhasesSection({
   timelinePerfetto,
 }: {
   jank: JankFinding;
-  perfetto: VisitSummaryPerfettoMeta;
-  timelinePerfetto?: VisitTimelinePerfetto | null;
+  perfetto: SummaryPerfettoMeta;
+  timelinePerfetto?: ReportVisitPerfetto | null;
 }) {
   if (jank.slowFramePhases.length === 0) return null;
 
@@ -280,8 +298,8 @@ export function PerfettoThreadStateSection({
   timelinePerfetto,
 }: {
   mainThreadBlocked: MainThreadBlockedFinding;
-  perfetto: VisitSummaryPerfettoMeta;
-  timelinePerfetto?: VisitTimelinePerfetto | null;
+  perfetto: SummaryPerfettoMeta;
+  timelinePerfetto?: ReportVisitPerfetto | null;
 }) {
   const threadState = mainThreadBlocked.threadState;
   if (threadState === null) return null;
@@ -357,7 +375,7 @@ export function PerfettoThreadStateSection({
   );
 }
 
-export function PerfettoGcSection({ gc, perfetto }: { gc: GcFinding; perfetto: VisitSummaryPerfettoMeta }) {
+export function PerfettoGcSection({ gc, perfetto }: { gc: GcFinding; perfetto: SummaryPerfettoMeta }) {
   if (!gc.available) return null;
 
   const confidence = gc.confidence;

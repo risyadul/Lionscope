@@ -6,10 +6,10 @@ import {
   formatMsCompact,
   httpDisplayPath,
   shortLibraryName,
+  type ReportVisitPerfetto,
   type ScreenVisitListItem,
   type ScreenVisitSummaryResponse,
   type VisitHttpSummary,
-  type VisitTimelinePerfetto,
 } from '../../lib/screenVisits.ts';
 import type { VisitSummaryState } from '../../hooks/useScreenVisits.ts';
 import type { SystemTraceCaptureControl } from '../../hooks/useSystemTraceCapture.ts';
@@ -28,7 +28,7 @@ interface Props {
   deviceApiLevel?: number | null;
   canCaptureTrace?: boolean;
   captureControl?: SystemTraceCaptureControl;
-  timelinePerfetto?: VisitTimelinePerfetto | null;
+  timelinePerfetto?: ReportVisitPerfetto | null;
   onExportPerfetto?: (url: string, captureId: string) => void;
   onBackToVisits?: () => void;
   onStepVisit?: (delta: -1 | 1) => void;
@@ -36,6 +36,8 @@ interface Props {
   onSelectHttp: (http: VisitHttpSummary) => void;
   /** True when rendered inside the Span Inspector's secondary "Visit summary" tab. */
   embeddedInInspector?: boolean;
+  /** True when inspecting an offline report snapshot (hides Capture Perfetto & Export .pftrace). */
+  offline?: boolean;
   timelineTriggerRef?: RefObject<HTMLButtonElement | null>;
   focusSummaryHttpRef?: RefObject<((httpId: number) => void) | null>;
 }
@@ -81,6 +83,7 @@ export function VisitSummaryView({
   onOpenTimeline,
   onSelectHttp,
   embeddedInInspector = false,
+  offline = false,
   timelineTriggerRef,
   focusSummaryHttpRef,
 }: Props) {
@@ -311,9 +314,10 @@ export function VisitSummaryView({
           <PerfettoTraceCard
             perfetto={perfetto}
             deviceApiLevel={effectiveApiLevel}
-            canCaptureTrace={canCaptureTrace}
-            captureControl={captureControl}
-            onExport={onExportPerfetto}
+            canCaptureTrace={offline ? false : canCaptureTrace}
+            captureControl={offline ? undefined : captureControl}
+            onExport={offline ? undefined : onExportPerfetto}
+            offline={offline}
           />
 
           <p className="sv-headline-box">{data.headline}</p>
