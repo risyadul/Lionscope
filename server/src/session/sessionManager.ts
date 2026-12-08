@@ -38,6 +38,7 @@ import type { StoredSpan } from '../store/spanStore.ts';
 import { AppPidResolver, PS_COMMAND, PS_NAMES_COMMAND } from './appPids.ts';
 import { EMPTY_MOCKS, NO_SESSION_MOCKS_MESSAGE } from './mockRules.ts';
 import type { MockOrigin } from './mockRules.ts';
+import type { DeviceFacts } from './deviceProbe.ts';
 import { ProfilingSession } from './profilingSession.ts';
 import type { CollectorIntervals } from './profilingSession.ts';
 import { NO_SESSION_MARKERS_MESSAGE } from './runMarkers.ts';
@@ -228,6 +229,26 @@ export class SessionManager implements SdkLinkTarget {
   /** Protocol 16 spans reported dropped by the device across the current (or last) session. */
   getSpansDropped(): number {
     return this.session?.spansDropped() ?? 0;
+  }
+
+  /** SpanStore ingestion, eviction, and device-drop counters of the current (or last) session. */
+  getSpanStoreStats(): { totalSeen: number; evicted: number; dropped: number } {
+    return this.session?.spanStoreStats() ?? { totalSeen: 0, evicted: 0, dropped: 0 };
+  }
+
+  /** Device facts probed for the current (or last) session, or null before any session has started. */
+  getDeviceFacts(): DeviceFacts | null {
+    return this.session?.deviceFacts() ?? null;
+  }
+
+  /** Last negotiated SDK device protocol version of the current (or last) session (retained across stop). */
+  getLastSdkProtocolVersion(): number | null {
+    return this.session?.lastSdkProtocolVersion() ?? null;
+  }
+
+  /** Total frames FrameMetrics reported dropped across the current (or last) session. */
+  getDroppedFrames(): number {
+    return this.session?.droppedFrames() ?? 0;
   }
 
   /** Protocol 16 per-visit method statistics of the current (or last) session. */

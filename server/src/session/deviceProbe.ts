@@ -15,6 +15,8 @@ export interface DeviceFacts {
   clkTck: number;
   /** All CPUs the kernel can bring online (not just the ones online right now). */
   cores: number;
+  /** Android SDK API level (`ro.build.version.sdk`), or null when the probe failed. */
+  apiLevel: number | null;
   /** laptop clock − device clock, in ms. */
   clockOffsetMs: number;
   /** clockOffsetMs was measured (false: the probe failed and it is a guess of 0). */
@@ -31,6 +33,7 @@ export interface DeviceFacts {
 export const DEFAULT_DEVICE_FACTS: DeviceFacts = {
   clkTck: 100,
   cores: 1,
+  apiLevel: null,
   clockOffsetMs: 0,
   clockMeasured: false,
   clockPrecision: null,
@@ -75,6 +78,7 @@ export async function probeDevice(
   });
   await attempt(async () => {
     const apiLevel = parsePositiveInt(await shell.run('getprop ro.build.version.sdk', PROBE_TIMEOUT_MS));
+    facts.apiLevel = apiLevel;
     if (apiLevel === null || apiLevel >= LOGCAT_EPOCH_API) return;
     // Legacy logcat even when its clock can't be read: lines dated as UTC are better than none.
     const probeMs = now() - facts.clockOffsetMs;

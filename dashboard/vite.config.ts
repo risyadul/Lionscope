@@ -16,8 +16,12 @@ export default defineConfig({
       '/inspector': { target: `http://127.0.0.1:${SERVER_PORT}` },
       // Settings checks the upstream Host/port and the forwarded Vite Origin independently.
       '/api/permissions': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
-      // Per-screen visit summaries and keyset-paged span timelines (ADR 0005).
+      // Per-screen visit summaries, keyset-paged span timelines, and flame views (ADR 0005).
       '/api/screens': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
+      // Saved profiling reports and live report snapshots.
+      '/api/reports': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
+      // Perfetto system trace capture and export routes.
+      '/api/system-trace': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
     },
   },
   build: {

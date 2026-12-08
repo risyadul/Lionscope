@@ -76,3 +76,14 @@ Emulator mirroring on `/ws/screen` negotiates `codec` (`auto`, `png`, `h264`; de
 host `ffmpeg` H.264 encoder and browser WebCodecs are available, the server pulls `RGBA8888` over gRPC, encodes
 Annex B H.264 on the host, and automatically falls back to gRPC `PNG` if encoding or browser decoding is
 unavailable. Physical devices continue to stream H.264 from `scrcpy-server`.
+
+Profiling Reports (`server/src/reports/`, `server/src/http/reports.ts`) capture immutable, privacy-filtered
+`ReportSnapshotV1` JSON snapshots from the live or last stopped session — precomputing exact frame percentiles
+before stripping raw `durationsMs[]`, partitioning spans by `linkId` before self-time calculation, redacting full
+HTTP URLs before truncation alongside free-text and crash messages, masking `db` span labels when Storage read is
+disabled, and enforcing per-stream caps and the 512 KiB embedded Perfetto budget. Saved snapshots persist across
+server ports and restarts under `${LIONSCOPE_STATE_DIR || ~/.lionscope}/reports/` with atomic writes, strict
+symlink/containment checks, an auto-rebuilt derived `index.json`, and 50-report / 256 MiB quotas (`409 Conflict`
+instead of silent eviction). The loopback `/api/reports` routes serve live/saved reads, metadata updates, exports,
+and re-redacted imports, while `GET /api/screens/visits/:id/flame` serves the shared compact `VisitFlameResponse`
+contract (up to 5 000 spans per visit) for live flame graphs. See [Reports](features/reports.md).

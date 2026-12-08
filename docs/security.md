@@ -15,13 +15,23 @@
   Typed text never appears in errors or logs. Device-control tools follow the enabled-by-default device permission and client restrictions; disabled server
   permissions cannot be overridden by legacy allow headers. These settings are not a security boundary against
   local processes (which can already run adb). App data in tool results is marked as untrusted.
-- The screen visit read endpoints (`GET /api/screens/visits`, `/api/screens/visits/:id/summary`, and
-  `/api/screens/visits/:id/timeline`) require an exact loopback Host/port, refuse cross-site fetches
-  (`Sec-Fetch-Site: cross-site`) and foreign `Origin` headers, and respond with `Cache-Control: no-store` and
-  `Cross-Origin-Resource-Policy: same-origin`. Like `get_screen_summary` and `get_screen_timeline`, they need no
-  new permission; optional HTTP request/response bodies inside them follow the Network bodies permission (and
-  respect `X-Lionscope-Network-Bodies: 0`), and database query labels follow the Storage read permission (and
-  respect `X-Lionscope-Storage-Read: 0`).
+- The screen visit read endpoints (`GET /api/screens/visits`, `/api/screens/visits/:id/summary`,
+  `/api/screens/visits/:id/timeline`, and `/api/screens/visits/:id/flame`) require an exact loopback Host/port,
+  refuse cross-site fetches (`Sec-Fetch-Site: cross-site`) and foreign `Origin` headers, and respond with
+  `Cache-Control: no-store` and `Cross-Origin-Resource-Policy: same-origin`. Like `get_screen_summary` and
+  `get_screen_timeline`, they need no new permission; optional HTTP request/response bodies inside them follow
+  the Network bodies permission (and respect `X-Lionscope-Network-Bodies: 0`), and database query labels follow
+  the Storage read permission (and respect `X-Lionscope-Storage-Read: 0`).
+- The Profiling Report endpoints (`/api/reports`, `/api/reports/live`, `/api/reports/:id`, `/api/reports/:id/export`,
+  and `/api/reports/import`) enforce the same loopback Host/port, `Sec-Fetch-Site: cross-site` refusal, allowed
+  `Origin`, `Cache-Control: no-store`, and `Cross-Origin-Resource-Policy: same-origin` checks. Mutations (`POST`,
+  `PATCH`, `DELETE`) require `X-Lionscope-Report: 1`; `POST` and `PATCH` also require `Content-Type: application/json`,
+  a streaming 16 MiB body cap (`413`), and a 10 s read timeout (`408`). Saved reports are stored atomically with
+  server-assigned IDs (`rpt_<epochMsBase36>_<8hex>`) under `${LIONSCOPE_STATE_DIR || ~/.lionscope}/reports/` (mode
+  `0700` directory, `0600` files, rejecting symlinks via `O_NOFOLLOW` and enforcing strict containment and disk
+  quotas of 50 reports / 256 MiB). Saved and imported snapshots never include raw logcat or HTTP headers/bodies,
+  redact full URLs before truncation plus free-text and crash messages (re-applied on `POST /api/reports/import`),
+  and mask `db` span labels when Storage read is disabled. See [Reports](features/reports.md).
 - Device serials, package names, permission names, deep-link URIs, and host APK paths are checked against strict
   patterns and passed to `adb` as argument arrays, never through a host shell (with POSIX single-quoting for remote
   device shell metacharacters). Failed ADB calls sanitize `-d` intent URIs and redact credentials in stderr before
@@ -118,8 +128,11 @@
   and are never sent to an unverified listener, an inspect-only link, or a pre-protocol-16 server; otherwise they
   are dropped from memory when the 30 s window ends. An app listening on that port in place of the server
   therefore gets no network data (live or startup), can't inject mocks and can't edit views (0.9.0); it can still
-  receive the screens, frames, stalls and Inspector view trees described above. Requests are kept in memory only
-  (10 minutes, 32 MB) and never written to disk; bodies — including startup request and response bodies — follow
+  receive the screens, frames, stalls and Inspector view trees described above. Live captured requests — including
+  all request/response headers and bodies — are kept in memory only (10 minutes, 32 MB) and never written to disk;
+  explicitly saved or imported [Profiling Reports](features/reports.md) persist only credential-redacted HTTP
+  metadata summaries (`ReportHttpSummary`, with full URLs redacted before truncation and zero headers or bodies).
+  Bodies — including startup request and response bodies — follow
   the enabled-by-default Network bodies permission (ADR 0004) and client restrictions. Mock rules are sent to the
   app only on its session link, are cleared when the session stops, and need enabled device-control permission
   when an agent sets them (they change what the app sees).

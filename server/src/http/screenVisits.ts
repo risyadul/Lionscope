@@ -1,8 +1,9 @@
 /**
- * HTTP read routes for per-screen visits, summaries, and keyset-paged timelines (ADR 0005):
+ * HTTP read routes for per-screen visits, summaries, keyset-paged timelines, and compact flame views (ADR 0005):
  *   GET /api/screens/visits
  *   GET /api/screens/visits/:id/summary
  *   GET /api/screens/visits/:id/timeline
+ *   GET /api/screens/visits/:id/flame
  *
  * Read-only, loopback-only (exact Host/port, same-origin/allowed-origin, cross-site blocked),
  * no new permission required. HTTP request/response bodies inside responses follow the Network
@@ -29,11 +30,12 @@ import {
 } from '../agent/screenSummaryService.ts';
 import type { AgentEmulators, AgentSessions, AgentSystemTrace } from '../agent/tool.ts';
 import type { WindowLabel } from '../agent/views.ts';
+import { buildVisitFlameResponse } from '../reports/reportBuilder.ts';
 import { isAllowedOrigin } from './wsGateway.ts';
 
 export const SCREENS_API_PREFIX = '/api/screens/';
 const VISITS_PATH = '/api/screens/visits';
-const VISIT_SUBPATH = /^\/api\/screens\/visits\/([^/]+)\/(summary|timeline)$/;
+const VISIT_SUBPATH = /^\/api\/screens\/visits\/([^/]+)\/(summary|timeline|flame)$/;
 
 const POSITIVE_INT = /^[1-9]\d*$/;
 const VALID_WINDOWS: ReadonlySet<string> = new Set(['1m', '5m', '10m']);
@@ -253,6 +255,12 @@ export function handleScreenVisitsHttp(
         includeMethodStats,
         includeBodies,
       });
+      sendJson(req, res, 200, data);
+      return;
+    }
+
+    if (match[2] === 'flame') {
+      const data = buildVisitFlameResponse(deps, visit);
       sendJson(req, res, 200, data);
       return;
     }

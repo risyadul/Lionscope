@@ -44,6 +44,7 @@ import type { StoredSpan } from '../store/spanStore.ts';
 import { CollectorErrorReporter } from './collectorErrors.ts';
 import { AppPidResolver } from './appPids.ts';
 import { CollectorScheduler } from './collectorScheduler.ts';
+import type { DeviceFacts } from './deviceProbe.ts';
 import { DEFAULT_DEVICE_FACTS, probeDevice } from './deviceProbe.ts';
 import { LogBatcher, startLogcatStream } from './logcatStream.ts';
 import type { LogcatStream } from './logcatStream.ts';
@@ -315,6 +316,30 @@ export class ProfilingSession {
   /** Protocol 16 spans reported dropped by the device across this session. */
   spansDropped(): number {
     return this.store.spans.dropped;
+  }
+
+  /** SpanStore ingestion, eviction, and device-drop counters for this session. */
+  spanStoreStats(): { totalSeen: number; evicted: number; dropped: number } {
+    return {
+      totalSeen: this.store.spans.totalSeen,
+      evicted: this.store.spans.evicted,
+      dropped: this.store.spans.dropped,
+    };
+  }
+
+  /** Device facts probed at session start (CPU count, API level, clock offset/precision). */
+  deviceFacts(): DeviceFacts {
+    return { ...this.device };
+  }
+
+  /** Last negotiated SDK device protocol version (retained across `stop()`), null if never linked. */
+  lastSdkProtocolVersion(): number | null {
+    return this.sdk.lastProtocolVersion;
+  }
+
+  /** Total frames FrameMetrics reported dropped across this session. */
+  droppedFrames(): number {
+    return this.sdk.droppedFramesCount;
   }
 
   /** Protocol 16 per-visit method statistics kept within the retention window. */
