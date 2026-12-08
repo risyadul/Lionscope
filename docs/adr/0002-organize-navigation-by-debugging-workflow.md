@@ -35,3 +35,12 @@ Implemented with device protocol 12 for original Storage values and atomic row e
 retain their legacy restrictions; single-field Room drafts can use the v11 scalar update. JVM tests and synthetic
 dashboard browser checks cover the new behavior; these checks do not establish runtime behavior on an Android
 device or additional API/Room versions.
+
+## Amendment: Sixth workspace — Profiling Report (`?view=report`)
+
+Added **Report** (`?view=report`) as a sixth primary workspace alongside Profiler, Layout Inspector, Network,
+Storage, and Device (`#139`). Unlike live debugging workspaces, Report is an analytical reading surface for
+live/last-session snapshots and persisted offline reports (`~/.lionscope/reports/`): it hides `<DeviceColumn>`,
+`<DeviceToggle>`, and `<SidePanel>` so `scrcpy` streaming pauses while reading reports, mounts lazily on first
+visit so Live Profiler (`/`) carries zero Report bundle overhead, and preserves active session recording and
+visited Report state across workspace switches via React `<Activity>`.

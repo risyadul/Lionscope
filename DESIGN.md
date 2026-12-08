@@ -102,6 +102,17 @@ because navigation, the emulator and a row editor are visible together.
   `Lower bound`). Without a trace, strips stay hidden and Visit Summary shows one quiet **System trace ·
   Optional** card on API 29+ (with Capture/Stop) or **System trace · Unavailable** on API 28 and below (capture
   and export hidden).
+- **Profiling Report (`?view=report`):** Dedicated 6th workspace using scoped _Editorial Performance Brief_
+  Light (`#f5f4f0` paper ground, `#ffffff` cards) and Dark (`#0d1117` / `#151b23`) tokens under `.report-root`
+  with bundled IBM Plex Sans/Mono (zero bleed into Live Profiler tokens). Mounts lazily behind
+  `hasVisitedReport` outside `<Activity>`, hides `<DeviceColumn>`, `<DeviceToggle>`, and `<SidePanel>` so
+  `scrcpy` pauses while reading reports, and wraps its root in `<CSPProvider disableStyleElements>` with static
+  `.base-ui-disable-scrollbar` for strict `style-src 'self'` CSP compliance. Desktop uses a 5-column KPI grid
+  (reflowing to 3 / 2 / 1 columns on narrower widths), 3-column bottlenecks, a 2-column attribution and Screen
+  Pain Scorecard layout (`@tanstack/react-table` v9 isolated in leaf components), embedded per-screen
+  `FlameView` + `SpanInspectorPanel`, synced uPlot overview charts, and Base UI `<Tabs>` evidence tables.
+  Narrow (`<= 640 px`) and coarse-pointer targets are `>= 44 px` with internal table scrolling and zero
+  horizontal page overflow.
 
 ## Themes and interaction
 
@@ -137,6 +148,11 @@ For changes to the components below, keep the matching browser checks meaningful
   Perfetto overlays across API 31+ (FrameTimeline, GC, Main state with non-red IO wait), API 29–30 (CPU frames
   and FrameMetrics note), no-trace optional card, API 28 SDK-only card (capture/export hidden), approximate/
   truncated styling, and Export `.pftrace`.
+- **Profiling Report:** Light and Dark Editorial Brief across 320, 430, 768, and 1440 px viewports; screen
+  and attribution filters; bottleneck jump-to-flame and Time Order / Left-Heavy / Side-by-Side switching;
+  Supporting Evidence tabs; Save, Rename/Edit, Export link, Delete, and Import JSON flows; empty and ADB-only
+  states; hidden device mirror while on Report; and production-CSP verification against built `dashboard/dist`
+  served through `createLionscopeServer` with zero `securitypolicyviolation` events.
 
 Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
 screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.

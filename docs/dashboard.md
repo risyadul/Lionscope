@@ -1,6 +1,6 @@
 # What the dashboard shows
 
-Device/app selection and session Start/Stop controls stay in the top bar. A labeled left sidebar selects five
+Device/app selection and session Start/Stop controls stay in the top bar. A labeled left sidebar selects six
 workspaces (a drawer on narrow windows):
 
 - **Profiler**: CPU, memory and rendering charts on a shared timeline, logcat below them, and Screens, Stalls,
@@ -22,12 +22,21 @@ workspaces (a drawer on narrow windows):
   the device mirror
   starts shown and can be hidden independently from Network. See [Storage](features/storage.md).
 - **Device**: the device screen and guidance for letting an AI agent operate it.
+- **Report** (`?view=report`): dedicated single-session Profiling Report brief decoupled from the live
+  Profiler, using the scoped _Editorial Performance Brief_ Light and Dark design system. Loads lazily on first
+  visit (0 KB overhead on `/`) and hides the device mirror so screen streaming pauses while reading reports.
+  Supports live/last-session snapshots and persisted reports (`~/.lionscope/reports/`), Save/Rename/Delete/Export/Import
+  JSON, global Screen and Attribution filters, Executive Verdict & 5 KPI readouts, Top Impact Bottlenecks with
+  jump-to-flame actions, main-thread attribution & Screen Pain Scorecard, embedded per-screen Flame View
+  (`Time Order`, `Left-Heavy`, `Side-by-Side` + Span Inspector), synced uPlot overview charts, and Supporting
+  Evidence tabs (`Stall Offenders`, `Slow HTTP & DB`, `Layout Inflations`, `Startup Phases`). See
+  [Profiling reports](features/reports.md).
 
 A running session keeps recording when workspaces change. Hidden charts stop drawing while retaining their
 state, and Storage drafts survive workspace changes on the same app link. Switching apps or SDK connections
-clears old Storage drafts. Each workspace is bookmarkable: `?view=inspect`, `?view=network`, `?view=storage`, and
-`?view=device`; Profiler uses the default address. Existing Inspector and Device bookmarks still work, and the
-viewer remembers the last workspace.
+clears old Storage drafts. Each workspace is bookmarkable: `?view=inspect`, `?view=network`, `?view=storage`,
+`?view=device`, and `?view=report` (plus optional `&reportId=<id>` for saved snapshots); Profiler uses the
+default address. Existing Inspector and Device bookmarks still work, and the viewer remembers the last workspace.
 
 | Panel                                                 | Source                                                                                   | Interval |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------- |

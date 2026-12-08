@@ -8,6 +8,21 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Dedicated **Profiling Report** workspace (`?view=report`, `#139`): adds **Report** as the 6th workspace in
+  navigation plus an **Open Report** action in Profiler, lazily mounted behind `hasVisitedReport` outside
+  `<Activity>` so Live Profiler (`/`) incurs zero Report bundle overhead while hiding `<DeviceColumn>`,
+  `<DeviceToggle>`, and `<SidePanel>` to pause `scrcpy` streaming while reading reports. Styled with scoped
+  _Editorial Performance Brief_ Light and Dark tokens under `.report-root` (bundled IBM Plex Sans/Mono,
+  `<CSPProvider disableStyleElements>`, and static `.base-ui-disable-scrollbar` for strict `style-src 'self'`
+  CSP compliance). Includes a sticky control bar for switching between Live/Last session and Saved reports
+  (Save, Rename/Edit notes & tags, Delete, Export JSON, Import JSON with `X-Lionscope-Report: 1` CSRF headers),
+  global Screen and Attribution filters, Executive Verdict & 5 KPI readouts with confidence badges, Top Impact
+  Bottlenecks with jump-to-flame CTAs, main-thread attribution breakdown and Screen Pain Scorecard
+  (`@tanstack/react-table` v9 isolated in leaf components), embedded per-screen `FlameView` +
+  `SpanInspectorPanel`, synced uPlot session overview charts, Supporting Evidence tabs (`Stall Offenders`,
+  `Slow HTTP & DB`, `Layout Inflations`, `Startup Phases`), browser layout regressions (`report.spec.ts`), and
+  a production-CSP verification test against `createLionscopeServer` + `dashboard/dist` (`reportCsp.spec.ts`).
+  See [What the dashboard shows](docs/dashboard.md) and [Profiling reports](docs/features/reports.md).
 - Default-on method probe scopes, boundary tracing, build-configured thresholds, and session-end hot-package report
   (`#84`, ADR 0005): turns the Gradle plugin's `ProbeClassVisitorFactory` pass on by default in `extended` scope
   (skipping base runtime packages plus `androidx.`, `com.google.android.material.`, `com.google.protobuf.`, and

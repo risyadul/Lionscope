@@ -25,6 +25,12 @@ read-only projection; SQL mutations have no row-editor compare-and-set or undo c
 **Device**:
 The workspace for viewing and operating the connected Android device or emulator.
 
+**Profiling Report**:
+The dedicated `?view=report` workspace for reading, filtering, saving, exporting, and importing single-session
+performance briefs (Executive Verdict, KPIs, Top Impact Bottlenecks, library attribution, Screen Pain
+Scorecard, embedded per-screen Flame View, session overview charts, and supporting evidence) without live
+device-mirror streaming.
+
 **Screen visit**:
 One stay on a screen, from enter to exit, identified by a visit id for grouping spans, method aggregates, and
 findings.

@@ -6,7 +6,7 @@ Start with the [README](../README.md): what Lionscope is, requirements, quick st
 
 | Page                                                                                  | What's in it                                                                       |
 | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [What the dashboard shows](dashboard.md)                                              | The page, its three views, the panels and where each figure comes from             |
+| [What the dashboard shows](dashboard.md)                                              | The page, its six workspaces, the panels and where each figure comes from          |
 | [Finding the line that blocks the main thread](features/stalls.md)                    | Main-thread stalls, their lines and origins, StrictMode, RxJava tracking           |
 | [Layouts: what inflating XML costs](features/layouts.md)                              | Inflation timing per layout                                                        |
 | [App startup: cold, warm and hot TTID and TTFD](features/startup.md)                  | Cold/warm/hot launch timings, SDK phase breakdown, stalls/inflates during startup  |
