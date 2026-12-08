@@ -8,6 +8,22 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Before vs After **Profiling Report comparison** UI (`?view=report&compare=1`, `#140`, closes `#41`): adds a
+  `Single Report` / `Compare (Before vs After)` mode toggle inside the Report workspace supporting both
+  **Saved vs Saved** and **Saved Baseline vs Live Session** comparisons with Before/After selectors, **Swap
+  Before/After**, race-safe async fetch ordering, URL query synchronization and cleanup
+  (`compare=1&before=<id|live>&after=<id|live>`), and graceful empty, loading, error, and same-snapshot
+  states. Renders `diffReportSnapshots(before, after)` locally inside `<CSPProvider disableStyleElements>`
+  with scoped Light/Dark Editorial tokens: `ConditionMismatchBanner` (grouping `Critical`, `Warning`, and
+  `Info` condition mismatches or showing a compact `Conditions matched` strip, plus fixing post-stop vs live
+  same-protocol false `different_sdk_protocol` warnings in `protocol/src/reportDiff.ts`), Executive Comparison
+  Verdict & KPI Delta cards honoring per-unit deadband noise floors and `Measured`/`Sampled`/`Unavailable`
+  evidence badges, Before vs After main-thread attribution & library share (`pp`) shifts, isolated
+  `@tanstack/react-table` v9 `ScreenDeltaTable` and `LibraryDeltaTable` separating paired aggregate rollups
+  from `Before only` / `After only` unpaired rows, unit/component regression tests (`reportCompare.test.tsx`,
+  `viewMode.test.ts`), Playwright layout tests (`reportCompare.spec.ts`), and production-CSP Compare mode
+  verification (`reportCsp.spec.ts`). See [Profiling reports](docs/features/reports.md) and
+  [What the dashboard shows](docs/dashboard.md).
 - Dedicated **Profiling Report** workspace (`?view=report`, `#139`): adds **Report** as the 6th workspace in
   navigation plus an **Open Report** action in Profiler, lazily mounted behind `hasVisitedReport` outside
   `<Activity>` so Live Profiler (`/`) incurs zero Report bundle overhead while hiding `<DeviceColumn>`,

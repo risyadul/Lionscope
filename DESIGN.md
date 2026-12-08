@@ -111,8 +111,14 @@ because navigation, the emulator and a row editor are visible together.
   (reflowing to 3 / 2 / 1 columns on narrower widths), 3-column bottlenecks, a 2-column attribution and Screen
   Pain Scorecard layout (`@tanstack/react-table` v9 isolated in leaf components), embedded per-screen
   `FlameView` + `SpanInspectorPanel`, synced uPlot overview charts, and Base UI `<Tabs>` evidence tables.
-  Narrow (`<= 640 px`) and coarse-pointer targets are `>= 44 px` with internal table scrolling and zero
-  horizontal page overflow.
+  **Compare (Before vs After)** mode (`?view=report&compare=1&before=...&after=...`) adds a segmented
+  `Single Report` / `Compare (Before vs After)` mode toggle, Before/After snapshot pickers with **Swap**,
+  grouped `Critical`/`Warning`/`Info` condition checks (or a compact `Conditions matched` strip), a 4-column
+  Executive KPI Delta grid (reflowing to 2 / 1 columns) honoring diff deadband noise floors and direction
+  icons/badges, Before vs After main-thread attribution `pp` share bars, and isolated `@tanstack/react-table`
+  v9 Screen and Library delta tables with visibly separated dashed **Unpaired** (`Before only` / `After only`)
+  sections outside paired aggregate rollups. Narrow (`<= 640 px`) and coarse-pointer targets are `>= 44 px`
+  with internal table scrolling and zero horizontal page overflow.
 
 ## Themes and interaction
 
@@ -151,8 +157,11 @@ For changes to the components below, keep the matching browser checks meaningful
 - **Profiling Report:** Light and Dark Editorial Brief across 320, 430, 768, and 1440 px viewports; screen
   and attribution filters; bottleneck jump-to-flame and Time Order / Left-Heavy / Side-by-Side switching;
   Supporting Evidence tabs; Save, Rename/Edit, Export link, Delete, and Import JSON flows; empty and ADB-only
-  states; hidden device mirror while on Report; and production-CSP verification against built `dashboard/dist`
-  served through `createLionscopeServer` with zero `securitypolicyviolation` events.
+  states; hidden device mirror while on Report; Before vs After Compare mode (Saved vs Saved, Saved Baseline
+  vs Live Session, Swap, same-snapshot guidance, `Conditions matched` and grouped `Critical`/`Warning`/`Info`
+  condition mismatches, paired rollups separated from `Before only`/`After only` screen and library tables,
+  and column sorting); and production-CSP verification across both Single and Compare modes against built
+  `dashboard/dist` served through `createLionscopeServer` with zero `securitypolicyviolation` events.
 
 Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
 screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.

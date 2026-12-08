@@ -28,14 +28,19 @@ workspaces (a drawer on narrow windows):
   Supports live/last-session snapshots and persisted reports (`~/.lionscope/reports/`), Save/Rename/Delete/Export/Import
   JSON, global Screen and Attribution filters, Executive Verdict & 5 KPI readouts, Top Impact Bottlenecks with
   jump-to-flame actions, main-thread attribution & Screen Pain Scorecard, embedded per-screen Flame View
-  (`Time Order`, `Left-Heavy`, `Side-by-Side` + Span Inspector), synced uPlot overview charts, and Supporting
-  Evidence tabs (`Stall Offenders`, `Slow HTTP & DB`, `Layout Inflations`, `Startup Phases`). See
+  (`Time Order`, `Left-Heavy`, `Side-by-Side` + Span Inspector), synced uPlot overview charts, Supporting
+  Evidence tabs (`Stall Offenders`, `Slow HTTP & DB`, `Layout Inflations`, `Startup Phases`), and **Compare
+  (Before vs After)** mode for Saved vs Saved and Saved Baseline vs Live Session diffs (grouped
+  `Critical`/`Warning`/`Info` condition checks or `Conditions matched`, Executive KPI deltas with deadband
+  noise floors and evidence badges, main-thread attribution `pp` shifts, Swap Before/After, and sortable
+  Screen/Library delta tables separating paired rollups from `Before only`/`After only` rows). See
   [Profiling reports](features/reports.md).
 
 A running session keeps recording when workspaces change. Hidden charts stop drawing while retaining their
 state, and Storage drafts survive workspace changes on the same app link. Switching apps or SDK connections
 clears old Storage drafts. Each workspace is bookmarkable: `?view=inspect`, `?view=network`, `?view=storage`,
-`?view=device`, and `?view=report` (plus optional `&reportId=<id>` for saved snapshots); Profiler uses the
+`?view=device`, and `?view=report` (plus optional `&reportId=<id>` for saved snapshots or
+`&compare=1&before=<id|live>&after=<id|live>` for Before vs After comparisons); Profiler uses the
 default address. Existing Inspector and Device bookmarks still work, and the viewer remembers the last workspace.
 
 | Panel                                                 | Source                                                                                   | Interval |

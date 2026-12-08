@@ -125,3 +125,67 @@ secrets:
    - every `span.id` and `span.seqId` is unique within each `visit.spans[]`;
    - total spans across visits do not exceed `MAX_REPORT_TOTAL_SPANS` (`25 000`);
    - total embedded Perfetto JSON bytes do not exceed `MAX_REPORT_PERFETTO_BYTES` (`512 KiB`).
+
+## Before vs After comparison (`?view=report&compare=1`)
+
+The Report workspace includes a **Compare (Before vs After)** mode built on the pure, dependency-free
+`diffReportSnapshots(before, after)` engine exported from `@lionscope/protocol/report`
+(`protocol/src/reportDiff.ts`). Because the diff engine imports no `zod` or dynamic code generation, the
+dashboard evaluates comparisons locally in the browser under its strict `default-src 'self'` CSP.
+
+### Workflow and URL state
+
+- Switch between **Single Report** and **Compare (Before vs After)** in the Report control bar.
+- Compare **Saved vs Saved** snapshots or a **Saved Baseline vs Live Session** (`Refresh Live` rebuilds the
+  live snapshot on demand). Use **Swap** to flip Before and After roles cleanly.
+- Bookmarkable query parameters (`?view=report&compare=1&before=<id|live>&after=<id|live>`) stay in sync
+  while Compare mode is open and are cleared automatically when returning to **Single Report**, deleting a
+  referenced snapshot, or navigating to another workspace.
+
+### Delta semantics and deadband noise floors
+
+Every `MetricDelta` classifies changes into `improved`, `regressed`, `unchanged`, or `unavailable` using
+explicit metric polarities (`lower_is_better` for jank, frame latency, startup TTID/TTFD, stalls, CPU, and
+memory; `higher_is_better` for mean FPS; `neutral` for counts such as rendered frames or per-library share
+shifts) and two-tier deadband noise floors:
+
+- Missing or non-finite values on either side produce `unavailable` (never `0` or `NaN`).
+- Equal values (`before === after`, including `0 -> 0`) produce `delta: 0, deltaPercent: 0, unchanged`;
+  changes from `0 -> X` keep `deltaPercent: null` so division by zero never occurs.
+- Continuous metrics suppress measurement jitter below per-unit hard and soft floors (for example, `±0.5 pp`
+  for percentages, `±1.0 ms` for frame/self time, `±5.0 ms` for startup/stall latency, `±2.0 MB` for memory
+  PSS, and `±1.0 FPS` for frame rate). Discrete failure counts (`crashCount`, `transactionFailureCount`,
+  `httpErrorCount`, `httpFailedCount`, `stallCount`, `strictModeCount`) disable relative noise floors so
+  regressions like `100 -> 101` always surface as `regressed`.
+
+### Condition-mismatch checks
+
+Before reading deltas, the comparison banner evaluates both snapshots across 15 environment and data-quality
+checks grouped by severity (`Critical`, `Warning`, `Info`), or displays a compact **Conditions matched**
+indicator when no mismatches exist:
+
+- **Critical**: different app package, emulator vs physical device, emulator software renderer
+  (`SwiftShader`/`lavapipe`), or different frame data sources (`sdk`, `gfxinfo`, `mixed`, `none`).
+- **Warning**: different device models, Android API levels, display refresh rates (`vsyncPeriodMs` differing
+  by `> 0.5 ms`), SDK protocol versions (same-protocol stopped vs live snapshots do not trigger a false
+  mismatch), SDK capture options, or truncated/downsampled/dropped capture data.
+- **Info**: different device serials on the same model, session duration skew (`>= 2x`), different SDK or app
+  versions, and runtime permission differences.
+
+### Paired vs unpaired screens and libraries
+
+- Screens join by composite key `${kind}:${className}:${name}` (falling back to `name` only for legacy
+  breakdown-only rows); libraries join by exact wire `lib` coordinate.
+- Paired aggregate rollups (`Paired screens aggregate` and `Paired libraries aggregate`) compute totals and
+  weighted medians strictly across rows present in **both** snapshots (`presence === 'both'`).
+- Screens and libraries present in only one capture are rendered in separate **Unpaired** tables with
+  **Before only** and **After only** badges so added or removed screens/libraries never skew paired deltas.
+- Per-library share shifts (`pp`) are presented as neutral shifts alongside main-thread self-time deltas so
+  optimizing one library does not falsely flag an unchanged library as regressed; overall non-app
+  (`3rd-Party + AndroidX`) main-thread share uses `lower_is_better` with a `0.5 pp` deadband.
+
+### Privacy in comparisons
+
+Comparisons operate strictly on already-redacted `ReportSnapshotV1` payloads: raw logcat, HTTP headers/bodies,
+and unredacted URLs are never included, masked database labels stay masked, and all snapshot titles, screen
+names, and library coordinates render strictly as plain text.
