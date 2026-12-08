@@ -340,7 +340,13 @@ export function StallEvidenceTable({ rows }: { rows: readonly StallEvidenceRow[]
 
 const netHelper = createColumnHelper<typeof SORT_FEATURES, NetworkDbEvidenceRow>();
 
-export function NetworkDbEvidenceTable({ rows }: { rows: readonly NetworkDbEvidenceRow[] }) {
+export function NetworkDbEvidenceTable({
+  rows,
+  highlightedRowId = null,
+}: {
+  rows: readonly NetworkDbEvidenceRow[];
+  highlightedRowId?: string | null;
+}) {
   const [sorting, setSorting] = useState<SortingState>([{ id: 'durationMs', desc: true }]);
   const data = useMemo(() => [...rows], [rows]);
 
@@ -424,7 +430,11 @@ export function NetworkDbEvidenceTable({ rows }: { rows: readonly NetworkDbEvide
         </thead>
         <tbody>
           {table.getRowModel().rows.map((row) => (
-            <tr key={row.original.id}>
+            <tr
+              key={row.original.id}
+              data-evidence-row-id={row.original.id}
+              data-selected={row.original.id === highlightedRowId ? 'true' : undefined}
+            >
               {row.getAllCells().map((cell) => (
                 <td key={cell.id} className={cell.column.id === 'durationMs' ? styles.numCell : undefined}>
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}

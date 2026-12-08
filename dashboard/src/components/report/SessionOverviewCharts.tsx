@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import type { ReportSnapshotV1 } from '@lionscope/protocol/report';
@@ -7,9 +7,11 @@ import { buildSessionChartSeries, type SessionChartSeries } from '../../lib/repo
 import { screenColor, type ScreenColor } from '../../lib/screens.ts';
 import styles from './ReportWorkspace.module.css';
 
+export const REPORT_CHART_SYNC_KEY = 'report-session-overview';
+
 type OverviewWindow = 'full' | 'startup';
 
-interface MiniPlotTheme {
+export interface MiniPlotTheme {
   ink: string;
   muted: string;
   grid: string;
@@ -23,7 +25,7 @@ interface MiniPlotTheme {
   fontMono: string;
 }
 
-function readReportPlotTheme(theme: 'light' | 'dark'): MiniPlotTheme {
+export function readReportPlotTheme(theme: 'light' | 'dark'): MiniPlotTheme {
   if (theme === 'dark') {
     return {
       ink: '#edf1f7',
@@ -62,11 +64,171 @@ function readReportPlotTheme(theme: 'light' | 'dark'): MiniPlotTheme {
   };
 }
 
+// Module-level axis formatters so references stay identical across parent re-renders.
+export const formatMsAxis = (v: number): string => `${Math.round(v)} ms`;
+export const formatMbAxis = (v: number): string => `${Math.round(v)} MB`;
+export const formatPctAxis = (v: number): string => `${Math.round(v)}%`;
+
 function formatOffsetTick(sec: number, startSec: number): string {
   const delta = Math.max(0, Math.round(sec - startSec));
   const m = Math.floor(delta / 60);
   const s = delta % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export interface ReportChartOptionsInput {
+  width: number;
+  height: number;
+  xMin: number;
+  xMax: number;
+  startSec: number;
+  theme: MiniPlotTheme;
+  series: uPlot.Series[];
+  yFormat: (v: number) => string;
+  pctAxis?: boolean;
+  budgetMs?: number;
+  screenBands: SessionChartSeries['screenBands'];
+  stallMarks?: SessionChartSeries['stallMarks'];
+}
+
+/**
+ * Pure uPlot options builder for Report session overview charts:
+ * - Synchronizes time cursor across sibling charts via `REPORT_CHART_SYNC_KEY`.
+ * - Separates primary (`'y'`: ms or MB) and percentage (`'pct'`: 0-100%) scales onto distinct left/right axes.
+ */
+export function buildReportChartOptions({
+  width,
+  height,
+  xMin,
+  xMax,
+  startSec,
+  theme,
+  series,
+  yFormat,
+  pctAxis = true,
+  budgetMs,
+  screenBands,
+  stallMarks,
+}: ReportChartOptionsInput): uPlot.Options {
+  const scales: uPlot.Scales = {
+    x: { time: false, min: xMin, max: xMax > xMin ? xMax : xMin + 1 },
+    y: {
+      auto: true,
+      range: (_u, min, max) => [
+        Math.min(0, min ?? 0),
+        Math.max(budgetMs ? budgetMs * 1.4 : 10, (max ?? 10) * 1.15),
+      ],
+    },
+    ...(pctAxis ? { pct: { auto: false, range: [0, 100] } } : {}),
+  };
+
+  const axes: uPlot.Axis[] = [
+    {
+      stroke: theme.muted,
+      font: `10px ${theme.fontMono}`,
+      grid: { show: true, stroke: theme.grid, width: 1 },
+      ticks: { show: false },
+      values: (_u, vals) => vals.map((v) => formatOffsetTick(v, startSec)),
+    },
+    {
+      scale: 'y',
+      stroke: theme.muted,
+      font: `10px ${theme.fontMono}`,
+      size: 52,
+      grid: { show: true, stroke: theme.grid, width: 1 },
+      ticks: { show: false },
+      values: (_u, vals) => vals.map((v) => (v == null ? '' : yFormat(v))),
+    },
+  ];
+
+  if (pctAxis) {
+    axes.push({
+      scale: 'pct',
+      side: 1,
+      stroke: theme.muted,
+      font: `10px ${theme.fontMono}`,
+      size: 40,
+      grid: { show: false },
+      ticks: { show: false },
+      values: (_u, vals) => vals.map((v) => (v == null ? '' : formatPctAxis(v))),
+    });
+  }
+
+  return {
+    width,
+    height,
+    legend: { show: false },
+    cursor: {
+      show: true,
+      drag: { x: false, y: false },
+      points: { show: false },
+      sync: { key: REPORT_CHART_SYNC_KEY, setSeries: false, scales: ['x', null] },
+    },
+    scales,
+    axes,
+    series: [{}, ...series],
+    hooks: {
+      drawClear: [
+        (u) => {
+          const { ctx } = u;
+          const { left, top, width: w, height: h } = u.bbox;
+          if (w <= 0 || h <= 0) return;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(left, top, w, h);
+          ctx.clip();
+          for (const band of screenBands) {
+            const bx0 = u.valToPos(band.startSec, 'x', true);
+            const bx1 = u.valToPos(band.endSec, 'x', true);
+            if (bx1 <= left || bx0 >= left + w) continue;
+            ctx.fillStyle = theme.bandColors[screenColor(band.name)];
+            ctx.fillRect(
+              Math.max(left, bx0),
+              top,
+              Math.max(1, Math.min(left + w, bx1) - Math.max(left, bx0)),
+              h,
+            );
+          }
+          ctx.restore();
+        },
+      ],
+      draw: [
+        (u) => {
+          const { ctx } = u;
+          const { left, top, width: w, height: h } = u.bbox;
+          if (w <= 0 || h <= 0) return;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(left, top, w, h);
+          ctx.clip();
+
+          if (budgetMs !== undefined) {
+            const by = u.valToPos(budgetMs, 'y', true);
+            if (by >= top && by <= top + h) {
+              ctx.strokeStyle = theme.budgetLine;
+              ctx.lineWidth = 1;
+              ctx.setLineDash([4, 4]);
+              ctx.beginPath();
+              ctx.moveTo(left, by);
+              ctx.lineTo(left + w, by);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+          }
+
+          if (stallMarks && stallMarks.length > 0) {
+            ctx.fillStyle = theme.stallMark;
+            for (const mark of stallMarks) {
+              const mx = u.valToPos(mark.tsSec, 'x', true);
+              if (mx < left || mx > left + w) continue;
+              ctx.fillRect(mx - 1.5, top, 3, h);
+            }
+          }
+          ctx.restore();
+        },
+      ],
+    },
+  };
 }
 
 function SingleUPlot({
@@ -101,101 +263,20 @@ function SingleUPlot({
     if (!host || data[0].length === 0) return;
 
     const width = Math.max(220, Math.floor(host.clientWidth) || 640);
-    const opts: uPlot.Options = {
+    const opts = buildReportChartOptions({
       width,
       height,
-      legend: { show: false },
-      cursor: { show: true, drag: { x: false, y: false }, points: { show: false } },
-      scales: {
-        x: { time: false, min: xMin, max: xMax > xMin ? xMax : xMin + 1 },
-        y: {
-          auto: true,
-          range: (_u, min, max) => [
-            Math.min(0, min ?? 0),
-            Math.max(budgetMs ? budgetMs * 1.4 : 10, (max ?? 10) * 1.15),
-          ],
-        },
-      },
-      axes: [
-        {
-          stroke: theme.muted,
-          font: `10px ${theme.fontMono}`,
-          grid: { show: true, stroke: theme.grid, width: 1 },
-          ticks: { show: false },
-          values: (_u, vals) => vals.map((v) => formatOffsetTick(v, startSec)),
-        },
-        {
-          stroke: theme.muted,
-          font: `10px ${theme.fontMono}`,
-          size: 46,
-          grid: { show: true, stroke: theme.grid, width: 1 },
-          ticks: { show: false },
-          values: (_u, vals) => vals.map((v) => (v == null ? '' : yFormat(v))),
-        },
-      ],
-      series: [{}, ...series],
-      hooks: {
-        drawClear: [
-          (u) => {
-            const { ctx } = u;
-            const { left, top, width: w, height: h } = u.bbox;
-            if (w <= 0 || h <= 0) return;
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(left, top, w, h);
-            ctx.clip();
-            for (const band of screenBands) {
-              const bx0 = u.valToPos(band.startSec, 'x', true);
-              const bx1 = u.valToPos(band.endSec, 'x', true);
-              if (bx1 <= left || bx0 >= left + w) continue;
-              ctx.fillStyle = theme.bandColors[screenColor(band.name)];
-              ctx.fillRect(
-                Math.max(left, bx0),
-                top,
-                Math.max(1, Math.min(left + w, bx1) - Math.max(left, bx0)),
-                h,
-              );
-            }
-            ctx.restore();
-          },
-        ],
-        draw: [
-          (u) => {
-            const { ctx } = u;
-            const { left, top, width: w, height: h } = u.bbox;
-            if (w <= 0 || h <= 0) return;
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(left, top, w, h);
-            ctx.clip();
-
-            if (budgetMs !== undefined) {
-              const by = u.valToPos(budgetMs, 'y', true);
-              if (by >= top && by <= top + h) {
-                ctx.strokeStyle = theme.budgetLine;
-                ctx.lineWidth = 1;
-                ctx.setLineDash([4, 4]);
-                ctx.beginPath();
-                ctx.moveTo(left, by);
-                ctx.lineTo(left + w, by);
-                ctx.stroke();
-                ctx.setLineDash([]);
-              }
-            }
-
-            if (stallMarks && stallMarks.length > 0) {
-              ctx.fillStyle = theme.stallMark;
-              for (const mark of stallMarks) {
-                const mx = u.valToPos(mark.tsSec, 'x', true);
-                if (mx < left || mx > left + w) continue;
-                ctx.fillRect(mx - 1.5, top, 3, h);
-              }
-            }
-            ctx.restore();
-          },
-        ],
-      },
-    };
+      xMin,
+      xMax,
+      startSec,
+      theme,
+      series,
+      yFormat,
+      pctAxis: true,
+      budgetMs,
+      screenBands,
+      stallMarks,
+    });
 
     const plot = new uPlot(opts, data, host);
     const resize = new ResizeObserver(() => {
@@ -220,7 +301,10 @@ export interface SessionOverviewChartsProps {
   effectiveTheme: 'light' | 'dark';
 }
 
-export function SessionOverviewCharts({ snapshot, effectiveTheme }: SessionOverviewChartsProps) {
+export const SessionOverviewCharts = memo(function SessionOverviewCharts({
+  snapshot,
+  effectiveTheme,
+}: SessionOverviewChartsProps) {
   const [windowMode, setWindowMode] = useState<OverviewWindow>('full');
   const chartData = useMemo(() => buildSessionChartSeries(snapshot), [snapshot]);
   const plotTheme = useMemo(() => readReportPlotTheme(effectiveTheme), [effectiveTheme]);
@@ -247,26 +331,26 @@ export function SessionOverviewCharts({ snapshot, effectiveTheme }: SessionOverv
   const resourceAligned = useMemo<uPlot.AlignedData>(
     () => [
       chartData.timestampsSec as number[],
-      chartData.cpuPct as (number | null)[],
       chartData.pssMb as (number | null)[],
+      chartData.cpuPct as (number | null)[],
     ],
-    [chartData.timestampsSec, chartData.cpuPct, chartData.pssMb],
+    [chartData.timestampsSec, chartData.pssMb, chartData.cpuPct],
   );
 
   const frameSeriesConfig = useMemo<uPlot.Series[]>(
     () => [
-      { label: 'p90 Frame ms', stroke: plotTheme.frameLine, width: 2, spanGaps: true },
-      { label: 'Jank %', stroke: plotTheme.jankLine, width: 1.5, dash: [3, 3], spanGaps: true },
+      { label: 'p90 Frame ms', scale: 'y', stroke: plotTheme.frameLine, width: 2, spanGaps: true },
+      { label: 'Jank %', scale: 'pct', stroke: plotTheme.jankLine, width: 1.5, dash: [3, 3], spanGaps: true },
     ],
     [plotTheme.frameLine, plotTheme.jankLine],
   );
 
   const resourceSeriesConfig = useMemo<uPlot.Series[]>(
     () => [
-      { label: 'CPU %', stroke: plotTheme.cpuLine, width: 1.8, spanGaps: true },
-      { label: 'PSS MB', stroke: plotTheme.memLine, width: 1.8, spanGaps: true },
+      { label: 'PSS MB', scale: 'y', stroke: plotTheme.memLine, width: 1.8, spanGaps: true },
+      { label: 'CPU %', scale: 'pct', stroke: plotTheme.cpuLine, width: 1.8, spanGaps: true },
     ],
-    [plotTheme.cpuLine, plotTheme.memLine],
+    [plotTheme.memLine, plotTheme.cpuLine],
   );
 
   return (
@@ -322,7 +406,7 @@ export function SessionOverviewCharts({ snapshot, effectiveTheme }: SessionOverv
                   </span>
                   <span className={styles.legendItem}>
                     <span className={styles.dot} style={{ backgroundColor: plotTheme.jankLine }} />
-                    Jank %
+                    Jank % (right axis)
                   </span>
                   <span className={styles.legendItem}>
                     <span className={styles.dot} style={{ backgroundColor: plotTheme.budgetLine }} />
@@ -345,7 +429,7 @@ export function SessionOverviewCharts({ snapshot, effectiveTheme }: SessionOverv
                 budgetMs={chartData.frameIntervalMs}
                 screenBands={chartData.screenBands}
                 stallMarks={chartData.stallMarks}
-                yFormat={(v) => `${Math.round(v)} ms`}
+                yFormat={formatMsAxis}
               />
             </div>
           )}
@@ -353,15 +437,15 @@ export function SessionOverviewCharts({ snapshot, effectiveTheme }: SessionOverv
           {hasCpuOrMemSeries && (
             <div className={styles.chartCard}>
               <div className={styles.chartHead}>
-                <span className={styles.chartTitle}>CPU (%) &amp; Memory PSS (MB)</span>
+                <span className={styles.chartTitle}>Memory PSS (MB) &amp; CPU (%)</span>
                 <div className={styles.budgetLegend}>
-                  <span className={styles.legendItem}>
-                    <span className={styles.dot} style={{ backgroundColor: plotTheme.cpuLine }} />
-                    CPU % (peak {formatFixed(snapshot.aggregates.kpis.peakCpuPercent, 0)}%)
-                  </span>
                   <span className={styles.legendItem}>
                     <span className={styles.dot} style={{ backgroundColor: plotTheme.memLine }} />
                     PSS MB (peak {formatMb(snapshot.aggregates.kpis.peakPssMb)} MB)
+                  </span>
+                  <span className={styles.legendItem}>
+                    <span className={styles.dot} style={{ backgroundColor: plotTheme.cpuLine }} />
+                    CPU % (right axis, peak {formatFixed(snapshot.aggregates.kpis.peakCpuPercent, 0)}%)
                   </span>
                 </div>
               </div>
@@ -374,7 +458,7 @@ export function SessionOverviewCharts({ snapshot, effectiveTheme }: SessionOverv
                 series={resourceSeriesConfig}
                 height={118}
                 screenBands={chartData.screenBands}
-                yFormat={(v) => `${Math.round(v)}`}
+                yFormat={formatMbAxis}
               />
             </div>
           )}
@@ -382,4 +466,4 @@ export function SessionOverviewCharts({ snapshot, effectiveTheme }: SessionOverv
       )}
     </div>
   );
-}
+});

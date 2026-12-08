@@ -75,6 +75,16 @@ test('renders populated Editorial Brief with filters, flame switching, and evide
   await expect(
     page.getByRole('heading', { name: /3\. Per-Screen Flame View — CheckoutActivity/ }),
   ).toBeVisible();
+
+  // Clicking linked API span -> Inspect HTTP detail opens Slow HTTP & DB and highlights the request
+  await page.getByRole('button', { name: /POST \/v1\/risk\/score/ }).click();
+  await page.getByRole('button', { name: 'Inspect HTTP detail' }).click();
+  await expect(
+    page
+      .getByRole('region', { name: 'Slow HTTP and DB table' })
+      .locator('tr[data-evidence-row-id="http-1"][data-selected="true"]'),
+  ).toBeVisible();
+
   await page
     .getByRole('radiogroup', { name: 'Flame visualization mode' })
     .getByRole('radio', { name: 'Side-by-Side' })

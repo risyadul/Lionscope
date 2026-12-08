@@ -1,8 +1,14 @@
 import { useCallback, useMemo, useState, type RefObject } from 'react';
 import type { ReportSnapshotV1, ReportVisitEntry } from '@lionscope/protocol/report';
 import { formatFixed } from '../../lib/format.ts';
+import { sliceWithActiveItem } from '../../lib/reportDerived.ts';
 import type { VisitSummaryState } from '../../hooks/useScreenVisits.ts';
-import { DEFAULT_TIMELINE_FILTERS, formatMsCompact, type TimelineFilters } from '../../lib/screenVisits.ts';
+import {
+  DEFAULT_TIMELINE_FILTERS,
+  formatMsCompact,
+  type TimelineFilters,
+  type VisitHttpSummary,
+} from '../../lib/screenVisits.ts';
 import {
   buildSnapshotVisitList,
   buildSnapshotVisitSummary,
@@ -23,10 +29,10 @@ export interface ReportFlameSectionProps {
   initialFlameMode: FlameViewMode;
   isOfflineSnapshot: boolean;
   onSelectVisitId: (visitId: number) => void;
+  onInspectHttp: (http: VisitHttpSummary) => void;
 }
 
 const NOOP_RELOAD = () => {};
-const NOOP_INSPECT_HTTP = () => {};
 
 /**
  * Section 3: Per-Screen Flame View embedded inside the Report workspace.
@@ -42,11 +48,26 @@ export function ReportFlameSection({
   initialFlameMode,
   isOfflineSnapshot,
   onSelectVisitId,
+  onInspectHttp,
 }: ReportFlameSectionProps) {
   const [filters, setFilters] = useState<TimelineFilters>(DEFAULT_TIMELINE_FILTERS);
   const [selectedSpanId, setSelectedSpanId] = useState<number | null>(null);
 
   const activeVisitId = activeVisit?.id ?? null;
+  const visitScopeKey = `${snapshot.id}:${activeVisitId ?? 'none'}`;
+
+  // Reset selected span whenever the active visit or report snapshot changes from parent controls,
+  // and reset span filters when switching between reports (render-time state sync; no extra effect).
+  const [trackedScopeKey, setTrackedScopeKey] = useState(visitScopeKey);
+  const [trackedSnapshotId, setTrackedSnapshotId] = useState(snapshot.id);
+  if (trackedScopeKey !== visitScopeKey) {
+    setTrackedScopeKey(visitScopeKey);
+    setSelectedSpanId(null);
+  }
+  if (trackedSnapshotId !== snapshot.id) {
+    setTrackedSnapshotId(snapshot.id);
+    setFilters(DEFAULT_TIMELINE_FILTERS);
+  }
 
   const liveFlameState = useLiveVisitFlame({
     visitId: !isOfflineSnapshot ? activeVisitId : null,
@@ -103,6 +124,11 @@ export function ReportFlameSection({
     [onSelectVisitId],
   );
 
+  const visibleVisits = useMemo(
+    () => sliceWithActiveItem(matchingVisits, 8, (visit) => visit.id === activeVisitId),
+    [matchingVisits, activeVisitId],
+  );
+
   const isLegacySdk =
     snapshot.environment.deviceProtocolVersion !== null && snapshot.environment.deviceProtocolVersion < 16;
   const isAdbOnly = snapshot.environment.deviceProtocolVersion === null;
@@ -134,7 +160,7 @@ export function ReportFlameSection({
         {matchingVisits.length > 1 && (
           <div className={styles.filterGroup} role="group" aria-label="Select screen visit">
             <span className={styles.filterLabel}>Visit</span>
-            {matchingVisits.slice(0, 8).map((visit) => (
+            {visibleVisits.map((visit) => (
               <button
                 key={visit.id}
                 type="button"
@@ -164,7 +190,7 @@ export function ReportFlameSection({
         <div className={styles.flameLayout}>
           <div className={styles.flameMain}>
             <FlameView
-              key={`${activeVisit.id}-${flameViewKey}`}
+              key={`${snapshot.id}:${activeVisit.id}:${flameViewKey}`}
               flameState={flameState}
               filters={filters}
               onFiltersChange={setFilters}
@@ -187,7 +213,7 @@ export function ReportFlameSection({
               offline={true}
               unparentedMainApiIds={unparentedMainApiIds}
               onSelectSpan={setSelectedSpanId}
-              onInspectHttp={NOOP_INSPECT_HTTP}
+              onInspectHttp={onInspectHttp}
             />
           </div>
         </div>

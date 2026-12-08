@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { initialViewMode, parseViewMode, searchWithViewMode } from '../src/lib/viewMode.ts';
+import {
+  initialViewMode,
+  parseViewMode,
+  searchWithReportId,
+  searchWithViewMode,
+} from '../src/lib/viewMode.ts';
 
 describe('parseViewMode', () => {
   it('accepts the six workspaces and nothing else', () => {
@@ -37,8 +42,29 @@ describe('searchWithViewMode', () => {
     expect(searchWithViewMode('?view=device&a=1', 'inspect')).toBe('?view=inspect&a=1');
   });
 
-  it('leaves the parameter out for the profiler', () => {
+  it('leaves the parameter out for the profiler and clears stale reportId when leaving report', () => {
     expect(searchWithViewMode('?view=inspect', 'profile')).toBe('');
     expect(searchWithViewMode('?a=1&view=device', 'profile')).toBe('?a=1');
+    expect(searchWithViewMode('?view=report&reportId=rpt_m123456_abcdef01', 'profile')).toBe('');
+    expect(searchWithViewMode('?view=report&reportId=rpt_m123456_abcdef01&a=1', 'network')).toBe(
+      '?view=network&a=1',
+    );
+    expect(searchWithViewMode('?view=report&reportId=rpt_m123456_abcdef01', 'report')).toBe(
+      '?view=report&reportId=rpt_m123456_abcdef01',
+    );
+  });
+});
+
+describe('searchWithReportId', () => {
+  it('sets valid report IDs and clears reportId for live or invalid values while preserving other params', () => {
+    expect(searchWithReportId('?view=report', 'rpt_m123456_abcdef01')).toBe(
+      '?view=report&reportId=rpt_m123456_abcdef01',
+    );
+    expect(searchWithReportId('?view=report&reportId=rpt_m123456_abcdef01', 'rpt_m999999_00112233')).toBe(
+      '?view=report&reportId=rpt_m999999_00112233',
+    );
+    expect(searchWithReportId('?view=report&reportId=rpt_m123456_abcdef01', null)).toBe('?view=report');
+    expect(searchWithReportId('?view=report&reportId=rpt_m123456_abcdef01', 'live')).toBe('?view=report');
+    expect(searchWithReportId('?view=report&reportId=rpt_m123456_abcdef01', '../bad')).toBe('?view=report');
   });
 });

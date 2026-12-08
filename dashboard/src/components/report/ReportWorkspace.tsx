@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CSPProvider } from '@base-ui/react/csp-provider';
 import { AlertTriangle, FileBarChart2, RefreshCw } from 'lucide-react';
 import {
+  MAX_REPORT_BYTES,
   REPORT_ID_PATTERN,
   type ReportBottleneck,
   type ReportListItem,
@@ -21,19 +22,23 @@ import {
 } from '../../lib/reportApi.ts';
 import {
   buildEvidenceSets,
+  classifyLibString,
   computeAttributionBreakdown,
   computeExecutiveVerdict,
   computeKpiReadouts,
   filterBottlenecks,
   findSelectedScreenRow,
+  matchesAttributionKind,
   matchesScreenFilter,
   screenKeyForVisit,
   selectVisitForFlame,
   type AttributionFilter,
 } from '../../lib/reportDerived.ts';
+import type { VisitHttpSummary } from '../../lib/screenVisits.ts';
+import { REPORT_ID_PARAM, searchWithReportId } from '../../lib/viewMode.ts';
 import type { FlameViewMode } from '../flame/FlameView.tsx';
 import { AttributionAndScorecard } from './AttributionAndScorecard.tsx';
-import { EvidenceSection } from './EvidenceSection.tsx';
+import { EvidenceSection, type EvidenceTab } from './EvidenceSection.tsx';
 import { ExecutiveBriefSection } from './ExecutiveBriefSection.tsx';
 import { ReportControlBar, type ReportSourceSelection } from './ReportControlBar.tsx';
 import { DeleteReportDialog, ReportMetadataDialog } from './ReportDialogs.tsx';
@@ -80,7 +85,7 @@ export function ReportWorkspace({
 
   const [selectedSource, setSelectedSource] = useState<ReportSourceSelection>(() => {
     if (typeof window === 'undefined') return 'live';
-    const param = new URLSearchParams(window.location.search).get('reportId');
+    const param = new URLSearchParams(window.location.search).get(REPORT_ID_PARAM);
     return param !== null && REPORT_ID_PATTERN.test(param) ? param : 'live';
   });
   const [savedReports, setSavedReports] = useState<ReportListItem[]>([]);
@@ -98,12 +103,14 @@ export function ReportWorkspace({
   const snapshot = activeResult?.snapshot ?? null;
   const loadError = activeResult?.error ?? null;
 
-  // Global brief filters & Flame view focus
+  // Global brief filters, Flame view focus & Evidence navigation
   const [selectedScreenKey, setSelectedScreenKey] = useState<string | null>(null);
   const [attrFilter, setAttrFilter] = useState<AttributionFilter>('all');
   const [preferredVisitId, setPreferredVisitId] = useState<number | null>(null);
   const [flameMode, setFlameMode] = useState<FlameViewMode>('left-heavy');
   const [flameViewKey, setFlameViewKey] = useState(0);
+  const [evidenceTab, setEvidenceTab] = useState<EvidenceTab>('stalls');
+  const [highlightedNetworkRowId, setHighlightedNetworkRowId] = useState<string | null>(null);
 
   // Action dialogs & mutation feedback
   const [metaDialog, setMetaDialog] = useState<'save' | 'edit' | null>(null);
@@ -113,7 +120,21 @@ export function ReportWorkspace({
   const [statusBanner, setStatusBanner] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
   const flameSectionRef = useRef<HTMLElement | null>(null);
+  const evidenceSectionRef = useRef<HTMLElement | null>(null);
   const isLiveMode = selectedSource === 'live';
+
+  // Keep `?reportId=<id>` synchronized in the URL while Report workspace is visible.
+  useEffect(() => {
+    if (!isVisible || typeof window === 'undefined') return;
+    const { pathname, search, hash } = window.location;
+    const nextSearch = searchWithReportId(search, selectedSource === 'live' ? null : selectedSource);
+    if (nextSearch === search) return;
+    try {
+      window.history.replaceState(window.history.state, '', `${pathname}${nextSearch}${hash}`);
+    } catch {
+      // Ignore history write restrictions in embedded environments.
+    }
+  }, [isVisible, selectedSource]);
 
   // Keep saved-report index fresh when opening the workspace.
   useEffect(() => {
@@ -168,6 +189,7 @@ export function ReportWorkspace({
     setSelectedScreenKey(null);
     setAttrFilter('all');
     setPreferredVisitId(null);
+    setHighlightedNetworkRowId(null);
     setStatusBanner(null);
   }, []);
 
@@ -278,10 +300,44 @@ export function ReportWorkspace({
     }
   }, [snapshot, isLiveMode, savedReports]);
 
+  const handleInspectHttp = useCallback(
+    (http: VisitHttpSummary) => {
+      if (snapshot) {
+        if (
+          selectedScreenKey !== null &&
+          !matchesScreenFilter(selectedScreenKey, null, http.screen, snapshot.aggregates.byScreen)
+        ) {
+          setSelectedScreenKey(null);
+        }
+        if (attrFilter !== 'all') {
+          const libKind = classifyLibString(http.lib ?? 'okhttp3', snapshot);
+          if (!matchesAttributionKind(attrFilter, libKind)) {
+            setAttrFilter('all');
+          }
+        }
+      }
+      setEvidenceTab('network');
+      setHighlightedNetworkRowId(`http-${http.id}`);
+      evidenceSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+    [snapshot, selectedScreenKey, attrFilter],
+  );
+
   const handleImportFile = useCallback(
     async (file: File) => {
-      setMutationBusy(true);
       setStatusBanner(null);
+      if (file.size === 0) {
+        setStatusBanner({ tone: 'error', text: 'Selected file is empty' });
+        return;
+      }
+      if (file.size > MAX_REPORT_BYTES) {
+        setStatusBanner({
+          tone: 'error',
+          text: `Report file exceeds the ${Math.round(MAX_REPORT_BYTES / (1024 * 1024))} MiB limit`,
+        });
+        return;
+      }
+      setMutationBusy(true);
       try {
         const rawText = await file.text();
         const res = await importReportJson(rawText);
@@ -292,6 +348,7 @@ export function ReportWorkspace({
         setSelectedScreenKey(null);
         setAttrFilter('all');
         setPreferredVisitId(null);
+        setHighlightedNetworkRowId(null);
         setStatusBanner({ tone: 'info', text: `Imported report "${res.report.title}".` });
       } catch (error) {
         setStatusBanner({
@@ -555,14 +612,21 @@ export function ReportWorkspace({
                 initialFlameMode={flameMode}
                 isOfflineSnapshot={!isLiveMode}
                 onSelectVisitId={setPreferredVisitId}
+                onInspectHttp={handleInspectHttp}
               />
 
               <section
+                ref={evidenceSectionRef}
                 className={`${styles.card} ${styles.section}`}
                 aria-label="Session Timeline and Supporting Evidence"
               >
                 <SessionOverviewCharts snapshot={snapshot} effectiveTheme={effectiveTheme} />
-                <EvidenceSection evidence={evidence} />
+                <EvidenceSection
+                  evidence={evidence}
+                  activeTab={evidenceTab}
+                  onTabChange={setEvidenceTab}
+                  highlightedNetworkRowId={highlightedNetworkRowId}
+                />
               </section>
 
               <footer className={styles.footerNote}>
@@ -571,7 +635,8 @@ export function ReportWorkspace({
                   and HTTP bodies by default
                 </span>
                 <span className={styles.mono}>
-                  Schema v{snapshot.schemaVersion} · {snapshot.privacy.httpRedacted ? 'URLs redacted' : ''}
+                  Schema v{snapshot.schemaVersion}
+                  {snapshot.privacy.httpRedacted ? ' · URLs redacted' : ''}
                 </span>
               </footer>
             </>

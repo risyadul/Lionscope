@@ -4,6 +4,8 @@
  * remembered per viewer; the URL wins.
  */
 
+import { REPORT_ID_PATTERN } from '@lionscope/protocol/report';
+
 export type ViewMode = 'profile' | 'inspect' | 'network' | 'storage' | 'device' | 'report';
 
 export const VIEW_MODES: readonly { id: ViewMode; label: string; description: string }[] = [
@@ -26,6 +28,8 @@ export const VIEW_MODES: readonly { id: ViewMode; label: string; description: st
 export const DEFAULT_VIEW_MODE: ViewMode = 'profile';
 /** The query parameter; the profiler, the default, leaves it out. */
 export const VIEW_PARAM = 'view';
+/** Optional query parameter bookmarking a saved snapshot inside `?view=report`. */
+export const REPORT_ID_PARAM = 'reportId';
 
 export function parseViewMode(raw: string | null): ViewMode | null {
   return VIEW_MODES.some((mode) => mode.id === raw) ? (raw as ViewMode) : null;
@@ -38,11 +42,27 @@ export function initialViewMode(search: string, stored: string | null): ViewMode
   );
 }
 
-/** `search` with the mode set (other parameters kept); the default mode removes the parameter. */
+/**
+ * `search` with the mode set (other parameters kept); the default mode removes `view`,
+ * and leaving `'report'` clears any stale `reportId` bookmark parameter.
+ */
 export function searchWithViewMode(search: string, mode: ViewMode): string {
   const params = new URLSearchParams(search);
   if (mode === DEFAULT_VIEW_MODE) params.delete(VIEW_PARAM);
   else params.set(VIEW_PARAM, mode);
+  if (mode !== 'report') params.delete(REPORT_ID_PARAM);
+  const next = params.toString();
+  return next === '' ? '' : `?${next}`;
+}
+
+/** `search` with `reportId` set for a valid persisted report ID or removed for live/invalid values. */
+export function searchWithReportId(search: string, reportId: string | null): string {
+  const params = new URLSearchParams(search);
+  if (reportId !== null && REPORT_ID_PATTERN.test(reportId)) {
+    params.set(REPORT_ID_PARAM, reportId);
+  } else {
+    params.delete(REPORT_ID_PARAM);
+  }
   const next = params.toString();
   return next === '' ? '' : `?${next}`;
 }

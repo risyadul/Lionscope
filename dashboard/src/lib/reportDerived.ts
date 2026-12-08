@@ -193,10 +193,32 @@ export function matchesAttributionKind(
   return kind === filter;
 }
 
-function classifyLibString(lib: string | null | undefined, snapshot: ReportSnapshotV1): ReportLibraryKind {
+/**
+ * Returns up to `limit` items while guaranteeing that an active item beyond `limit`
+ * stays visible (replacing the trailing slot so total pills remain bounded).
+ */
+export function sliceWithActiveItem<T>(
+  items: readonly T[],
+  limit: number,
+  isActive: (item: T) => boolean,
+): readonly T[] {
+  if (limit <= 0 || items.length <= limit) return items;
+  const head = items.slice(0, limit);
+  if (head.some(isActive)) return head;
+  const active = items.find(isActive);
+  if (active === undefined) return head;
+  return limit === 1 ? [active] : [...items.slice(0, limit - 1), active];
+}
+
+export function classifyLibString(
+  lib: string | null | undefined,
+  snapshot: ReportSnapshotV1,
+): ReportLibraryKind {
   if (!lib) return 'app';
   const entry = snapshot.tables.libraries.find((item) => item.lib === lib || item.displayName === lib);
   if (entry) return entry.kind;
+  const byLibRow = snapshot.aggregates.byLibrary.find((item) => item.lib === lib || item.displayName === lib);
+  if (byLibRow) return byLibRow.kind;
   if (lib === 'app' || lib.startsWith(`${snapshot.environment.packageName}:`)) return 'app';
   if (lib.startsWith('androidx.') || lib.startsWith('androidx:')) return 'androidx';
   return 'third_party';
@@ -231,7 +253,7 @@ export function computeExecutiveVerdict(
   let severity: ReportSeverity = 'good';
   if (
     hasCritical ||
-    kpis.crashCount > 0 ||
+    (selectedScreen === null && kpis.crashCount > 0) ||
     (jankPct !== null && jankPct >= 10) ||
     blockedMs >= 500 ||
     (p90Ms !== null && p90Ms >= 32)
@@ -245,6 +267,7 @@ export function computeExecutiveVerdict(
   ) {
     severity = 'warning';
   } else if (
+    selectedScreen === null &&
     kpis.renderedFrames === 0 &&
     kpis.visitCount === 0 &&
     kpis.stallCount === 0 &&
@@ -290,10 +313,12 @@ export function computeExecutiveVerdict(
   if (severity === 'good') {
     const jankText = jankPct !== null ? `${formatFixed(jankPct, 1)}% jank` : 'no jank spikes';
     const p90Text = p90Ms !== null ? `p90 ${formatFixed(p90Ms, 1)} ms` : 'smooth frame cadence';
+    const tail =
+      selectedScreen === null ? ` and ${kpis.crashCount} crash${kpis.crashCount === 1 ? '' : 'es'}` : '';
     return {
       severity: 'good',
       headline: `${selectedScreen ? selectedScreen.name : 'Session'} stayed within performance budgets`,
-      description: `Recorded ${jankText} (${p90Text}) with ${formatBlockMs(blockedMs)} main-thread stall time and ${kpis.crashCount} crashes.`,
+      description: `Recorded ${jankText} (${p90Text}) with ${formatBlockMs(blockedMs)} main-thread stall time${tail}.`,
       confidence,
       badgeLabel: `Healthy · ${confidenceBadgeLabel(confidence)}`,
     };
@@ -304,7 +329,9 @@ export function computeExecutiveVerdict(
   if (jankPct !== null) parts.push(`${formatFixed(jankPct, 1)}% jank`);
   if (p90Ms !== null) parts.push(`p90 ${formatFixed(p90Ms, 1)} ms`);
   if (blockedMs > 0) parts.push(`${formatBlockMs(blockedMs)} blocked on main thread`);
-  if (kpis.crashCount > 0) parts.push(`${kpis.crashCount} crash${kpis.crashCount === 1 ? '' : 'es'}`);
+  if (selectedScreen === null && kpis.crashCount > 0) {
+    parts.push(`${kpis.crashCount} crash${kpis.crashCount === 1 ? '' : 'es'}`);
+  }
 
   return {
     severity,
@@ -513,27 +540,180 @@ export function computeKpiReadouts(
   ];
 }
 
+function isTsInVisit(ts: number, visit: ReportVisitEntry): boolean {
+  if (ts < visit.enterTs) return false;
+  if (visit.exitTs === null) return true;
+  return ts <= visit.exitTs;
+}
+
+function bottleneckMatchesScreen(
+  item: ReportBottleneck,
+  snapshot: ReportSnapshotV1,
+  selectedScreenKey: string | null,
+): boolean {
+  if (selectedScreenKey === null) return true;
+  const scorecard = snapshot.aggregates.byScreen;
+  const selectedRow = findSelectedScreenRow(snapshot, selectedScreenKey);
+
+  if (item.screen != null && item.screen.length > 0) {
+    return matchesScreenFilter(selectedScreenKey, null, item.screen, scorecard);
+  }
+
+  if (item.visitId != null) {
+    const visit = snapshot.visits.find((v) => v.id === item.visitId);
+    if (!visit) return false;
+    return matchesScreenFilter(selectedScreenKey, screenKeyForVisit(visit), visit.screen.name, scorecard);
+  }
+
+  if (item.lib != null && item.lib.length > 0) {
+    const libRow = snapshot.aggregates.byLibrary.find((l) => l.lib === item.lib);
+    if (
+      libRow &&
+      selectedRow &&
+      (libRow.screens.includes(selectedRow.name) || libRow.screens.includes(selectedRow.key))
+    ) {
+      return true;
+    }
+    return snapshot.visits.some((visit) => {
+      if (!matchesScreenFilter(selectedScreenKey, screenKeyForVisit(visit), visit.screen.name, scorecard)) {
+        return false;
+      }
+      return visit.spans.some((span) => snapshot.tables.libraries[span.libIdx]?.lib === item.lib);
+    });
+  }
+
+  if (item.category === 'startup') {
+    if (!selectedRow) return false;
+    return snapshot.streams.appStartups.some((run) => {
+      if (!run.activity) return false;
+      const simpleName = run.activity.split('.').pop() ?? run.activity;
+      return (
+        run.activity === selectedRow.className ||
+        run.activity === selectedRow.name ||
+        simpleName === selectedRow.name
+      );
+    });
+  }
+
+  if (item.category === 'strict_mode') {
+    return snapshot.streams.strictMode.some((sm) =>
+      matchesScreenFilter(selectedScreenKey, null, sm.screen, scorecard),
+    );
+  }
+
+  // Session-wide unscoped findings (e.g. session:crashes, session:transaction-too-large) do not
+  // belong to a single screen filter.
+  return false;
+}
+
+function inferVisitBottleneckKinds(
+  item: ReportBottleneck,
+  visit: ReportVisitEntry,
+  snapshot: ReportSnapshotV1,
+): ReadonlySet<ReportLibraryKind> {
+  const kinds = new Set<ReportLibraryKind>();
+
+  if (item.category === 'inflation') {
+    const screenInflates = snapshot.streams.inflates.filter(
+      (inf) => !inf.nested && inf.screen === visit.screen.name,
+    );
+    const visitInflates = screenInflates.filter((inf) => isTsInVisit(inf.ts, visit));
+    const source = visitInflates.length > 0 ? visitInflates : screenInflates;
+    for (const inf of source) {
+      kinds.add(inf.library ? 'androidx' : 'app');
+    }
+    for (const span of visit.spans) {
+      if (span.kind !== 'inflate') continue;
+      const entry = snapshot.tables.libraries[span.libIdx];
+      if (entry) kinds.add(entry.kind);
+    }
+    if (kinds.size === 0) kinds.add('app');
+    return kinds;
+  }
+
+  if (item.category === 'db') {
+    for (const span of visit.spans) {
+      if (span.kind !== 'db') continue;
+      const entry = snapshot.tables.libraries[span.libIdx];
+      if (entry) kinds.add(entry.kind);
+    }
+    if (kinds.size === 0) kinds.add('androidx');
+    return kinds;
+  }
+
+  if (item.category === 'network') {
+    const linkedIds = new Set<number>();
+    for (const span of visit.spans) {
+      if (span.refHttp !== undefined) linkedIds.add(span.refHttp);
+      if (span.kind === 'api') {
+        const entry = snapshot.tables.libraries[span.libIdx];
+        if (entry) kinds.add(entry.kind);
+      }
+    }
+    for (const http of snapshot.streams.http) {
+      if (linkedIds.has(http.id) || (http.screen === visit.screen.name && isTsInVisit(http.ts, visit))) {
+        kinds.add(classifyLibString(http.lib ?? 'okhttp3', snapshot));
+      }
+    }
+    if (kinds.size === 0) kinds.add('third_party');
+    return kinds;
+  }
+
+  if (
+    item.category === 'main_thread_blocked' ||
+    item.category === 'jank' ||
+    item.category === 'time_to_ready'
+  ) {
+    for (const span of visit.spans) {
+      if (span.thread !== 'main') continue;
+      if (span.kind !== 'api' && (span.async === true || span.kind === 'image')) continue;
+      const entry = snapshot.tables.libraries[span.libIdx];
+      if (entry) kinds.add(entry.kind);
+    }
+    for (const topLib of visit.summary.topLibraries.libraries) {
+      kinds.add(classifyLibString(topLib.lib, snapshot));
+    }
+    if (kinds.size === 0) kinds.add('app');
+    return kinds;
+  }
+
+  kinds.add('app');
+  return kinds;
+}
+
+function bottleneckMatchesAttribution(
+  item: ReportBottleneck,
+  snapshot: ReportSnapshotV1,
+  attrFilter: AttributionFilter,
+): boolean {
+  if (attrFilter === 'all') return true;
+  if (item.lib != null && item.lib.length > 0) {
+    return matchesAttributionKind(attrFilter, classifyLibString(item.lib, snapshot));
+  }
+  if (item.category === 'third_party_sdk') {
+    return attrFilter === 'third_party';
+  }
+  if (item.visitId != null) {
+    const visit = snapshot.visits.find((v) => v.id === item.visitId);
+    if (visit) {
+      return inferVisitBottleneckKinds(item, visit, snapshot).has(attrFilter);
+    }
+  }
+  // Session-only app findings (crash, saved_state, startup, strict_mode, gc, memory) belong to 'app'.
+  return attrFilter === 'app';
+}
+
 /** Filters ranked Top Impact Bottlenecks by screen and attribution filter. */
 export function filterBottlenecks(
   snapshot: ReportSnapshotV1,
   selectedScreenKey: string | null,
   attrFilter: AttributionFilter,
 ): readonly ReportBottleneck[] {
-  const scorecard = snapshot.aggregates.byScreen;
-  return snapshot.aggregates.bottlenecks.filter((item) => {
-    if (
-      selectedScreenKey !== null &&
-      item.screen &&
-      !matchesScreenFilter(selectedScreenKey, null, item.screen, scorecard)
-    ) {
-      return false;
-    }
-    if (attrFilter !== 'all' && item.lib) {
-      const kind = classifyLibString(item.lib, snapshot);
-      if (!matchesAttributionKind(attrFilter, kind)) return false;
-    }
-    return true;
-  });
+  return snapshot.aggregates.bottlenecks.filter(
+    (item) =>
+      bottleneckMatchesScreen(item, snapshot, selectedScreenKey) &&
+      bottleneckMatchesAttribution(item, snapshot, attrFilter),
+  );
 }
 
 /**

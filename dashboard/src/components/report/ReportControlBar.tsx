@@ -17,7 +17,7 @@ import {
 import type { ReportListItem, ReportSnapshotV1 } from '@lionscope/protocol/report';
 import { formatDuration } from '../../lib/format.ts';
 import { buildReportExportUrl } from '../../lib/reportApi.ts';
-import type { AttributionFilter } from '../../lib/reportDerived.ts';
+import { sliceWithActiveItem, type AttributionFilter } from '../../lib/reportDerived.ts';
 import styles from './ReportWorkspace.module.css';
 
 export type ReportSourceSelection = 'live' | string;
@@ -101,6 +101,7 @@ export function ReportControlBar({
     : (savedReports.find((r) => r.id === selectedSource)?.title ?? snapshot?.title ?? selectedSource);
 
   const screenOptions = snapshot?.aggregates.byScreen ?? [];
+  const visibleScreens = sliceWithActiveItem(screenOptions, 10, (row) => row.key === selectedScreenKey);
 
   return (
     <header className={styles.controlBar} aria-label="Report controls">
@@ -381,7 +382,7 @@ export function ReportControlBar({
             >
               All ({screenOptions.length})
             </button>
-            {screenOptions.slice(0, 10).map((row) => (
+            {visibleScreens.map((row) => (
               <button
                 key={row.key}
                 type="button"

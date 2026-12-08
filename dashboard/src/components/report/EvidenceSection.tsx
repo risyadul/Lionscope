@@ -13,17 +13,27 @@ export type EvidenceTab = 'stalls' | 'network' | 'layouts' | 'startup';
 
 export interface EvidenceSectionProps {
   evidence: ReportEvidenceSets;
+  activeTab?: EvidenceTab;
+  onTabChange?: (tab: EvidenceTab) => void;
+  highlightedNetworkRowId?: string | null;
 }
 
-export function EvidenceSection({ evidence }: EvidenceSectionProps) {
-  const [tab, setTab] = useState<EvidenceTab>('stalls');
+export function EvidenceSection({
+  evidence,
+  activeTab,
+  onTabChange,
+  highlightedNetworkRowId = null,
+}: EvidenceSectionProps) {
+  const [uncontrolledTab, setUncontrolledTab] = useState<EvidenceTab>('stalls');
+  const tab = activeTab ?? uncontrolledTab;
 
   return (
     <Tabs.Root
       value={tab}
       onValueChange={(next) => {
         if (next === 'stalls' || next === 'network' || next === 'layouts' || next === 'startup') {
-          setTab(next);
+          if (onTabChange) onTabChange(next);
+          else setUncontrolledTab(next);
         }
       }}
     >
@@ -50,7 +60,7 @@ export function EvidenceSection({ evidence }: EvidenceSectionProps) {
         <StallEvidenceTable rows={evidence.stalls} />
       </Tabs.Panel>
       <Tabs.Panel className={styles.tabPanel} value="network">
-        <NetworkDbEvidenceTable rows={evidence.network} />
+        <NetworkDbEvidenceTable rows={evidence.network} highlightedRowId={highlightedNetworkRowId} />
       </Tabs.Panel>
       <Tabs.Panel className={styles.tabPanel} value="layouts">
         <LayoutEvidenceTable rows={evidence.layouts} />
