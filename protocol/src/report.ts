@@ -786,3 +786,5 @@ export interface ReportMetadataPatch {
   notes?: string;
   tags?: string[];
 }
+
+export * from './reportDiff.ts';
