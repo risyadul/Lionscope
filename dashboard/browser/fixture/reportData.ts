@@ -954,6 +954,198 @@ export function buildSyntheticReportSnapshot(overrides?: Partial<ReportSnapshotV
   };
 }
 
+export function buildSyntheticAfterReportSnapshot(overrides?: Partial<ReportSnapshotV1>): ReportSnapshotV1 {
+  const base = buildSyntheticReportSnapshot();
+  const checkoutBefore = base.aggregates.byScreen[0]!;
+  const homeBefore = base.aggregates.byScreen[1]!;
+
+  return {
+    ...base,
+    id: 'rpt_m100002_cc33dd44',
+    title: 'ShopApp v4.18.1-debug — Post-Optimization (Deferred ReplaySdk)',
+    notes: 'Deferred ReplaySdk view-tree capture off scroll and warmed image cache.',
+    createdAt: BASE_TS + 3_600_000,
+    updatedAt: BASE_TS + 3_600_000,
+    aggregates: {
+      ...base.aggregates,
+      kpis: {
+        ...base.aggregates.kpis,
+        jankFrames: 29,
+        slowFrames: 34,
+        jankPercent: 4.2,
+        slowPercent: 4.9,
+        meanFps: 58.6,
+        p50FrameMs: 8.6,
+        p90FrameMs: 18.2,
+        p99FrameMs: 31.5,
+        maxFrameMs: 48.0,
+        meanCpuPercent: 28.7, // +0.3 pp inside ±0.5 pp deadband -> unchanged
+        peakCpuPercent: 52.0,
+        meanPssMb: 248.0,
+        peakPssMb: 312.0, // +28 MB -> regressed
+        stallCount: 1,
+        totalStallMs: 142,
+        worstStallMs: 142,
+        mainThreadSelfMs: 680,
+        thirdPartyMainThreadSelfMs: 376,
+        thirdPartyMainThreadSharePercent: 55.3,
+        coldStartTtidMedianMs: 820,
+        coldStartTtfdMedianMs: 1340,
+      },
+      byScreen: [
+        {
+          ...checkoutBefore,
+          jankFrames: 11,
+          slowFrames: 14,
+          jankPercent: 4.8,
+          slowPercent: 6.1,
+          typicalP90Ms: 17.6,
+          worstP90Ms: 22.4,
+          medianTimeToReadyMs: 380,
+          maxTimeToReadyMs: 440,
+          stallCount: 0,
+          blockedMs: 0,
+          mainThreadSelfMs: 240,
+          thirdPartyMainThreadSelfMs: 92,
+        },
+        {
+          ...homeBefore,
+          jankFrames: 38,
+          slowFrames: 42,
+          jankPercent: 12.8,
+          slowPercent: 14.2,
+          typicalP90Ms: 28.4,
+          worstP90Ms: 34.0,
+          medianTimeToReadyMs: 520,
+          maxTimeToReadyMs: 610,
+          stallCount: 1,
+          blockedMs: 142,
+          mainThreadSelfMs: 340,
+          thirdPartyMainThreadSelfMs: 160,
+        },
+        {
+          key: 'activity:com.example.shop.OrderConfirmationActivity:OrderConfirmationActivity',
+          name: 'OrderConfirmationActivity',
+          className: 'com.example.shop.OrderConfirmationActivity',
+          kind: 'activity',
+          visitCount: 1,
+          totalDurationMs: 1420,
+          medianTimeToReadyMs: 210,
+          maxTimeToReadyMs: 210,
+          renderedFrames: 82,
+          jankFrames: 2,
+          slowFrames: 3,
+          jankPercent: 2.4,
+          slowPercent: 3.7,
+          typicalP90Ms: 13.4,
+          worstP90Ms: 15.1,
+          dominantStage: { stage: 'draw', ms: 3.1 },
+          stallCount: 0,
+          blockedMs: 0,
+          inflateCount: 1,
+          inflateMs: 24,
+          httpCount: 1,
+          httpErrorCount: 0,
+          httpFailedCount: 0,
+          dbQueryCount: 0,
+          dbTotalMs: 0,
+          mainThreadSelfMs: 100,
+          thirdPartyMainThreadSelfMs: 38,
+          maxViewCount: 54,
+          maxViewDepth: 6,
+        },
+      ],
+      byLibrary: [
+        {
+          ...base.aggregates.byLibrary[0]!,
+          mainThreadSelfMs: 92,
+          sharePercent: 13.5,
+          mainThreadInclusiveMs: 92,
+          spanCount: 6,
+        },
+        {
+          ...base.aggregates.byLibrary[1]!,
+          mainThreadSelfMs: 304,
+          sharePercent: 44.7,
+          mainThreadInclusiveMs: 490,
+          spanCount: 20,
+          inflateMs: 112,
+        },
+        {
+          ...base.aggregates.byLibrary[3]!,
+          mainThreadSelfMs: 158,
+          sharePercent: 23.2,
+          mainThreadInclusiveMs: 158,
+          spanCount: 9,
+        },
+        {
+          ...base.aggregates.byLibrary[4]!,
+          mainThreadSelfMs: 70,
+          sharePercent: 10.3,
+          mainThreadInclusiveMs: 70,
+          spanCount: 5,
+        },
+        {
+          lib: 'io.coil-kt:coil',
+          displayName: 'coil',
+          kind: 'third_party',
+          thirdParty: true,
+          mainThreadSelfMs: 56,
+          sharePercent: 8.2,
+          mainThreadInclusiveMs: 74,
+          spanCount: 8,
+          asyncWallMs: 120,
+          httpCount: 2,
+          httpErrorCount: 0,
+          httpFailedCount: 0,
+          httpTotalDurationMs: 120,
+          httpTotalBytes: 64_000,
+          dbQueryCount: 0,
+          dbTotalMs: 0,
+          inflateCount: 0,
+          inflateMs: 0,
+          screens: ['HomeFeedActivity', 'OrderConfirmationActivity'],
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+export function buildSyntheticMismatchReportSnapshot(
+  overrides?: Partial<ReportSnapshotV1>,
+): ReportSnapshotV1 {
+  const after = buildSyntheticAfterReportSnapshot();
+  return {
+    ...after,
+    id: 'rpt_m100003_ee55ff66',
+    title: 'ShopApp v4.19.0-debug — Emulator Capture (Mismatched Conditions)',
+    durationMs: 520_000,
+    environment: {
+      ...after.environment,
+      appVersion: '4.19.0-debug',
+      deviceModel: 'sdk_gphone64_arm64',
+      deviceSerial: 'emulator-5554',
+      apiLevel: 34,
+      isEmulator: true,
+      emulatorRenderer: 'software',
+      vsyncPeriodMs: 11.11,
+      deviceProtocolVersion: 15,
+      frameSource: 'gfxinfo',
+      sdkOptions: after.environment.sdkOptions
+        ? { ...after.environment.sdkOptions, stallThresholdMs: 250 }
+        : null,
+    },
+    dataQuality: {
+      ...after.dataQuality,
+      truncated: true,
+      truncatedStreams: ['spans'],
+      droppedSpans: 24,
+    },
+    ...overrides,
+  };
+}
+
 export function buildReportListItem(snapshot: ReportSnapshotV1): ReportListItem {
   return {
     id: snapshot.id,

@@ -2,6 +2,7 @@ import { useRef, type ChangeEvent } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Select } from '@base-ui/react/select';
 import {
+  ArrowLeftRight,
   Check,
   ChevronDown,
   Download,
@@ -21,6 +22,7 @@ import { sliceWithActiveItem, type AttributionFilter } from '../../lib/reportDer
 import styles from './ReportWorkspace.module.css';
 
 export type ReportSourceSelection = 'live' | string;
+export type ReportWorkspaceMode = 'single' | 'compare';
 
 const ATTR_OPTIONS: readonly { id: AttributionFilter; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -30,7 +32,11 @@ const ATTR_OPTIONS: readonly { id: AttributionFilter; label: string }[] = [
 ];
 
 export interface ReportControlBarProps {
+  workspaceMode: ReportWorkspaceMode;
   selectedSource: ReportSourceSelection;
+  compareBefore: ReportSourceSelection | null;
+  compareAfter: ReportSourceSelection | null;
+  canSwapCompare: boolean;
   savedReports: readonly ReportListItem[];
   snapshot: ReportSnapshotV1 | null;
   isLiveMode: boolean;
@@ -40,7 +46,11 @@ export interface ReportControlBarProps {
   selectedScreenKey: string | null;
   attrFilter: AttributionFilter;
   portalContainer: HTMLElement | null;
+  onWorkspaceModeChange: (mode: ReportWorkspaceMode) => void;
   onSelectSource: (source: ReportSourceSelection) => void;
+  onSelectCompareBefore: (source: ReportSourceSelection) => void;
+  onSelectCompareAfter: (source: ReportSourceSelection) => void;
+  onSwapCompare: () => void;
   onRefreshLive: () => void;
   onOpenSaveDialog: () => void;
   onOpenEditDialog: () => void;
@@ -61,8 +71,106 @@ function formatShortDate(ts: number): string {
   });
 }
 
+function resolveSourceLabel(
+  source: ReportSourceSelection | null,
+  savedReports: readonly ReportListItem[],
+  isSessionActive: boolean,
+  fallbackSnapshot: ReportSnapshotV1 | null,
+  placeholder: string,
+): string {
+  if (source === null) return placeholder;
+  if (source === 'live') return isSessionActive ? 'Live session' : 'Live / Last session';
+  return (
+    savedReports.find((r) => r.id === source)?.title ??
+    (fallbackSnapshot && fallbackSnapshot.id === source ? fallbackSnapshot.title : source)
+  );
+}
+
+function SourceSelectDropdown({
+  value,
+  label,
+  ariaLabel,
+  placeholder,
+  savedReports,
+  isSessionActive,
+  portalContainer,
+  onChange,
+}: {
+  value: ReportSourceSelection | null;
+  label: string;
+  ariaLabel: string;
+  placeholder: string;
+  savedReports: readonly ReportListItem[];
+  isSessionActive: boolean;
+  portalContainer: HTMLElement | null;
+  onChange: (next: ReportSourceSelection) => void;
+}) {
+  return (
+    <Select.Root
+      value={value ?? ''}
+      onValueChange={(next) => {
+        if (typeof next === 'string' && next.length > 0) onChange(next);
+      }}
+    >
+      <Select.Trigger className={styles.selectTrigger} aria-label={ariaLabel}>
+        <Select.Value className={styles.selectValue}>{value ? label : placeholder}</Select.Value>
+        <Select.Icon>
+          <ChevronDown size={14} aria-hidden="true" />
+        </Select.Icon>
+      </Select.Trigger>
+      <Select.Portal container={portalContainer}>
+        <Select.Positioner sideOffset={6} align="start" className={styles.selectPositioner}>
+          <Select.Popup className={styles.selectPopup}>
+            <Select.List>
+              <Select.Group>
+                <Select.GroupLabel className={styles.selectGroupLabel}>Current Session</Select.GroupLabel>
+                <Select.Item value="live" className={styles.selectItem}>
+                  <div className={styles.selectItemMain}>
+                    <Select.ItemText className={styles.selectItemTitle}>
+                      {isSessionActive ? 'Live session' : 'Live / Last session'}
+                    </Select.ItemText>
+                    <span className={styles.selectItemMeta}>Build snapshot from active or last run</span>
+                  </div>
+                  <Select.ItemIndicator>
+                    <Check size={14} aria-hidden="true" />
+                  </Select.ItemIndicator>
+                </Select.Item>
+              </Select.Group>
+
+              {savedReports.length > 0 && (
+                <Select.Group>
+                  <Select.GroupLabel className={styles.selectGroupLabel}>
+                    Saved Reports ({savedReports.length})
+                  </Select.GroupLabel>
+                  {savedReports.map((item) => (
+                    <Select.Item key={item.id} value={item.id} className={styles.selectItem}>
+                      <div className={styles.selectItemMain}>
+                        <Select.ItemText className={styles.selectItemTitle}>{item.title}</Select.ItemText>
+                        <span className={`${styles.selectItemMeta} ${styles.mono}`}>
+                          {item.packageName} · {formatShortDate(item.createdAt)}
+                        </span>
+                      </div>
+                      <Select.ItemIndicator>
+                        <Check size={14} aria-hidden="true" />
+                      </Select.ItemIndicator>
+                    </Select.Item>
+                  ))}
+                </Select.Group>
+              )}
+            </Select.List>
+          </Select.Popup>
+        </Select.Positioner>
+      </Select.Portal>
+    </Select.Root>
+  );
+}
+
 export function ReportControlBar({
+  workspaceMode,
   selectedSource,
+  compareBefore,
+  compareAfter,
+  canSwapCompare,
   savedReports,
   snapshot,
   isLiveMode,
@@ -72,7 +180,11 @@ export function ReportControlBar({
   selectedScreenKey,
   attrFilter,
   portalContainer,
+  onWorkspaceModeChange,
   onSelectSource,
+  onSelectCompareBefore,
+  onSelectCompareAfter,
+  onSwapCompare,
   onRefreshLive,
   onOpenSaveDialog,
   onOpenEditDialog,
@@ -90,17 +202,36 @@ export function ReportControlBar({
     if (file) onImportFile(file);
   };
 
-  const exportUrl = !isLiveMode && snapshot ? buildReportExportUrl(snapshot.id) : null;
-  const env = snapshot?.environment ?? null;
-  const dq = snapshot?.dataQuality ?? null;
+  const isCompareMode = workspaceMode === 'compare';
+  const compareUsesLive = compareBefore === 'live' || compareAfter === 'live';
 
-  const selectedLabel = isLiveMode
-    ? isSessionActive
-      ? 'Live session'
-      : 'Live / Last session'
-    : (savedReports.find((r) => r.id === selectedSource)?.title ?? snapshot?.title ?? selectedSource);
+  const exportUrl = !isCompareMode && !isLiveMode && snapshot ? buildReportExportUrl(snapshot.id) : null;
+  const env = !isCompareMode ? (snapshot?.environment ?? null) : null;
+  const dq = !isCompareMode ? (snapshot?.dataQuality ?? null) : null;
 
-  const screenOptions = snapshot?.aggregates.byScreen ?? [];
+  const selectedLabel = resolveSourceLabel(
+    selectedSource,
+    savedReports,
+    isSessionActive,
+    snapshot,
+    'Select report',
+  );
+  const beforeLabel = resolveSourceLabel(
+    compareBefore,
+    savedReports,
+    isSessionActive,
+    null,
+    'Select baseline…',
+  );
+  const afterLabel = resolveSourceLabel(
+    compareAfter,
+    savedReports,
+    isSessionActive,
+    null,
+    'Select candidate…',
+  );
+
+  const screenOptions = !isCompareMode ? (snapshot?.aggregates.byScreen ?? []) : [];
   const visibleScreens = sliceWithActiveItem(screenOptions, 10, (row) => row.key === selectedScreenKey);
 
   return (
@@ -109,28 +240,59 @@ export function ReportControlBar({
         <div className={styles.titleBlock}>
           <div className={styles.brandRow}>
             <span className={styles.viewTag}>Profiling Report</span>
-            <span className={`${styles.metaPill} ${styles.mono}`}>
-              {isLiveMode ? 'Live / Unsaved' : 'Saved Snapshot'}
-            </span>
-            {snapshot?.ongoingAtCapture && (
-              <span className={`${styles.badge} ${styles.badgeWarning}`}>Captured while running</span>
+            <div className={styles.modeSwitch} role="group" aria-label="Report mode">
+              <button
+                type="button"
+                className={styles.modeBtn}
+                aria-pressed={!isCompareMode}
+                onClick={() => onWorkspaceModeChange('single')}
+              >
+                Single Report
+              </button>
+              <button
+                type="button"
+                className={styles.modeBtn}
+                aria-pressed={isCompareMode}
+                onClick={() => onWorkspaceModeChange('compare')}
+              >
+                Compare (Before vs After)
+              </button>
+            </div>
+            {!isCompareMode && (
+              <>
+                <span className={`${styles.metaPill} ${styles.mono}`}>
+                  {isLiveMode ? 'Live / Unsaved' : 'Saved Snapshot'}
+                </span>
+                {snapshot?.ongoingAtCapture && (
+                  <span className={`${styles.badge} ${styles.badgeWarning}`}>Captured while running</span>
+                )}
+                {dq?.hasPerfetto && (
+                  <span className={`${styles.badge} ${styles.badgeGood}`}>
+                    Perfetto {dq.perfettoTruncated ? '(Partial)' : 'Attached'}
+                  </span>
+                )}
+              </>
             )}
-            {dq?.hasPerfetto && (
-              <span className={`${styles.badge} ${styles.badgeGood}`}>
-                Perfetto {dq.perfettoTruncated ? '(Partial)' : 'Attached'}
+            {isCompareMode && (
+              <span className={`${styles.metaPill} ${styles.mono}`}>
+                {compareUsesLive ? 'Saved vs Live' : 'Saved vs Saved'}
               </span>
             )}
           </div>
 
           <h1 className={styles.reportTitle}>
-            {snapshot ? snapshot.title : 'Single-Session Profiling Report'}
+            {isCompareMode
+              ? 'Before vs After Snapshot Comparison'
+              : snapshot
+                ? snapshot.title
+                : 'Single-Session Profiling Report'}
           </h1>
 
-          {snapshot?.notes && snapshot.notes.trim().length > 0 && (
+          {!isCompareMode && snapshot?.notes && snapshot.notes.trim().length > 0 && (
             <p className={styles.reportNotes}>{snapshot.notes}</p>
           )}
 
-          {snapshot && env && (
+          {!isCompareMode && snapshot && env && (
             <div className={styles.metaStrip}>
               <span>
                 {env.deviceModel ?? env.deviceSerial}
@@ -171,116 +333,80 @@ export function ReportControlBar({
         </div>
 
         <div className={styles.actionsCluster}>
-          {/* Base UI Select for switching Live / Saved reports */}
-          <Select.Root
-            value={selectedSource}
-            onValueChange={(next) => {
-              if (typeof next === 'string') onSelectSource(next);
-            }}
-          >
-            <Select.Trigger className={styles.selectTrigger} aria-label="Select report source">
-              <Select.Value className={styles.selectValue}>{selectedLabel}</Select.Value>
-              <Select.Icon>
-                <ChevronDown size={14} aria-hidden="true" />
-              </Select.Icon>
-            </Select.Trigger>
-            <Select.Portal container={portalContainer}>
-              <Select.Positioner sideOffset={6} align="end" className={styles.selectPositioner}>
-                <Select.Popup className={styles.selectPopup}>
-                  <Select.List>
-                    <Select.Group>
-                      <Select.GroupLabel className={styles.selectGroupLabel}>
-                        Current Session
-                      </Select.GroupLabel>
-                      <Select.Item value="live" className={styles.selectItem}>
-                        <div className={styles.selectItemMain}>
-                          <Select.ItemText className={styles.selectItemTitle}>
-                            {isSessionActive ? 'Live session' : 'Live / Last session'}
-                          </Select.ItemText>
-                          <span className={styles.selectItemMeta}>
-                            Build snapshot from active or last run
-                          </span>
-                        </div>
-                        <Select.ItemIndicator>
-                          <Check size={14} aria-hidden="true" />
-                        </Select.ItemIndicator>
-                      </Select.Item>
-                    </Select.Group>
-
-                    {savedReports.length > 0 && (
-                      <Select.Group>
-                        <Select.GroupLabel className={styles.selectGroupLabel}>
-                          Saved Reports ({savedReports.length})
-                        </Select.GroupLabel>
-                        {savedReports.map((item) => (
-                          <Select.Item key={item.id} value={item.id} className={styles.selectItem}>
-                            <div className={styles.selectItemMain}>
-                              <Select.ItemText className={styles.selectItemTitle}>
-                                {item.title}
-                              </Select.ItemText>
-                              <span className={`${styles.selectItemMeta} ${styles.mono}`}>
-                                {item.packageName} · {formatShortDate(item.createdAt)}
-                              </span>
-                            </div>
-                            <Select.ItemIndicator>
-                              <Check size={14} aria-hidden="true" />
-                            </Select.ItemIndicator>
-                          </Select.Item>
-                        ))}
-                      </Select.Group>
-                    )}
-                  </Select.List>
-                </Select.Popup>
-              </Select.Positioner>
-            </Select.Portal>
-          </Select.Root>
-
-          {isLiveMode && (
+          {!isCompareMode && (
             <>
-              <button
-                type="button"
-                className={styles.btn}
-                onClick={onRefreshLive}
-                disabled={isBusy}
-                title="Rebuild live report snapshot from current session"
-              >
-                <RefreshCw size={13} aria-hidden="true" />
-                <span>Refresh</span>
-              </button>
-              <button
-                type="button"
-                className={`${styles.btn} ${styles.btnPrimary}`}
-                onClick={onOpenSaveDialog}
-                disabled={isBusy || snapshot === null}
-              >
-                <Save size={13} aria-hidden="true" />
-                <span>Save Snapshot</span>
-              </button>
+              <SourceSelectDropdown
+                value={selectedSource}
+                label={selectedLabel}
+                ariaLabel="Select report source"
+                placeholder="Select report"
+                savedReports={savedReports}
+                isSessionActive={isSessionActive}
+                portalContainer={portalContainer}
+                onChange={onSelectSource}
+              />
+
+              {isLiveMode && (
+                <>
+                  <button
+                    type="button"
+                    className={styles.btn}
+                    onClick={onRefreshLive}
+                    disabled={isBusy}
+                    title="Rebuild live report snapshot from current session"
+                  >
+                    <RefreshCw size={13} aria-hidden="true" />
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.btn} ${styles.btnPrimary}`}
+                    onClick={onOpenSaveDialog}
+                    disabled={isBusy || snapshot === null}
+                  >
+                    <Save size={13} aria-hidden="true" />
+                    <span>Save Snapshot</span>
+                  </button>
+                </>
+              )}
+
+              {!isLiveMode && snapshot && (
+                <>
+                  <button type="button" className={styles.btn} onClick={onOpenEditDialog} disabled={isBusy}>
+                    <Pencil size={13} aria-hidden="true" />
+                    <span>Edit</span>
+                  </button>
+                  {exportUrl && (
+                    <a className={styles.btn} href={exportUrl} download>
+                      <Download size={13} aria-hidden="true" />
+                      <span>Export JSON</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className={`${styles.btn} ${styles.btnDanger}`}
+                    onClick={onOpenDeleteDialog}
+                    disabled={isBusy}
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                    <span>Delete</span>
+                  </button>
+                </>
+              )}
             </>
           )}
 
-          {!isLiveMode && snapshot && (
-            <>
-              <button type="button" className={styles.btn} onClick={onOpenEditDialog} disabled={isBusy}>
-                <Pencil size={13} aria-hidden="true" />
-                <span>Edit</span>
-              </button>
-              {exportUrl && (
-                <a className={styles.btn} href={exportUrl} download>
-                  <Download size={13} aria-hidden="true" />
-                  <span>Export JSON</span>
-                </a>
-              )}
-              <button
-                type="button"
-                className={`${styles.btn} ${styles.btnDanger}`}
-                onClick={onOpenDeleteDialog}
-                disabled={isBusy}
-              >
-                <Trash2 size={13} aria-hidden="true" />
-                <span>Delete</span>
-              </button>
-            </>
+          {isCompareMode && compareUsesLive && (
+            <button
+              type="button"
+              className={styles.btn}
+              onClick={onRefreshLive}
+              disabled={isBusy}
+              title="Rebuild live session snapshot for comparison"
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+              <span>Refresh Live</span>
+            </button>
           )}
 
           <button
@@ -301,8 +427,8 @@ export function ReportControlBar({
             onChange={handleFileChange}
           />
 
-          {/* Base UI Popover for Session Environment & Data Quality details */}
-          {snapshot && env && dq && (
+          {/* Base UI Popover for Session Environment & Data Quality details (Single mode) */}
+          {!isCompareMode && snapshot && env && dq && (
             <Popover.Root>
               <Popover.Trigger className={styles.btn} aria-label="Session details and privacy">
                 <Info size={13} aria-hidden="true" />
@@ -369,8 +495,53 @@ export function ReportControlBar({
         </div>
       </div>
 
-      {/* Global Screen & Attribution Filters */}
-      {snapshot && (
+      {/* Compare Mode Before / Swap / After selector strip */}
+      {isCompareMode && (
+        <div className={styles.compareSelectorBar} role="group" aria-label="Comparison snapshot selectors">
+          <div className={styles.comparePickerGroup}>
+            <span className={styles.filterLabel}>Before (Baseline)</span>
+            <SourceSelectDropdown
+              value={compareBefore}
+              label={beforeLabel}
+              ariaLabel="Select before baseline snapshot"
+              placeholder="Select baseline…"
+              savedReports={savedReports}
+              isSessionActive={isSessionActive}
+              portalContainer={portalContainer}
+              onChange={onSelectCompareBefore}
+            />
+          </div>
+
+          <button
+            type="button"
+            className={styles.btn}
+            onClick={onSwapCompare}
+            disabled={!canSwapCompare || isBusy}
+            aria-label="Swap Before and After snapshots"
+            title="Swap Before and After snapshots"
+          >
+            <ArrowLeftRight size={14} aria-hidden="true" />
+            <span>Swap</span>
+          </button>
+
+          <div className={styles.comparePickerGroup}>
+            <span className={styles.filterLabel}>After (Candidate)</span>
+            <SourceSelectDropdown
+              value={compareAfter}
+              label={afterLabel}
+              ariaLabel="Select after candidate snapshot"
+              placeholder="Select candidate…"
+              savedReports={savedReports}
+              isSessionActive={isSessionActive}
+              portalContainer={portalContainer}
+              onChange={onSelectCompareAfter}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Global Screen & Attribution Filters (Single mode) */}
+      {!isCompareMode && snapshot && (
         <div className={styles.filterBar}>
           <div className={styles.filterGroup} role="group" aria-label="Screen filter">
             <span className={styles.filterLabel}>Screen</span>

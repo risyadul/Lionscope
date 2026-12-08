@@ -2,7 +2,12 @@ import { useState } from 'react';
 import type { ReportSnapshotV1 } from '@lionscope/protocol/report';
 import { ReportWorkspace } from '../../src/components/report/ReportWorkspace.tsx';
 import { buildSnapshotVisitFlame } from '../../src/lib/visitDataAdapter.ts';
-import { buildReportListItem, buildSyntheticReportSnapshot } from './reportData.ts';
+import {
+  buildReportListItem,
+  buildSyntheticAfterReportSnapshot,
+  buildSyntheticMismatchReportSnapshot,
+  buildSyntheticReportSnapshot,
+} from './reportData.ts';
 
 function installReportFetchMock(stateParam: string | null) {
   const savedStore = new Map<string, ReportSnapshotV1>();
@@ -14,6 +19,21 @@ function installReportFetchMock(stateParam: string | null) {
     notes: 'Saved before removing ReplaySdk capture on scroll.',
   });
   savedStore.set(initialSaved.id, initialSaved);
+
+  if (stateParam === 'compare' || stateParam === 'compare-mismatch') {
+    const afterSaved = buildSyntheticAfterReportSnapshot({
+      id: 'rpt_m100002_cc33dd44',
+      title: 'Post-Optimization — Deferred ReplaySdk',
+    });
+    savedStore.set(afterSaved.id, afterSaved);
+
+    if (stateParam === 'compare-mismatch') {
+      const mismatchSaved = buildSyntheticMismatchReportSnapshot({
+        id: 'rpt_m100003_ee55ff66',
+      });
+      savedStore.set(mismatchSaved.id, mismatchSaved);
+    }
+  }
 
   const liveSnapshot =
     stateParam === 'adb-only'
@@ -39,10 +59,16 @@ function installReportFetchMock(stateParam: string | null) {
           },
           visits: [],
         })
-      : buildSyntheticReportSnapshot({
-          id: 'live',
-          ongoingAtCapture: stateParam === 'ongoing',
-        });
+      : stateParam === 'compare' || stateParam === 'compare-mismatch'
+        ? buildSyntheticAfterReportSnapshot({
+            id: 'live',
+            title: 'Live Session — Post-Optimization Run',
+            ongoingAtCapture: true,
+          })
+        : buildSyntheticReportSnapshot({
+            id: 'live',
+            ongoingAtCapture: stateParam === 'ongoing',
+          });
 
   const originalFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {

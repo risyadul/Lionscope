@@ -6,13 +6,14 @@ const rootDir = fileURLToPath(new URL('../../', import.meta.url));
 const runnerPath = fileURLToPath(new URL('./cspServerRunner.mjs', import.meta.url));
 const tsxBin = fileURLToPath(new URL('../../node_modules/.bin/tsx', import.meta.url));
 const SAVED_REPORT_ID = 'rpt_m1770000_a1b2c3d4';
+const AFTER_REPORT_ID = 'rpt_m1770001_e5f6a7b8';
 
 let child: ChildProcess | null = null;
 let baseUrl = '';
 
 function startCspServer(): Promise<{ proc: ChildProcess; url: string }> {
   return new Promise((resolve, reject) => {
-    const proc = spawn(tsxBin, [runnerPath, SAVED_REPORT_ID], {
+    const proc = spawn(tsxBin, [runnerPath, SAVED_REPORT_ID, AFTER_REPORT_ID], {
       cwd: rootDir,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -123,6 +124,25 @@ test('production dashboard/dist served with strict CSP emits zero securitypolicy
   const kpiInfo = page.getByRole('button', { name: 'About Startup TTID' });
   await kpiInfo.hover();
   await kpiInfo.focus();
+
+  // Exercise Before vs After Compare mode under strict CSP
+  await page.getByRole('button', { name: 'Compare (Before vs After)' }).click();
+  await expect(page.getByTestId('report-compare-view')).toBeVisible();
+  await expect(page.getByTestId('condition-matched-banner')).toBeVisible();
+
+  // Exercise Compare Base UI Select, Swap, Tooltip, and sortable delta tables
+  await page.getByRole('combobox', { name: 'Select after candidate snapshot' }).click();
+  await expect(page.getByRole('option', { name: /ShopApp v4\.18\.1-debug/ })).toBeVisible();
+  await page.getByRole('option', { name: /ShopApp v4\.18\.1-debug/ }).click();
+
+  await page.getByRole('button', { name: 'Swap Before and After snapshots' }).click();
+  const compareKpiInfo = page.getByRole('button', { name: 'About Jank Rate delta' });
+  await compareKpiInfo.hover();
+  await compareKpiInfo.focus();
+  await page
+    .getByRole('region', { name: 'Paired screen deltas' })
+    .getByRole('button', { name: 'Screen' })
+    .click();
 
   const violations = await page.evaluate(
     () => (window as unknown as { __cspViolations?: unknown[] }).__cspViolations ?? [],

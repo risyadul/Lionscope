@@ -5,10 +5,11 @@ import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
 import { createLionscopeServer } from '../../server/src/server.ts';
 import { FakeAdb } from '../../server/test/helpers/fakes.ts';
-import { buildSyntheticReportSnapshot } from './fixture/reportData.ts';
+import { buildSyntheticAfterReportSnapshot, buildSyntheticReportSnapshot } from './fixture/reportData.ts';
 
 const dashboardDist = fileURLToPath(new URL('../dist', import.meta.url));
 const reportId = process.argv[2] || 'rpt_m1770000_a1b2c3d4';
+const afterReportId = process.argv[3] || 'rpt_m1770001_e5f6a7b8';
 
 const tempDir = await mkdtemp(path.join(tmpdir(), 'lionscope-csp-report-'));
 const reportsDir = path.join(tempDir, 'reports');
@@ -24,6 +25,12 @@ await server.reports.save(
   buildSyntheticReportSnapshot({
     id: reportId,
     title: 'ShopApp v4.18.0-debug — Checkout & Feed Profiling',
+  }),
+);
+await server.reports.save(
+  buildSyntheticAfterReportSnapshot({
+    id: afterReportId,
+    title: 'ShopApp v4.18.1-debug — Post-Optimization',
   }),
 );
 
