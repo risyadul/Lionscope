@@ -10,7 +10,8 @@ Network (Requests and Mocks), Storage (databases and preferences), and Device. N
 for their own workflows, while Profiler's tabs should focus on performance analysis; a request selected on the
 timeline must still lead to that request's details.
 
-Amended 2026-12-11 ([ADR 0006](0006-reports-performance-dashboard.md)): Reports is a separate page at `/reports`, not a workspace in the Profiler view switch.
+Amended 2026-12-11 ([ADR 0006](0006-reports-performance-dashboard.md)): Reports is a separate page at
+`/reports`, not a workspace in the Profiler view switch.
 
 ## Navigation and context
 

@@ -29,8 +29,9 @@ timings can be compared directly.
 Lionscope answers "what is happening right now" well, but not "which screen was slow in that session, by how
 much, why, and did my change fix it". The live data cannot answer it:
 
-- Everything lives in memory for a 10-minute window (`BUFFER_WINDOW_MS`), and a new profiling session wipes it.
-  A 14-minute session already loses its first minutes.
+- Visits, spans, and sample streams use an in-memory 10-minute window (`BUFFER_WINDOW_MS`), and a new profiling
+  session wipes them (a 14-minute session already loses its first minutes); app startups and transaction failures
+  are kept for the whole session, but still only in memory.
 - The app version, build type, and network type are not captured, so two sessions cannot be called comparable.
 - The open Report stack (#141–#146, epic #134) snapshots that 10-minute window on demand, inside the Profiler
   shell (`?view=report`), with an editorial look the owner has dropped.
@@ -48,14 +49,15 @@ first; every claim is labelled **MEASURED** or **SUSPECTED**; traces, flame grap
 **Show details**.
 
 We do not continue #141–#146 as they are. Their UI-agnostic parts are ported where they fit (see
-[What happens to #141–#146](#what-happens-to-141146)); the data model, storage model, and UI are redesigned.
+[What happens to #141–#146 and issues #134–#140](#what-happens-to-141146-and-issues-134140)); the data model,
+storage model, and UI are redesigned.
 
 ### Owner decisions (2026-12-11)
 
 1. Every profiling session is recorded automatically, within the bounds in [Data model](#data-model); the
    oldest unkept sessions are removed first.
 2. #141–#146 are closed and their useful parts are ported with credit (see
-   [What happens to #141–#146](#what-happens-to-141146)).
+   [What happens to #141–#146 and issues #134–#140](#what-happens-to-141146-and-issues-134140)).
 3. The plan is approved as ADR 0006 with epic #147 and one issue per PR (#148–#157).
 4. Release #91 (Timeline 21: release the plugin and SDK together) is held until Reports (#147, ADR 0006) ships.
 
@@ -194,7 +196,7 @@ one typed record, so a crash loses at most the last line.
 - **Empty and partial states:** "Not available yet" for missing metrics, "Not enough data" for small samples,
   "Not comparable" with the reason. Never invent numbers.
 
-## What happens to #141–#146
+## What happens to #141–#146 and issues #134–#140
 
 | PR             | Fate                                                                                                  |
 | -------------- | ----------------------------------------------------------------------------------------------------- |
@@ -213,18 +215,18 @@ switch. [GLOSSARY.md](../../GLOSSARY.md) gets Recorded session, MEASURED, SUSPEC
 
 Each PR corresponds to one issue under epic #147:
 
-| #   | Issue | PR                                                                                                     | Depends on                             |
-| --- | ----- | ------------------------------------------------------------------------------------------------------ | -------------------------------------- |
-| R0  | #148  | docs: ADR 0006, ADR 0002 amendment, glossary                                                           | —                                      |
-| R1  | #149  | protocol: `RecordedSessionV1` types, bounds, validator, privacy redaction                              | R0 (#148)                              |
-| R2  | #150  | protocol: analysis (per-screen stats, status, findings, MEASURED/SUSPECTED, comparability, comparison) | R1 (#149)                              |
-| R3  | #151  | server: app metadata probe + session recorder + bounds + interrupted recovery                          | R1 (#149)                              |
-| R4  | #152  | server: session store + `/api/reports/*` + `/reports` route + detail capture                           | R3 (#151)                              |
-| R5  | #153  | dashboard: Reports entry, shell (sidebar, header, variable bar), tokens dark + light, UI kit           | R0 (#148), light-theme mockup approved |
-| R6  | #154  | dashboard: Overview                                                                                    | R2 (#150), R4 (#152), R5 (#153)        |
-| R7  | #155  | dashboard: Screens + Show details (flame port)                                                         | R6 (#154)                              |
-| R8  | #156  | dashboard: Sessions + Compare                                                                          | R6 (#154)                              |
-| R9  | #157  | docs + polish: `docs/features/reports.md`, Profiler link, Playwright widths, CHANGELOG                 | R7 (#155), R8 (#156)                   |
+| #   | Issue | PR                                                                                                                                                                                          | Depends on                             |
+| --- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| R0  | #148  | docs: ADR 0006, ADR 0002 amendment, glossary                                                                                                                                                | —                                      |
+| R1  | #149  | protocol: `RecordedSessionV1` types, bounds, validator, privacy redaction                                                                                                                   | R0 (#148)                              |
+| R2  | #150  | protocol: analysis (per-screen stats, status, findings, MEASURED/SUSPECTED, comparability, comparison)                                                                                      | R1 (#149)                              |
+| R3  | #151  | server: app metadata probe (reuses `isDebuggablePackage` in `server/src/device/inspectLinks.ts` for `debuggable` from `dumpsys package`) + session recorder + bounds + interrupted recovery | R1 (#149)                              |
+| R4  | #152  | server: session store + `/api/reports/*` + `/reports` route + detail capture                                                                                                                | R3 (#151)                              |
+| R5  | #153  | dashboard: Reports entry, shell (sidebar, header, variable bar), tokens dark + light, UI kit                                                                                                | R0 (#148), light-theme mockup approved |
+| R6  | #154  | dashboard: Overview                                                                                                                                                                         | R2 (#150), R4 (#152), R5 (#153)        |
+| R7  | #155  | dashboard: Screens + Show details (flame port)                                                                                                                                              | R6 (#154)                              |
+| R8  | #156  | dashboard: Sessions + Compare                                                                                                                                                               | R6 (#154)                              |
+| R9  | #157  | docs + polish: `docs/features/reports.md`, Profiler link, Playwright widths, CHANGELOG                                                                                                      | R7 (#155), R8 (#156)                   |
 
 R2 ∥ R3 and R7 ∥ R8 can run in parallel. Implementation by Antigravity workers, review by a separate Claude
 worker, at most 2 fix rounds before it comes back to the owner. Release #91 (Timeline 21) is held until Reports

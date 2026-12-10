@@ -4,14 +4,13 @@ status: accepted
 
 # Record per-screen timelines with build-time instrumentation
 
-Accepted 2026-12-05 (drafted 2026-12-04; revised 2026-12-05 with the owner's decisions). Implemented on `main` through
-PRs 1–20, P1, and P2; the coordinated release (`#91`, PR 21) is held until Reports
-(`#147`, [ADR 0006](0006-reports-performance-dashboard.md)) ships. Two spikes ran outside the repository on emulators:
-an instrumentation spike (Gradle plugin, SDK
-recorder, overhead) and a server spike (Perfetto, protocol, stores, MCP), with a Perfetto follow-up on API 29
-and 30 emulators. Two further analyses informed this revision: a runtime JVMTI agent spike and an independent
-second opinion on plugin against agent. This decision extends
-[ADR 0002](0002-organize-navigation-by-debugging-workflow.md) (where the new views live) and
+Accepted 2026-12-05 (drafted 2026-12-04; revised 2026-12-05 with the owner's decisions). Implemented on `main`
+through PRs 1–20, P1, and P2; the coordinated release (`#91`, PR 21) is held until Reports (`#147`,
+[ADR 0006](0006-reports-performance-dashboard.md)) ships. Two spikes ran outside the repository on emulators:
+an instrumentation spike (Gradle plugin, SDK recorder, overhead) and a server spike (Perfetto, protocol,
+stores, MCP), with a Perfetto follow-up on API 29 and 30 emulators. Two further analyses informed this
+revision: a runtime JVMTI agent spike and an independent second opinion on plugin against agent. This decision
+extends [ADR 0002](0002-organize-navigation-by-debugging-workflow.md) (where the new views live) and
 [ADR 0004](0004-enable-permissions-by-default-with-live-settings.md) (network bodies and permissions). One
 question remains open: Perfetto CPU sampling with `traced_perf` (see [Open questions](#open-questions)).
 
