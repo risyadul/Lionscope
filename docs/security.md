@@ -191,3 +191,13 @@ CLI clients send no Origin. The server validates and serializes updates, persist
 then changes enforcement and broadcasts state. The SDK receives existing version-gated config messages; no
 server restart or link replacement is needed. Requests already executing may finish; disabling permission
 does not undo a mutation. See [Configuration](configuration.md#permissions).
+
+## Session recording
+
+Automatic session recording under `${LIONSCOPE_STATE_DIR:-~/.lionscope}/reports/sessions/` is enabled by
+default and can be disabled per port with `--disable-session-recording` or per run with
+`LIONSCOPE_RECORD_SESSIONS=0`. Recording directories use `0700` permissions, session and setting files
+(`<sessionId>.meta.json`, `<sessionId>.jsonl`, `<port>.recorder.json`) use `0600`, and file writes enforce
+symlink-safe creation flags. Recordings omit HTTP bodies and headers, Storage values, Logcat text, and raw
+stack traces; URLs are sanitized and SQL strings are stored only as parameterized templates when Storage reads
+are enabled. See [Configuration](configuration.md#session-recording).

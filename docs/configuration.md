@@ -1,19 +1,21 @@
 # Configuration
 
-| Flag                       | Env var                     | Default        | Purpose                                                                    |
-| -------------------------- | --------------------------- | -------------- | -------------------------------------------------------------------------- |
-| `--foreground`             |                             | off            | Run the server in this terminal rather than starting a background instance |
-| `--port <port>`            | `LIONSCOPE_PORT`            | `8701`         | Dashboard HTTP + WebSocket port                                            |
-| `--device-port <port>`     | `LIONSCOPE_DEVICE_PORT`     | `8700`         | SDK gateway (TCP, NDJSON); reached via `adb reverse`                       |
-| `--adb <path>`             | `LIONSCOPE_ADB`             | auto           | Path to the `adb` binary                                                   |
-|                            | `LIONSCOPE_FFMPEG`          | auto           | Path to `ffmpeg` for host-side emulator H.264 encoding                     |
-|                            | `LIONSCOPE_TRACE_PROCESSOR` | auto           | Path to `trace_processor_shell` (skips cache and confirmed download)       |
-| `--disable-device-control` |                             | enabled        | Disable agent device control; dashboard device controls are independent    |
-| `--disable-network-bodies` |                             | enabled        | Hide captured body text from agents; dashboard capture is independent      |
-| `--disable-storage-read`   |                             | enabled        | Disable Storage reads and writes in dashboard and tools                    |
-| `--disable-storage-write`  |                             | enabled        | Keep Storage read-only, including SQL tools                                |
-|                            | `LIONSCOPE_DASHBOARD_DIR`   | auto           | Built dashboard to serve                                                   |
-|                            | `LIONSCOPE_STATE_DIR`       | `~/.lionscope` | Private background state and operational log directory                     |
+| Flag                          | Env var                       | Default        | Purpose                                                                    |
+| ----------------------------- | ----------------------------- | -------------- | -------------------------------------------------------------------------- |
+| `--foreground`                |                               | off            | Run the server in this terminal rather than starting a background instance |
+| `--port <port>`               | `LIONSCOPE_PORT`              | `8701`         | Dashboard HTTP + WebSocket port                                            |
+| `--device-port <port>`        | `LIONSCOPE_DEVICE_PORT`       | `8700`         | SDK gateway (TCP, NDJSON); reached via `adb reverse`                       |
+| `--adb <path>`                | `LIONSCOPE_ADB`               | auto           | Path to the `adb` binary                                                   |
+|                               | `LIONSCOPE_FFMPEG`            | auto           | Path to `ffmpeg` for host-side emulator H.264 encoding                     |
+|                               | `LIONSCOPE_TRACE_PROCESSOR`   | auto           | Path to `trace_processor_shell` (skips cache and confirmed download)       |
+| `--disable-device-control`    |                               | enabled        | Disable agent device control; dashboard device controls are independent    |
+| `--disable-network-bodies`    |                               | enabled        | Hide captured body text from agents; dashboard capture is independent      |
+| `--disable-storage-read`      |                               | enabled        | Disable Storage reads and writes in dashboard and tools                    |
+| `--disable-storage-write`     |                               | enabled        | Keep Storage read-only, including SQL tools                                |
+| `--disable-session-recording` | `LIONSCOPE_RECORD_SESSIONS=0` | enabled        | Disable automatic JSONL session recording (`reports/sessions/`)            |
+| `--allow-session-recording`   | `LIONSCOPE_RECORD_SESSIONS=1` | enabled        | Re-enable automatic JSONL session recording                                |
+|                               | `LIONSCOPE_DASHBOARD_DIR`     | auto           | Built dashboard to serve                                                   |
+|                               | `LIONSCOPE_STATE_DIR`         | `~/.lionscope` | Private background state and operational log directory                     |
 
 Flags win over environment variables. Without `LIONSCOPE_DASHBOARD_DIR`, the server serves the dashboard that
 ships next to it in the npm package, or `dashboard/dist` in a clone. Without `LIONSCOPE_FFMPEG`, the server
@@ -90,3 +92,15 @@ CLI lifecycle control of that instance.
 
 Development scripts (`npm run dev`, `npm run lionscope`) retain foreground behavior. `lionscope mcp` continues
 using stdio, and a server it creates in-process still stops when that MCP client disconnects.
+
+## Session recording
+
+Automatic session recording is enabled by default for every profiling session. Recordings are written as
+append-only JSONL with a sidecar metadata file under `${LIONSCOPE_STATE_DIR:-~/.lionscope}/reports/sessions/`
+(`<sessionId>.jsonl` and `<sessionId>.meta.json`), using private permissions (`0700` directory, `0600` files).
+
+- **Persistent port setting**: `--disable-session-recording` and `--allow-session-recording` persist `{ "enabled": <boolean> }` in `${LIONSCOPE_STATE_DIR:-~/.lionscope}/<port>.recorder.json` (`0600`). Passing either flag when a server is already running on `--port` with a different effective setting exits with an error; stop the running server before changing session recording.
+- **Single-run override**: `LIONSCOPE_RECORD_SESSIONS=0` or `LIONSCOPE_RECORD_SESSIONS=1` overrides recording for that server launch only without updating `<port>.recorder.json`. Explicit CLI flags override the environment variable.
+- **Per-session bounds**: Each recorded session is capped at `10,000` visits, `720` ten-second buckets, `100` distinct screens, `8 MiB` total file size, and a `4 MiB` sub-budget for per-screen `detail` records so detail updates cannot starve `visit` or `bucket` records. Oversized lines, full async queues (`2,048` entries), and reached limits emit explicit R1 truncation markers (such as `max_detail_bytes`, `max_line_bytes`, and `write_queue_overflow`).
+- **Store retention and notices**: The session directory is bounded to `30` sessions and `256 MiB`, evicting the oldest unkept sessions first and never deleting sessions marked kept. When kept-only sessions fill the store, Lionscope stops recording new sessions and surfaces a visible `reports_store_full` notice on dashboard clients and `status` output. Write failures emit a rate-limited `reports_write_error` notice and never block or abort profiling sessions. On startup, unfinished sessions are marked `interrupted` and trailing partial JSONL lines are tolerated during reads.
+- **Recorded vs omitted data**: Recordings include app metadata (`versionName`, `versionCode`, debuggable flag from `dumpsys package`, network type from `dumpsys connectivity`), visit timing/breakdown metrics, 10 s resource/frame/stall buckets, startup metrics, and top slowest/near-median per-screen detail references. HTTP bodies and headers, Storage values, Logcat lines, and raw stack traces are never written; URLs and SQL templates respect live network-body and Storage-read permissions.
