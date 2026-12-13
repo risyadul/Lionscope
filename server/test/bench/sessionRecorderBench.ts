@@ -8,6 +8,7 @@ import { DEFAULT_SDK_OPTIONS, type ClockAnchor, type ScreenRef, type SdkSpan } f
 import {
   parseRecordedSessionHeader,
   parseRecordedSessionJsonl,
+  aggregateTruncationMarkers,
   parseRecordedSessionObject,
 } from '@lionscope/protocol/reports';
 import { SessionRecorder, type RecorderSessionSource } from '../../src/reports/sessionRecorder.ts';
@@ -22,6 +23,18 @@ export interface BenchmarkConfig {
   durationMs: number;
   /** Yield with `setImmediate` every N visits (`0` runs synchronously in a tight burst). */
   yieldEveryVisits: number;
+  /**
+   * At each yield, wait until the recorder's work queue is empty before producing more visits. This makes
+   * the recorded output independent of CPU contention (the recorder intentionally drops visits with a
+   * `write_queue_overflow` marker when its bounded queue falls behind), so tests can assert exact counts.
+   */
+  drainQueueAtYield?: boolean;
+}
+
+export interface TruncationSummary {
+  reason: string;
+  count: number;
+  dropped: number;
 }
 
 export interface RunMetrics {
@@ -38,6 +51,10 @@ export interface RunMetrics {
   recordedBuckets: number | null;
   recordedDetails: number | null;
   truncationsCount: number | null;
+  /** Truncation markers grouped by reason, so a failing count explains itself. */
+  truncations: TruncationSummary[] | null;
+  /** Times the producer waited for the recorder's queue to drain (only with `drainQueueAtYield`). */
+  queueDrainWaits: number;
   jsonlBytes: number | null;
   metaBytes: number | null;
   validated: boolean | null;
@@ -165,6 +182,7 @@ async function runSinglePass(config: BenchmarkConfig, recorderEnabled: boolean):
   const cpuBefore = process.cpuUsage();
   const wallBefore = performance.now();
   const transitionBlocksMs: number[] = [];
+  let queueDrainWaits = 0;
 
   try {
     // 2 startups (cold at 0 ms, warm at 300 s)
@@ -312,6 +330,10 @@ async function runSinglePass(config: BenchmarkConfig, recorderEnabled: boolean):
 
       if (config.yieldEveryVisits > 0 && (v + 1) % config.yieldEveryVisits === 0) {
         await new Promise<void>((resolve) => setImmediate(resolve));
+        while (config.drainQueueAtYield && recorder && recorder.diagnostics().pendingWorkCount > 0) {
+          queueDrainWaits += 1;
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
       }
     }
 
@@ -328,6 +350,7 @@ async function runSinglePass(config: BenchmarkConfig, recorderEnabled: boolean):
     let recordedBuckets: number | null = null;
     let recordedDetails: number | null = null;
     let truncationsCount: number | null = null;
+    let truncations: TruncationSummary[] | null = null;
     let jsonlBytes: number | null = null;
     let metaBytes: number | null = null;
     let validated: boolean | null = null;
@@ -359,6 +382,11 @@ async function runSinglePass(config: BenchmarkConfig, recorderEnabled: boolean):
           recordedBuckets = combined.value.buckets.length;
           recordedDetails = combined.value.details.length;
           truncationsCount = combined.value.truncations.length;
+          truncations = aggregateTruncationMarkers(combined.value.truncations).map((group) => ({
+            reason: group.reason,
+            count: group.count,
+            dropped: group.totalDropped,
+          }));
         }
       }
     }
@@ -377,6 +405,8 @@ async function runSinglePass(config: BenchmarkConfig, recorderEnabled: boolean):
       recordedBuckets,
       recordedDetails,
       truncationsCount,
+      truncations,
+      queueDrainWaits,
       jsonlBytes,
       metaBytes,
       validated,
@@ -400,6 +430,7 @@ export async function runSessionRecorderBenchmark(
     screens: partial.screens ?? 20,
     durationMs: partial.durationMs ?? 600_000,
     yieldEveryVisits: partial.yieldEveryVisits ?? 25,
+    drainQueueAtYield: partial.drainQueueAtYield ?? false,
   };
 
   // Warm up V8 JIT cleanly on a small session before measuring.
