@@ -19,6 +19,7 @@ import {
   MAX_DETAIL_RECORD_BYTES,
   MAX_DETAIL_SPANS_PER_VISIT,
   MAX_DETAIL_VISITS_PER_SCREEN,
+  MAX_RECORDER_OPEN_VISIT_BUCKETS,
   MAX_RECORDER_QUEUE_ENTRIES,
   MAX_RECORDED_SESSION_ID_CHARS,
   MAX_SESSION_ANRS,
@@ -299,6 +300,8 @@ describe('@lionscope/protocol/reports CSP and package contract', () => {
       maxDetailLabels: MAX_DETAIL_LABELS,
       maxDetailLibraries: MAX_DETAIL_LIBRARIES,
       maxDetailRecordBytes: MAX_DETAIL_RECORD_BYTES,
+      maxRecorderQueueEntries: MAX_RECORDER_QUEUE_ENTRIES,
+      maxRecorderOpenVisitBuckets: MAX_RECORDER_OPEN_VISIT_BUCKETS,
       maxTitleChars: MAX_SESSION_TITLE_CHARS,
       maxLabelChars: MAX_SESSION_LABEL_CHARS,
       maxScreenKeyChars: MAX_SESSION_SCREEN_KEY_CHARS,
@@ -443,6 +446,7 @@ describe('bounds enforcement and truncation markers', () => {
       max_detail_method_stats: MAX_DETAIL_METHOD_STATS_ROWS,
       max_line_bytes: MAX_SESSION_JSONL_LINE_BYTES,
       write_queue_overflow: MAX_RECORDER_QUEUE_ENTRIES,
+      late_spans_dropped: MAX_RECORDER_OPEN_VISIT_BUCKETS,
       store_full_kept_sessions: MAX_STORED_SESSIONS,
     };
 
