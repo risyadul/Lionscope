@@ -349,6 +349,22 @@ describe('golden fixture and round-trip serialization', () => {
       parallelMs: 180,
       confidence: 'approximate',
     });
+    expect(parsed.value.visits[0]?.breakdown.main_thread).toEqual({
+      waitingMs: 310,
+      parallelMs: 0,
+      confidence: 'approximate',
+    });
+    expect(parsed.value.details[0]?.spans[3]).toMatchObject({
+      id: 104,
+      attribution: 'main_thread',
+      confidence: 'approximate',
+      durationMs: 310,
+    });
+    expect(parsed.value.visits[1]?.breakdown.main_thread).toEqual({
+      waitingMs: 190,
+      parallelMs: 0,
+      confidence: 'measured',
+    });
     expect(parsed.value.startups).toHaveLength(1);
     expect(parsed.value.buckets).toHaveLength(2);
     expect(parsed.value.details).toHaveLength(2);

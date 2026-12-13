@@ -122,19 +122,22 @@ export type VisitAttribution = (typeof VISIT_ATTRIBUTIONS)[number] & SpanAttribu
  * Per-category timing breakdown for one screen visit.
  *
  * Attribution rule (ADR 0006 §4–§5):
- * - `waitingMs` counts ONLY causally attributed spans (`visitAttribution: 'causal'`) on the
- *   visit's waiting path; off-path and interval-attributed spans (`main_thread` / `during_visit`)
- *   never contribute to `waitingMs`.
- * - `parallelMs` counts off-waiting-path and interval-attributed overlapping work in this category.
- * - `confidence` is `'measured'` ONLY when every contributing span in this entry is `'measured'`;
- *   otherwise it MUST be `'approximate'`.
+ * - `waitingMs` counts the visit's own work on the waiting path: both causally attributed spans
+ *   (`visitAttribution: 'causal'`) and main-thread interval-attributed spans
+ *   (`visitAttribution: 'main_thread'`, per ADR 0005 / `screenSummary.ts`). Background
+ *   interval-attributed (`during_visit`) and off-waiting-path spans never contribute to `waitingMs`.
+ * - `parallelMs` counts off-waiting-path and background interval-attributed (`during_visit`)
+ *   overlapping work in this category.
+ * - `confidence` is `'measured'` ONLY when every contributing span in this entry is `'measured'`
+ *   and causally attributed (`visitAttribution: 'causal'`); any `main_thread` (interval-attributed)
+ *   or approximate span requires `'approximate'`.
  */
 export interface VisitBreakdownEntry {
-  /** Time on the waiting path from causal spans attributed to this category (ms). */
+  /** Time on the waiting path from `causal` and `main_thread` spans in this category (ms). */
   waitingMs: number;
-  /** Overlapping / interval-attributed / off-waiting-path time in this category (ms). */
+  /** Overlapping background (`during_visit`) or off-waiting-path time in this category (ms). */
   parallelMs: number;
-  /** `'measured'` only when every contributing span is measured; otherwise `'approximate'`. */
+  /** `'measured'` only when every contributing span is measured causal work; otherwise `'approximate'`. */
   confidence: BreakdownConfidence;
 }
 

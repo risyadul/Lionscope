@@ -112,9 +112,10 @@ one typed record, so a crash loses at most the last line.
     `durationMs`, `ongoing`, frames (total, late, frozen), stalls (`count`, `blockedMs`), and a **breakdown**:
     time on the waiting path per category (API, DB, inflate, main thread, image, third-party SDK, other), plus
     parallel time per category. Each category carries `confidence` (`measured` / `approximate`) from the existing
-    span fields: `waitingMs` counts only causal (`visitAttribution: causal`) spans on the waiting path while
-    off-path and interval-attributed spans go to `parallelMs`, and `confidence` is `measured` only when every
-    contributing span is `measured`, otherwise `approximate`.
+    span fields: `waitingMs` counts `causal` and `main_thread` spans on the waiting path (both are the visit's
+    own work blocking readiness per ADR 0005) while off-path and `during_visit` spans go to `parallelMs`, and
+    `confidence` is `measured` only when every contributing span is `measured` and `causal`, otherwise
+    `approximate`.
   - `startup`: type (cold / warm / hot), `ttidMs`, `ttfdMs`, source, phases.
   - `bucket` (every 10 s): frames total/late/frozen, CPU % (mean, max), memory PSS (max), stall count, current
     screen.
