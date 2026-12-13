@@ -203,3 +203,21 @@ Recordings never write HTTP bodies or headers (even when network bodies are enab
 text, or raw stack traces; URLs are redacted to sanitized `host/path/{id}` templates without query strings or
 credentials, and `db`/SQL span labels are masked (`[hidden: storage read disabled]`) whenever Storage read
 permission is disabled. See [Configuration](configuration.md#session-recording).
+
+The Reports HTTP API (`/api/reports/sessions`, `/api/reports/sessions/:id`,
+`/api/reports/sessions/:id/visits/:visitId/detail`, `/api/reports/sessions/:id/export`, and `/api/reports/import`)
+requires an exact loopback `Host`/port (`localhost`, `127.0.0.1`, or `[::1]` at the server's own port), refuses
+`Sec-Fetch-Site: cross-site` and foreign `Origin` headers, and responds with `Cache-Control: no-store` and
+`Cross-Origin-Resource-Policy: same-origin`. Mutations (`POST`, `PATCH`, `DELETE`) require
+`X-Lionscope-Report: 1`; JSON mutations (`PATCH`, `POST /api/reports/import`) also require
+`Content-Type: application/json`, enforce streaming body caps (`64 KiB` metadata patches, `8 MiB` session imports
+returning `413` with `Connection: close`), and time out stalled request bodies after `10 s` (`408`). Session IDs
+are decoded and validated against `RECORDED_SESSION_ID_PATTERN` with strict directory containment; store reads and
+writes enforce `0700`/`0600` permissions, `O_NOFOLLOW`, and atomic exclusive `.tmp` + `rename` writes, and export
+filenames are sanitized before setting `Content-Disposition`. Imported single-JSON `RecordedSessionV1` files are
+validated against the R1 schema, bounds, and privacy checks, assigned a fresh server session ID (normalizing
+`status: "recording"` to `"interrupted"`), and checked against the `30`-session / `256 MiB` retention quota. The
+session currently recording is strictly read-only (`GET` and `POST .../export` succeed without mutating it; `PATCH`,
+`DELETE`, and quota eviction never modify or delete active or kept sessions). The `/reports` route serves
+`reports.html` under the dashboard CSP once built and returns a clean `404` (without SPA fallback to `index.html` or
+directory listing) when absent.
