@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DEFAULT_SDK_OPTIONS } from '@lionscope/protocol';
 import {
@@ -20,9 +20,35 @@ import {
   type RecordedVisitRecord,
 } from '@lionscope/protocol/reports';
 import { CONTENT_SECURITY_POLICY, applySecurityHeaders } from '../../server/src/http/securityHeaders.ts';
-import { handleReportsHttp, handlesReportsPath } from '../../server/src/http/reports.ts';
 import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 import { RecordedSessionStore } from '../../server/src/reports/sessionStore.ts';
+
+interface ReportsHttpModule {
+  handlesReportsPath: (pathname: string) => boolean;
+  handleReportsHttp: (
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+    options: {
+      port: number;
+      allowedOrigins: () => ReadonlySet<string>;
+      store: RecordedSessionStore;
+      recorderStatus?: () => {
+        enabled: boolean;
+        recording: boolean;
+        activeSessionId: string | null;
+        notice: null;
+      };
+    },
+  ) => Promise<void>;
+}
+
+async function loadReportsHttp(): Promise<ReportsHttpModule> {
+  const target = pathToFileURL(
+    fileURLToPath(new URL('../../server/src/http/reports.ts', import.meta.url)),
+  ).href;
+  return (await import(/* @vite-ignore */ target)) as ReportsHttpModule;
+}
 
 const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
 const shotsDir = process.env.LIONSCOPE_OVERVIEW_SHOTS_DIR?.trim() || null;
@@ -388,6 +414,7 @@ async function startRealReportsServer(
     writeSessionToStore(sessionsDir, session);
   }
 
+  const { handleReportsHttp, handlesReportsPath } = await loadReportsHttp();
   const store = new RecordedSessionStore({
     dir: sessionsDir,
     activeSessionId: () => activeSessionId,
@@ -407,6 +434,7 @@ async function startRealReportsServer(
           enabled: true,
           recording: activeSessionId !== null,
           activeSessionId,
+          notice: null,
         }),
       });
       return;
