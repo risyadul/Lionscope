@@ -1,0 +1,312 @@
+import { request } from 'node:http';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { DEFAULT_SDK_OPTIONS } from '@lionscope/protocol';
+import {
+  RECORDED_SESSION_SCHEMA_VERSION,
+  serializeRecordedSessionJsonl,
+  type RecordedSessionHeader,
+  type RecordedSessionV1,
+} from '@lionscope/protocol/reports';
+import { createLionscopeServer, type LionscopeServer } from '../../src/server.ts';
+import { noEmulatorHost } from './emulators.ts';
+import { FakeAdb, FakeDevice, fixture } from './fakes.ts';
+import type { Client, RawResponse } from './net.ts';
+
+export const PKG = 'com.example.shop';
+export const SCREEN_KEY = `activity:${PKG}.CatalogActivity:Catalog`;
+
+export function makeHeader(overrides: Partial<RecordedSessionHeader> = {}): RecordedSessionHeader {
+  return {
+    type: 'header',
+    id: 'ses_http_01',
+    schemaVersion: RECORDED_SESSION_SCHEMA_VERSION,
+    startedAt: 1_765_620_000_000,
+    endedAt: 1_765_620_060_000,
+    status: 'complete',
+    title: 'Catalog release check: v2/beta',
+    kept: false,
+    app: {
+      packageName: PKG,
+      versionName: '2.4.0',
+      versionCode: 20_400,
+      debuggable: true,
+      sdkVersion: '0.14.0',
+      sdkOptions: { ...DEFAULT_SDK_OPTIONS },
+    },
+    device: {
+      model: 'Pixel 9a',
+      apiLevel: 35,
+      emulator: true,
+      renderer: 'host',
+      refreshRateHz: 60,
+      cores: 8,
+    },
+    network: { type: 'wifi', mocksActive: false },
+    privacy: { storageRead: true, networkBodies: false },
+    ...overrides,
+  };
+}
+
+export function makeSession(overrides: Partial<RecordedSessionV1> = {}): RecordedSessionV1 {
+  return {
+    header: makeHeader(),
+    visits: [
+      {
+        type: 'visit',
+        visitId: 1,
+        screenKey: SCREEN_KEY,
+        label: 'Catalog',
+        enterMs: 200,
+        exitMs: 1_450,
+        timeToReadyMs: 1_250,
+        timeToReadyConfidence: 'measured',
+        durationMs: 1_250,
+        ongoing: false,
+        frames: { total: 60, late: 3, frozen: 0 },
+        stalls: { count: 0, blockedMs: 0 },
+        breakdown: {
+          api: { waitingMs: 820, parallelMs: 0, confidence: 'measured' },
+        },
+      },
+      {
+        type: 'visit',
+        visitId: 2,
+        screenKey: SCREEN_KEY,
+        label: 'Catalog',
+        enterMs: 2_000,
+        exitMs: 2_900,
+        timeToReadyMs: 650,
+        timeToReadyConfidence: 'measured',
+        durationMs: 900,
+        ongoing: false,
+        frames: { total: 50, late: 0, frozen: 0 },
+        stalls: { count: 0, blockedMs: 0 },
+        breakdown: {
+          api: { waitingMs: 300, parallelMs: 0, confidence: 'measured' },
+        },
+      },
+    ],
+    startups: [
+      {
+        type: 'startup',
+        atMs: 0,
+        launchType: 'cold',
+        ttidMs: 540,
+        ttfdMs: 920,
+        source: 'sdk',
+        phases: [{ kind: 'process_init', startMs: 0, durationMs: 120 }],
+      },
+    ],
+    buckets: [
+      {
+        type: 'bucket',
+        atMs: 0,
+        frames: { total: 400, late: 3, frozen: 0 },
+        cpuPercent: { mean: 22, max: 48 },
+        memoryPssKbMax: 162_000,
+        stallCount: 0,
+        screen: SCREEN_KEY,
+      },
+    ],
+    details: [
+      {
+        type: 'detail',
+        visitId: 1,
+        screenKey: SCREEN_KEY,
+        slot: 'slowest',
+        labels: ['GET api.example.com/v1/catalog/{id}'],
+        libraries: ['com.squareup.okhttp3:okhttp'],
+        spans: [
+          {
+            id: 1,
+            parent: null,
+            kind: 'api',
+            nameIdx: 0,
+            libIdx: 0,
+            thread: 'main',
+            startOffsetMs: 15,
+            durationMs: 820,
+            selfMs: 820,
+            attribution: 'causal',
+            confidence: 'measured',
+          },
+        ],
+        spansTruncated: false,
+        methodStats: null,
+      },
+    ],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+    ...overrides,
+  };
+}
+
+export function writeSession(dir: string, session: RecordedSessionV1): void {
+  writeFileSync(path.join(dir, `${session.header.id}.jsonl`), serializeRecordedSessionJsonl(session), {
+    mode: 0o600,
+  });
+  writeFileSync(path.join(dir, `${session.header.id}.meta.json`), `${JSON.stringify(session.header)}\n`, {
+    mode: 0o600,
+  });
+}
+
+export function sendBodyRequest(
+  port: number,
+  rawPath: string,
+  method: string,
+  headers: Record<string, string>,
+  body?: string,
+  ignoreWriteReset = false,
+): Promise<RawResponse> {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path: rawPath, method, headers }, (res) => {
+      let chunks = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => (chunks += chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: chunks }));
+    });
+    req.on('error', (error: NodeJS.ErrnoException) => {
+      if (ignoreWriteReset && (error.code === 'ECONNRESET' || error.code === 'EPIPE')) return;
+      reject(error);
+    });
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
+
+export function sendChunkedOversize(
+  port: number,
+  rawPath: string,
+  headers: Record<string, string>,
+): Promise<RawResponse> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const req = request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: rawPath,
+        method: 'POST',
+        headers: { ...headers, 'Transfer-Encoding': 'chunked' },
+      },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (body += chunk));
+        res.on('end', () => {
+          if (settled) return;
+          settled = true;
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, body });
+        });
+      },
+    );
+    req.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ECONNRESET' || error.code === 'EPIPE') return;
+      if (!settled) {
+        settled = true;
+        reject(error);
+      }
+    });
+    const chunk = 'a'.repeat(512 * 1024);
+    for (let i = 0; i < 18; i += 1) {
+      if (req.destroyed) break;
+      req.write(chunk);
+    }
+    req.end();
+  });
+}
+
+export function sendSlowTimedOutBody(
+  port: number,
+  rawPath: string,
+  headers: Record<string, string>,
+): Promise<RawResponse> {
+  return new Promise((resolve) => {
+    const req = request({ host: '127.0.0.1', port, path: rawPath, method: 'POST', headers }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => (body += chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+    });
+    req.on('error', () => undefined);
+    req.write('{"partial":');
+    // Never call req.end() — let the server trigger its body timeout cleanly.
+  });
+}
+
+export interface ReportsHttpServerHandle {
+  port: number;
+  reportsDir: string;
+  tmpDir: string;
+  server: LionscopeServer;
+}
+
+export function createReportsHttpHarness() {
+  let tmpDir: string | null = null;
+  let server: LionscopeServer | null = null;
+  const clients: Client[] = [];
+
+  function trackClient(client: Client): Client {
+    clients.push(client);
+    return client;
+  }
+
+  async function startServer(
+    opts: {
+      maxStoredSessions?: number;
+      maxStoreBytes?: number;
+      reportsBodyTimeoutMs?: number;
+    } = {},
+  ): Promise<ReportsHttpServerHandle> {
+    tmpDir = mkdtempSync(path.join(tmpdir(), 'lionscope-reports-http-'));
+    const dist = path.join(tmpDir, 'dist');
+    const reportsDir = path.join(tmpDir, 'reports', 'sessions');
+    mkdirSync(dist, { recursive: true });
+    mkdirSync(reportsDir, { recursive: true });
+    writeFileSync(path.join(dist, 'index.html'), '<!doctype html><title>Lionscope</title>');
+
+    const device = new FakeDevice();
+    const adb = new FakeAdb(
+      (args) => {
+        if (args[0] === 'devices') return fixture('adb-devices.txt');
+        if (args[2] === 'shell') {
+          const cmd = args[3] ?? '';
+          if (cmd === 'pm list packages') return `package:${PKG}\n`;
+          if (cmd === `dumpsys package ${PKG}`) return fixture('dumpsys-package-debuggable-api35.txt');
+          if (cmd === 'dumpsys connectivity') return fixture('dumpsys-connectivity-wifi-api35.txt');
+        }
+        return '';
+      },
+      (command) => device.handle(command),
+    );
+
+    server = createLionscopeServer({
+      port: 0,
+      devicePort: 0,
+      adb,
+      emulatorHost: noEmulatorHost(),
+      dashboardDir: dist,
+      reportsDir,
+      devicePollMs: 50,
+      sessionIntervals: { cpuMs: 50, framesMs: 50, memoryMs: 50, logFlushMs: 20 },
+      ...opts,
+    });
+    const { port } = await server.listen();
+    return { port, reportsDir, tmpDir, server };
+  }
+
+  async function cleanup(): Promise<void> {
+    for (const client of clients.splice(0)) client.close();
+    await server?.close();
+    server = null;
+    if (tmpDir) {
+      rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
+  }
+
+  return { startServer, trackClient, cleanup };
+}
