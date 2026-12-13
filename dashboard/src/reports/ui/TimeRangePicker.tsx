@@ -13,6 +13,8 @@ export interface TimeRangePickerProps {
   onChange: (next: TimeRangePreset) => void;
   durationMs?: number | null;
   disabled?: boolean;
+  /** Why the picker is disabled; read out with the label and shown as the native tooltip. */
+  disabledReason?: string;
   className?: string;
 }
 
@@ -45,6 +47,7 @@ export function TimeRangePicker({
   onChange,
   durationMs = null,
   disabled = false,
+  disabledReason,
   className,
 }: TimeRangePickerProps) {
   const [open, setOpen] = useState(false);
@@ -93,7 +96,8 @@ export function TimeRangePicker({
           ref={triggerRef}
           type="button"
           disabled={disabled}
-          aria-label={`Time range: ${presetLabel(effectiveValue, durationLabel)}`}
+          aria-label={`Time range: ${presetLabel(effectiveValue, durationLabel)}${disabled && disabledReason ? `. ${disabledReason}` : ''}`}
+          title={disabled ? disabledReason : undefined}
           className={className ? `r-ctl r-time-trigger ${className}` : 'r-ctl r-time-trigger'}
         >
           <Clock size={14} className="r-time-icon" aria-hidden="true" />

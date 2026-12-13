@@ -163,6 +163,8 @@ export function ReportsShell({
       : `Color theme: ${REPORTS_THEME_LABELS[themeMode]}. Switch to ${REPORTS_THEME_LABELS[nextTheme]}`;
 
   const variableItems = buildVariableBarItems(activeSession);
+  // Screens shows whole-session R2 analysis, so its range is fixed; Overview keeps its own choice.
+  const timeRangeLocked = route.menu === 'screens';
 
   return (
     <div className="r-shell">
@@ -213,10 +215,11 @@ export function ReportsShell({
           />
 
           <TimeRangePicker
-            value={timeRange}
+            value={timeRangeLocked ? 'whole' : timeRange}
             onChange={onTimeRangeChange}
             durationMs={activeSession?.durationMs ?? null}
-            disabled={activeSession === null}
+            disabled={activeSession === null || timeRangeLocked}
+            disabledReason={timeRangeLocked ? 'Screens always covers the whole session.' : undefined}
           />
 
           <button

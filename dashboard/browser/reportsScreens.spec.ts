@@ -201,6 +201,7 @@ test('Screens renders R2 numbers through the real API at every width and theme w
     await expect(bars).toHaveCount(screen.visitCount);
   }
   await expect(page.getByText(/^4 screens and actions · 1 slow, 1 a bit slow/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Time range: Whole session/ })).toBeDisabled();
 
   const orders = analysis.screens.find((s) => s.screenKey === ORDERS_KEY)!;
   const tiles = page.getByLabel('Timings for Orders');
