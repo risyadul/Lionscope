@@ -105,6 +105,7 @@ export class MethodStatsStore {
   private readonly maxBytes: number;
   /** Keyed by `${linkId}:${sdkVisitId}`, in insertion/replacement order (oldest first). */
   private readonly entries = new Map<string, InternalVisitStats>();
+  private readonly listeners = new Set<(stats: StoredMethodStats) => void>();
   private recordBytesTotal = 0;
   private evictedCount = 0;
 
@@ -113,6 +114,13 @@ export class MethodStatsStore {
     this.maxRowsPerVisit = options.maxRowsPerVisit ?? MAX_METHOD_STATS_ROWS;
     this.maxBytes = options.maxBytes ?? MAX_METHOD_STATS_STORE_BYTES;
     this.libraryTable = new LibraryTable({ packageName: options.packageName ?? '' });
+  }
+
+  subscribe(listener: (stats: StoredMethodStats) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   /** Number of visits currently stored (without triggering clock pruning). */
@@ -181,6 +189,16 @@ export class MethodStatsStore {
 
     this.entries.set(key, entry);
     this.recordBytesTotal += recordBytes;
+    if (this.listeners.size > 0) {
+      const materialized = this.materialize(entry, resolvedVisitId);
+      for (const listener of this.listeners) {
+        try {
+          listener(materialized);
+        } catch {
+          // Store subscribers must never break method stats ingestion.
+        }
+      }
+    }
     this.prune();
   }
 

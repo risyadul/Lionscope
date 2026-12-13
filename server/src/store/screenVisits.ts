@@ -61,6 +61,7 @@ function clampMonoNs(candidate: string, floor: string): string {
  */
 export class ScreenVisitStore {
   private readonly maxVisits: number;
+  private readonly closedListeners = new Set<(visit: ScreenVisitRecord) => void>();
   private entries: ScreenVisitRecord[] = [];
   private head = 0;
   private nextId = 1;
@@ -159,6 +160,18 @@ export class ScreenVisitStore {
     return true;
   }
 
+  subscribeClosed(listener: (visit: ScreenVisitRecord) => void): () => void {
+    this.closedListeners.add(listener);
+    return () => {
+      this.closedListeners.delete(listener);
+    };
+  }
+
+  /** Currently active open visit, or null when none is active. */
+  currentOpen(): ScreenVisitRecord | null {
+    return this.openVisit();
+  }
+
   /** Close the currently active visit (on background, link drop, or session stop). */
   close(end: number, endMonoNs: string | null = null): ScreenVisitRecord | null {
     const index = this.entries.length - 1;
@@ -172,6 +185,15 @@ export class ScreenVisitStore {
         open.startMonoNs !== null && endMonoNs !== null ? clampMonoNs(endMonoNs, open.startMonoNs) : null,
     };
     this.entries[index] = closed;
+    if (this.closedListeners.size > 0) {
+      for (const listener of this.closedListeners) {
+        try {
+          listener(closed);
+        } catch {
+          // Store subscribers must never break visit tracking.
+        }
+      }
+    }
     this.prune(Math.max(this.options.now(), closed.end ?? closed.start));
     return closed;
   }

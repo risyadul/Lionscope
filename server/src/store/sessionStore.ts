@@ -202,6 +202,7 @@ export class SessionStore {
   readonly methodStats: MethodStatsStore;
   private readonly buffers: Buffers;
   private readonly screens: TimeWindowBuffer<ScreenEntry>;
+  private readonly streamListeners = new Map<SampleStream, Set<(items: readonly unknown[]) => void>>();
 
   constructor(private readonly options: SessionStoreOptions) {
     const packageName = options.packageName ?? '';
@@ -274,6 +275,23 @@ export class SessionStore {
     });
   }
 
+  subscribeStream<S extends SampleStream>(
+    stream: S,
+    listener: (items: readonly StreamItems[S][]) => void,
+  ): () => void {
+    let listeners = this.streamListeners.get(stream);
+    if (!listeners) {
+      listeners = new Set();
+      this.streamListeners.set(stream, listeners);
+    }
+    const wrapped = listener as (items: readonly unknown[]) => void;
+    listeners.add(wrapped);
+    return () => {
+      listeners.delete(wrapped);
+      if (listeners.size === 0) this.streamListeners.delete(stream);
+    };
+  }
+
   append<S extends SampleStream>(stream: S, ...items: StreamItems[S][]): void {
     const buffer = this.buffers[stream];
     let latest = buffer.last()?.ts ?? -Infinity;
@@ -287,6 +305,16 @@ export class SessionStore {
     if (fresh.length === 0) return;
     buffer.push(...fresh);
     for (const message of STREAMS[stream].toMessages(fresh)) this.options.emit(message);
+    const listeners = this.streamListeners.get(stream);
+    if (listeners && listeners.size > 0) {
+      for (const listener of listeners) {
+        try {
+          listener(fresh);
+        } catch {
+          // Store subscribers must never break metric ingestion.
+        }
+      }
+    }
   }
 
   /** Appends or replaces a startup milestone event keyed by `(kind, startupRunId)` and broadcasts it. */
