@@ -735,6 +735,11 @@ describe('SessionRecorder performance & bounded hot paths', () => {
   }, 15_000);
 
   it('completes the 2,000-visit x 250-span (50% interval) benchmark with zero forVisit scans and bounded transition block', async () => {
+    // The producer waits for the recorder's queue to drain at each yield (`drainQueueAtYield`), so this test
+    // checks controlled output integrity: every arrival is recorded with zero truncations, whatever CPU it gets
+    // next to the rest of the suite. It does not measure independent arrival throughput under CPU starvation,
+    // where a starved recorder drops visits with `write_queue_overflow` by design; the CLI benchmark without
+    // draining covers that.
     const report = await runSessionRecorderBenchmark({
       visits: 2000,
       spansPerVisit: 250,
@@ -742,13 +747,16 @@ describe('SessionRecorder performance & bounded hot paths', () => {
       screens: 20,
       durationMs: 600_000,
       yieldEveryVisits: 25,
+      drainQueueAtYield: true,
     });
+    const why = `truncations: ${JSON.stringify(report.on.truncations)}`;
 
     expect(report.on.forVisitCalls).toBe(0);
-    expect(report.on.validated).toBe(true);
-    expect(report.on.recordedVisits).toBe(2000);
-    expect(report.on.recordedBuckets).toBe(61);
-    expect(report.on.truncationsCount).toBe(0);
+    expect(report.on.validated, why).toBe(true);
+    expect(report.on.recordedVisits, why).toBe(2000);
+    expect(report.on.recordedBuckets, why).toBe(61);
+    expect(report.on.truncationsCount, why).toBe(0);
+    expect(report.on.truncations).toEqual([]);
     expect(report.on.maxTransitionBlockMs).toBeLessThan(50);
     expect(report.on.cpuTotalMs).toBeLessThan(15_000);
   }, 25_000);
