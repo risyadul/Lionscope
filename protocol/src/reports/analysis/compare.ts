@@ -18,10 +18,11 @@ import {
   NO_REAL_CHANGE,
   type EvidenceLevel,
   type MetricDelta,
+  type MetricPolarity,
   type ReportStatus,
 } from './constants.ts';
 import { checkSessionComparability, type SessionComparability } from './comparability.ts';
-import type { ScreenAnalysis } from './screens.ts';
+import type { ScreenAnalysis, ScreenBreakdownCategoryAnalysis } from './screens.ts';
 import { analyzeRecordedSession, type SessionReportAnalysis } from './session.ts';
 import {
   computeMetricDelta,
@@ -38,6 +39,7 @@ export const SCREEN_COMPARISON_VERDICTS = [
   'no_real_change',
   'not_enough_data',
   'not_available',
+  'not_comparable',
   'before_only',
   'after_only',
 ] as const;
@@ -50,6 +52,7 @@ export const SCREEN_COMPARISON_VERDICT_LABELS: Readonly<Record<ScreenComparisonV
     no_real_change: NO_REAL_CHANGE,
     not_enough_data: NOT_ENOUGH_DATA,
     not_available: NOT_AVAILABLE_YET,
+    not_comparable: NOT_COMPARABLE,
     before_only: 'Only in before',
     after_only: 'Only in after',
   });
@@ -103,6 +106,7 @@ export interface PairedComparisonSummary {
   noRealChangeCount: number;
   notEnoughDataCount: number;
   notAvailableCount: number;
+  notComparableCount: number;
 }
 
 export type SessionComparisonOutcome =
@@ -147,6 +151,37 @@ function summarizeSide(screen: ScreenAnalysis): ScreenComparisonSide {
   };
 }
 
+function isSideMeasuredForDriver(
+  screen: ScreenAnalysis,
+  entry: ScreenBreakdownCategoryAnalysis | undefined,
+  waitingMs: number,
+): boolean {
+  if (screen.timeToReadyEvidence !== 'MEASURED') return false;
+  const hasMeasuredWaitingBreakdown = screen.breakdown.some(
+    (b) => b.totalWaitingMs > 0 && b.evidence === 'MEASURED',
+  );
+  if (!hasMeasuredWaitingBreakdown) return false;
+  if (waitingMs > 0) {
+    return entry?.evidence === 'MEASURED';
+  }
+  return true;
+}
+
+function nonComparableMetricDelta(
+  before: number | null,
+  after: number | null,
+  polarity: MetricPolarity,
+): MetricDelta {
+  return {
+    before: before !== null && Number.isFinite(before) ? normalizeZero(before) : null,
+    after: after !== null && Number.isFinite(after) ? normalizeZero(after) : null,
+    delta: null,
+    deltaPercent: null,
+    direction: 'unavailable',
+    polarity,
+  };
+}
+
 function buildScreenWhyChanged(
   beforeScreen: ScreenAnalysis,
   afterScreen: ScreenAnalysis,
@@ -165,17 +200,17 @@ function buildScreenWhyChanged(
     const deltaWaitingMs = normalizeZero(afterWaitingMs - beforeWaitingMs);
     if (Math.abs(deltaWaitingMs) < METRIC_DEADBANDS.timeMs.absThreshold) continue;
 
-    const beforeSideMeasured =
-      beforeWaitingMs <= 0 ||
-      (bEntry?.evidence === 'MEASURED' && beforeScreen.timeToReadyEvidence === 'MEASURED');
-    const afterSideMeasured =
-      afterWaitingMs <= 0 ||
-      (aEntry?.evidence === 'MEASURED' && afterScreen.timeToReadyEvidence === 'MEASURED');
+    const beforeSideMeasured = isSideMeasuredForDriver(beforeScreen, bEntry, beforeWaitingMs);
+    const afterSideMeasured = isSideMeasuredForDriver(afterScreen, aEntry, afterWaitingMs);
     const evidence: EvidenceLevel = beforeSideMeasured && afterSideMeasured ? 'MEASURED' : 'SUSPECTED';
     const confirmNote =
       evidence === 'MEASURED'
         ? null
-        : (aEntry?.confirmNote ?? bEntry?.confirmNote ?? COMPARISON_APPROXIMATE_DRIVER_CONFIRM_NOTE);
+        : (aEntry?.confirmNote ??
+          bEntry?.confirmNote ??
+          beforeScreen.timeToReadyConfirmNote ??
+          afterScreen.timeToReadyConfirmNote ??
+          COMPARISON_APPROXIMATE_DRIVER_CONFIRM_NOTE);
     const label = BREAKDOWN_CATEGORY_LABELS[category];
 
     drivers.push({
@@ -208,8 +243,9 @@ const VERDICT_SORT_ORDER: Readonly<Record<ScreenComparisonVerdict, number>> = {
   no_real_change: 2,
   not_enough_data: 3,
   not_available: 4,
-  after_only: 5,
-  before_only: 6,
+  not_comparable: 5,
+  after_only: 6,
+  before_only: 7,
 };
 
 function compareScreenRows(a: ScreenComparisonRow, b: ScreenComparisonRow): number {
@@ -310,6 +346,7 @@ export function compareRecordedSessions(
     noRealChangeCount: 0,
     notEnoughDataCount: 0,
     notAvailableCount: 0,
+    notComparableCount: 0,
   };
 
   for (const screenKey of allKeys) {
@@ -331,12 +368,14 @@ export function compareRecordedSessions(
     } else if (presence === 'after_only') {
       pairedSummary.afterOnlyCount += 1;
       verdict = 'after_only';
+    } else if (!comparability.comparable) {
+      pairedSummary.pairedCount += 1;
+      pairedSummary.notComparableCount += 1;
+      verdict = 'not_comparable';
     } else {
       pairedSummary.pairedCount += 1;
       const bMedian = bScreen!.medianTimeToReadyMs;
       const aMedian = aScreen!.medianTimeToReadyMs;
-      whyChanged = buildScreenWhyChanged(bScreen!, aScreen!);
-      for (const driver of whyChanged) allDrivers.push(driver);
 
       if (
         bMedian === null ||
@@ -372,6 +411,11 @@ export function compareRecordedSessions(
           verdict = 'slower';
           pairedSummary.slowerCount += 1;
         }
+
+        if (verdict === 'faster' || verdict === 'slower') {
+          whyChanged = buildScreenWhyChanged(bScreen!, aScreen!);
+          for (const driver of whyChanged) allDrivers.push(driver);
+        }
       }
     }
 
@@ -401,51 +445,45 @@ export function compareRecordedSessions(
   const measuredDrivers = allDrivers.filter((d) => d.evidence === 'MEASURED');
   const suspectedDrivers = allDrivers.filter((d) => d.evidence === 'SUSPECTED');
 
+  const deltaFor = (
+    bVal: number | null,
+    aVal: number | null,
+    deadband: (typeof METRIC_DEADBANDS)[keyof typeof METRIC_DEADBANDS],
+  ): MetricDelta =>
+    comparability.comparable
+      ? computeMetricDelta(bVal, aVal, 'lower_is_better', deadband)
+      : nonComparableMetricDelta(bVal, aVal, 'lower_is_better');
+
   const startupDeltas = {
-    cold: computeMetricDelta(
+    cold: deltaFor(
       before.startups.byType.cold.medianTtidMs,
       after.startups.byType.cold.medianTtidMs,
-      'lower_is_better',
       METRIC_DEADBANDS.latencyMs,
     ),
-    warm: computeMetricDelta(
+    warm: deltaFor(
       before.startups.byType.warm.medianTtidMs,
       after.startups.byType.warm.medianTtidMs,
-      'lower_is_better',
       METRIC_DEADBANDS.latencyMs,
     ),
-    hot: computeMetricDelta(
+    hot: deltaFor(
       before.startups.byType.hot.medianTtidMs,
       after.startups.byType.hot.medianTtidMs,
-      'lower_is_better',
       METRIC_DEADBANDS.latencyMs,
     ),
   };
 
-  const lateFramePercentDelta = computeMetricDelta(
+  const lateFramePercentDelta = deltaFor(
     before.tiles.lateFrames.latePercent,
     after.tiles.lateFrames.latePercent,
-    'lower_is_better',
     METRIC_DEADBANDS.percent,
   );
-  const stallCountDelta = computeMetricDelta(
+  const stallCountDelta = deltaFor(
     before.tiles.stability.totalStalls,
     after.tiles.stability.totalStalls,
-    'lower_is_better',
     METRIC_DEADBANDS.failureCount,
   );
-  const crashCountDelta = computeMetricDelta(
-    before.crashesCount,
-    after.crashesCount,
-    'lower_is_better',
-    METRIC_DEADBANDS.failureCount,
-  );
-  const anrCountDelta = computeMetricDelta(
-    before.anrsCount,
-    after.anrsCount,
-    'lower_is_better',
-    METRIC_DEADBANDS.failureCount,
-  );
+  const crashCountDelta = deltaFor(before.crashesCount, after.crashesCount, METRIC_DEADBANDS.failureCount);
+  const anrCountDelta = deltaFor(before.anrsCount, after.anrsCount, METRIC_DEADBANDS.failureCount);
 
   return {
     comparability,

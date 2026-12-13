@@ -834,7 +834,7 @@ describe('Reports R2 session comparison deadbands and 3-visit rule', () => {
     expect(outsideCmp.verdict.outcome).toBe('mixed');
   });
 
-  it('ports PR #142 metric deadbands and refuses silent verdicts for Not comparable sessions', () => {
+  it('ports PR #142 metric deadbands and refuses per-screen verdicts, counts, or drivers for Not comparable sessions', () => {
     // Failure counts have no relative-% deadband: 100 -> 101 is always regressed
     const countDelta = computeMetricDelta(100, 101, 'lower_is_better', METRIC_DEADBANDS.failureCount);
     expect(countDelta.direction).toBe('regressed');
@@ -856,6 +856,8 @@ describe('Reports R2 session comparison deadbands and 3-visit rule', () => {
           main_thread: { waitingMs: 400, parallelMs: 0, confidence: 'approximate' },
         },
       }),
+      startups: [makeStartup(0, { launchType: 'cold', ttidMs: 1_500 })],
+      crashes: [],
     });
     const after = makeSession({
       header: makeHeader({ network: { type: 'cellular', mocksActive: false } }),
@@ -865,15 +867,171 @@ describe('Reports R2 session comparison deadbands and 3-visit rule', () => {
           main_thread: { waitingMs: 250, parallelMs: 0, confidence: 'approximate' },
         },
       }),
+      startups: [makeStartup(0, { launchType: 'cold', ttidMs: 800 })],
+      crashes: [{ type: 'crash', atMs: 5_000, screen }],
     });
 
     const cmp = compareRecordedSessions(before, after);
     expect(cmp.comparability.comparable).toBe(false);
     expect(cmp.verdict.outcome).toBe('not_comparable');
     expect(cmp.verdict.label).toBe(NOT_COMPARABLE);
-    expect(cmp.measuredDrivers.map((d) => d.category)).toEqual(['api']);
-    expect(cmp.suspectedDrivers.map((d) => d.category)).toEqual(['main_thread']);
-    expect(cmp.suspectedDrivers[0]?.confirmNote).toBeTruthy();
+    expect(cmp.screens[0]?.verdict).toBe('not_comparable');
+    expect(cmp.screens[0]?.verdictLabel).toBe(NOT_COMPARABLE);
+    expect(cmp.screens[0]?.deltaMedianMs).toBeNull();
+    expect(cmp.screens[0]?.deltaPercent).toBeNull();
+    expect(cmp.screens[0]?.deadbandMs).toBeNull();
+    expect(cmp.screens[0]?.whyChanged).toEqual([]);
+    expect(cmp.screens[0]?.before?.medianTimeToReadyMs).toBe(1_600);
+    expect(cmp.screens[0]?.after?.medianTimeToReadyMs).toBe(900);
+    expect(cmp.pairedSummary).toEqual({
+      pairedCount: 1,
+      beforeOnlyCount: 0,
+      afterOnlyCount: 0,
+      fasterCount: 0,
+      slowerCount: 0,
+      noRealChangeCount: 0,
+      notEnoughDataCount: 0,
+      notAvailableCount: 0,
+      notComparableCount: 1,
+    });
+    expect(cmp.measuredDrivers).toEqual([]);
+    expect(cmp.suspectedDrivers).toEqual([]);
+    expect(cmp.startupDeltas.cold).toMatchObject({
+      before: 1_500,
+      after: 800,
+      delta: null,
+      deltaPercent: null,
+      direction: 'unavailable',
+    });
+    expect(cmp.crashCountDelta).toMatchObject({
+      before: 0,
+      after: 1,
+      delta: null,
+      deltaPercent: null,
+      direction: 'unavailable',
+    });
+  });
+
+  it('requires both sides to have MEASURED time-to-ready and a recorded waiting breakdown for MEASURED drivers', () => {
+    const screen = 'activity:com.example.shop.CatalogActivity:Catalog';
+
+    // Side missing breakdown + approximate TTR vs measured api 400 ms -> SUSPECTED with confirm note
+    const approxNoBreakdown = makeSession({
+      visits: makeVisitsForMedians(screen, [600, 600, 600], 1, {
+        timeToReadyConfidence: 'approximate',
+        breakdown: {},
+      }),
+    });
+    const measuredApi = makeSession({
+      visits: makeVisitsForMedians(screen, [1_100, 1_100, 1_100], 1, {
+        timeToReadyConfidence: 'measured',
+        breakdown: {
+          api: { waitingMs: 400, parallelMs: 0, confidence: 'measured' },
+        },
+      }),
+    });
+    const cmpApprox = compareRecordedSessions(approxNoBreakdown, measuredApi);
+    expect(cmpApprox.screens[0]?.verdict).toBe('slower');
+    expect(cmpApprox.measuredDrivers).toEqual([]);
+    expect(cmpApprox.suspectedDrivers).toHaveLength(1);
+    expect(cmpApprox.suspectedDrivers[0]).toMatchObject({
+      category: 'api',
+      evidence: 'SUSPECTED',
+    });
+    expect(cmpApprox.suspectedDrivers[0]?.confirmNote).toBeTruthy();
+
+    // Even with measured TTR, a side with no recorded waiting breakdown cannot make a new driver MEASURED
+    const measuredNoBreakdown = makeSession({
+      visits: makeVisitsForMedians(screen, [600, 600, 600], 1, {
+        timeToReadyConfidence: 'measured',
+        breakdown: {},
+      }),
+    });
+    const cmpMissingSide = compareRecordedSessions(measuredNoBreakdown, measuredApi);
+    expect(cmpMissingSide.measuredDrivers).toEqual([]);
+    expect(cmpMissingSide.suspectedDrivers[0]?.evidence).toBe('SUSPECTED');
+    expect(cmpMissingSide.suspectedDrivers[0]?.confirmNote).toBeTruthy();
+
+    // When both sides have measured TTR and recorded measured breakdowns, removing a measured cost is MEASURED
+    const beforeWithApi = makeSession({
+      visits: makeVisitsForMedians(screen, [1_600, 1_600, 1_600], 1, {
+        timeToReadyConfidence: 'measured',
+        breakdown: {
+          api: { waitingMs: 900, parallelMs: 0, confidence: 'measured' },
+          db: { waitingMs: 200, parallelMs: 0, confidence: 'measured' },
+        },
+      }),
+    });
+    const afterApiRemoved = makeSession({
+      visits: makeVisitsForMedians(screen, [700, 700, 700], 1, {
+        timeToReadyConfidence: 'measured',
+        breakdown: {
+          db: { waitingMs: 200, parallelMs: 0, confidence: 'measured' },
+        },
+      }),
+    });
+    const cmpMeasured = compareRecordedSessions(beforeWithApi, afterApiRemoved);
+    expect(cmpMeasured.screens[0]?.verdict).toBe('faster');
+    expect(cmpMeasured.measuredDrivers).toHaveLength(1);
+    expect(cmpMeasured.measuredDrivers[0]).toMatchObject({
+      category: 'api',
+      evidence: 'MEASURED',
+      confirmNote: null,
+      deltaWaitingMs: -900,
+    });
+  });
+
+  it('promotes why-it-changed drivers only for screens with a real change (faster or slower)', () => {
+    const noChangeKey = 'activity:com.example.shop.NoChange:NoChange';
+    const tooFewKey = 'activity:com.example.shop.TooFew:TooFew';
+    const changedKey = 'activity:com.example.shop.Changed:Changed';
+
+    const before = makeSession({
+      visits: [
+        ...makeVisitsForMedians(noChangeKey, [1_000, 1_000, 1_000], 1, {
+          breakdown: { api: { waitingMs: 200, parallelMs: 0, confidence: 'measured' } },
+        }),
+        ...makeVisitsForMedians(tooFewKey, [1_600, 1_600], 10, {
+          breakdown: { db: { waitingMs: 800, parallelMs: 0, confidence: 'measured' } },
+        }),
+        ...makeVisitsForMedians(changedKey, [1_600, 1_600, 1_600], 20, {
+          breakdown: {
+            api: { waitingMs: 900, parallelMs: 0, confidence: 'measured' },
+            main_thread: { waitingMs: 400, parallelMs: 0, confidence: 'approximate' },
+          },
+        }),
+      ],
+    });
+    const after = makeSession({
+      visits: [
+        ...makeVisitsForMedians(noChangeKey, [1_050, 1_050, 1_050], 1, {
+          breakdown: { api: { waitingMs: 600, parallelMs: 0, confidence: 'measured' } },
+        }),
+        ...makeVisitsForMedians(tooFewKey, [900, 900], 10, {
+          breakdown: { db: { waitingMs: 200, parallelMs: 0, confidence: 'measured' } },
+        }),
+        ...makeVisitsForMedians(changedKey, [900, 900, 900], 20, {
+          breakdown: {
+            api: { waitingMs: 300, parallelMs: 0, confidence: 'measured' },
+            main_thread: { waitingMs: 250, parallelMs: 0, confidence: 'approximate' },
+          },
+        }),
+      ],
+    });
+
+    const cmp = compareRecordedSessions(before, after);
+    const byKey = new Map(cmp.screens.map((s) => [s.screenKey, s]));
+    expect(byKey.get(noChangeKey)?.verdict).toBe('no_real_change');
+    expect(byKey.get(noChangeKey)?.whyChanged).toEqual([]);
+    expect(byKey.get(tooFewKey)?.verdict).toBe('not_enough_data');
+    expect(byKey.get(tooFewKey)?.whyChanged).toEqual([]);
+    expect(byKey.get(changedKey)?.verdict).toBe('faster');
+    expect(byKey.get(changedKey)?.whyChanged.map((d) => d.category)).toEqual(['api', 'main_thread']);
+
+    expect(cmp.measuredDrivers).toHaveLength(1);
+    expect(cmp.measuredDrivers[0]).toMatchObject({ screenKey: changedKey, category: 'api' });
+    expect(cmp.suspectedDrivers).toHaveLength(1);
+    expect(cmp.suspectedDrivers[0]).toMatchObject({ screenKey: changedKey, category: 'main_thread' });
   });
 });
 
