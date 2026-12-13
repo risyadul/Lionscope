@@ -280,9 +280,7 @@ function buildSessionHeadline(
     return `Recorded startups stayed within Android vitals limits. Screen time-to-ready data is not available yet.${stabilitySuffix}`;
   }
 
-  return stabilitySuffix.length > 0
-    ? `Screen and startup timing data are not available yet.${stabilitySuffix}`
-    : 'Screen and startup timing data are not available yet.';
+  return `Screen and startup timing data are not available yet.${stabilitySuffix}`;
 }
 
 /**
