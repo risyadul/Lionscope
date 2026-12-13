@@ -260,10 +260,14 @@ describe('Lionscope /api/reports HTTP API security and validation', () => {
     expect(declaredBig.status).toBe(413);
     expect(declaredBig.headers.connection).toBe('close');
 
-    // Streaming chunked > 8 MiB -> 413 + Connection: close.
+    // Streaming chunked > 8 MiB -> 413 + Connection: close (or mid-stream ECONNRESET/EPIPE after server closes).
     const streamedBig = await sendChunkedOversize(port, '/api/reports/import', mutHeaders);
-    expect(streamedBig.status).toBe(413);
-    expect(streamedBig.headers.connection).toBe('close');
+    if (streamedBig.kind === 'response') {
+      expect(streamedBig.response.status).toBe(413);
+      expect(streamedBig.response.headers.connection).toBe('close');
+    } else {
+      expect(['ECONNRESET', 'EPIPE']).toContain(streamedBig.code);
+    }
 
     // Slow/abandoned request body -> 408 timeout.
     const timedOut = await sendSlowTimedOutBody(port, '/api/reports/import', mutHeaders);
