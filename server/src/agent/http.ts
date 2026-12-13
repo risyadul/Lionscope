@@ -11,7 +11,8 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { createMcpHandler } from '@modelcontextprotocol/server';
-import { buildAllowedOrigins, isAllowedOrigin } from '../http/wsGateway.ts';
+import { isAgentHost, isAllowedOrigin, isJsonContentType } from '../http/httpGuards.ts';
+import { buildAllowedOrigins } from '../http/wsGateway.ts';
 import { createAgentMcpServer, MAX_MCP_SUBSCRIPTIONS } from './mcpServer.ts';
 import { availableTools, callTool } from './registry.ts';
 import type { ToolFailure } from './registry.ts';
@@ -31,7 +32,8 @@ export const MAX_MCP_BODY_BYTES = 1024 * 1024;
 /** As large as /mcp: a set_network_mock body (up to 256 KB of text, JSON-escaped) comes through here too. */
 export const MAX_AGENT_BODY_BYTES = MAX_MCP_BODY_BYTES;
 
-const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+export { isAgentHost, isJsonContentType } from '../http/httpGuards.ts';
+
 const TOOL_NAME = /^[a-z][a-z_]{0,63}$/;
 const FAILURE_STATUS: Readonly<Record<ToolFailure, number>> = {
   unknown_tool: 404,
@@ -58,21 +60,7 @@ class HttpError extends Error {
   }
 }
 
-/** Host names this server on loopback at its own port (stricter than the dashboard's any-port check). */
-export function isAgentHost(host: string | undefined, port: number): boolean {
-  if (!host) return false;
-  try {
-    const url = new URL(`http://${host}`);
-    return LOOPBACK_HOSTNAMES.has(url.hostname) && url.port === String(port);
-  } catch {
-    return false;
-  }
-}
-
-/** `application/json`, with or without parameters. */
-export function isJsonContentType(value: string | undefined): boolean {
-  return value?.split(';')[0]?.trim().toLowerCase() === 'application/json';
-}
+/** Returns `outcome.code` for pre-dispatch HTTP refusals. */
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body);
