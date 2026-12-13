@@ -735,9 +735,11 @@ describe('SessionRecorder performance & bounded hot paths', () => {
   }, 15_000);
 
   it('completes the 2,000-visit x 250-span (50% interval) benchmark with zero forVisit scans and bounded transition block', async () => {
-    // The producer waits for the recorder's queue to drain at each yield, so the recorded output does not
-    // depend on how much CPU this test gets next to the rest of the suite (a starved recorder drops visits
-    // with `write_queue_overflow` by design). Pacing under contention is the CLI benchmark's job.
+    // The producer waits for the recorder's queue to drain at each yield (`drainQueueAtYield`), so this test
+    // checks controlled output integrity: every arrival is recorded with zero truncations, whatever CPU it gets
+    // next to the rest of the suite. It does not measure independent arrival throughput under CPU starvation,
+    // where a starved recorder drops visits with `write_queue_overflow` by design; the CLI benchmark without
+    // draining covers that.
     const report = await runSessionRecorderBenchmark({
       visits: 2000,
       spansPerVisit: 250,

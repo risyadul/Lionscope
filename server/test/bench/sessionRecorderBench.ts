@@ -24,9 +24,11 @@ export interface BenchmarkConfig {
   /** Yield with `setImmediate` every N visits (`0` runs synchronously in a tight burst). */
   yieldEveryVisits: number;
   /**
-   * At each yield, wait until the recorder's work queue is empty before producing more visits. This makes
-   * the recorded output independent of CPU contention (the recorder intentionally drops visits with a
-   * `write_queue_overflow` marker when its bounded queue falls behind), so tests can assert exact counts.
+   * At each yield, wait until the recorder's work queue is empty before producing more visits. With this on,
+   * the benchmark measures controlled output integrity (every arrival is recorded, with zero truncations),
+   * not independent arrival throughput: a CPU-starved recorder can no longer fall behind, so it never reaches
+   * the bounded-queue `write_queue_overflow` drops it uses by design. Leave it off (the CLI default) to
+   * measure whether the recorder keeps up with arrivals on its own.
    */
   drainQueueAtYield?: boolean;
 }
