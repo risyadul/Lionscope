@@ -491,4 +491,178 @@ describe('RecordedSessionStore', () => {
     await expectErrorCode(store.importSession(exported.rawJson), 'quota_exceeded');
     expect(readdirSync(dir).some((name) => name.endsWith('.tmp'))).toBe(false);
   });
+
+  it('re-applies R1 redaction (URL query/ID templating, credentials, orphan labels, and privacy block) on import', async () => {
+    const dir = makeTempDir();
+    let clock = 1_765_620_200_000;
+    const store = new RecordedSessionStore({ dir, now: () => clock });
+
+    const dirtyScreenKey = `activity:${PKG}.WebActivity:Catalog?token=SCREEN_SECRET`;
+    const crafted = makeSession({
+      header: makeHeader({
+        id: 'ses_crafted_raw',
+        privacy: { storageRead: true, networkBodies: false },
+      }),
+      visits: [makeVisit(1, { screenKey: dirtyScreenKey, label: 'Catalog?token=SCREEN_SECRET' })],
+      buckets: [
+        {
+          type: 'bucket',
+          atMs: 0,
+          frames: { total: 100, late: 0, frozen: 0 },
+          cpuPercent: { mean: 10, max: 20 },
+          memoryPssKbMax: 120_000,
+          stallCount: 0,
+          screen: dirtyScreenKey,
+        },
+      ],
+      details: [
+        makeDetail(1, 'slowest', {
+          screenKey: dirtyScreenKey,
+          labels: [
+            'GET https://user:pw@api.example.com/v1/users/42?token=SECRET123&email=a@b.c#frag',
+            'load https://cdn.example.com/avatars/98765?sig=TOPSECRET',
+            'SELECT * FROM users WHERE token=DBSECRET',
+            'https://api.example.com/v1/orders/99?api_key=MSECRET',
+            'https://orphan.example.com/secret?token=ORPHAN_SECRET',
+          ],
+          libraries: [
+            'com.squareup.okhttp3:okhttp',
+            'https://sdk.example.com/lib?token=LIB_SECRET',
+            'unused.example.com/orphan?secret=LIB_ORPHAN',
+          ],
+          spans: [
+            {
+              id: 1,
+              parent: null,
+              kind: 'api',
+              nameIdx: 0,
+              libIdx: 0,
+              thread: 'main',
+              startOffsetMs: 5,
+              durationMs: 250,
+              selfMs: 250,
+              attribution: 'causal',
+              confidence: 'measured',
+            },
+            {
+              id: 2,
+              parent: 1,
+              kind: 'image',
+              nameIdx: 1,
+              libIdx: 1,
+              thread: 2,
+              startOffsetMs: 10,
+              durationMs: 40,
+              selfMs: 40,
+              attribution: 'causal',
+              confidence: 'measured',
+            },
+            {
+              id: 3,
+              parent: null,
+              kind: 'db',
+              nameIdx: 2,
+              libIdx: 0,
+              thread: 3,
+              startOffsetMs: 15,
+              durationMs: 30,
+              selfMs: 30,
+              attribution: 'causal',
+              confidence: 'measured',
+            },
+          ],
+          methodStats: {
+            truncated: false,
+            rows: [{ libIdx: 0, methodIdx: 3, count: 2, totalMs: 12, maxMs: 8 }],
+          },
+        }),
+      ],
+    });
+
+    const imported = await store.importSession(JSON.stringify(crafted));
+    const detail = await store.getVisitDetail(imported.item.id, 1);
+    const exported = await store.exportSession(imported.item.id);
+    const loaded = await store.read(imported.item.id);
+
+    for (const secret of [
+      'SECRET123',
+      'TOPSECRET',
+      'DBSECRET',
+      'MSECRET',
+      'ORPHAN_SECRET',
+      'LIB_SECRET',
+      'LIB_ORPHAN',
+      'SCREEN_SECRET',
+      'a@b.c',
+      'user:pw',
+      '?token=',
+      '?sig=',
+      '?api_key=',
+    ]) {
+      expect(exported.rawJson).not.toContain(secret);
+      expect(JSON.stringify(detail)).not.toContain(secret);
+    }
+
+    expect(loaded.session.visits[0]?.screenKey).toBe(`activity:${PKG}.WebActivity:Catalog`);
+    expect(loaded.session.visits[0]?.label).toBe('Catalog');
+    expect(loaded.session.buckets[0]?.screen).toBe(`activity:${PKG}.WebActivity:Catalog`);
+    expect(detail.detail.labels).toEqual([
+      'GET api.example.com/v1/users/{id}',
+      'load cdn.example.com/avatars/{id}',
+      'SELECT * FROM users WHERE token=‹redacted›',
+      'api.example.com/v1/orders/{id}',
+    ]);
+    expect(detail.detail.libraries).toEqual(['com.squareup.okhttp3:okhttp', 'sdk.example.com/lib']);
+
+    // Respects header.privacy.storageRead = false (keeps DB_LABEL_HIDDEN + labelHidden and strips API queries).
+    clock += 5_000;
+    const privateCrafted = makeSession({
+      header: makeHeader({
+        id: 'ses_crafted_priv',
+        privacy: { storageRead: false, networkBodies: false },
+      }),
+      details: [
+        makeDetail(1, 'slowest', {
+          labels: [DB_LABEL_HIDDEN, 'GET https://api.example.com/v2/items/77?token=PRIV_SECRET'],
+          libraries: ['com.squareup.okhttp3:okhttp'],
+          spans: [
+            {
+              id: 1,
+              parent: null,
+              kind: 'db',
+              nameIdx: 0,
+              labelHidden: true,
+              libIdx: 0,
+              thread: 2,
+              startOffsetMs: 5,
+              durationMs: 25,
+              selfMs: 25,
+              attribution: 'causal',
+              confidence: 'measured',
+            },
+            {
+              id: 2,
+              parent: null,
+              kind: 'api',
+              nameIdx: 1,
+              libIdx: 0,
+              thread: 'main',
+              startOffsetMs: 10,
+              durationMs: 120,
+              selfMs: 120,
+              attribution: 'causal',
+              confidence: 'measured',
+            },
+          ],
+          methodStats: null,
+        }),
+      ],
+    });
+    const privImported = await store.importSession(JSON.stringify(privateCrafted));
+    const privDetail = await store.getVisitDetail(privImported.item.id, 1);
+    const privExport = await store.exportSession(privImported.item.id);
+    expect(privExport.rawJson).not.toContain('PRIV_SECRET');
+    expect(privDetail.detail.labels).toEqual([DB_LABEL_HIDDEN, 'GET api.example.com/v2/items/{id}']);
+    expect(privDetail.detail.spans[0]?.labelHidden).toBe(true);
+  });
 });

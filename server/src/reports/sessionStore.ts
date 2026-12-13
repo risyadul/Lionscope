@@ -38,6 +38,7 @@ import {
 } from '@lionscope/protocol/reports';
 import { errorMessage, log } from '../log.ts';
 import { generateRecordedSessionId } from './headerMetadata.ts';
+import { redactRecordedSession } from './importRedaction.ts';
 import { defaultReportsSessionsDir } from './recorderSettings.ts';
 import {
   SessionStoreError,
@@ -492,11 +493,12 @@ export class RecordedSessionStore {
         parsed.value.header.status === 'recording'
           ? { ...parsed.value.header, id: newId, status: 'interrupted', endedAt: null }
           : { ...parsed.value.header, id: newId };
-
-      const revalidated = parseRecordedSessionObject({
+      const redacted = redactRecordedSession({
         ...parsed.value,
         header: importedHeader,
       });
+
+      const revalidated = parseRecordedSessionObject(redacted);
       if (!revalidated.ok) {
         throw new SessionStoreError('invalid_session', revalidated.error);
       }
