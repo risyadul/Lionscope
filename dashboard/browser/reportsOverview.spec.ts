@@ -468,6 +468,54 @@ async function bounds(locator: Locator) {
   return box;
 }
 
+async function countCanvasBandPixels(
+  locator: Locator,
+  targetRgb: readonly [number, number, number],
+  tolerance: number,
+  cssRegion: { xStart: number; xEnd: number; yStart: number; yEnd: number },
+): Promise<{ matched: number; unmatched: number }> {
+  return locator.evaluate(
+    (el, { rgb, tol, reg }) => {
+      if (!(el instanceof HTMLCanvasElement)) {
+        throw new Error('Expected HTMLCanvasElement');
+      }
+      const ctx = el.getContext('2d');
+      if (!ctx) throw new Error('2D canvas context unavailable');
+      const clientW = el.clientWidth || el.width;
+      const clientH = el.clientHeight || el.height;
+      const scaleX = el.width / clientW;
+      const scaleY = el.height / clientH;
+      const x0 = Math.max(0, Math.floor(reg.xStart * scaleX));
+      const x1 = Math.min(el.width, Math.ceil(reg.xEnd * scaleX));
+      const y0 = Math.max(0, Math.floor(reg.yStart * scaleY));
+      const y1 = Math.min(el.height, Math.ceil(reg.yEnd * scaleY));
+      const w = Math.max(1, x1 - x0);
+      const h = Math.max(1, y1 - y0);
+      const data = ctx.getImageData(x0, y0, w, h).data;
+      let matched = 0;
+      let unmatched = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const a = data[i + 3]!;
+        const r = data[i]!;
+        const g = data[i + 1]!;
+        const b = data[i + 2]!;
+        if (
+          a >= 200 &&
+          Math.abs(r - rgb[0]) <= tol &&
+          Math.abs(g - rgb[1]) <= tol &&
+          Math.abs(b - rgb[2]) <= tol
+        ) {
+          matched += 1;
+        } else {
+          unmatched += 1;
+        }
+      }
+      return { matched, unmatched };
+    },
+    { rgb: targetRgb, tol: tolerance, reg: cssRegion },
+  );
+}
+
 async function attachCspTracker(page: Page): Promise<string[]> {
   const violations: string[] = [];
   await page.exposeBinding('__reportOverviewCspViolation', (_source, detail: string) => {
@@ -631,12 +679,45 @@ test('Overview renders exact R2 metrics through real R4 API across themes and vi
   await expect(comparePanel).toContainText(formatSignedDeltaPlain(invoiceRow.deltaMedianMs));
   await expect(comparePanel).toContainText(formatSignedDeltaPlain(coldDelta));
 
-  // 8. Verify both Light and Dark themes + zero horizontal overflow + optional review screenshots
+  // 8. Verify both Light and Dark themes + zero horizontal overflow + visible 1.0 s & 1.5 s threshold lines + optional review screenshots
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     const expectedBg = scheme === 'light' ? 'rgb(243, 245, 248)' : 'rgb(14, 16, 20)';
     await expect(page.locator('body')).toHaveCSS('background-color', expectedBg);
     await assertNoHorizontalOverflow(page);
+
+    const midThresholdRgb: readonly [number, number, number] =
+      scheme === 'light' ? [176, 130, 14] : [154, 119, 48];
+    const slowThresholdRgb: readonly [number, number, number] =
+      scheme === 'light' ? [210, 70, 62] : [189, 78, 68];
+    const scatterPlotHeight = 220 - 10 - 28;
+    const yOkCss = 10 + ((3.0 - 1.0) / 3.0) * scatterPlotHeight;
+    const ySlowCss = 10 + ((3.0 - 1.5) / 3.0) * scatterPlotHeight;
+    const xEndCss = scatterBox.width - 30;
+
+    await expect
+      .poll(async () => {
+        const res = await countCanvasBandPixels(scatterCanvas, midThresholdRgb, 36, {
+          xStart: 58,
+          xEnd: xEndCss,
+          yStart: yOkCss - 8,
+          yEnd: yOkCss + 8,
+        });
+        return res.matched >= 20 && res.unmatched > 0;
+      })
+      .toBe(true);
+
+    await expect
+      .poll(async () => {
+        const res = await countCanvasBandPixels(scatterCanvas, slowThresholdRgb, 36, {
+          xStart: 58,
+          xEnd: xEndCss,
+          yStart: ySlowCss - 8,
+          yEnd: ySlowCss + 8,
+        });
+        return res.matched >= 20 && res.unmatched > 0;
+      })
+      .toBe(true);
 
     if (shotsDir) {
       if (info.project.name === 'mouse-light' && scheme === 'light') {

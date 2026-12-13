@@ -7,13 +7,18 @@ import {
   type RecordedSessionV1,
 } from '@lionscope/protocol/reports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type uPlot from 'uplot';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
+import { VisitsScatterChart } from '../src/reports/components/VisitsScatterChart.tsx';
 import type {
   ReportsSessionDetailResponse,
   ReportsSessionListItem,
   ReportsSessionListResponse,
 } from '../src/reports/lib/api.ts';
+import type { OverviewScatterModel } from '../src/reports/lib/overviewModel.ts';
 import { REPORTS_THEME_STORAGE_KEY } from '../src/reports/lib/theme.ts';
+import { REPORTS_LIGHT_TOKENS } from '../src/reports/styles/tokenDefinitions.ts';
+import { plots, resetPlots } from './uplotMock.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
 
@@ -126,6 +131,7 @@ function stubReportsApi(
 
 afterEach(() => {
   cleanup();
+  resetPlots();
   window.history.replaceState(null, '', '/');
   window.localStorage.removeItem(REPORTS_THEME_STORAGE_KEY);
   document.documentElement.removeAttribute('data-theme');
@@ -467,5 +473,113 @@ describe('Reports Overview view', () => {
     });
     expect(screen.getAllByText('Not available yet').length).toBeGreaterThanOrEqual(4);
     expect(screen.queryByRole('link', { name: 'See comparison' })).toBeNull();
+  });
+
+  it('draws 1.0 s and 1.5 s threshold lines in drawAxes after grid filtering rather than drawClear', () => {
+    const mockCtx = () => {
+      const fills: string[] = [];
+      const strokes: Array<{ strokeStyle: string | CanvasGradient | CanvasPattern; y: number }> = [];
+      let lastMoveY = 0;
+      const ctx = {
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        save: vi.fn(),
+        restore: vi.fn(),
+        beginPath: vi.fn(),
+        rect: vi.fn(),
+        clip: vi.fn(),
+        fillRect: vi.fn(() => {
+          fills.push(String(ctx.fillStyle));
+        }),
+        setLineDash: vi.fn(),
+        moveTo: vi.fn((_x: number, y: number) => {
+          lastMoveY = y;
+        }),
+        lineTo: vi.fn(),
+        stroke: vi.fn(() => {
+          strokes.push({ strokeStyle: ctx.strokeStyle, y: lastMoveY });
+        }),
+      };
+      return { ctx, fills, strokes };
+    };
+
+    const getContextSpy = vi.fn(() => mockCtx().ctx as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      getContextSpy as unknown as typeof HTMLCanvasElement.prototype.getContext,
+    );
+    class StubResizeObserver {
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', StubResizeObserver);
+
+    const model: OverviewScatterModel = {
+      points: [
+        {
+          visitId: 1,
+          screenKey: 'activity:com.example.fieldnotes.InvoiceActivity:Invoice',
+          label: 'Invoice',
+          enterMs: 60_000,
+          exitMs: 62_400,
+          timeToReadyMs: 2_200,
+          durationMs: 2_400,
+          ongoing: false,
+          status: 'slow',
+          statusLabel: 'Slow',
+          evidence: 'MEASURED',
+        },
+      ],
+      slowCount: 1,
+      aBitSlowCount: 0,
+      okCount: 0,
+      xStartMin: 0,
+      xEndMin: 5,
+      yMaxSec: 3,
+      useSecondsAxis: false,
+      windowLabel: null,
+      emptyReason: null,
+      srSummary: '1 screen visit: 1 Slow, 0 A bit slow, 0 OK.',
+    };
+
+    render(
+      <VisitsScatterChart
+        model={model}
+        resolvedTheme="light"
+        buildScreenHref={(key) => `/reports?menu=screens&screen=${encodeURIComponent(key)}`}
+        onOpenScreen={() => {}}
+      />,
+    );
+
+    const plot = plots[plots.length - 1];
+    expect(plot).toBeDefined();
+    const opts = plot!.opts as unknown as uPlot.Options;
+
+    const clearPass = mockCtx();
+    const fakeUClear = {
+      ctx: clearPass.ctx,
+      bbox: { left: 52, top: 10, width: 400, height: 180 },
+      valToPos: (val: number) => 10 + ((3 - val) / 3) * 180,
+    } as unknown as uPlot;
+    opts.hooks?.drawClear?.[0]?.(fakeUClear);
+    expect(clearPass.fills).toEqual([REPORTS_LIGHT_TOKENS['zone-slow'], REPORTS_LIGHT_TOKENS['zone-mid']]);
+    expect(clearPass.strokes).toEqual([]);
+
+    const axesPass = mockCtx();
+    const fakeUAxes = {
+      ctx: axesPass.ctx,
+      bbox: { left: 52, top: 10, width: 400, height: 180 },
+      valToPos: (val: number) => 10 + ((3 - val) / 3) * 180,
+    } as unknown as uPlot;
+    opts.hooks?.drawAxes?.[0]?.(fakeUAxes);
+    expect(axesPass.ctx.setLineDash).toHaveBeenCalledTimes(1);
+    expect(axesPass.strokes).toEqual([
+      { strokeStyle: REPORTS_LIGHT_TOKENS['threshold-mid'], y: 130.5 },
+      { strokeStyle: REPORTS_LIGHT_TOKENS['threshold-slow'], y: 100.5 },
+    ]);
+
+    const yGridFilter = opts.axes?.[1]?.grid?.filter;
+    expect(yGridFilter).toBeTypeOf('function');
+    expect(yGridFilter!(fakeUAxes, [0, 1, 1.5, 2, 3], 1, 36, 1)).toEqual([0, null, null, 2, 3]);
   });
 });

@@ -161,7 +161,12 @@ export function VisitsScatterChart({
           size: 52,
           gap: 6,
           space: 36,
-          grid: { stroke: tokens.divider, width: 1 },
+          grid: {
+            stroke: tokens.divider,
+            width: 1,
+            filter: (_u, splits) =>
+              splits.map((v) => (Math.abs(v - okSec) < 1e-6 || Math.abs(v - slowSec) < 1e-6 ? null : v)),
+          },
           ticks: { show: false },
           border: { show: true, stroke: tokens.borderStrong, width: 1 },
           values: (_u, splits) => splits.map((v) => `${v.toFixed(1)} s`),
@@ -176,7 +181,6 @@ export function VisitsScatterChart({
         drawClear: [
           (u) => {
             const { ctx, bbox } = u;
-            const px = uPlot.pxRatio;
             const yTop = bbox.top;
             const yBottom = bbox.top + bbox.height;
             const ySlow = Math.max(yTop, Math.min(yBottom, u.valToPos(slowSec, 'y', true)));
@@ -196,6 +200,24 @@ export function VisitsScatterChart({
               ctx.fillRect(bbox.left, ySlow, bbox.width, yOk - ySlow);
             }
 
+            ctx.restore();
+          },
+        ],
+        drawAxes: [
+          (u) => {
+            const { ctx, bbox } = u;
+            const px = uPlot.pxRatio;
+            const yTop = bbox.top;
+            const yBottom = bbox.top + bbox.height;
+            const ySlow = Math.max(yTop, Math.min(yBottom, u.valToPos(slowSec, 'y', true)));
+            const yOk = Math.max(yTop, Math.min(yBottom, u.valToPos(okSec, 'y', true)));
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height);
+            ctx.clip();
+
+            // Draw dashed thresholds after y-axis gridlines so 1.0 s / 1.5 s lines never get hidden by grid strokes.
             ctx.lineWidth = Math.max(1, Math.round(px));
             ctx.setLineDash([4 * px, 4 * px]);
             for (const [yPos, stroke] of [
