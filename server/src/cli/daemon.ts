@@ -110,8 +110,6 @@ async function checkRequestedOptions(state: DaemonState, args: CliArgs): Promise
   ) {
     throw new Error('The running instance has different startup options. Stop it before changing them.');
   }
-  const patch = permissionOverrides(args);
-  if (Object.keys(patch).length) await requestPermissions(state.port, patch);
   const requestedRecording = args.disableSessionRecording
     ? false
     : args.allowSessionRecording
@@ -122,6 +120,8 @@ async function checkRequestedOptions(state: DaemonState, args: CliArgs): Promise
       'The running instance has a different session-recording setting. Stop it before changing session recording.',
     );
   }
+  const patch = permissionOverrides(args);
+  if (Object.keys(patch).length) await requestPermissions(state.port, patch);
 }
 
 export async function startBackground(

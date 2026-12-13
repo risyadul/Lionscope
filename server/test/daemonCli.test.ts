@@ -224,6 +224,11 @@ describe('background CLI lifecycle', () => {
     expect(conflictDisable.code).toBe(1);
     expect(conflictDisable.stderr).toContain('Stop it before changing session recording');
 
+    const mixedConflict = await command(['--disable-storage-write', '--disable-session-recording']);
+    expect(mixedConflict.code).toBe(1);
+    expect(mixedConflict.stderr).toContain('Stop it before changing session recording');
+    expect((await command(['status'])).stdout).toContain('Storage: read/write');
+
     expect((await command(['stop'])).code).toBe(0);
     await expect.poll(async () => (await probeServer(port, 200)).kind, { timeout: 15_000 }).toBe('none');
 
