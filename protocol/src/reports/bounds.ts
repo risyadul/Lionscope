@@ -58,13 +58,13 @@ export const MAX_SESSION_CRASHES = 100;
 /** Maximum `anr` records retained in one recorded session. */
 export const MAX_SESSION_ANRS = 100;
 /** Maximum compact spans retained inside one `detail` record. */
-export const MAX_DETAIL_SPANS_PER_VISIT = 5_000;
+export const MAX_DETAIL_SPANS_PER_VISIT = 1_500;
 /** Maximum method aggregate rows retained inside one `detail` record. */
 export const MAX_DETAIL_METHOD_STATS_ROWS = 200;
 /** Maximum interned label strings inside one `detail` record. */
-export const MAX_DETAIL_LABELS = 16_384;
+export const MAX_DETAIL_LABELS = 512;
 /** Maximum interned library strings inside one `detail` record. */
-export const MAX_DETAIL_LIBRARIES = 4_096;
+export const MAX_DETAIL_LIBRARIES = 128;
 /** Maximum UTF-16 length of a user-editable session title. */
 export const MAX_SESSION_TITLE_CHARS = 120;
 /** Maximum UTF-16 length of a span, method, library, or screen display label. */
@@ -75,8 +75,13 @@ export const MAX_SESSION_SCREEN_KEY_CHARS = 512;
 export const MAX_SESSION_URL_TEMPLATE_CHARS = 256;
 /** Maximum UTF-8 byte size of a single JSONL line on import/parse (1 MiB). */
 export const MAX_SESSION_JSONL_LINE_BYTES = 1024 * 1024;
+/**
+ * Maximum UTF-8 JSON byte budget for one serialized `detail` record (aligned with
+ * `MAX_SESSION_JSONL_LINE_BYTES`; per-field caps are derived so a maximal detail record stays under 1 MiB).
+ */
+export const MAX_DETAIL_RECORD_BYTES = MAX_SESSION_JSONL_LINE_BYTES;
 /** Maximum `truncated` marker records in one recorded session. */
-export const MAX_SESSION_TRUNCATION_MARKERS = 32;
+export const MAX_SESSION_TRUNCATION_MARKERS = 1_000;
 
 /** Consolidated readonly view of RecordedSessionV1 bounds and retention limits. */
 export const RECORDED_SESSION_LIMITS = Object.freeze({
@@ -97,6 +102,7 @@ export const RECORDED_SESSION_LIMITS = Object.freeze({
   maxDetailMethodStatsRows: MAX_DETAIL_METHOD_STATS_ROWS,
   maxDetailLabels: MAX_DETAIL_LABELS,
   maxDetailLibraries: MAX_DETAIL_LIBRARIES,
+  maxDetailRecordBytes: MAX_DETAIL_RECORD_BYTES,
   maxTitleChars: MAX_SESSION_TITLE_CHARS,
   maxLabelChars: MAX_SESSION_LABEL_CHARS,
   maxScreenKeyChars: MAX_SESSION_SCREEN_KEY_CHARS,
@@ -126,7 +132,11 @@ export const TRUNCATION_REASONS = [
 
 export type TruncationReason = (typeof TRUNCATION_REASONS)[number];
 
-/** Canonical configured bound corresponding to each `TruncationReason`. */
+/** Unit of the bound reported on a truncation marker (`count` of items/sessions vs `bytes`). */
+export const TRUNCATION_LIMIT_KINDS = ['count', 'bytes'] as const;
+export type TruncationLimitKind = (typeof TRUNCATION_LIMIT_KINDS)[number];
+
+/** Default configured bound corresponding to each `TruncationReason`. */
 export const TRUNCATION_REASON_LIMITS: Readonly<Record<TruncationReason, number>> = Object.freeze({
   max_visits: MAX_SESSION_VISITS,
   max_buckets: MAX_SESSION_BUCKETS,
@@ -140,3 +150,19 @@ export const TRUNCATION_REASON_LIMITS: Readonly<Record<TruncationReason, number>
   max_detail_method_stats: MAX_DETAIL_METHOD_STATS_ROWS,
   store_full_kept_sessions: MAX_STORED_SESSIONS,
 });
+
+/** Default limit unit corresponding to each `TruncationReason`. */
+export const TRUNCATION_REASON_LIMIT_KINDS: Readonly<Record<TruncationReason, TruncationLimitKind>> =
+  Object.freeze({
+    max_visits: 'count',
+    max_buckets: 'count',
+    max_detail_visits_per_screen: 'count',
+    max_screens: 'count',
+    max_session_bytes: 'bytes',
+    max_startups: 'count',
+    max_crashes: 'count',
+    max_anrs: 'count',
+    max_detail_spans: 'count',
+    max_detail_method_stats: 'count',
+    store_full_kept_sessions: 'count',
+  });

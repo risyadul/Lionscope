@@ -24,6 +24,7 @@ import {
   MAX_DETAIL_LABELS,
   MAX_DETAIL_LIBRARIES,
   MAX_DETAIL_METHOD_STATS_ROWS,
+  MAX_DETAIL_RECORD_BYTES,
   MAX_DETAIL_SPANS_PER_VISIT,
   MAX_DETAIL_VISITS_PER_SCREEN,
   MAX_SESSION_ANRS,
@@ -39,7 +40,10 @@ import {
   MAX_SESSION_TRUNCATION_MARKERS,
   MAX_SESSION_VISITS,
   RECORDED_SESSION_SCHEMA_VERSION,
+  TRUNCATION_LIMIT_KINDS,
+  TRUNCATION_REASON_LIMIT_KINDS,
   TRUNCATION_REASONS,
+  type TruncationLimitKind,
   type TruncationReason,
 } from './bounds.ts';
 import { DB_LABEL_HIDDEN, looksLikeRawSql } from './redaction.ts';
@@ -47,6 +51,7 @@ import {
   BREAKDOWN_CATEGORIES,
   BREAKDOWN_CONFIDENCES,
   DETAIL_VISIT_SLOTS,
+  measureRecordedRecordBytes,
   RECORDED_NETWORK_TYPES,
   RECORDED_SESSION_STATUSES,
   RECORDED_STARTUP_SOURCES,
@@ -130,6 +135,7 @@ const STARTUP_PHASE_KIND_SET: ReadonlySet<string> = new Set(APP_STARTUP_PHASE_KI
 const DETAIL_SLOT_SET: ReadonlySet<string> = new Set(DETAIL_VISIT_SLOTS);
 const SPAN_KIND_SET: ReadonlySet<string> = new Set(SPAN_KINDS);
 const TRUNCATION_REASON_SET: ReadonlySet<string> = new Set(TRUNCATION_REASONS);
+const TRUNCATION_LIMIT_KIND_SET: ReadonlySet<string> = new Set(TRUNCATION_LIMIT_KINDS);
 
 const HEADER_KEYS = new Set([
   'type',
@@ -182,7 +188,7 @@ const VISIT_KEYS = new Set([
 ]);
 const FRAMES_KEYS = new Set(['total', 'late', 'frozen']);
 const STALLS_KEYS = new Set(['count', 'blockedMs']);
-const BREAKDOWN_ENTRY_KEYS = new Set(['waitingMs', 'parallelMs', 'confidence', 'visitAttribution']);
+const BREAKDOWN_ENTRY_KEYS = new Set(['waitingMs', 'parallelMs', 'confidence']);
 const STARTUP_KEYS = new Set(['type', 'atMs', 'launchType', 'ttidMs', 'ttfdMs', 'source', 'phases']);
 const STARTUP_PHASE_KEYS = new Set(['kind', 'startMs', 'durationMs']);
 const BUCKET_KEYS = new Set([
@@ -225,7 +231,16 @@ const COMPACT_SPAN_KEYS = new Set([
 const METHOD_STATS_KEYS = new Set(['truncated', 'calls', 'probeNsPerCall', 'untracked', 'rows']);
 const METHOD_STAT_ROW_KEYS = new Set(['libIdx', 'methodIdx', 'count', 'totalMs', 'maxMs']);
 const CRASH_ANR_KEYS = new Set(['type', 'atMs', 'screen']);
-const TRUNCATED_KEYS = new Set(['type', 'reason', 'atMs', 'limit', 'dropped', 'screenKey', 'visitId']);
+const TRUNCATED_KEYS = new Set([
+  'type',
+  'reason',
+  'atMs',
+  'limit',
+  'limitKind',
+  'dropped',
+  'screenKey',
+  'visitId',
+]);
 const SESSION_OBJECT_KEYS = new Set([
   'header',
   'visits',
@@ -662,18 +677,11 @@ function parseBreakdownEntry(value: unknown, path: string): RecordedSessionParse
     `${path}.confidence`,
   );
   if (!confidence.ok) return confidence;
-  const visitAttribution = parseEnum<VisitAttribution>(
-    value.visitAttribution,
-    VISIT_ATTRIBUTION_SET,
-    `${path}.visitAttribution`,
-  );
-  if (!visitAttribution.ok) return visitAttribution;
 
   return ok({
     waitingMs: waitingMs.value,
     parallelMs: parallelMs.value,
     confidence: confidence.value,
-    visitAttribution: visitAttribution.value,
   });
 }
 
@@ -1215,7 +1223,7 @@ function parseDetailRecord(
   );
   if (!methodStats.ok) return methodStats;
 
-  return ok({
+  const detail: RecordedDetailRecord = {
     type: 'detail',
     visitId: visitId.value,
     screenKey: screenKey.value,
@@ -1225,7 +1233,17 @@ function parseDetailRecord(
     spans,
     spansTruncated: spansTruncated.value,
     methodStats: methodStats.value,
-  });
+  };
+
+  const detailBytes = measureRecordedRecordBytes(detail);
+  if (detailBytes > MAX_DETAIL_RECORD_BYTES) {
+    return fail(
+      path,
+      `serialized detail size (${detailBytes} bytes) exceeds ${MAX_DETAIL_RECORD_BYTES} byte budget`,
+    );
+  }
+
+  return ok(detail);
 }
 
 function parseCrashOrAnrRecord<T extends 'crash' | 'anr'>(
@@ -1267,6 +1285,31 @@ function parseTruncatedRecord(
   const limit = parseIntInRange(value.limit, 1, Number.MAX_SAFE_INTEGER, `${path}.limit`);
   if (!limit.ok) return limit;
 
+  let limitKind: TruncationLimitKind | undefined;
+  if (Object.hasOwn(value, 'limitKind') && value.limitKind !== undefined) {
+    const parsedKind = parseEnum<TruncationLimitKind>(
+      value.limitKind,
+      TRUNCATION_LIMIT_KIND_SET,
+      `${path}.limitKind`,
+    );
+    if (!parsedKind.ok) return parsedKind;
+    limitKind = parsedKind.value;
+  }
+
+  if (reason.value === 'store_full_kept_sessions') {
+    if (limitKind === undefined) {
+      return fail(
+        `${path}.limitKind`,
+        'store_full_kept_sessions must specify limitKind ("count" or "bytes")',
+      );
+    }
+  } else if (limitKind !== undefined && limitKind !== TRUNCATION_REASON_LIMIT_KINDS[reason.value]) {
+    return fail(
+      `${path}.limitKind`,
+      `expected "${TRUNCATION_REASON_LIMIT_KINDS[reason.value]}" for reason "${reason.value}"`,
+    );
+  }
+
   let dropped: number | undefined;
   if (Object.hasOwn(value, 'dropped') && value.dropped !== undefined) {
     const parsed = parseIntInRange(value.dropped, 0, Number.MAX_SAFE_INTEGER, `${path}.dropped`);
@@ -1298,6 +1341,7 @@ function parseTruncatedRecord(
     reason: reason.value,
     atMs: atMs.value,
     limit: limit.value,
+    ...(limitKind !== undefined ? { limitKind } : {}),
     ...(dropped !== undefined ? { dropped } : {}),
     ...(screenKey !== undefined ? { screenKey } : {}),
     ...(visitId !== undefined ? { visitId } : {}),

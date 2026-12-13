@@ -3,17 +3,20 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  aggregateTruncationMarkers,
   BREAKDOWN_CATEGORIES,
   BREAKDOWN_CONFIDENCES,
   createTruncationMarker,
   DB_LABEL_HIDDEN,
   DETAIL_VISIT_SLOTS,
+  detailRecordFitsBudget,
   formatScreenKey,
   isValidRecordedSessionId,
   looksLikeRawSql,
   MAX_DETAIL_LABELS,
   MAX_DETAIL_LIBRARIES,
   MAX_DETAIL_METHOD_STATS_ROWS,
+  MAX_DETAIL_RECORD_BYTES,
   MAX_DETAIL_SPANS_PER_VISIT,
   MAX_DETAIL_VISITS_PER_SCREEN,
   MAX_RECORDED_SESSION_ID_CHARS,
@@ -32,6 +35,7 @@ import {
   MAX_SESSION_VISITS,
   MAX_STORE_BYTES,
   MAX_STORED_SESSIONS,
+  measureRecordedRecordBytes,
   parseRecordedSessionHeader,
   parseRecordedSessionJson,
   parseRecordedSessionJsonl,
@@ -56,6 +60,8 @@ import {
   sanitizeSingleLine,
   serializeRecordedSessionJsonl,
   SESSION_BUCKET_MS,
+  TRUNCATION_LIMIT_KINDS,
+  TRUNCATION_REASON_LIMIT_KINDS,
   TRUNCATION_REASON_LIMITS,
   TRUNCATION_REASONS,
   URL_TEMPLATE_PLACEHOLDER,
@@ -130,7 +136,7 @@ function makeVisit(
     frames: { total: 30, late: 1, frozen: 0 },
     stalls: { count: 0, blockedMs: 0 },
     breakdown: {
-      api: { waitingMs: 180, parallelMs: 0, confidence: 'measured', visitAttribution: 'causal' },
+      api: { waitingMs: 180, parallelMs: 0, confidence: 'measured' },
     },
     ...overrides,
   };
@@ -252,6 +258,12 @@ describe('@lionscope/protocol/reports CSP and package contract', () => {
     expect(MAX_SESSION_BYTES).toBe(8 * 1024 * 1024);
     expect(MAX_STORED_SESSIONS).toBe(30);
     expect(MAX_STORE_BYTES).toBe(256 * 1024 * 1024);
+    expect(MAX_DETAIL_SPANS_PER_VISIT).toBe(1_500);
+    expect(MAX_DETAIL_LABELS).toBe(512);
+    expect(MAX_DETAIL_LIBRARIES).toBe(128);
+    expect(MAX_DETAIL_RECORD_BYTES).toBe(1024 * 1024);
+    expect(MAX_SESSION_TRUNCATION_MARKERS).toBe(1_000);
+    expect(TRUNCATION_LIMIT_KINDS).toEqual(['count', 'bytes']);
     expect(RECORDED_SESSION_LIMITS).toMatchObject({
       schemaVersion: 1,
       maxSessionIdChars: MAX_RECORDED_SESSION_ID_CHARS,
@@ -270,6 +282,7 @@ describe('@lionscope/protocol/reports CSP and package contract', () => {
       maxDetailMethodStatsRows: MAX_DETAIL_METHOD_STATS_ROWS,
       maxDetailLabels: MAX_DETAIL_LABELS,
       maxDetailLibraries: MAX_DETAIL_LIBRARIES,
+      maxDetailRecordBytes: MAX_DETAIL_RECORD_BYTES,
       maxTitleChars: MAX_SESSION_TITLE_CHARS,
       maxLabelChars: MAX_SESSION_LABEL_CHARS,
       maxScreenKeyChars: MAX_SESSION_SCREEN_KEY_CHARS,
@@ -326,12 +339,29 @@ describe('golden fixture and round-trip serialization', () => {
     expect(parsed.value.header.network).toEqual({ type: 'wifi', mocksActive: false });
     expect(parsed.value.header.privacy).toEqual({ storageRead: true, networkBodies: false });
     expect(parsed.value.visits).toHaveLength(2);
+    expect(parsed.value.visits[0]?.breakdown.api).toEqual({
+      waitingMs: 820,
+      parallelMs: 140,
+      confidence: 'measured',
+    });
+    expect(parsed.value.visits[0]?.breakdown.db).toEqual({
+      waitingMs: 0,
+      parallelMs: 180,
+      confidence: 'approximate',
+    });
     expect(parsed.value.startups).toHaveLength(1);
     expect(parsed.value.buckets).toHaveLength(2);
     expect(parsed.value.details).toHaveLength(2);
     expect(parsed.value.crashes).toHaveLength(1);
     expect(parsed.value.anrs).toHaveLength(1);
     expect(parsed.value.truncations).toHaveLength(1);
+
+    // Unknown network.type (null) and launchType ('unknown') validate as unavailable without coercion
+    const unknownEnvSession = makeMinimalSession({
+      header: makeHeader({ network: { type: null, mocksActive: false } }),
+      startups: [makeStartup(0, { launchType: 'unknown', source: 'adb' })],
+    });
+    expect(parseRecordedSessionObject(unknownEnvSession)).toEqual({ ok: true, value: unknownEnvSession });
 
     const serialized = serializeRecordedSessionJsonl(parsed.value);
     const reparsedJsonl = parseRecordedSessionJsonl(serialized);
@@ -393,6 +423,7 @@ describe('bounds enforcement and truncation markers', () => {
         reason,
         atMs: 12_345,
         limit: expectedLimits[reason],
+        limitKind: TRUNCATION_REASON_LIMIT_KINDS[reason],
         dropped: 3,
         screenKey: 'activity:com.example.shop.CatalogActivity:Catalog',
         visitId: 7,
@@ -401,14 +432,55 @@ describe('bounds enforcement and truncation markers', () => {
       expect(parsed).toEqual({ ok: true, value: marker });
     }
 
-    // Store byte-cap variant (256 MiB) also validates under store_full_kept_sessions
+    // store_full_kept_sessions distinguishes count (30 sessions) vs bytes (256 MiB)
+    const storeCountMarker = createTruncationMarker('store_full_kept_sessions', 60_000, {
+      limitKind: 'count',
+    });
+    expect(storeCountMarker).toEqual({
+      type: 'truncated',
+      reason: 'store_full_kept_sessions',
+      atMs: 60_000,
+      limitKind: 'count',
+      limit: MAX_STORED_SESSIONS,
+    });
+    expect(parseRecordedSessionRecordObject(storeCountMarker)).toEqual({
+      ok: true,
+      value: storeCountMarker,
+    });
+
     const storeByteMarker = createTruncationMarker('store_full_kept_sessions', 60_000, {
+      limitKind: 'bytes',
+    });
+    expect(storeByteMarker).toEqual({
+      type: 'truncated',
+      reason: 'store_full_kept_sessions',
+      atMs: 60_000,
+      limitKind: 'bytes',
       limit: MAX_STORE_BYTES,
     });
     expect(parseRecordedSessionRecordObject(storeByteMarker)).toEqual({
       ok: true,
       value: storeByteMarker,
     });
+
+    // Store marker without limitKind and mismatched unit for other reasons are rejected
+    expect(
+      parseRecordedSessionRecordObject({
+        type: 'truncated',
+        reason: 'store_full_kept_sessions',
+        atMs: 60_000,
+        limit: MAX_STORED_SESSIONS,
+      }).ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionRecordObject({
+        type: 'truncated',
+        reason: 'max_session_bytes',
+        atMs: 60_000,
+        limit: MAX_SESSION_BYTES,
+        limitKind: 'count',
+      }).ok,
+    ).toBe(false);
   });
 
   it('enforces MAX_SESSION_VISITS (10,000 pass / 10,001 fail)', () => {
@@ -545,6 +617,31 @@ describe('bounds enforcement and truncation markers', () => {
         .ok,
     ).toBe(false);
 
+    // 33+ per-visit truncation markers pass up to MAX_SESSION_TRUNCATION_MARKERS and aggregate cleanly
+    const fortyPerVisitMarkers: RecordedTruncationRecord[] = Array.from({ length: 40 }, (_, i) =>
+      createTruncationMarker('max_detail_spans', (i + 1) * 1_000, {
+        dropped: 2,
+        screenKey: 'activity:com.example.shop.CatalogActivity:Catalog',
+        visitId: i + 1,
+      }),
+    );
+    const sessionWithManyMarkers = makeMinimalSession({
+      header: longHeader,
+      truncations: fortyPerVisitMarkers,
+    });
+    expect(parseRecordedSessionObject(sessionWithManyMarkers).ok).toBe(true);
+    expect(parseRecordedSessionJsonl(serializeRecordedSessionJsonl(sessionWithManyMarkers)).ok).toBe(true);
+    expect(aggregateTruncationMarkers(fortyPerVisitMarkers)).toEqual([
+      {
+        reason: 'max_detail_spans',
+        limitKind: 'count',
+        limit: MAX_DETAIL_SPANS_PER_VISIT,
+        count: 40,
+        firstAtMs: 1_000,
+        totalDropped: 80,
+      },
+    ]);
+
     const truncations: RecordedTruncationRecord[] = Array.from(
       { length: MAX_SESSION_TRUNCATION_MARKERS },
       (_, i) => createTruncationMarker('max_visits', i * 100),
@@ -594,6 +691,57 @@ describe('bounds enforcement and truncation markers', () => {
       methodStats: { truncated: false, rows: [...maxMethodRows, maxMethodRows[0]!] },
     });
     expect(parseRecordedSessionRecordObject(overMethodCap).ok).toBe(false);
+
+    // Maximal detail record (1,500 spans, 512 × 256-char labels, 128 × 256-char libraries, 200 methodStats rows)
+    // stays strictly under the 1 MiB line budget even with worst-case 3-byte UTF-8 characters.
+    const maximalDetail = makeDetail(1, 'slowest', 'activity:com.example.shop.CatalogActivity:Catalog', {
+      labels: Array.from(
+        { length: MAX_DETAIL_LABELS },
+        (_, i) => `${String(i).padStart(3, '0')}${'€'.repeat(MAX_SESSION_LABEL_CHARS - 3)}`,
+      ),
+      libraries: Array.from(
+        { length: MAX_DETAIL_LIBRARIES },
+        (_, i) => `${String(i).padStart(3, '0')}${'€'.repeat(MAX_SESSION_LABEL_CHARS - 3)}`,
+      ),
+      spans: maxSpans.map((span, i) => ({
+        ...span,
+        nameIdx: i % MAX_DETAIL_LABELS,
+        libIdx: i % MAX_DETAIL_LIBRARIES,
+        carriedOver: true as const,
+        async: true as const,
+      })),
+      spansTruncated: true,
+      methodStats: {
+        truncated: true,
+        calls: 999_999,
+        probeNsPerCall: 250,
+        untracked: 42,
+        rows: maxMethodRows.map((row, i) => ({
+          ...row,
+          libIdx: i % MAX_DETAIL_LIBRARIES,
+          methodIdx: i % MAX_DETAIL_LABELS,
+        })),
+      },
+    });
+    expect(measureRecordedRecordBytes(maximalDetail)).toBeLessThanOrEqual(MAX_DETAIL_RECORD_BYTES);
+    expect(detailRecordFitsBudget(maximalDetail)).toBe(true);
+    expect(parseRecordedSessionLine(JSON.stringify(maximalDetail), 2).ok).toBe(true);
+
+    // Labels/libraries caps enforced
+    expect(
+      parseRecordedSessionRecordObject(
+        makeDetail(1, 'slowest', undefined, {
+          labels: Array.from({ length: MAX_DETAIL_LABELS + 1 }, () => 'x'),
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionRecordObject(
+        makeDetail(1, 'slowest', undefined, {
+          libraries: Array.from({ length: MAX_DETAIL_LIBRARIES + 1 }, () => 'app'),
+        }),
+      ).ok,
+    ).toBe(false);
 
     const overLineBytes = 'a'.repeat(MAX_SESSION_JSONL_LINE_BYTES + 1);
     const lineRes = parseRecordedSessionLine(overLineBytes, 2);
@@ -1028,6 +1176,15 @@ describe('validator rejection of malformed lines and privacy violations', () => 
       parseRecordedSessionRecordObject(
         makeVisit(1, undefined, {
           breakdown: { unknown_cat: {} } as unknown as RecordedVisitRecord['breakdown'],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionRecordObject(
+        makeVisit(1, undefined, {
+          breakdown: {
+            api: { waitingMs: 10, parallelMs: 0, confidence: 'measured', visitAttribution: 'causal' },
+          } as unknown as RecordedVisitRecord['breakdown'],
         }),
       ).ok,
     ).toBe(false);

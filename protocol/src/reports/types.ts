@@ -15,8 +15,12 @@ import type {
   SpanKind,
 } from '../wire.ts';
 import {
+  MAX_DETAIL_RECORD_BYTES,
+  MAX_STORE_BYTES,
   type RECORDED_SESSION_SCHEMA_VERSION,
+  TRUNCATION_REASON_LIMIT_KINDS,
   TRUNCATION_REASON_LIMITS,
+  type TruncationLimitKind,
   type TruncationReason,
 } from './bounds.ts';
 
@@ -52,6 +56,12 @@ export interface RecordedDeviceInfo {
 
 /** Network environment at session start recorded in the session header. */
 export interface RecordedNetworkInfo {
+  /**
+   * Transport type observed at session start (`wifi`, `cellular`, `none`), or `null` when
+   * unavailable from device connectivity probes. Readers and UI MUST display `null` as
+   * `"Not available yet"` — never guess or coerce it to `'none'` or `'wifi'` — and treat it as
+   * unknown in session comparability checks.
+   */
   type: RecordedNetworkType | null;
   mocksActive: boolean;
 }
@@ -108,13 +118,24 @@ export type BreakdownConfidence = (typeof BREAKDOWN_CONFIDENCES)[number];
 export const VISIT_ATTRIBUTIONS = ['causal', 'main_thread', 'during_visit'] as const;
 export type VisitAttribution = (typeof VISIT_ATTRIBUTIONS)[number] & SpanAttribution;
 
+/**
+ * Per-category timing breakdown for one screen visit.
+ *
+ * Attribution rule (ADR 0006 §4–§5):
+ * - `waitingMs` counts ONLY causally attributed spans (`visitAttribution: 'causal'`) on the
+ *   visit's waiting path; off-path and interval-attributed spans (`main_thread` / `during_visit`)
+ *   never contribute to `waitingMs`.
+ * - `parallelMs` counts off-waiting-path and interval-attributed overlapping work in this category.
+ * - `confidence` is `'measured'` ONLY when every contributing span in this entry is `'measured'`;
+ *   otherwise it MUST be `'approximate'`.
+ */
 export interface VisitBreakdownEntry {
-  /** Time on the waiting path attributed to this category (ms). */
+  /** Time on the waiting path from causal spans attributed to this category (ms). */
   waitingMs: number;
-  /** Overlapping / parallel time in this category off the waiting path (ms). */
+  /** Overlapping / interval-attributed / off-waiting-path time in this category (ms). */
   parallelMs: number;
+  /** `'measured'` only when every contributing span is measured; otherwise `'approximate'`. */
   confidence: BreakdownConfidence;
-  visitAttribution: VisitAttribution;
 }
 
 export type VisitBreakdown = Partial<Record<BreakdownCategory, VisitBreakdownEntry>>;
@@ -150,6 +171,11 @@ export interface RecordedVisitRecord {
   breakdown: VisitBreakdown;
 }
 
+/**
+ * Startup launch classification (`cold`, `warm`, `hot`, or `unknown`).
+ * Readers and UI MUST treat `'unknown'` as `"Not available yet"`, never guess a launch type, and
+ * never evaluate `'unknown'` launches against Android vitals cold/warm/hot thresholds.
+ */
 export const RECORDED_STARTUP_TYPES = ['cold', 'warm', 'hot', 'unknown'] as const;
 export type RecordedStartupType = (typeof RECORDED_STARTUP_TYPES)[number] & AppStartupType;
 
@@ -161,6 +187,7 @@ export interface RecordedStartupRecord {
   type: 'startup';
   /** Session-relative startup timestamp (ms; may be slightly negative for pre-session cold starts). */
   atMs: number;
+  /** Launch classification; `'unknown'` must be surfaced as `"Not available yet"`, never guessed. */
   launchType: RecordedStartupType;
   ttidMs: number | null;
   ttfdMs: number | null;
@@ -263,6 +290,11 @@ export interface RecordedTruncationRecord {
   reason: TruncationReason;
   atMs: number;
   limit: number;
+  /**
+   * Unit of `limit` (`'count'` or `'bytes'`). Required when `reason` is
+   * `'store_full_kept_sessions'` so readers distinguish the 30-session cap from the 256 MiB cap.
+   */
+  limitKind?: TruncationLimitKind;
   dropped?: number;
   screenKey?: string;
   visitId?: number;
@@ -323,27 +355,87 @@ export function resolveLatestDetails(details: readonly RecordedDetailRecord[]): 
   return [...latest.values()];
 }
 
+const utf8 = new TextEncoder();
+
+/** Returns the UTF-8 serialized JSON byte length of a single JSONL line/record. */
+export function measureRecordedRecordBytes(record: RecordedSessionLine): number {
+  return utf8.encode(JSON.stringify(record)).length;
+}
+
+/** Returns true when `detail` fits within the `MAX_DETAIL_RECORD_BYTES` (1 MiB) line budget. */
+export function detailRecordFitsBudget(detail: RecordedDetailRecord): boolean {
+  return measureRecordedRecordBytes(detail) <= MAX_DETAIL_RECORD_BYTES;
+}
+
 export interface CreateTruncationMarkerOptions {
   limit?: number;
+  limitKind?: TruncationLimitKind;
   dropped?: number;
   screenKey?: string;
   visitId?: number;
 }
 
-/** Builds a validated `RecordedTruncationRecord` using the configured bound for `reason` by default. */
+/** Builds a validated `RecordedTruncationRecord` using the configured bound and unit for `reason`. */
 export function createTruncationMarker(
   reason: TruncationReason,
   atMs: number,
   options: CreateTruncationMarkerOptions = {},
 ): RecordedTruncationRecord {
+  const limitKind: TruncationLimitKind =
+    options.limitKind ??
+    (reason === 'store_full_kept_sessions' && options.limit === MAX_STORE_BYTES
+      ? 'bytes'
+      : TRUNCATION_REASON_LIMIT_KINDS[reason]);
+  const limit =
+    options.limit ??
+    (reason === 'store_full_kept_sessions' && limitKind === 'bytes'
+      ? MAX_STORE_BYTES
+      : TRUNCATION_REASON_LIMITS[reason]);
   const marker: RecordedTruncationRecord = {
     type: 'truncated',
     reason,
     atMs,
-    limit: options.limit ?? TRUNCATION_REASON_LIMITS[reason],
+    limit,
+    limitKind,
   };
   if (options.dropped !== undefined) marker.dropped = options.dropped;
   if (options.screenKey !== undefined) marker.screenKey = options.screenKey;
   if (options.visitId !== undefined) marker.visitId = options.visitId;
   return marker;
+}
+
+export interface AggregatedTruncationSummary {
+  reason: TruncationReason;
+  limitKind: TruncationLimitKind;
+  limit: number;
+  count: number;
+  firstAtMs: number;
+  totalDropped: number;
+}
+
+/** Aggregates repeated truncation markers by `(reason, limitKind)` keeping count, earliest offset, and total dropped. */
+export function aggregateTruncationMarkers(
+  markers: readonly RecordedTruncationRecord[],
+): AggregatedTruncationSummary[] {
+  const groups = new Map<string, AggregatedTruncationSummary>();
+  for (const marker of markers) {
+    const limitKind: TruncationLimitKind = marker.limitKind ?? TRUNCATION_REASON_LIMIT_KINDS[marker.reason];
+    const key = `${marker.reason}\0${limitKind}`;
+    const existing = groups.get(key);
+    if (!existing) {
+      groups.set(key, {
+        reason: marker.reason,
+        limitKind,
+        limit: marker.limit,
+        count: 1,
+        firstAtMs: marker.atMs,
+        totalDropped: marker.dropped ?? 0,
+      });
+    } else {
+      existing.count += 1;
+      if (marker.atMs < existing.firstAtMs) existing.firstAtMs = marker.atMs;
+      existing.totalDropped += marker.dropped ?? 0;
+    }
+  }
+  return [...groups.values()];
 }
