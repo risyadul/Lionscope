@@ -138,6 +138,17 @@ because navigation, the emulator and a row editor are visible together.
   Span evidence and each span's waiting time come from R2 `classifyDetailSpan`, which shares `splitSpanSelfTimeByReadiness` with the recorder breakdown; the span table keeps raw duration, own time and waiting time in separate columns, and spans after ready or without a ready time read "Off the waiting path" or "Unknown". Table row and sort buttons are `44 px` below `640 px` or
   on coarse pointers. Screens without time to ready, single-visit screens, and visits without kept details say so in
   plain English.
+- **Reports Sessions (`/reports?menu=sessions`, R8):** renders R4 listings and R2 analysis only. The session table
+  (session and start time, status chip, `Kept` flag, app version, build, device, length, size, and an R2
+  comparability badge against the selected session with every reason in visible text) scrolls inside its panel below
+  `1100 px`; the selected row lives in `?session=`. Under it: the R2 headline, four tiles, the three slowest screens as
+  a `BarGauge` linking to Screens, and an action row (Open its overview, Compare with the previous comparable session,
+  Keep/Unkeep with `aria-pressed`, Rename, Export, Delete). Delete opens an in-page `alertdialog` with focus on
+  Cancel; Escape or Cancel closes it and returns focus to Delete, and after a delete focus moves to the outcome notice.
+  Rename is an inline labelled field; Escape returns focus to Rename. The session still recording keeps
+  Keep/Rename/Delete `aria-disabled` with a visible reason. `r-ctl--danger` reuses the verified `--r-chip-slow-*`
+  pair. Import is a visible button driving a hidden file input; every refusal is a `role="alert"` sentence. Action
+  buttons are `44 px` below `640 px` or on coarse pointers.
 
 ## Themes and interaction
 
@@ -198,6 +209,12 @@ For changes to the components below, keep the matching browser checks meaningful
   keyboard row selection, Show details flame graph token colours, HiDPI canvas backing size, flame keyboard
   walk/zoom/Escape, span-table thread switching, and the no-time-to-ready, single-visit, unknown-screen, and
   no-details states.
+
+- **Reports Sessions (`/reports?menu=sessions`):** real R4 `/api/reports/*` server under production
+  `CONTENT_SECURITY_POLICY` at 320, 430, 768, and 1440 px in light and dark themes: table values and headline equal R2
+  output, internal table scroll, AA text contrast for status chips and the Delete button, `44 px` touch actions,
+  keyboard row selection and the delete confirm's focus path, an interrupted session, and an export → import → rename →
+  keep → delete round trip with invalid-import errors.
 
 Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
 screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.

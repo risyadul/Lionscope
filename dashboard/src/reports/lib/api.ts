@@ -281,3 +281,104 @@ export function formatByteCount(bytes: number): string {
   const mib = kib / 1024;
   return `${mib.toFixed(1)} MiB`;
 }
+
+/** Header the R4 API requires on every mutation (CSRF guard ported from closed PR #143). */
+export const REPORTS_MUTATION_HEADER = 'X-Lionscope-Report';
+
+/** A failed Reports mutation, keeping the HTTP status so the UI can explain it in plain words. */
+export class ReportsMutationError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ReportsMutationError';
+    this.status = status;
+  }
+}
+
+async function sendReportsMutation(url: string, init: RequestInit): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set(REPORTS_MUTATION_HEADER, '1');
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
+  const response = await fetch(url, { ...init, headers });
+  if (!response.ok) {
+    throw new ReportsMutationError(response.status, await readErrorMessage(response));
+  }
+  return response;
+}
+
+function sessionUrl(sessionId: string): string {
+  return `/api/reports/sessions/${encodeURIComponent(sessionId)}`;
+}
+
+export interface ReportsSessionPatch {
+  title?: string;
+  kept?: boolean;
+}
+
+/** Renames (`title`) or keeps/unkeeps (`kept`) one recorded session through `PATCH`. */
+export async function patchReportsSession(sessionId: string, patch: ReportsSessionPatch): Promise<void> {
+  await sendReportsMutation(sessionUrl(sessionId), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+}
+
+/** Deletes one recorded session; the server refuses the session that is still recording (HTTP 409). */
+export async function deleteReportsSession(sessionId: string): Promise<void> {
+  await sendReportsMutation(sessionUrl(sessionId), { method: 'DELETE' });
+}
+
+export interface ReportsSessionExport {
+  blob: Blob;
+  filename: string;
+}
+
+const DEFAULT_EXPORT_FILENAME = 'session.lionscope-session.json';
+
+/** Reads the server-chosen file name from `Content-Disposition`, keeping only safe characters. */
+export function parseExportFilename(disposition: string | null): string {
+  const match = disposition ? /filename="([^"]+)"/.exec(disposition) : null;
+  const raw = match?.[1] ?? '';
+  return /^[A-Za-z0-9_.-]+$/.test(raw) && raw.endsWith('.json') ? raw : DEFAULT_EXPORT_FILENAME;
+}
+
+/** Downloads one session as a single JSON `RecordedSessionV1` file via `POST .../export`. */
+export async function exportReportsSession(sessionId: string): Promise<ReportsSessionExport> {
+  const response = await sendReportsMutation(`${sessionUrl(sessionId)}/export`, { method: 'POST' });
+  const blob = await response.blob();
+  return { blob, filename: parseExportFilename(response.headers.get('Content-Disposition')) };
+}
+
+/** Saves an export through a temporary object URL and link click, without opening a window. */
+export function saveExportedSession(file: ReportsSessionExport): void {
+  const url = URL.createObjectURL(file.blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.filename;
+  link.hidden = true;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Revoke after the click has been handled so the download keeps its source.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export interface ReportsImportResult {
+  session: ReportsSessionListItem;
+}
+
+/** Stores an exported session file through `POST /api/reports/import`; the server assigns a fresh id. */
+export async function importReportsSession(jsonText: string): Promise<ReportsImportResult> {
+  const response = await sendReportsMutation('/api/reports/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: jsonText,
+  });
+  const payload = (await response.json()) as Partial<ReportsImportResult>;
+  if (!payload?.session?.id) {
+    throw new ReportsMutationError(response.status, 'Unexpected response from /api/reports/import');
+  }
+  return { session: payload.session };
+}

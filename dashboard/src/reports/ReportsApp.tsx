@@ -228,6 +228,13 @@ export function ReportsApp() {
     [updateRoute],
   );
 
+  const handleOpenOverview = useCallback(
+    (sessionId: string) => {
+      updateRoute({ menu: 'overview', session: sessionId, screen: null });
+    },
+    [updateRoute],
+  );
+
   const handleRetryLoad = useCallback(() => {
     setSessionsState((prev) => ({ ...prev, status: 'loading', error: null }));
     setReloadCount((count) => count + 1);
@@ -267,6 +274,8 @@ export function ReportsApp() {
           onOpenScreen={handleOpenScreen}
           onSelectScreen={handleSelectScreen}
           onOpenCompare={handleOpenCompare}
+          onSessionsChanged={handleRefreshOverview}
+          onOpenOverview={handleOpenOverview}
         />
       </ReportsTooltipProvider>
     </ReportsCspProvider>

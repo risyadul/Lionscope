@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { NOT_AVAILABLE_YET, type SessionComparisonAnalysis } from '@lionscope/protocol/reports';
 import {
   ArrowLeft,
@@ -13,13 +13,15 @@ import {
 } from 'lucide-react';
 import {
   buildVariableBarItems,
-  formatByteCount,
+  exportReportsSession,
   formatSessionOptionLabel,
+  saveExportedSession,
   formatSessionStatus,
   type ReportsSessionDetailResponse,
   type ReportsSessionListItem,
   type ReportsSessionListResponse,
 } from '../lib/api.ts';
+import { describeActionError } from '../lib/sessionActions.ts';
 import {
   REPORTS_THEME_LABELS,
   nextReportsThemeMode,
@@ -33,10 +35,8 @@ import {
   type ReportsRouteState,
 } from '../lib/urlState.ts';
 import {
-  Disclosure,
   Panel,
   ReportsSelect,
-  ReportsTooltip,
   ThresholdLegend,
   TimeRangePicker,
   VariableBar,
@@ -50,6 +50,9 @@ import './reportsShell.css';
 // modules Screens reaches through the kit barrel (Base UI Tabs and Waterfall); the Profiler bundle does not.
 const ScreensPage = lazy(() =>
   import('./ScreensPage.tsx').then((module) => ({ default: module.ScreensPage })),
+);
+const SessionsPage = lazy(() =>
+  import('./SessionsPage.tsx').then((module) => ({ default: module.SessionsPage })),
 );
 
 export interface ReportsShellProps {
@@ -83,6 +86,8 @@ export interface ReportsShellProps {
   onOpenScreen: (screenKey: string | null) => void;
   onSelectScreen: (screenKey: string) => void;
   onOpenCompare: (beforeId: string, afterId: string) => void;
+  onSessionsChanged: () => void;
+  onOpenOverview: (sessionId: string) => void;
 }
 
 function MenuIcon({ menu }: { menu: ReportsMenu }) {
@@ -132,6 +137,8 @@ export function ReportsShell({
   onOpenScreen,
   onSelectScreen,
   onOpenCompare,
+  onSessionsChanged,
+  onOpenOverview,
 }: ReportsShellProps) {
   const sessionList = sessionsState.data?.sessions ?? [];
   const sessionOptions: ReportsSelectOption[] = sessionList.map((item) => ({
@@ -235,16 +242,7 @@ export function ReportsShell({
             <span>{REPORTS_THEME_LABELS[themeMode]}</span>
           </button>
 
-          <ReportsTooltip content="Session export opens once the Sessions view ships in a follow-up update.">
-            <button
-              type="button"
-              className="r-ctl r-ctl--primary"
-              aria-disabled="true"
-              onClick={(event) => event.preventDefault()}
-            >
-              Export
-            </button>
-          </ReportsTooltip>
+          <HeaderExportButton session={activeSession} />
         </div>
       </header>
 
@@ -354,13 +352,7 @@ export function ReportsShell({
           {route.menu === 'screens' && (
             <section className="r-view" aria-labelledby="r-h-screens">
               {missingSessionId === null && (
-                <Suspense
-                  fallback={
-                    <Panel title="Loading screens">
-                      <p className="r-placeholder-copy">Loading the Screens view.</p>
-                    </Panel>
-                  }
-                >
+                <Suspense fallback={<PageLoading title="Loading screens" />}>
                   <ScreensPage
                     screenKey={route.screen}
                     resolvedTheme={resolvedTheme}
@@ -377,56 +369,20 @@ export function ReportsShell({
 
           {route.menu === 'sessions' && (
             <section className="r-view" aria-labelledby="r-h-sessions">
-              <div className="r-view-head">
-                <h1 id="r-h-sessions" className="r-view-title">
-                  Saved sessions
-                </h1>
-                <span className="r-view-sub">
-                  {sessionsState.data
-                    ? `${sessionList.length} ${sessionList.length === 1 ? 'recording' : 'recordings'} · ${formatByteCount(sessionsState.data.totalBytes)}`
-                    : NOT_AVAILABLE_YET}
-                </span>
-              </div>
-              <Panel title="Recorded sessions">
-                <p className="r-placeholder-copy">
-                  {sessionList.length > 0
-                    ? `${sessionList.length} recorded ${sessionList.length === 1 ? 'session is' : 'sessions are'} available in the session picker above. Full session actions (keep, rename, delete, export, and import) will appear here.`
-                    : 'No recorded sessions on disk yet. Full session management will appear here.'}
-                </p>
-              </Panel>
-              {sessionsState.data && (
-                <Disclosure
-                  label="Show details"
-                  openLabel="Hide details"
-                  subtitle="store limits and recorder status"
-                >
-                  <dl className="r-meta-grid">
-                    <div>
-                      <dt>Stored size</dt>
-                      <dd className="r-mono">
-                        {formatByteCount(sessionsState.data.totalBytes)} /{' '}
-                        {formatByteCount(sessionsState.data.limits.maxStoreBytes)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Session limit</dt>
-                      <dd className="r-mono">{sessionsState.data.limits.maxStoredSessions} sessions</dd>
-                    </div>
-                    <div>
-                      <dt>Recorder</dt>
-                      <dd className="r-mono">
-                        {sessionsState.data.recorder
-                          ? sessionsState.data.recorder.enabled
-                            ? sessionsState.data.recorder.recording
-                              ? 'Recording active'
-                              : 'Ready (idle)'
-                            : 'Disabled'
-                          : NOT_AVAILABLE_YET}
-                      </dd>
-                    </div>
-                  </dl>
-                </Disclosure>
-              )}
+              <Suspense fallback={<PageLoading title="Loading sessions" />}>
+                <SessionsPage
+                  sessionsState={sessionsState}
+                  activeSession={activeSession}
+                  detailState={sessionDetailState}
+                  onSelectSession={onSelectSession}
+                  onClearSession={onClearSession ?? (() => undefined)}
+                  onSessionsChanged={onSessionsChanged}
+                  onRetryDetail={onRetryDetail}
+                  onOpenOverview={onOpenOverview}
+                  onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
+                  onOpenCompare={onOpenCompare}
+                />
+              </Suspense>
             </section>
           )}
 
@@ -453,5 +409,51 @@ export function ReportsShell({
         </main>
       </div>
     </div>
+  );
+}
+
+function PageLoading({ title }: { title: string }) {
+  return (
+    <Panel title={title}>
+      <p className="r-placeholder-copy">Loading this view.</p>
+    </Panel>
+  );
+}
+
+type HeaderExportState = { kind: 'idle' } | { kind: 'pending' } | { kind: 'error'; text: string };
+
+/** Header Export: downloads the selected session as one JSON file, or says why it could not. */
+function HeaderExportButton({ session }: { session: ReportsSessionListItem | null }) {
+  const [state, setState] = useState<HeaderExportState>({ kind: 'idle' });
+  const pending = state.kind === 'pending';
+  const handleClick = async () => {
+    if (!session || pending) return;
+    setState({ kind: 'pending' });
+    try {
+      saveExportedSession(await exportReportsSession(session.id));
+      setState({ kind: 'idle' });
+    } catch (error) {
+      setState({ kind: 'error', text: describeActionError('export', error) });
+    }
+  };
+  const label = session ? `Export ${session.title} as a session file` : 'Export: no session selected';
+  return (
+    <>
+      <button
+        type="button"
+        className="r-ctl r-ctl--primary"
+        aria-label={label}
+        title={label}
+        aria-disabled={!session || pending || undefined}
+        onClick={() => void handleClick()}
+      >
+        {pending ? 'Exporting…' : 'Export'}
+      </button>
+      {state.kind === 'error' && (
+        <p className="r-header-export-error" role="alert">
+          {state.text}
+        </p>
+      )}
+    </>
   );
 }

@@ -312,3 +312,12 @@
     padding: 12px 10px 40px;
   }
 }
+
+.r-header-export-error {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  color: var(--r-chip-slow-fg);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
