@@ -80,6 +80,31 @@ describe('Reports Screens table mapping', () => {
     );
   });
 
+  it('does not claim kept extremes when none of 25 sampled visits has a time to ready', () => {
+    const base = session.visits.find((v) => v.screenKey === HELP_KEY)!;
+    const visits = Array.from({ length: 25 }, (_, i) => ({
+      ...base,
+      visitId: 200 + i,
+      enterMs: 10_000 + i * 1_000,
+      exitMs: 10_500 + i * 1_000,
+      timeToReadyMs: null,
+    }));
+    const missing = analyzeRecordedSession({ ...session, visits, details: [] });
+    const row = buildScreensTableRows(missing)[0]!;
+    expect(row.sparkline).toHaveLength(24);
+    expect(row.sparkline.every((bar) => bar.value === 0)).toBe(true);
+    expect(row.sparklineNote).toBe('24 of 25 visits · no time to ready');
+    expect(row.sparklineNote).not.toContain('slowest');
+    expect(row.sparklineAriaLabel).toBe('No time to ready recorded for any of 25 visits');
+    expect(row.sparklineAriaLabel).not.toContain('Not available yet');
+  });
+
+  it('labels an unsampled screen without ready times as missing them', () => {
+    const help = buildScreensTableRows(analysis).find((row) => row.screenKey === HELP_KEY)!;
+    expect(help.sparklineNote).toBe('No time to ready');
+    expect(help.sparklineAriaLabel).toBe('No time to ready recorded for any of 2 visits');
+  });
+
   it('samples evenly while always keeping the slowest and fastest visit', () => {
     const points = Array.from({ length: 50 }, (_, i) => ({ timeToReadyMs: 500 + i }));
     points[17] = { timeToReadyMs: 9_000 };

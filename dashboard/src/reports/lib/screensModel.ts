@@ -141,9 +141,20 @@ export function buildScreensTableRows(analysis: SessionReportAnalysis): ScreensT
     const shown = sampleVisitIndicesKeepingExtremes(points, MAX_TABLE_SPARKLINE_BARS);
     const sampled = shown.length < points.length;
     const readyValues = points.map((point) => formatMsPlain(point.timeToReadyMs));
-    const sparklineAriaLabel = sampled
-      ? `Time to ready for ${points.length} visits; ${shown.length} shown, including the slowest ${formatMsPlain(screen.slowestTimeToReadyMs)} and the fastest ${formatMsPlain(screen.fastestTimeToReadyMs)}`
-      : `Time to ready for each of ${points.length} ${visitWord(points.length)}: ${readyValues.join(', ')}`;
+    const noReadyTimes = screen.readyVisitCount === 0;
+    const sparklineAriaLabel = noReadyTimes
+      ? `No time to ready recorded for any of ${points.length} ${visitWord(points.length)}`
+      : sampled
+        ? `Time to ready for ${points.length} visits; ${shown.length} shown, including the slowest ${formatMsPlain(screen.slowestTimeToReadyMs)} and the fastest ${formatMsPlain(screen.fastestTimeToReadyMs)}`
+        : `Time to ready for each of ${points.length} ${visitWord(points.length)}: ${readyValues.join(', ')}`;
+    // Extremes are only promised when some visit has a time to ready; otherwise say the times are missing.
+    const sparklineNote = noReadyTimes
+      ? sampled
+        ? `${shown.length} of ${points.length} visits · no time to ready`
+        : 'No time to ready'
+      : sampled
+        ? `${shown.length} of ${points.length} visits · slowest and fastest kept`
+        : null;
     return {
       screenKey: screen.screenKey,
       label: screen.label,
@@ -157,7 +168,7 @@ export function buildScreensTableRows(analysis: SessionReportAnalysis): ScreensT
       slowestText: formatMsPlain(screen.slowestTimeToReadyMs),
       sparkline: shown.map((index) => allBars[index]!),
       sparklineAriaLabel,
-      sparklineNote: sampled ? `${shown.length} of ${points.length} visits · slowest and fastest kept` : null,
+      sparklineNote,
       biggestText: formatBiggestCost(screen),
       biggestMs: screen.biggestTimeCost?.meanWaitingMs ?? undefined,
     };
