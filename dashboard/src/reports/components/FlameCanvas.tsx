@@ -293,7 +293,8 @@ export function FlameCanvas({
 
         const drawW = Math.max(1, barW - (barW > 3 ? 1 : 0));
         ctx.save();
-        if (zoomed && rowIdx < zoomDepth) ctx.globalAlpha = 0.6;
+        // Zoom parents stay opaque (AA-tested fills and labels) and get a dashed inner outline instead.
+        const isZoomParent = zoomed !== null && rowIdx < zoomDepth;
         if (node.synthetic) {
           ctx.fillStyle = palette.inset;
           ctx.fillRect(px0, y, drawW, ROW_HEIGHT);
@@ -308,6 +309,13 @@ export function FlameCanvas({
         if (barW > 3) {
           ctx.fillStyle = palette.sep;
           ctx.fillRect(px0 + drawW, y, 1, ROW_HEIGHT);
+        }
+        if (isZoomParent && !node.synthetic && drawW > 6) {
+          ctx.strokeStyle = palette.text;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 3]);
+          ctx.strokeRect(px0 + 2.5, y + 2.5, Math.max(1, drawW - 5), ROW_HEIGHT - 5);
+          ctx.setLineDash([]);
         }
         if (isSelected || isHovered) {
           ctx.strokeStyle = isSelected ? palette.focus : palette.text;
@@ -483,7 +491,7 @@ export function FlameCanvas({
 
       <p className="r-flame-readout r-mono" aria-live="polite" aria-atomic="true">
         {readout
-          ? describeFlameNode(readout, layout.mode)
+          ? `${describeFlameNode(readout, layout.mode)}${zoomed && readout.depth < zoomed.depth ? ' · zoom parent' : ''}`
           : 'Select a frame to read it · double-click or Enter zooms · Escape zooms out'}
       </p>
     </div>

@@ -151,6 +151,47 @@ async function countCanvasColor(canvas: Locator, hex: string): Promise<number> {
   }, hex);
 }
 
+function relativeLuminance(hex: string): number {
+  const channel = (offset: number) => {
+    const value = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+}
+
+function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (hi! + 0.05) / (lo! + 0.05);
+}
+
+/** While zoomed into a child, the parent bar keeps its opaque token fill, so AA label and fill contrast hold. */
+async function assertZoomParentContrast(page: Page) {
+  const scheme = await page.evaluate(
+    () =>
+      document.documentElement.getAttribute('data-theme') ??
+      (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+  );
+  const tokens = scheme === 'dark' ? REPORTS_DARK_TOKENS : REPORTS_LIGHT_TOKENS;
+  const sampled = await page.getByTestId('flame-canvas').evaluate((element) => {
+    const canvas = element as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d')!;
+    const dpr = canvas.width / canvas.clientWidth;
+    // Row 0 (the zoom parent) spans the whole zoomed view; sample right of its label, at the bar's middle.
+    const [r, g, b, a] = ctx.getImageData(
+      Math.round(canvas.clientWidth * 0.9 * dpr),
+      Math.round(37 * dpr),
+      1,
+      1,
+    ).data;
+    const hex = (v: number) => v.toString(16).padStart(2, '0');
+    return { hex: `#${hex(r!)}${hex(g!)}${hex(b!)}`, alpha: a };
+  });
+  expect(sampled.alpha).toBe(255);
+  expect(sampled.hex.toLowerCase()).toBe(tokens['flame-main'].toLowerCase());
+  expect(contrastRatio(tokens['flame-text'], sampled.hex)).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(sampled.hex, tokens.panel)).toBeGreaterThanOrEqual(3);
+}
+
 async function trackPageProblems(page: Page) {
   const problems: string[] = [];
   page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
@@ -300,6 +341,7 @@ test('Screens keeps the selected row in ?screen= across reload and supports the 
   await expect(page.locator('.r-flame-readout')).toContainText('inflate activity_orders');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
+  await assertZoomParentContrast(page);
   const crumbs = page.getByRole('navigation', { name: /zoom path/ });
   await expect(crumbs.locator('[aria-current="location"]')).toHaveText('inflate activity_orders');
   // Escape zooms out one level at a time, then leaves the graph unzoomed.

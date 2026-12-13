@@ -130,7 +130,7 @@ because navigation, the emulator and a row editor are visible together.
   **Show details** disclosure that loads `GET /api/reports/sessions/:id/visits/:visitId/detail` only when opened:
   TTID/TTFD/main-thread-blocked/late-frame tiles (TTFD only for a reported fully drawn measurement; an estimated time to ready gets its own tile), a typical/slowest visit picker, a thread picker, Time order and
   Left-heavy flame graphs (`FlameCanvas` and `flameGraph.ts`, ported from closed PR #144) drawn on a device-pixel-ratio
-  canvas in `--r-flame-hot` / `--r-flame-main` / `--r-flame-other` with `--r-flame-text` labels, and a filterable span
+  canvas in `--r-flame-hot` / `--r-flame-main` / `--r-flame-other` with `--r-flame-text` labels (zoom parents stay opaque and carry a dashed inner outline rather than fading, so fills and labels keep their AA contrast), and a filterable span
   table that is the keyboard and screen-reader path (selecting a span highlights its frame and switches thread).
   Span evidence and each span's waiting time come from R2 `classifyDetailSpan`, which shares `splitSpanSelfTimeByReadiness` with the recorder breakdown; the span table keeps raw duration, own time and waiting time in separate columns, and spans after ready or without a ready time read "Off the waiting path" or "Unknown". Table row and sort buttons are `44 px` below `640 px` or
   on coarse pointers. Screens without time to ready, single-visit screens, and visits without kept details say so in
