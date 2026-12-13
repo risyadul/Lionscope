@@ -420,7 +420,7 @@ export function buildOverviewStatTiles(
     analysis.lateFramesByMinute.map((bucket) => ({
       value: bucket.lateFrames,
       tone: 'series' as const,
-      label: `Minute ${bucket.minuteIndex}–${bucket.minuteIndex + 1}: ${bucket.lateFrames} late frames`,
+      label: `Minute ${bucket.minuteIndex}–${bucket.minuteIndex + 1}: ${bucket.lateFrames} ${bucket.lateFrames === 1 ? 'late frame' : 'late frames'}`,
     })),
   );
   let lateSubtitle = 'No frame metrics recorded';
@@ -452,7 +452,7 @@ export function buildOverviewStatTiles(
         return {
           value: count,
           tone: 'series' as const,
-          label: `Minute ${m.minuteIndex}–${m.minuteIndex + 1}: ${count} opens`,
+          label: `Minute ${m.minuteIndex}–${m.minuteIndex + 1}: ${count} ${count === 1 ? 'open' : 'opens'}`,
         };
       }),
     );
@@ -461,7 +461,7 @@ export function buildOverviewStatTiles(
       analysis.screens.map((s) => ({
         value: s.visitCount,
         tone: 'series' as const,
-        label: `${s.label}: ${s.visitCount} visits`,
+        label: `${s.label}: ${s.visitCount} ${s.visitCount === 1 ? 'visit' : 'visits'}`,
       })),
     );
   }
@@ -533,10 +533,11 @@ export function buildScatterModel(
     emptyReason = 'Not enough data in this time range.';
   }
 
+  const visitWord = windowedPoints.length === 1 ? 'visit' : 'visits';
   const srSummary =
     windowedPoints.length === 0
       ? (emptyReason ?? NOT_AVAILABLE_YET)
-      : `${windowedPoints.length} screen visits${window.label ? ` (${window.label})` : ''}: ${slowCount} Slow, ${aBitSlowCount} A bit slow, ${okCount} OK.`;
+      : `${windowedPoints.length} screen ${visitWord}${window.label ? ` (${window.label})` : ''}: ${slowCount} Slow, ${aBitSlowCount} A bit slow, ${okCount} OK.`;
 
   return {
     points: windowedPoints,

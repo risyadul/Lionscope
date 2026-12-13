@@ -387,6 +387,7 @@ describe('Reports overview data mapping and empty states', () => {
     expect(scatterWhole.aBitSlowCount).toBe(3);
     expect(scatterWhole.okCount).toBe(4);
     expect(scatterWhole.emptyReason).toBeNull();
+    expect(scatterWhole.srSummary).toBe('10 screen visits: 3 Slow, 3 A bit slow, 4 OK.');
 
     const scatterFirst5 = buildScatterModel(analysis, 'first_5m');
     expect(scatterFirst5.points.every((p) => p.enterMs <= 300_000)).toBe(true);
@@ -456,6 +457,7 @@ describe('Reports overview data mapping and empty states', () => {
     expect(tiles[2]?.subtitle).toContain('without ready timing');
     expect(tiles[3]?.value).toBe('1.7');
     expect(tiles[4]?.value).toBe('1');
+    expect(tiles[4]?.sparkline[0]?.label).toBe('Unmeasured: 1 visit');
 
     const scatter = buildScatterModel(analysis, 'whole');
     expect(scatter.points).toEqual([]);
@@ -494,10 +496,11 @@ describe('Reports overview data mapping and empty states', () => {
     expect(strip?.kind).toBe('not_enough_data');
     expect(strip?.fallbackText).toContain('Not enough data');
 
-    // Short-session scatter scales cleanly in seconds when < 1 min
+    // Short-session scatter scales cleanly in seconds when < 1 min and uses singular visit copy
     const shortAnalysis = analyzeRecordedSession(smallCurr);
     const shortScatter = buildScatterModel(shortAnalysis, 'whole');
     expect(shortScatter.xEndMin).toBeGreaterThan(0);
+    expect(shortScatter.srSummary).toBe('1 screen visit: 0 Slow, 1 A bit slow, 0 OK.');
 
     // Time window helper clamps presets when duration <= 5 min
     expect(computeTimeWindowMs(120_000, 'first_5m')).toEqual({
