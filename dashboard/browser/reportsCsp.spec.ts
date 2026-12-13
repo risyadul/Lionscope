@@ -6,6 +6,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import {
+  analyzeRecordedSession,
+  type RecordedSessionHeader,
+  type RecordedSessionV1,
+} from '@lionscope/protocol/reports';
 import { CONTENT_SECURITY_POLICY, applySecurityHeaders } from '../../server/src/http/securityHeaders.ts';
 import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 
@@ -118,6 +123,96 @@ const CSP_TEST_SESSIONS = {
   },
 };
 
+function buildCspDetail(item: (typeof CSP_TEST_SESSIONS.sessions)[number]) {
+  const screenKey = `activity:${item.header.app.packageName}.HomeActivity:Home`;
+  const session: RecordedSessionV1 = {
+    header: item.header as unknown as RecordedSessionHeader,
+    visits: [
+      {
+        type: 'visit',
+        visitId: 1,
+        screenKey,
+        label: 'Home',
+        enterMs: 12_000,
+        exitMs: 13_800,
+        timeToReadyMs: 1_620,
+        timeToReadyConfidence: 'measured',
+        durationMs: 1_800,
+        ongoing: false,
+        frames: { total: 90, late: 6, frozen: 0 },
+        stalls: { count: 0, blockedMs: 0 },
+        breakdown: { api: { waitingMs: 1_050, parallelMs: 0, confidence: 'measured' } },
+      },
+      {
+        type: 'visit',
+        visitId: 2,
+        screenKey,
+        label: 'Home',
+        enterMs: 90_000,
+        exitMs: 91_500,
+        timeToReadyMs: 1_240,
+        timeToReadyConfidence: 'measured',
+        durationMs: 1_500,
+        ongoing: false,
+        frames: { total: 80, late: 2, frozen: 0 },
+        stalls: { count: 0, blockedMs: 0 },
+        breakdown: { api: { waitingMs: 740, parallelMs: 0, confidence: 'measured' } },
+      },
+    ],
+    startups: [
+      {
+        type: 'startup',
+        atMs: 0,
+        launchType: 'cold',
+        ttidMs: 1_450,
+        ttfdMs: 1_900,
+        source: 'sdk',
+        phases: [],
+      },
+    ],
+    buckets: [
+      {
+        type: 'bucket',
+        atMs: 10_000,
+        frames: { total: 300, late: 6, frozen: 0 },
+        cpuPercent: { mean: 18, max: 32 },
+        memoryPssKbMax: 150_000,
+        stallCount: 0,
+        screen: screenKey,
+      },
+      {
+        type: 'bucket',
+        atMs: 70_000,
+        frames: { total: 300, late: 2, frozen: 0 },
+        cpuPercent: { mean: 14, max: 26 },
+        memoryPssKbMax: 148_000,
+        stallCount: 0,
+        screen: screenKey,
+      },
+    ],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+  return {
+    session: {
+      header: session.header,
+      visits: session.visits,
+      startups: session.startups,
+      buckets: session.buckets,
+      crashes: session.crashes,
+      anrs: session.anrs,
+      truncations: session.truncations,
+    },
+    detailRefs: [],
+    analysis: analyzeRecordedSession(session),
+    sizeBytes: item.sizeBytes,
+    active: item.active,
+    droppedTrailingLine: false,
+  };
+}
+
 let server: Server | null = null;
 let tempDistDir: string | null = null;
 let baseUrl = '';
@@ -139,6 +234,18 @@ test.beforeAll(async () => {
     if (pathname === '/api/reports/sessions') {
       const body = JSON.stringify(CSP_TEST_SESSIONS);
       res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Length', Buffer.byteLength(body));
+      res.end(body);
+      return;
+    }
+    const detailMatch = /^\/api\/reports\/sessions\/([^/]+)$/.exec(pathname);
+    if (detailMatch?.[1]) {
+      const id = decodeURIComponent(detailMatch[1]);
+      const item = CSP_TEST_SESSIONS.sessions.find((s) => s.id === id);
+      const body = JSON.stringify(item ? buildCspDetail(item) : { error: `Session "${id}" not found` });
+      res.statusCode = item ? 200 : 404;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Content-Length', Buffer.byteLength(body));
