@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -18,6 +19,8 @@ export default defineConfig({
       '/api/permissions': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
       // Per-screen visit summaries and keyset-paged span timelines (ADR 0005).
       '/api/screens': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
+      // Standalone Reports HTTP API (ADR 0006).
+      '/api/reports': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
     },
   },
   build: {
@@ -25,5 +28,11 @@ export default defineConfig({
     emptyOutDir: true,
     // Fonts ship as files, never data: URIs, so the server CSP can stay at font-src 'self'.
     assetsInlineLimit: 0,
+    rolldownOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        reports: fileURLToPath(new URL('./reports.html', import.meta.url)),
+      },
+    },
   },
 });
