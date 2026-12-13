@@ -1,0 +1,15 @@
+ConnectivityService:
+  Active default network: 102
+
+Current Networks:
+  NetworkAgentInfo [WIFI () - 100] {
+    NetworkInfo: [type: WIFI[], state: DISCONNECTED/DISCONNECTED, reason: (unspecified)]
+    NetworkCapabilities: [ Transports: WIFI Capabilities: INTERNET ]
+  }
+  NetworkAgentInfo [MOBILE (LTE) - 102] {
+    NetworkInfo: [type: MOBILE[LTE], state: CONNECTED/CONNECTED, reason: connected, extra: internet]
+    NetworkCapabilities: [ Transports: CELLULAR Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&VALIDATED ]
+  }
+
+NetworkRequests:
+  Listen from uid 1000
