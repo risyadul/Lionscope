@@ -35,6 +35,17 @@
   cursor: pointer;
 }
 
+.r-gauge-link {
+  text-decoration: none;
+  color: var(--r-text);
+}
+
+@media (max-width: 640px), (any-pointer: coarse) {
+  .r-gauge-btn {
+    min-height: 44px;
+  }
+}
+
 .r-gauge-btn:hover {
   background: var(--r-hover);
 }
