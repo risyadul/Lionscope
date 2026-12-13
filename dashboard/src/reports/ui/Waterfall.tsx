@@ -68,7 +68,7 @@ export function Waterfall({
         </div>
       )}
 
-      <div className="r-wf-body" role="img" aria-label={ariaLabel}>
+      <figure className="r-wf-body" aria-label={ariaLabel}>
         <div className="r-wf-ruler" aria-hidden="true">
           <span className="r-wf-ruler-spacer" />
           <span className="r-wf-ruler-spacer" />
@@ -79,64 +79,73 @@ export function Waterfall({
           </div>
         </div>
 
-        {segments.map((seg, idx) => {
-          const startRatio = Math.max(0, Math.min(1, seg.startMs / safeTotal));
-          const widthRatio = Math.max(0, Math.min(1 - startRatio, seg.durationMs / safeTotal));
-          const x = Math.round(startRatio * 1000);
-          const w = seg.durationMs > 0 ? Math.max(8, Math.round(widthRatio * 1000)) : 0;
-          const durClass = seg.hot
-            ? 'r-mono r-wf-dur r-wf-dur--hot'
-            : seg.parallel
-              ? 'r-mono r-wf-dur r-wf-dur--parallel'
-              : 'r-mono r-wf-dur';
-          const patternId = `${hatchPatternId}-${idx}`;
+        <ol className="r-wf-list">
+          {segments.map((seg, idx) => {
+            const startRatio = Math.max(0, Math.min(1, seg.startMs / safeTotal));
+            const widthRatio = Math.max(0, Math.min(1 - startRatio, seg.durationMs / safeTotal));
+            const startPct = startRatio * 100;
+            const widthPct = seg.durationMs > 0 ? Math.max(0.8, widthRatio * 100) : 0;
+            const clampedStartPct = Math.max(0, Math.min(100 - widthPct, startPct));
+            const durClass = seg.hot
+              ? 'r-mono r-wf-dur r-wf-dur--hot'
+              : seg.parallel
+                ? 'r-mono r-wf-dur r-wf-dur--parallel'
+                : 'r-mono r-wf-dur';
+            const roleText = seg.parallel
+              ? `runs at the same time, starts at ${formatSeconds(seg.startMs)}`
+              : seg.hot
+                ? `longest step on the waiting path, starts at ${formatSeconds(seg.startMs)}`
+                : `waiting path, starts at ${formatSeconds(seg.startMs)}`;
+            const patternId = `${hatchPatternId}-${idx}`;
 
-          return (
-            <div key={seg.id} className="r-wf-row">
-              <div className="r-wf-label">
-                <span className="r-wf-name">{seg.label}</span>
-                {seg.note && <span className="r-wf-note">{seg.note}</span>}
-              </div>
-              <span className={durClass}>{formatSeconds(seg.durationMs)}</span>
-              <div className="r-wf-track">
-                <svg className="r-wf-svg" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true">
-                  {seg.parallel && (
-                    <defs>
-                      <pattern
-                        id={patternId}
-                        width={8}
-                        height={8}
-                        patternUnits="userSpaceOnUse"
-                        patternTransform="rotate(45)"
-                      >
-                        <rect width={8} height={8} className="r-wf-hatch-a" />
-                        <rect width={3} height={8} className="r-wf-hatch-b" />
-                      </pattern>
-                    </defs>
-                  )}
-                  {w > 0 && (
-                    <rect
-                      x={Math.min(1000 - w, x)}
-                      y={0}
-                      width={w}
-                      height={16}
-                      fill={seg.parallel ? `url(#${patternId})` : undefined}
-                      className={seg.parallel ? undefined : seg.hot ? 'r-wf-bar-hot' : 'r-wf-bar-wait'}
-                    />
-                  )}
-                </svg>
-              </div>
-            </div>
-          );
-        })}
+            return (
+              <li key={seg.id} className="r-wf-row">
+                <div className="r-wf-label">
+                  <span className="r-wf-name">{seg.label}</span>
+                  {seg.note && <span className="r-wf-note">{seg.note}</span>}
+                  <span className="r-sr-only"> ({roleText})</span>
+                </div>
+                <span className={durClass}>{formatSeconds(seg.durationMs)}</span>
+                <div className="r-wf-track" aria-hidden="true">
+                  <svg className="r-wf-svg" width="100%" height={16} aria-hidden="true">
+                    {seg.parallel && (
+                      <defs>
+                        <pattern
+                          id={patternId}
+                          width={8}
+                          height={8}
+                          patternUnits="userSpaceOnUse"
+                          patternTransform="rotate(45)"
+                        >
+                          <rect width={8} height={8} className="r-wf-hatch-a" />
+                          <rect width={3} height={8} className="r-wf-hatch-b" />
+                        </pattern>
+                      </defs>
+                    )}
+                    {widthPct > 0 && (
+                      <rect
+                        x={`${clampedStartPct.toFixed(3)}%`}
+                        y={0}
+                        width={`${widthPct.toFixed(3)}%`}
+                        height={16}
+                        fill={seg.parallel ? `url(#${patternId})` : undefined}
+                        className={seg.parallel ? undefined : seg.hot ? 'r-wf-bar-hot' : 'r-wf-bar-wait'}
+                      />
+                    )}
+                  </svg>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
 
         {summary && (
-          <p className="r-mono r-wf-summary">
+          <figcaption className="r-mono r-wf-summary">
             <span>{summary}</span>
             {summaryNote && <span className="r-wf-summary-note"> {summaryNote}</span>}
-          </p>
+          </figcaption>
         )}
-      </div>
+      </figure>
     </div>
   );
 }

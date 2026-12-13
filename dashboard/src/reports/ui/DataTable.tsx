@@ -51,6 +51,7 @@ export interface DataTableProps<TData extends RowData> {
   filterFn?: (row: TData, query: string) => boolean;
   ariaLabel: string;
   emptyMessage?: string;
+  emptyFilterMessage?: string;
   minTableWidth?: 'auto' | 'compact' | 'standard' | 'wide';
   className?: string;
 }
@@ -70,6 +71,7 @@ export function DataTable<TData extends RowData>({
   filterFn,
   ariaLabel,
   emptyMessage = 'No rows available.',
+  emptyFilterMessage = 'No rows match the current filter.',
   minTableWidth = 'standard',
   className,
 }: DataTableProps<TData>) {
@@ -112,7 +114,9 @@ export function DataTable<TData extends RowData>({
       )}
 
       {rows.length === 0 ? (
-        <p className="r-table-empty">{emptyMessage}</p>
+        <p className="r-table-empty">
+          {data.length > 0 && query.trim().length > 0 ? emptyFilterMessage : emptyMessage}
+        </p>
       ) : (
         <div className="r-table-scroll" role="region" aria-label={ariaLabel} tabIndex={0}>
           <table className={`r-table r-table--width-${minTableWidth}`}>

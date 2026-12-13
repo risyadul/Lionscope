@@ -42,8 +42,15 @@
 }
 
 .r-wf-body {
+  margin: 0;
   padding: 4px 14px 6px;
   min-width: 0;
+}
+
+.r-wf-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
 .r-wf-ruler {

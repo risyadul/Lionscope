@@ -301,6 +301,20 @@ test('resolves unknown session ids to a not-found state with recovery', async ({
   await assertNoHorizontalOverflow(page);
 });
 
+async function tabUntilFocused(
+  page: Page,
+  target: Locator,
+  direction: 'forward' | 'backward' = 'forward',
+  maxTabs = 25,
+) {
+  const key = direction === 'backward' ? 'Shift+Tab' : 'Tab';
+  for (let i = 0; i < maxTabs; i++) {
+    await page.keyboard.press(key);
+    if (await target.evaluate((el) => document.activeElement === el)) return;
+  }
+  throw new Error(`Did not reach ${target} via ${key} within ${maxTabs} presses`);
+}
+
 test('supports keyboard navigation across header controls, menus, and disclosure', async ({ page }) => {
   await mockReportsApi(page);
   await page.goto('/?scenario=reports&menu=overview');
@@ -308,7 +322,7 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
 
   const timeButton = page.getByRole('button', { name: /Time range:/ });
-  await timeButton.focus();
+  await tabUntilFocused(page, timeButton);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -316,26 +330,39 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   await expect(timeButton).toBeFocused();
 
   const themeButton = page.getByRole('button', { name: /Color theme:/ });
-  await themeButton.focus();
+  await tabUntilFocused(page, themeButton);
   await page.keyboard.press('Enter');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
+  const screensNav = page.getByRole('button', { name: 'Screens' });
+  await tabUntilFocused(page, screensNav);
+  await page.keyboard.press('Enter');
+  await expect(screensNav).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/menu=screens/);
+
   const sessionsNav = page.getByRole('button', { name: 'Sessions' });
-  await sessionsNav.focus();
+  await tabUntilFocused(page, sessionsNav);
   await page.keyboard.press('Enter');
   await expect(sessionsNav).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/menu=sessions/);
 
   const detailsTrigger = page.getByRole('button', { name: /Show details/ });
-  await detailsTrigger.focus();
+  await tabUntilFocused(page, detailsTrigger);
   await page.keyboard.press('Enter');
   await expect(page.getByText('Ready (idle)')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Hide details/ })).toBeVisible();
 
   const compareNav = page.getByRole('button', { name: 'Compare' });
-  await compareNav.focus();
+  await tabUntilFocused(page, compareNav, 'backward');
   await page.keyboard.press('Enter');
   await expect(compareNav).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/menu=compare/);
+
+  const overviewNav = page.getByRole('button', { name: 'Overview' });
+  await tabUntilFocused(page, overviewNav, 'backward');
+  await page.keyboard.press('Enter');
+  await expect(overviewNav).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/menu=overview/);
 });
 
 test('UI kit prevents horizontal page scroll and label overlap on phones in both themes', async ({
@@ -360,7 +387,12 @@ test('UI kit prevents horizontal page scroll and label overlap on phones in both
       expect(scrollable).toBe(true);
     }
 
-    // Waterfall ticks do not overlap and stay inside the panel.
+    // Waterfall exposes figure/list semantics, keeps hatch patterns scale-independent, prevents label overlap, and keeps bar tracks wide.
+    await expect(page.locator('.r-wf-body')).toHaveCount(1);
+    const wfRole = await page.locator('.r-wf-body').getAttribute('role');
+    expect(wfRole).toBeNull();
+    expect(await page.locator('.r-wf-list > li').count()).toBeGreaterThanOrEqual(4);
+
     const tickSpans = page.locator('.r-wf-ticks span');
     expect(await tickSpans.count()).toBe(3);
     const tickBoxes = [
@@ -372,7 +404,6 @@ test('UI kit prevents horizontal page scroll and label overlap on phones in both
     expect(tickBoxes[1]!.x + tickBoxes[1]!.width).toBeLessThan(tickBoxes[2]!.x);
     expect(tickBoxes[2]!.x + tickBoxes[2]!.width).toBeLessThanOrEqual(viewportWidth + 1);
 
-    // Waterfall labels and durations never collide, and bar tracks always keep usable width.
     const wfRows = page.locator('.r-wf-row');
     const wfCount = await wfRows.count();
     for (let i = 0; i < wfCount; i++) {
@@ -380,6 +411,14 @@ test('UI kit prevents horizontal page scroll and label overlap on phones in both
       const labelBox = await bounds(row.locator('.r-wf-label'));
       const durBox = await bounds(row.locator('.r-wf-dur'));
       const trackBox = await bounds(row.locator('.r-wf-track'));
+      const svg = row.locator('.r-wf-svg');
+      expect(await svg.getAttribute('viewBox')).toBeNull();
+      expect(await svg.getAttribute('preserveAspectRatio')).toBeNull();
+      const barRect = row.locator('.r-wf-svg > rect');
+      const rectBox = await bounds(barRect);
+      expect(rectBox.width).toBeGreaterThanOrEqual(2);
+      expect(rectBox.x).toBeGreaterThanOrEqual(trackBox.x - 1);
+      expect(rectBox.x + rectBox.width).toBeLessThanOrEqual(trackBox.x + trackBox.width + 1);
       expect(boxesOverlap(labelBox, durBox)).toBe(false);
       expect(trackBox.width).toBeGreaterThanOrEqual(120);
       expect(trackBox.x + trackBox.width).toBeLessThanOrEqual(viewportWidth + 1);

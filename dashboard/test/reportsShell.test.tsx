@@ -150,6 +150,7 @@ describe('ReportsApp shell and R4 session loader', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
     expect(screen.getByText('2 recordings · 390.6 KiB')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Show details/ }));
+    expect(screen.getByRole('button', { name: /Hide details/ })).toBeTruthy();
     expect(screen.getByText('Ready (idle)')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Color theme:/ }));

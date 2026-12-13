@@ -107,6 +107,25 @@ describe('Reports UI kit and Base UI CSP primitives', () => {
     expect(document.querySelectorAll('style')).toHaveLength(0);
   });
 
+  it('toggles Disclosure label with openLabel even when uncontrolled', () => {
+    render(
+      <ReportsCspProvider>
+        <Disclosure label="Show details" openLabel="Hide details" subtitle="store metrics">
+          <p>Uncontrolled details body</p>
+        </Disclosure>
+      </ReportsCspProvider>,
+    );
+
+    const trigger = screen.getByRole('button', { name: /Show details/ });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(trigger);
+    expect(screen.getByText('Uncontrolled details body')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Hide details/ }).getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: /Hide details/ }));
+    expect(screen.getByRole('button', { name: /Show details/ }).getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('renders Panel with default and suspected variants', () => {
     const { container } = render(
       <>
@@ -238,10 +257,21 @@ describe('Reports UI kit and Base UI CSP primitives', () => {
       />,
     );
 
-    expect(screen.getByRole('img', { name: 'Step timeline' })).toBeTruthy();
+    expect(screen.getByRole('figure', { name: 'Step timeline' })).toBeTruthy();
+    expect(container.querySelector('.r-wf-body')?.getAttribute('role')).toBeNull();
+    const listItems = screen.getAllByRole('listitem');
+    expect(listItems).toHaveLength(4);
+    expect(listItems[1]?.textContent).toContain('longest step on the waiting path');
+    expect(listItems[2]?.textContent).toContain('runs at the same time');
     expect(container.querySelector('.r-wf-bar-hot')).toBeTruthy();
     expect(container.querySelectorAll('.r-wf-bar-wait')).toHaveLength(2);
     expect(container.querySelector('pattern')).toBeTruthy();
+    for (const svg of container.querySelectorAll('.r-wf-svg')) {
+      expect(svg.getAttribute('viewBox')).toBeNull();
+      expect(svg.getAttribute('preserveAspectRatio')).toBeNull();
+      const barRect = svg.querySelector('rect[width$="%"]');
+      expect(barRect).toBeTruthy();
+    }
     expect(screen.getByText('0.90 s')).toBeTruthy();
     expect(screen.getByText('1.80 s')).toBeTruthy();
     expect(screen.getByText('Waiting path: 0.20 + 1.10 + 0.50 = 1.80 s')).toBeTruthy();
@@ -267,7 +297,7 @@ describe('Reports UI kit and Base UI CSP primitives', () => {
       { id: 'orders', name: 'Orders list', medianMs: 1120, visits: 5 },
     ];
 
-    render(
+    const { rerender } = render(
       <DataTable
         data={rows}
         columns={columns}
@@ -288,8 +318,27 @@ describe('Reports UI kit and Base UI CSP primitives', () => {
         .map((tr) => tr.textContent ?? '');
     expect(renderedBodyRows()[0]).toContain('Checkout screen');
 
+    expect(screen.getByRole('columnheader', { name: 'Screen' }).getAttribute('aria-sort')).toBe('none');
+    expect(screen.getByRole('columnheader', { name: 'Median (ms)' }).getAttribute('aria-sort')).toBe(
+      'descending',
+    );
+    expect(screen.getByRole('columnheader', { name: 'Visits' }).getAttribute('aria-sort')).toBe('none');
+
     fireEvent.click(screen.getByRole('button', { name: /Median \(ms\)/ }));
     expect(renderedBodyRows()[0]).toContain('Home screen');
+    expect(screen.getByRole('columnheader', { name: 'Median (ms)' }).getAttribute('aria-sort')).toBe(
+      'ascending',
+    );
+    expect(screen.getByRole('columnheader', { name: 'Screen' }).getAttribute('aria-sort')).toBe('none');
+
+    fireEvent.click(screen.getByRole('button', { name: /Screen/ }));
+    expect(screen.getByRole('columnheader', { name: 'Screen' }).getAttribute('aria-sort')).toBe('ascending');
+    expect(screen.getByRole('columnheader', { name: 'Median (ms)' }).getAttribute('aria-sort')).toBe('none');
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter screens' }), {
+      target: { value: 'no-such-screen' },
+    });
+    expect(screen.getByText('No rows match the current filter.')).toBeTruthy();
 
     fireEvent.change(screen.getByRole('searchbox', { name: 'Filter screens' }), {
       target: { value: 'orders' },
@@ -299,6 +348,9 @@ describe('Reports UI kit and Base UI CSP primitives', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Orders list' }));
     expect(onSelect).toHaveBeenCalledWith(rows[2]);
+
+    rerender(<DataTable data={[]} columns={columns} ariaLabel="Sample screens table" />);
+    expect(screen.getByText('No rows available.')).toBeTruthy();
   });
 
   it('renders VariableBar and displays Not available yet for null values', () => {

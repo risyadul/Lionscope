@@ -1,11 +1,15 @@
-import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { CONTENT_SECURITY_POLICY, applySecurityHeaders } from '../../server/src/http/securityHeaders.ts';
 import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 
+const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
 const distDir = fileURLToPath(new URL('../dist', import.meta.url));
 
 const CSP_TEST_SESSIONS = {
@@ -115,16 +119,20 @@ const CSP_TEST_SESSIONS = {
 };
 
 let server: Server | null = null;
+let tempDistDir: string | null = null;
 let baseUrl = '';
 
 test.beforeAll(async () => {
-  const reportsHtml = `${distDir}/reports.html`;
-  if (!existsSync(reportsHtml)) {
-    throw new Error(
-      `Missing built dashboard at ${reportsHtml}. Run "npm run build -w @lionscope/dashboard" first.`,
-    );
+  let servedDir = distDir;
+  if (!existsSync(path.join(distDir, 'index.html')) || !existsSync(path.join(distDir, 'reports.html'))) {
+    tempDistDir = mkdtempSync(path.join(tmpdir(), 'lionscope-reports-csp-'));
+    servedDir = tempDistDir;
+    execFileSync(process.execPath, [path.join(dashboardDir, 'scripts/build.mjs'), '--out-dir', tempDistDir], {
+      cwd: dashboardDir,
+      stdio: 'pipe',
+    });
   }
-  const staticHandler = createStaticHandler(distDir, false);
+  const staticHandler = createStaticHandler(servedDir, false);
   server = createServer((req, res) => {
     applySecurityHeaders(res);
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -146,11 +154,33 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (!server) return;
-  await new Promise<void>((resolve, reject) => {
-    server!.close((err) => (err ? reject(err) : resolve()));
-  });
+  if (server) {
+    await new Promise<void>((resolve, reject) => {
+      server!.close((err) => (err ? reject(err) : resolve()));
+    });
+  }
+  if (tempDistDir) {
+    rmSync(tempDistDir, { recursive: true, force: true });
+    tempDistDir = null;
+  }
 });
+
+async function attachCspViolationTracker(page: Page): Promise<string[]> {
+  const violations: string[] = [];
+  await page.exposeBinding('__reportCspViolation', (_source, detail: string) => {
+    violations.push(detail);
+  });
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (event) => {
+      const report = (window as unknown as { __reportCspViolation?: (detail: string) => void })
+        .__reportCspViolation;
+      if (report) {
+        report(`${event.violatedDirective}: ${event.blockedURI || event.sample || 'inline'}`);
+      }
+    });
+  });
+  return violations;
+}
 
 test('loads built /reports under production CSP headers without violations across interactive controls', async ({
   page,
@@ -162,13 +192,12 @@ test('loads built /reports under production CSP headers without violations acros
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
 
-  await page.addInitScript(() => {
-    const violations: string[] = [];
-    Object.defineProperty(window, '__cspViolations', { value: violations, enumerable: true });
-    document.addEventListener('securitypolicyviolation', (event) => {
-      violations.push(`${event.violatedDirective}: ${event.blockedURI || event.sample || 'inline'}`);
-    });
-  });
+  const cspViolations = await attachCspViolationTracker(page);
+  const assertCleanCspState = async (phase: string) => {
+    const inlineStyleElements = await page.evaluate(() => document.querySelectorAll('style').length);
+    expect(cspViolations, `CSP violations during ${phase}`).toEqual([]);
+    expect(inlineStyleElements, `<style> elements during ${phase}`).toBe(0);
+  };
 
   const mainRes = await page.goto(`${baseUrl}/reports?menu=overview`);
   expect(mainRes).not.toBeNull();
@@ -177,6 +206,7 @@ test('loads built /reports under production CSP headers without violations acros
 
   await page.evaluate(() => document.fonts.ready);
   await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await assertCleanCspState('initial /reports load');
 
   // Exercise Select (session picker), Popover (TimeRangePicker), Tooltip (Export), Disclosure (Sessions), and Theme toggle.
   await page.getByRole('combobox', { name: 'Recorded session' }).click();
@@ -195,29 +225,43 @@ test('loads built /reports under production CSP headers without violations acros
 
   await page.getByRole('button', { name: 'Sessions' }).click();
   await page.getByRole('button', { name: /Show details/ }).click();
+  await expect(page.getByRole('button', { name: /Hide details/ })).toBeVisible();
   await expect(page.getByText('Ready (idle)')).toBeVisible();
 
   await page.getByRole('button', { name: /Color theme:/ }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.getByRole('button', { name: /Color theme:/ }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await assertCleanCspState('interactive controls before reload');
 
   await page.reload();
   await page.evaluate(() => document.fonts.ready);
   await expect(page.getByRole('button', { name: 'Sessions' })).toHaveAttribute('aria-current', 'page');
+  await assertCleanCspState('page reload');
 
   // Verify trailing-slash route also serves reports.html with the exact production CSP header.
   const slashRes = await page.goto(`${baseUrl}/reports/`);
   expect(slashRes!.status()).toBe(200);
   expect(slashRes!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
+  await page.evaluate(() => document.fonts.ready);
+  await assertCleanCspState('trailing-slash /reports/ navigation');
 
-  const cspViolations = await page.evaluate(
-    () => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? [],
-  );
-  const inlineStyleElements = await page.evaluate(() => document.querySelectorAll('style').length);
-
-  expect(cspViolations).toEqual([]);
-  expect(inlineStyleElements).toBe(0);
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+test('records CSP violations triggered on initial load when inline style is injected', async ({ page }) => {
+  const cspViolations = await attachCspViolationTracker(page);
+  await page.goto(`${baseUrl}/reports?menu=overview`);
+  await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  expect(cspViolations).toEqual([]);
+
+  await page.evaluate(() => {
+    const style = document.createElement('style');
+    style.textContent = 'body { outline: 2px solid red; }';
+    document.head.appendChild(style);
+  });
+
+  await expect.poll(() => cspViolations.length).toBeGreaterThan(0);
+  expect(cspViolations[0]).toContain('style-src');
 });

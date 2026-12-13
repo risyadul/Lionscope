@@ -124,7 +124,8 @@ with Escape and restore a useful focus target. New motion must serve state feedb
 motion. A visually complete component includes its working actions and failure states.
 
 For `/reports`, `tokens.css` follows OS color preference by default and supports manual **System / Light / Dark**
-switching via `:root[data-theme]`, keeping all verified text pairs at `>= 4.5:1` and graphical/threshold/hatch/flame
+switching via `:root[data-theme]` (persisting manual overrides in `localStorage` under `lionscope.reports.theme`
+and syncing `<meta name="theme-color">`), keeping all verified text pairs at `>= 4.5:1` and graphical/threshold/hatch/flame
 pairs at `>= 3.0:1` WCAG AA (including raised dark `--r-flame-*`, `--r-threshold-*`, `--r-hatch-b`, and
 `--r-suspected-border` tokens plus light `--r-status-mid-bar` `#b87500` golden ochre for small sparkline and gauge
 bars while `--r-status-mid` `#9a6400` preserves text contrast). Base UI primitives run inside
@@ -153,8 +154,9 @@ For changes to the components below, keep the matching browser checks meaningful
   truncated styling, and Export `.pftrace`.
 - **Reports shell & UI kit:** standalone shell at 320, 430, 768, and 1440 px in light and dark themes with zero
   horizontal overflow, manual System/Light/Dark override, `?menu=&session=&screen=&before=&after=` reload survival,
-  keyboard traversal across header/menus/disclosure, internal table scrolling, non-overlapping `Waterfall` and
-  `BarGauge` labels at narrow widths, and built `/reports` verification under production `CONTENT_SECURITY_POLICY`.
+  explicit unknown-session recovery, single-line aligned Select options, `Tab` traversal across header/menus/disclosure,
+  internal table scrolling, accessible figure/list `Waterfall` with scale-independent hatch and non-overlapping
+  labels, and built `/reports` verification under production `CONTENT_SECURITY_POLICY`.
 
 Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
 screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.

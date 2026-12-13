@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Collapsible } from '@base-ui/react/collapsible';
 import { ChevronRight } from 'lucide-react';
 import './disclosure.css';
@@ -25,12 +25,18 @@ export function Disclosure({
   children,
   className,
 }: DisclosureProps) {
-  const isExpandedLabel = open === true && openLabel ? openLabel : label;
+  const [internalOpen, setInternalOpen] = useState(defaultOpen ?? false);
+  const isControlled = open !== undefined;
+  const isOpen = isControlled ? open : internalOpen;
+  const isExpandedLabel = isOpen && openLabel ? openLabel : label;
   return (
     <Collapsible.Root
       open={open}
       defaultOpen={defaultOpen}
-      onOpenChange={(next) => onOpenChange?.(next)}
+      onOpenChange={(next) => {
+        if (!isControlled) setInternalOpen(next);
+        onOpenChange?.(next);
+      }}
       className={className ? `r-disclosure ${className}` : 'r-disclosure'}
     >
       <Collapsible.Trigger className="r-disclosure-trigger">
