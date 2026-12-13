@@ -1,6 +1,6 @@
 /**
  * Guards the Live Profiler Vite build against pulling in standalone `/reports` modules or heavy
- * Reports UI dependencies (`@base-ui/react`, `@tanstack/react-table`, `lucide-react`).
+ * Reports UI dependency scopes (`@base-ui/*`, `@tanstack/*`, `@floating-ui/*`, `lucide-react`).
  */
 
 function normalizeModuleId(rawId) {
@@ -18,8 +18,9 @@ function buildReportsSrcRegex(reportsSrcDir) {
 
 export const FORBIDDEN_PROFILER_MODULES = [
   { name: 'dashboard/src/reports/', pattern: /(?:^|\/)dashboard\/src\/reports\// },
-  { name: '@base-ui/react', pattern: /(?:^|\/)node_modules\/@base-ui\/react(?:\/|$)/ },
-  { name: '@tanstack/react-table', pattern: /(?:^|\/)node_modules\/@tanstack\/react-table(?:\/|$)/ },
+  { name: '@base-ui/*', pattern: /(?:^|\/)node_modules\/@base-ui\/[^/]+(?:\/|$)/ },
+  { name: '@tanstack/*', pattern: /(?:^|\/)node_modules\/@tanstack\/[^/]+(?:\/|$)/ },
+  { name: '@floating-ui/*', pattern: /(?:^|\/)node_modules\/@floating-ui\/[^/]+(?:\/|$)/ },
   { name: 'lucide-react', pattern: /(?:^|\/)node_modules\/lucide-react(?:\/|$)/ },
 ];
 

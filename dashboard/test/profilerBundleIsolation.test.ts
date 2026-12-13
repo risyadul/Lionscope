@@ -179,7 +179,7 @@ describe('Profiler bundle isolation under two-pass dashboard build', () => {
       },
       {
         chunk: 'assets/index-dirty.js',
-        rule: '@base-ui/react',
+        rule: '@base-ui/*',
         moduleId: '/repo/node_modules/@base-ui/react/esm/select/index.js',
       },
       {
@@ -189,7 +189,7 @@ describe('Profiler bundle isolation under two-pass dashboard build', () => {
       },
       {
         chunk: 'assets/index-dirty.js',
-        rule: '@tanstack/react-table',
+        rule: '@tanstack/*',
         moduleId: '/repo/node_modules/@tanstack/react-table/build/lib/index.mjs',
       },
       {
@@ -201,6 +201,51 @@ describe('Profiler bundle isolation under two-pass dashboard build', () => {
 
     expect(() => assertProfilerChunksClean(dirtyOutput, reportsSrcDir)).toThrow(
       /Profiler build included 6 forbidden module\(s\):/,
+    );
+  });
+
+  it.each([
+    {
+      label: 'createColumnHelper re-export inside @tanstack/table-core',
+      moduleId: '/repo/node_modules/@tanstack/table-core/build/lib/columnHelper.mjs',
+      expectedRule: '@tanstack/*',
+    },
+    {
+      label: 'direct @tanstack/table-core import',
+      moduleId: '/repo/node_modules/@tanstack/table-core/build/lib/index.mjs',
+      expectedRule: '@tanstack/*',
+    },
+    {
+      label: '@floating-ui/react-dom',
+      moduleId: '/repo/node_modules/@floating-ui/react-dom/dist/floating-ui.react-dom.mjs',
+      expectedRule: '@floating-ui/*',
+    },
+    {
+      label: '@base-ui/utils',
+      moduleId: '/repo/node_modules/@base-ui/utils/esm/useIsoLayoutEffect.js',
+      expectedRule: '@base-ui/*',
+    },
+  ])('catches transitive and scoped Reports dependency leaks: $label', ({ moduleId, expectedRule }) => {
+    const leakOutput = {
+      output: [
+        {
+          type: 'chunk',
+          fileName: 'assets/index-leak.js',
+          moduleIds: ['/repo/dashboard/src/main.tsx', moduleId],
+          modules: {},
+        },
+      ],
+    };
+
+    expect(findForbiddenProfilerModules(leakOutput, reportsSrcDir)).toEqual([
+      {
+        chunk: 'assets/index-leak.js',
+        rule: expectedRule,
+        moduleId,
+      },
+    ]);
+    expect(() => assertProfilerChunksClean(leakOutput, reportsSrcDir)).toThrow(
+      /Profiler build included 1 forbidden module\(s\):/,
     );
   });
 });
