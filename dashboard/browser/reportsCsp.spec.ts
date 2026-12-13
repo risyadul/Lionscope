@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -15,9 +15,27 @@ import { CONTENT_SECURITY_POLICY, applySecurityHeaders } from '../../server/src/
 import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 
 const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
-const distDir = fileURLToPath(new URL('../dist', import.meta.url));
+const staleDistDir = fileURLToPath(new URL('../dist', import.meta.url));
 
-const CSP_TEST_SESSIONS = {
+interface CspSessionSummary {
+  id: string;
+  title: string;
+  status: 'complete';
+  kept: boolean;
+  startedAt: number;
+  endedAt: number;
+  durationMs: number;
+  sizeBytes: number;
+  active: boolean;
+  header: RecordedSessionHeader;
+}
+
+const CSP_TEST_SESSIONS: {
+  sessions: CspSessionSummary[];
+  totalBytes: number;
+  limits: { maxStoredSessions: number; maxStoreBytes: number; maxSessionBytes: number };
+  recorder: { enabled: boolean; recording: boolean; activeSessionId: null };
+} = {
   sessions: [
     {
       id: 'ses_csp_01',
@@ -123,10 +141,10 @@ const CSP_TEST_SESSIONS = {
   },
 };
 
-function buildCspDetail(item: (typeof CSP_TEST_SESSIONS.sessions)[number]) {
+function buildCspDetail(item: CspSessionSummary) {
   const screenKey = `activity:${item.header.app.packageName}.HomeActivity:Home`;
   const session: RecordedSessionV1 = {
-    header: item.header as unknown as RecordedSessionHeader,
+    header: item.header,
     visits: [
       {
         type: 'visit',
@@ -218,16 +236,12 @@ let tempDistDir: string | null = null;
 let baseUrl = '';
 
 test.beforeAll(async () => {
-  let servedDir = distDir;
-  if (!existsSync(path.join(distDir, 'index.html')) || !existsSync(path.join(distDir, 'reports.html'))) {
-    tempDistDir = mkdtempSync(path.join(tmpdir(), 'lionscope-reports-csp-'));
-    servedDir = tempDistDir;
-    execFileSync(process.execPath, [path.join(dashboardDir, 'scripts/build.mjs'), '--out-dir', tempDistDir], {
-      cwd: dashboardDir,
-      stdio: 'pipe',
-    });
-  }
-  const staticHandler = createStaticHandler(servedDir, false);
+  tempDistDir = mkdtempSync(path.join(tmpdir(), 'lionscope-reports-csp-'));
+  execFileSync(process.execPath, [path.join(dashboardDir, 'scripts/build.mjs'), '--out-dir', tempDistDir], {
+    cwd: dashboardDir,
+    stdio: 'pipe',
+  });
+  const staticHandler = createStaticHandler(tempDistDir, false);
   server = createServer((req, res) => {
     applySecurityHeaders(res);
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -311,8 +325,13 @@ test('loads built /reports under production CSP headers without violations acros
   expect(mainRes!.status()).toBe(200);
   expect(mainRes!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
 
+  expect(tempDistDir).not.toBeNull();
+  expect(tempDistDir).not.toBe(staleDistDir);
+
   await page.evaluate(() => document.fonts.ready);
   await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await expect(page.locator('.r-chart-host--scatter canvas')).toBeVisible();
+  await expect(page.locator('.r-chart-host--bars canvas')).toBeVisible();
   await assertCleanCspState('initial /reports load');
 
   // Exercise Select (session picker), Popover (TimeRangePicker), Tooltip (Export), Disclosure (Sessions), and Theme toggle.
