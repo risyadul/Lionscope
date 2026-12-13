@@ -72,6 +72,12 @@ const SPAN_COLUMNS = spanHelper.columns([
     sortDescFirst: true,
     meta: { align: 'right', numeric: true },
   }),
+  spanHelper.accessor('waitingMs', {
+    header: 'Waiting path (s)',
+    cell: (info) => formatSpanSeconds(info.getValue()),
+    sortDescFirst: true,
+    meta: { align: 'right', numeric: true },
+  }),
   spanHelper.accessor('evidenceText', {
     header: 'Evidence',
     cell: (info) => (
@@ -305,7 +311,7 @@ function VisitDetailBody({
         <div className="r-detail-legend" aria-label="Flame colours">
           <span className="r-detail-legend-item">
             <span className="r-detail-swatch r-detail-swatch--hot" aria-hidden="true" />
-            biggest own time on the waiting path
+            largest measured waiting time
           </span>
           <span className="r-detail-legend-item">
             <span className="r-detail-swatch r-detail-swatch--main" aria-hidden="true" />
@@ -313,7 +319,7 @@ function VisitDetailBody({
           </span>
           <span className="r-detail-legend-item">
             <span className="r-detail-swatch r-detail-swatch--other" aria-hidden="true" />
-            runs at the same time
+            off the waiting path or unknown
           </span>
         </div>
         <ReportsTabs

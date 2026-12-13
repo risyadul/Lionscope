@@ -3,9 +3,10 @@
  * technical tiles, span rows with R2 evidence labels, flame tones and capture notes.
  */
 import {
-  classifyDetailSpanEvidence,
+  classifyDetailSpan,
   formatMsPlain,
-  isDetailSpanOnWaitingPath,
+  type DetailSpanEvidence,
+  type DetailSpanPath,
   type EvidenceLevel,
   type RecordedCompactSpan,
   type RecordedDetailRecord,
@@ -84,8 +85,10 @@ export interface DetailSpanRow {
   startMs: number;
   durationMs: number;
   selfMs: number;
+  /** Own time that counted towards the waiting path (ms), from the recorder's split. */
+  waitingMs: number;
   evidence: EvidenceLevel;
-  onWaitingPath: boolean;
+  path: DetailSpanPath;
   evidenceText: string;
   carriedOver: boolean;
   hot: boolean;
@@ -100,29 +103,30 @@ export interface VisitDetailModel {
   notes: string[];
 }
 
-function describeEvidence(evidence: EvidenceLevel, onWaitingPath: boolean): string {
+function describeEvidence({ evidence, path }: DetailSpanEvidence): string {
   if (evidence === 'MEASURED') return 'Measured · waiting path';
-  return onWaitingPath ? 'Suspected · waiting path, not proven' : 'Suspected · runs at the same time';
+  if (path === 'waiting') return 'Suspected · waiting path, not proven';
+  if (path === 'unknown') return 'Unknown · no ready time to compare';
+  return 'Off the waiting path';
 }
 
 /**
- * Builds span rows (chronological), the thread list and flame tones. The "hot" span is the measured
- * waiting-path span with the most own time, matching the waterfall's "longest step" colour.
+ * Builds span rows (chronological), the thread list and flame tones. Evidence and waiting time come from
+ * R2 `classifyDetailSpan`, which shares the recorder's waiting-path split. The "hot" span is the MEASURED
+ * span with the largest waiting portion, so work after ready never wins the colour.
  */
 export function buildVisitDetailModel(
   visit: RecordedVisitRecord,
   detail: RecordedDetailRecord,
 ): VisitDetailModel {
-  const readyMs = visit.timeToReadyMs;
   let hotSpanId: number | null = null;
-  let hotSelf = -1;
-  const evidenceById = new Map<number, { evidence: EvidenceLevel; onPath: boolean }>();
+  let hotWaiting = 0;
+  const evidenceById = new Map<number, DetailSpanEvidence>();
   for (const span of detail.spans) {
-    const onPath = isDetailSpanOnWaitingPath(span, readyMs);
-    const evidence = classifyDetailSpanEvidence(span, readyMs);
-    evidenceById.set(span.id, { evidence, onPath });
-    if (evidence === 'MEASURED' && span.selfMs > hotSelf) {
-      hotSelf = span.selfMs;
+    const info = classifyDetailSpan(span, visit);
+    evidenceById.set(span.id, info);
+    if (info.evidence === 'MEASURED' && info.waitingMs > hotWaiting) {
+      hotWaiting = info.waitingMs;
       hotSpanId = span.id;
     }
   }
@@ -141,9 +145,10 @@ export function buildVisitDetailModel(
         startMs: span.startOffsetMs,
         durationMs: span.durationMs,
         selfMs: span.selfMs,
+        waitingMs: info.waitingMs,
         evidence: info.evidence,
-        onWaitingPath: info.onPath,
-        evidenceText: describeEvidence(info.evidence, info.onPath),
+        path: info.path,
+        evidenceText: describeEvidence(info),
         carriedOver: span.carriedOver === true,
         hot: span.id === hotSpanId,
       };
@@ -181,7 +186,7 @@ export function buildVisitDetailModel(
     hotSpanId,
     toneOfSpan: (span) => {
       if (span.id === hotSpanId) return 'hot';
-      return evidenceById.get(span.id)?.onPath ? 'main' : 'other';
+      return evidenceById.get(span.id)?.path === 'waiting' ? 'main' : 'other';
     },
     notes,
   };

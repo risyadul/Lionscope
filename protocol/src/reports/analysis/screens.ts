@@ -138,28 +138,79 @@ export function classifySpanEvidence(
   return 'SUSPECTED';
 }
 
-/**
- * Returns whether a recorded detail span sat (at least partly) on its visit's waiting path, using the
- * same rule the recorder applies to the visit breakdown: `causal` and `main_thread` spans that start
- * before the visit became ready. `during_visit` spans and visits without a ready time are parallel.
- */
-export function isDetailSpanOnWaitingPath(
-  span: Pick<RecordedCompactSpan, 'attribution' | 'startOffsetMs'>,
-  timeToReadyMs: number | null,
-): boolean {
-  if (span.attribution === 'during_visit') return false;
-  if (timeToReadyMs === null || !Number.isFinite(timeToReadyMs) || !Number.isFinite(span.startOffsetMs)) {
-    return false;
-  }
-  return span.startOffsetMs < timeToReadyMs || (timeToReadyMs === 0 && span.startOffsetMs === 0);
+/** One span's own time split around its visit's ready moment. */
+export interface SpanReadinessSplit {
+  /** Own time on the waiting path (before ready), in ms. */
+  waitingMs: number;
+  /** Own time off the waiting path: background work, after ready, or no ready time to compare. */
+  parallelMs: number;
 }
 
-/** Labels one Show details span `MEASURED` or `SUSPECTED` against its visit's time-to-ready. */
-export function classifyDetailSpanEvidence(
-  span: Pick<RecordedCompactSpan, 'attribution' | 'confidence' | 'startOffsetMs'>,
-  timeToReadyMs: number | null,
-): EvidenceLevel {
-  return classifySpanEvidence(span, isDetailSpanOnWaitingPath(span, timeToReadyMs));
+/**
+ * Splits a span's own time around the visit's ready cutoff. This is the single rule behind both the
+ * recorder's `VisitBreakdown` (`server/src/reports/recordBuilders.ts`) and Show details span evidence:
+ * `during_visit` spans and visits without a cutoff count as parallel; spans starting at or after the
+ * cutoff are parallel (except a span starting exactly at a 0 ms cutoff, which is split); spans ending by
+ * the cutoff are waiting; a span crossing the cutoff only counts the part before it, capped by its own time.
+ */
+export function splitSpanSelfTimeByReadiness(
+  span: Pick<RecordedCompactSpan, 'attribution' | 'startOffsetMs' | 'durationMs'>,
+  selfMs: number,
+  readyCutoffMs: number | null,
+): SpanReadinessSplit {
+  if (!Number.isFinite(selfMs) || selfMs <= 0) return { waitingMs: 0, parallelMs: 0 };
+  if (
+    span.attribution === 'during_visit' ||
+    readyCutoffMs === null ||
+    !Number.isFinite(readyCutoffMs) ||
+    !Number.isFinite(span.startOffsetMs)
+  ) {
+    return { waitingMs: 0, parallelMs: selfMs };
+  }
+  const startOffset = span.startOffsetMs;
+  const endOffset = startOffset + (Number.isFinite(span.durationMs) ? Math.max(0, span.durationMs) : 0);
+  if (startOffset >= readyCutoffMs && !(readyCutoffMs === 0 && startOffset === 0)) {
+    return { waitingMs: 0, parallelMs: selfMs };
+  }
+  if (endOffset <= readyCutoffMs) return { waitingMs: selfMs, parallelMs: 0 };
+  const waitingMs = Math.min(selfMs, Math.max(0, readyCutoffMs - Math.max(0, startOffset)));
+  return { waitingMs, parallelMs: Math.max(0, selfMs - waitingMs) };
+}
+
+/** Where a Show details span sits relative to the visit's waiting path. */
+export type DetailSpanPath = 'waiting' | 'off_path' | 'unknown';
+
+export interface DetailSpanEvidence {
+  evidence: EvidenceLevel;
+  path: DetailSpanPath;
+  /** Own time that counted towards the waiting path (ms); 0 when off the path or unknown. */
+  waitingMs: number;
+}
+
+/**
+ * Classifies one Show details span with the recorder's waiting-path split. `MEASURED` needs a positive
+ * waiting contribution from a measured causal span in a visit whose time-to-ready is not approximate;
+ * everything else is `SUSPECTED`. Without a ready time the path is `unknown`.
+ */
+export function classifyDetailSpan(
+  span: Pick<RecordedCompactSpan, 'attribution' | 'confidence' | 'startOffsetMs' | 'durationMs' | 'selfMs'>,
+  visit: Pick<RecordedVisitRecord, 'timeToReadyMs' | 'timeToReadyConfidence'>,
+): DetailSpanEvidence {
+  const split = splitSpanSelfTimeByReadiness(span, span.selfMs, visit.timeToReadyMs);
+  const path: DetailSpanPath =
+    split.waitingMs > 0
+      ? 'waiting'
+      : span.attribution !== 'during_visit' && visit.timeToReadyMs === null
+        ? 'unknown'
+        : 'off_path';
+  const evidence: EvidenceLevel =
+    path === 'waiting' &&
+    span.confidence === 'measured' &&
+    span.attribution === 'causal' &&
+    visit.timeToReadyConfidence !== 'approximate'
+      ? 'MEASURED'
+      : 'SUSPECTED';
+  return { evidence, path, waitingMs: split.waitingMs };
 }
 
 /**

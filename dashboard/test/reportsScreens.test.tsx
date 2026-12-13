@@ -185,7 +185,7 @@ describe('Reports Screens view', () => {
     expect(screen.getByRole('tab', { name: 'Left-heavy' })).toBeTruthy();
     expect(within(spans).getAllByRole('row')).toHaveLength(6);
     expect(within(spans).getAllByText('Measured · waiting path')).toHaveLength(4);
-    expect(within(spans).getAllByText('Suspected · runs at the same time')).toHaveLength(1);
+    expect(within(spans).getAllByText('Off the waiting path')).toHaveLength(1);
 
     const apiRow = within(spans).getByRole('button', { name: /GET \/v1\/orders/ });
     fireEvent.click(apiRow);

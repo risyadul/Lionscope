@@ -125,9 +125,9 @@ function hatchPattern(ctx: CanvasRenderingContext2D, color: string): CanvasPatte
 }
 
 const TONE_TEXT: Readonly<Record<FlameTone, string>> = {
-  hot: 'biggest own time on the waiting path',
+  hot: 'largest measured waiting time',
   main: 'waiting path',
-  other: 'runs at the same time',
+  other: 'off the waiting path or unknown',
 };
 
 /** Plain-language readout of one frame for the live region and hover line. */

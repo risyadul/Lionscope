@@ -188,7 +188,7 @@ describe('Reports Show details visit model', () => {
     ]);
   });
 
-  it('labels spans with R2 evidence, orders them by start and picks the hot span by own time', () => {
+  it('labels spans with R2 evidence, orders them by start and picks the hot span by waiting time', () => {
     const model = buildVisitDetailModel(ordersVisit, detail);
     expect(model.rows.map((row) => row.spanId)).toEqual([1, 2, 3, 4, 5]);
     const byId = new Map(model.rows.map((row) => [row.spanId, row]));
@@ -197,11 +197,15 @@ describe('Reports Show details visit model', () => {
       evidenceText: 'Measured · waiting path',
       threadLabel: `thread ${NETWORK_THREAD}`,
       library: 'okhttp3',
+      waitingMs: 1_300,
+      durationMs: 1_300,
       hot: true,
     });
     expect(byId.get(4)).toMatchObject({
       evidence: 'SUSPECTED',
-      evidenceText: 'Suspected · runs at the same time',
+      path: 'off_path',
+      waitingMs: 0,
+      evidenceText: 'Off the waiting path',
     });
     expect(model.hotSpanId).toBe(3);
     expect(model.threads).toEqual(['main', NETWORK_THREAD]);
@@ -212,6 +216,58 @@ describe('Reports Show details visit model', () => {
     expect(model.notes).toEqual([
       '1 async main-thread span does not block the thread, so the main-thread graph leaves it out. The span table still lists it.',
     ]);
+  });
+
+  it('ranks the hot span by its waiting portion, not its whole own time', () => {
+    const straddling = {
+      ...detail,
+      spans: [
+        { ...detail.spans[0]!, id: 1, startOffsetMs: 0, durationMs: 4_000, selfMs: 4_000 },
+        { ...detail.spans[0]!, id: 2, startOffsetMs: 100, durationMs: 900, selfMs: 900 },
+      ],
+    };
+    const model = buildVisitDetailModel({ ...ordersVisit, timeToReadyMs: 1_000 }, straddling);
+    const byId = new Map(model.rows.map((row) => [row.spanId, row]));
+    expect(byId.get(1)).toMatchObject({ evidence: 'MEASURED', waitingMs: 1_000, durationMs: 4_000 });
+    expect(byId.get(2)).toMatchObject({ evidence: 'MEASURED', waitingMs: 900 });
+    expect(model.hotSpanId).toBe(1);
+
+    const withLateWork = {
+      ...straddling,
+      spans: [
+        { ...straddling.spans[0]!, startOffsetMs: 600, durationMs: 4_000, selfMs: 4_000 },
+        straddling.spans[1]!,
+      ],
+    };
+    expect(buildVisitDetailModel({ ...ordersVisit, timeToReadyMs: 1_000 }, withLateWork).hotSpanId).toBe(2);
+  });
+
+  it('claims nothing MEASURED for a 0 ms cutoff, an approximate visit or a visit without a ready time', () => {
+    const zero = buildVisitDetailModel({ ...ordersVisit, timeToReadyMs: 0 }, detail);
+    expect(zero.rows.find((row) => row.spanId === 1)).toMatchObject({
+      evidence: 'SUSPECTED',
+      waitingMs: 0,
+      evidenceText: 'Off the waiting path',
+    });
+    expect(zero.hotSpanId).toBeNull();
+
+    const approximate = buildVisitDetailModel(
+      { ...ordersVisit, timeToReadyConfidence: 'approximate' },
+      detail,
+    );
+    expect(approximate.rows.every((row) => row.evidence === 'SUSPECTED')).toBe(true);
+    expect(approximate.rows.find((row) => row.spanId === 3)!.evidenceText).toBe(
+      'Suspected · waiting path, not proven',
+    );
+    expect(approximate.hotSpanId).toBeNull();
+
+    const noReady = buildVisitDetailModel(
+      { ...ordersVisit, timeToReadyMs: null, timeToReadyConfidence: undefined },
+      detail,
+    );
+    expect(noReady.rows.find((row) => row.spanId === 1)!.evidenceText).toBe(
+      'Unknown · no ready time to compare',
+    );
   });
 
   it('notes truncated spans and hidden database labels', () => {
