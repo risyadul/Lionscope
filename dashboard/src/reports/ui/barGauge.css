@@ -1,0 +1,155 @@
+.r-gauge {
+  list-style: none;
+  margin: 0;
+  padding: 6px 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.r-gauge-empty {
+  margin: 0;
+  padding: 12px 14px;
+  font-size: var(--text-small);
+  color: var(--r-muted);
+}
+
+.r-gauge-item {
+  min-width: 0;
+}
+
+.r-gauge-row {
+  width: 100%;
+  padding: 7px 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) 68px;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  font-size: var(--text-small);
+  color: var(--r-text);
+}
+
+.r-gauge-btn {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.r-gauge-btn:hover {
+  background: var(--r-hover);
+}
+
+.r-gauge-btn:hover .r-gauge-label {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.r-gauge-btn:focus-visible {
+  outline: 2px solid var(--r-focus);
+  outline-offset: -2px;
+}
+
+.r-gauge-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.r-gauge-track {
+  display: block;
+  width: 100%;
+  height: 14px;
+  background: var(--r-track);
+  overflow: hidden;
+}
+
+.r-gauge-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.r-gauge-fill--ok {
+  fill: var(--r-status-ok);
+}
+
+.r-gauge-fill--mid {
+  fill: var(--r-status-mid-bar);
+}
+
+.r-gauge-fill--slow {
+  fill: var(--r-status-slow);
+}
+
+.r-gauge-fill--unavailable {
+  fill: var(--r-muted);
+}
+
+.r-gauge-val {
+  text-align: right;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.r-gauge-val--ok {
+  color: var(--r-status-ok);
+}
+
+.r-gauge-val--mid {
+  color: var(--r-status-mid);
+}
+
+.r-gauge-val--slow {
+  color: var(--r-status-slow);
+}
+
+.r-gauge-val--unavailable {
+  color: var(--r-muted);
+}
+
+@container (max-width: 439px) {
+  .r-gauge-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 10px;
+  }
+
+  .r-gauge-label {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .r-gauge-val {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .r-gauge-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+@supports not (container-type: inline-size) {
+  @media (max-width: 520px) {
+    .r-gauge-row {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 5px 10px;
+    }
+
+    .r-gauge-label {
+      grid-column: 1;
+      grid-row: 1;
+    }
+
+    .r-gauge-val {
+      grid-column: 2;
+      grid-row: 1;
+    }
+
+    .r-gauge-track {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+  }
+}
