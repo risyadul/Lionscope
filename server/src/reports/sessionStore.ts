@@ -1,0 +1,570 @@
+/**
+ * Atomic, cross-port persistent store for recorded profiling sessions (`RecordedSessionV1`, ADR 0006 §4 & §6).
+ *
+ * Layout under `${LIONSCOPE_STATE_DIR || ~/.lionscope}/reports/sessions/` (mode `0o700`):
+ * - `<id>.jsonl` (mode `0o600`): append-only recorded facts written by `SessionRecorder` or imported via JSON.
+ * - `<id>.meta.json` (mode `0o600`): atomic sidecar header carrying mutable `title` and `kept` state.
+ *
+ * Security & durability invariants (ported from closed PR #143 `server/src/reports/reportStore.ts`):
+ * - Every id is validated against `isValidRecordedSessionId` (`RECORDED_SESSION_ID_PATTERN`) and checked for strict
+ *   directory containment.
+ * - Reads open files with `O_NOFOLLOW` on POSIX and verify `fstat().isFile()` to prevent symlink traversal and TOCTOU
+ *   races; metadata/JSONL writes use exclusive `.tmp` files (`0o600`) + atomic `rename`.
+ * - Never modifies or deletes the session currently recording (identified either by `activeSessionId()` or
+ *   `status === 'recording'`); active sessions may only be read or exported.
+ * - Serializes store mutations (`updateMetadata`, `delete`, `importSession`) through an in-process promise queue.
+ */
+import { randomBytes } from 'node:crypto';
+import { lstat, readdir, rm, unlink } from 'node:fs/promises';
+import path from 'node:path';
+import {
+  MAX_SESSION_BYTES,
+  MAX_STORED_SESSIONS,
+  MAX_STORE_BYTES,
+  isValidRecordedSessionId,
+  parseRecordedSessionHeader,
+  parseRecordedSessionJson,
+  parseRecordedSessionJsonl,
+  parseRecordedSessionMetaPatch,
+  parseRecordedSessionObject,
+  serializeRecordedSessionJsonl,
+  type DetailVisitSlot,
+  type RecordedDetailRecord,
+  type RecordedPrivacyInfo,
+  type RecordedSessionHeader,
+  type RecordedSessionStatus,
+  type RecordedSessionV1,
+  type RecordedVisitRecord,
+} from '@lionscope/protocol/reports';
+import { errorMessage, log } from '../log.ts';
+import { generateRecordedSessionId } from './headerMetadata.ts';
+import { defaultReportsSessionsDir } from './recorderSettings.ts';
+import {
+  SessionStoreError,
+  assertValidSessionId,
+  checkSecureSessionsDirExists,
+  ensureSecureSessionsDir,
+  inspectRegularSessionFile,
+  isErrno,
+  readSecureJsonlHeaderPeek,
+  readSecureRegularFile,
+  resolveContainedSessionPath,
+  unlinkRegularFileIfPresent,
+  writeAtomicRegularFile,
+  type SessionStoreErrorCode,
+} from './sessionStoreFiles.ts';
+
+export { SessionStoreError, type SessionStoreErrorCode };
+
+const MAX_META_BYTES = 64 * 1024;
+
+export interface RecordedSessionStoreOptions {
+  /** Override sessions directory (defaults to `${LIONSCOPE_STATE_DIR || ~/.lionscope}/reports/sessions`). */
+  dir?: string;
+  env?: NodeJS.ProcessEnv;
+  /** Returns the currently recording session id, if any; never mutated/deleted except read/export. */
+  activeSessionId?: () => string | null;
+  maxStoredSessions?: number;
+  maxStoreBytes?: number;
+  maxSessionBytes?: number;
+  now?: () => number;
+}
+
+export interface RecordedSessionListItem {
+  id: string;
+  title: string;
+  status: RecordedSessionStatus;
+  kept: boolean;
+  startedAt: number;
+  endedAt: number | null;
+  durationMs: number | null;
+  sizeBytes: number;
+  active: boolean;
+  header: RecordedSessionHeader;
+}
+
+export interface RecordedSessionListResult {
+  sessions: RecordedSessionListItem[];
+  totalBytes: number;
+  limits: {
+    maxStoredSessions: number;
+    maxStoreBytes: number;
+    maxSessionBytes: number;
+  };
+}
+
+export interface LoadedRecordedSession {
+  session: RecordedSessionV1;
+  sizeBytes: number;
+  active: boolean;
+  droppedTrailingLine: boolean;
+}
+
+export interface LoadedVisitDetail {
+  sessionId: string;
+  visit: RecordedVisitRecord;
+  detail: RecordedDetailRecord;
+  slots: DetailVisitSlot[];
+  privacy: RecordedPrivacyInfo;
+}
+
+export interface ExportedRecordedSession {
+  session: RecordedSessionV1;
+  rawJson: string;
+  sizeBytes: number;
+}
+
+export interface ImportedRecordedSession {
+  item: RecordedSessionListItem;
+  session: RecordedSessionV1;
+  sizeBytes: number;
+}
+
+function sortSessionItems(items: readonly RecordedSessionListItem[]): RecordedSessionListItem[] {
+  return [...items].sort((a, b) => b.startedAt - a.startedAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
+}
+
+function listItemFromHeader(
+  header: RecordedSessionHeader,
+  sizeBytes: number,
+  active: boolean,
+): RecordedSessionListItem {
+  return {
+    id: header.id,
+    title: header.title,
+    status: header.status,
+    kept: header.kept,
+    startedAt: header.startedAt,
+    endedAt: header.endedAt,
+    durationMs: header.endedAt !== null ? Math.max(0, header.endedAt - header.startedAt) : null,
+    sizeBytes,
+    active,
+    header,
+  };
+}
+
+export class RecordedSessionStore {
+  readonly dir: string;
+  readonly maxStoredSessions: number;
+  readonly maxStoreBytes: number;
+  readonly maxSessionBytes: number;
+  private readonly getActiveSessionId: () => string | null;
+  private readonly now: () => number;
+  /** Serializes mutating operations (`updateMetadata`, `delete`, `importSession`). */
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(options: RecordedSessionStoreOptions = {}) {
+    this.dir = path.resolve(options.dir ?? defaultReportsSessionsDir(options.env));
+    this.maxStoredSessions = options.maxStoredSessions ?? MAX_STORED_SESSIONS;
+    this.maxStoreBytes = options.maxStoreBytes ?? MAX_STORE_BYTES;
+    this.maxSessionBytes = options.maxSessionBytes ?? MAX_SESSION_BYTES;
+    this.getActiveSessionId = options.activeSessionId ?? (() => null);
+    this.now = options.now ?? Date.now;
+  }
+
+  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const task = this.queue.then(fn, fn);
+    this.queue = task.catch(() => undefined);
+    return task;
+  }
+
+  private jsonlPath(id: string): string {
+    assertValidSessionId(id);
+    return resolveContainedSessionPath(this.dir, `${id}.jsonl`);
+  }
+
+  private metaPath(id: string): string {
+    assertValidSessionId(id);
+    return resolveContainedSessionPath(this.dir, `${id}.meta.json`);
+  }
+
+  private async tryLoadMetaHeader(id: string): Promise<{
+    header: RecordedSessionHeader | null;
+    sizeBytes: number;
+  }> {
+    const metaFile = this.metaPath(id);
+    try {
+      const { content, sizeBytes } = await readSecureRegularFile(metaFile, MAX_META_BYTES);
+      try {
+        const parsed = parseRecordedSessionHeader(JSON.parse(content));
+        if (!parsed.ok) return { header: null, sizeBytes };
+        if (parsed.value.id !== id) {
+          throw new SessionStoreError(
+            'invalid_session',
+            `Session sidecar "${id}.meta.json" has mismatched id "${parsed.value.id}"`,
+          );
+        }
+        return { header: parsed.value, sizeBytes };
+      } catch (error) {
+        if (error instanceof SessionStoreError) throw error;
+        return { header: null, sizeBytes };
+      }
+    } catch (error) {
+      if (error instanceof SessionStoreError && error.code === 'not_found') {
+        return { header: null, sizeBytes: 0 };
+      }
+      if (error instanceof SessionStoreError && error.code === 'payload_too_large') {
+        const inspected = await inspectRegularSessionFile(metaFile, 'Non-regular file in sessions directory');
+        return { header: null, sizeBytes: inspected.sizeBytes };
+      }
+      throw error;
+    }
+  }
+
+  private async scanSessionItems(): Promise<RecordedSessionListItem[]> {
+    if (!(await checkSecureSessionsDirExists(this.dir))) return [];
+
+    const entries = await readdir(this.dir, { withFileTypes: true });
+    const ids = new Set<string>();
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || !entry.isFile() || entry.name.endsWith('.tmp')) continue;
+      if (entry.name.endsWith('.meta.json')) {
+        const id = entry.name.slice(0, -'.meta.json'.length);
+        if (isValidRecordedSessionId(id)) ids.add(id);
+      } else if (entry.name.endsWith('.jsonl')) {
+        const id = entry.name.slice(0, -'.jsonl'.length);
+        if (isValidRecordedSessionId(id)) ids.add(id);
+      }
+    }
+
+    const activeId = this.getActiveSessionId();
+    const items: RecordedSessionListItem[] = [];
+
+    for (const id of ids) {
+      try {
+        const jsonlFile = this.jsonlPath(id);
+        const [jsonlInfo, meta] = await Promise.all([
+          inspectRegularSessionFile(jsonlFile, 'Non-regular file in sessions directory'),
+          this.tryLoadMetaHeader(id),
+        ]);
+        const header = meta.header ?? (await readSecureJsonlHeaderPeek(jsonlFile));
+        if (!header || header.id !== id) continue;
+        items.push(listItemFromHeader(header, jsonlInfo.sizeBytes + meta.sizeBytes, id === activeId));
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) {
+          log.warn(`Reports: skipping session ${id}: ${errorMessage(error)}`);
+        }
+      }
+    }
+
+    return sortSessionItems(items);
+  }
+
+  /** Lists recorded sessions newest-first without creating the sessions directory when absent. */
+  async list(): Promise<RecordedSessionListItem[]> {
+    return this.scanSessionItems();
+  }
+
+  /** Lists recorded sessions with total disk bytes and configured store limits. */
+  async listWithSummary(): Promise<RecordedSessionListResult> {
+    const sessions = await this.scanSessionItems();
+    const totalBytes = sessions.reduce((sum, item) => sum + item.sizeBytes, 0);
+    return {
+      sessions,
+      totalBytes,
+      limits: {
+        maxStoredSessions: this.maxStoredSessions,
+        maxStoreBytes: this.maxStoreBytes,
+        maxSessionBytes: this.maxSessionBytes,
+      },
+    };
+  }
+
+  /** Reads and validates one recorded session by `id` (safe to call on the active recording). */
+  async read(id: string): Promise<LoadedRecordedSession> {
+    assertValidSessionId(id);
+    if (!(await checkSecureSessionsDirExists(this.dir))) {
+      throw new SessionStoreError('not_found', `Session "${id}" not found`);
+    }
+
+    const jsonlFile = this.jsonlPath(id);
+    const [meta, jsonl] = await Promise.all([
+      this.tryLoadMetaHeader(id),
+      readSecureRegularFile(jsonlFile, this.maxSessionBytes),
+    ]);
+
+    const active = id === this.getActiveSessionId();
+    const peekedHeader = meta.header ? null : await readSecureJsonlHeaderPeek(jsonlFile);
+    const tentativeStatus = meta.header?.status ?? peekedHeader?.status;
+    const allowTruncatedLastLine = active || tentativeStatus !== 'complete';
+
+    const parsedJsonl = parseRecordedSessionJsonl(jsonl.content, { allowTruncatedLastLine });
+    if (!parsedJsonl.ok) {
+      throw new SessionStoreError('invalid_session', `Session "${id}" is invalid: ${parsedJsonl.error}`);
+    }
+    if (parsedJsonl.value.header.id !== id) {
+      throw new SessionStoreError('invalid_session', `Session "${id}" has mismatched internal id`);
+    }
+
+    const effectiveHeader = meta.header ?? parsedJsonl.value.header;
+    const combined = parseRecordedSessionObject({
+      ...parsedJsonl.value,
+      header: effectiveHeader,
+    });
+    if (!combined.ok) {
+      throw new SessionStoreError('invalid_session', `Session "${id}" is invalid: ${combined.error}`);
+    }
+
+    return {
+      session: combined.value,
+      sizeBytes: jsonl.sizeBytes + meta.sizeBytes,
+      active,
+      droppedTrailingLine: parsedJsonl.droppedTrailingLine === true,
+    };
+  }
+
+  /** Reads the full `RecordedDetailRecord` for one visit (prefers `slowest` if both slots point to `visitId`). */
+  async getVisitDetail(id: string, visitId: number): Promise<LoadedVisitDetail> {
+    if (!Number.isSafeInteger(visitId) || visitId < 1) {
+      throw new SessionStoreError('invalid_id', `Invalid visit id "${String(visitId)}"`);
+    }
+    const { session } = await this.read(id);
+    const visit = session.visits.find((candidate) => candidate.visitId === visitId);
+    if (!visit) {
+      throw new SessionStoreError('not_found', `Visit ${visitId} not found in session "${id}"`);
+    }
+    const matchingDetails = session.details.filter((candidate) => candidate.visitId === visitId);
+    if (matchingDetails.length === 0) {
+      throw new SessionStoreError(
+        'not_found',
+        `No detail payload recorded for visit ${visitId} in session "${id}"`,
+      );
+    }
+    const primary = matchingDetails.find((candidate) => candidate.slot === 'slowest') ?? matchingDetails[0]!;
+    return {
+      sessionId: id,
+      visit,
+      detail: primary,
+      slots: matchingDetails.map((candidate) => candidate.slot),
+      privacy: session.header.privacy,
+    };
+  }
+
+  /** Updates mutable metadata (`title`, `kept`) on a non-recording session sidecar atomically. */
+  async updateMetadata(id: string, patch: unknown): Promise<RecordedSessionListItem> {
+    return this.enqueue(async () => {
+      assertValidSessionId(id);
+      const parsedPatch = parseRecordedSessionMetaPatch(patch);
+      if (!parsedPatch.ok) {
+        throw new SessionStoreError('invalid_session', parsedPatch.error);
+      }
+      if (id === this.getActiveSessionId()) {
+        throw new SessionStoreError('active_recording', 'Cannot modify the session currently recording');
+      }
+      if (!(await checkSecureSessionsDirExists(this.dir))) {
+        throw new SessionStoreError('not_found', `Session "${id}" not found`);
+      }
+
+      const jsonlFile = this.jsonlPath(id);
+      const metaFile = this.metaPath(id);
+      const [jsonlInfo, meta] = await Promise.all([
+        inspectRegularSessionFile(jsonlFile, 'Non-regular file in sessions directory'),
+        this.tryLoadMetaHeader(id),
+      ]);
+      const lineHeader = meta.header ? null : await readSecureJsonlHeaderPeek(jsonlFile);
+      const current = meta.header ?? lineHeader;
+      if (!current || (!jsonlInfo.exists && meta.sizeBytes === 0)) {
+        throw new SessionStoreError('not_found', `Session "${id}" not found`);
+      }
+      if (current.id !== id) {
+        throw new SessionStoreError('invalid_session', `Session "${id}" has mismatched internal id`);
+      }
+      if (current.status === 'recording') {
+        throw new SessionStoreError('active_recording', 'Cannot modify a session with status "recording"');
+      }
+
+      const nextCandidate: RecordedSessionHeader = {
+        ...current,
+        ...(parsedPatch.value.title !== undefined ? { title: parsedPatch.value.title } : {}),
+        ...(parsedPatch.value.kept !== undefined ? { kept: parsedPatch.value.kept } : {}),
+      };
+      const revalidated = parseRecordedSessionHeader(nextCandidate);
+      if (!revalidated.ok) {
+        throw new SessionStoreError('invalid_session', revalidated.error);
+      }
+
+      const metaSize = await writeAtomicRegularFile(metaFile, `${JSON.stringify(revalidated.value)}\n`);
+      return listItemFromHeader(revalidated.value, jsonlInfo.sizeBytes + metaSize, false);
+    });
+  }
+
+  /** Deletes a non-recording session's `.jsonl` and `.meta.json` files safely. */
+  async delete(id: string): Promise<void> {
+    return this.enqueue(async () => {
+      assertValidSessionId(id);
+      if (id === this.getActiveSessionId()) {
+        throw new SessionStoreError('active_recording', 'Cannot delete the session currently recording');
+      }
+      if (!(await checkSecureSessionsDirExists(this.dir))) {
+        throw new SessionStoreError('not_found', `Session "${id}" not found`);
+      }
+
+      const jsonlFile = this.jsonlPath(id);
+      const metaFile = this.metaPath(id);
+      const [jsonlInfo, metaInfo] = await Promise.all([
+        inspectRegularSessionFile(jsonlFile, 'Refusing to delete non-regular session file'),
+        inspectRegularSessionFile(metaFile, 'Refusing to delete non-regular session file'),
+      ]);
+      if (!jsonlInfo.exists && !metaInfo.exists) {
+        throw new SessionStoreError('not_found', `Session "${id}" not found`);
+      }
+
+      let currentHeader: RecordedSessionHeader | null = null;
+      try {
+        currentHeader =
+          (await this.tryLoadMetaHeader(id)).header ?? (await readSecureJsonlHeaderPeek(jsonlFile));
+      } catch (error) {
+        if (error instanceof SessionStoreError && error.code === 'security_violation') throw error;
+      }
+      if (currentHeader?.status === 'recording') {
+        throw new SessionStoreError('active_recording', 'Cannot delete a session with status "recording"');
+      }
+
+      if (metaInfo.exists) await unlink(metaFile);
+      if (jsonlInfo.exists) await unlink(jsonlFile);
+    });
+  }
+
+  /** Exports one validated session as a single JSON `RecordedSessionV1` string (safe for active sessions). */
+  async exportSession(id: string): Promise<ExportedRecordedSession> {
+    const { session } = await this.read(id);
+    const rawJson = JSON.stringify(session);
+    const sizeBytes = Buffer.byteLength(rawJson, 'utf8');
+    if (sizeBytes > this.maxSessionBytes) {
+      throw new SessionStoreError(
+        'payload_too_large',
+        `Exported session exceeds maximum size of ${this.maxSessionBytes} bytes`,
+      );
+    }
+    return { session, rawJson, sizeBytes };
+  }
+
+  private async allocateUniqueSessionId(): Promise<string> {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const candidate = generateRecordedSessionId(this.now());
+      if (!isValidRecordedSessionId(candidate)) continue;
+      const [hasJsonl, hasMeta] = await Promise.all([
+        lstat(this.jsonlPath(candidate)).then(
+          () => true,
+          () => false,
+        ),
+        lstat(this.metaPath(candidate)).then(
+          () => true,
+          () => false,
+        ),
+      ]);
+      if (!hasJsonl && !hasMeta) return candidate;
+    }
+    return `ses_${randomBytes(6).toString('hex')}`;
+  }
+
+  /**
+   * Validates an imported single-JSON `RecordedSessionV1` payload using the R1 validator, assigns a
+   * fresh server id, normalizes `status: 'recording'` to `'interrupted'`, enforces store quota
+   * (evicting oldest unkept non-recording sessions only), and persists atomically.
+   */
+  async importSession(rawJson: string): Promise<ImportedRecordedSession> {
+    return this.enqueue(async () => {
+      if (
+        rawJson.length > this.maxSessionBytes ||
+        Buffer.byteLength(rawJson, 'utf8') > this.maxSessionBytes
+      ) {
+        throw new SessionStoreError(
+          'payload_too_large',
+          `Imported session exceeds maximum size of ${this.maxSessionBytes} bytes`,
+        );
+      }
+
+      const parsed = parseRecordedSessionJson(rawJson);
+      if (!parsed.ok) {
+        if (parsed.error === 'invalid JSON') {
+          throw new SessionStoreError('invalid_json', 'Invalid JSON');
+        }
+        if (parsed.error.includes('exceeds maximum size')) {
+          throw new SessionStoreError('payload_too_large', parsed.error);
+        }
+        throw new SessionStoreError('invalid_session', parsed.error);
+      }
+
+      const existing = await this.scanSessionItems();
+      const newId = await this.allocateUniqueSessionId();
+      const importedHeader: RecordedSessionHeader =
+        parsed.value.header.status === 'recording'
+          ? { ...parsed.value.header, id: newId, status: 'interrupted', endedAt: null }
+          : { ...parsed.value.header, id: newId };
+
+      const revalidated = parseRecordedSessionObject({
+        ...parsed.value,
+        header: importedHeader,
+      });
+      if (!revalidated.ok) {
+        throw new SessionStoreError('invalid_session', revalidated.error);
+      }
+
+      const canonical = revalidated.value;
+      const jsonlText = serializeRecordedSessionJsonl(canonical);
+      const jsonlBytes = Buffer.byteLength(jsonlText, 'utf8');
+      if (jsonlBytes > this.maxSessionBytes) {
+        throw new SessionStoreError(
+          'payload_too_large',
+          `Imported session exceeds maximum size of ${this.maxSessionBytes} bytes`,
+        );
+      }
+      const roundTripJsonl = parseRecordedSessionJsonl(jsonlText);
+      if (!roundTripJsonl.ok) {
+        throw new SessionStoreError('invalid_session', roundTripJsonl.error);
+      }
+
+      const metaText = `${JSON.stringify(canonical.header)}\n`;
+      const metaBytes = Buffer.byteLength(metaText, 'utf8');
+      const neededBytes = jsonlBytes + metaBytes;
+
+      let remainingCount = existing.length;
+      let remainingBytes = existing.reduce((sum, item) => sum + item.sizeBytes, 0);
+
+      const evictable = existing
+        .filter((item) => !item.kept && !item.active && item.status !== 'recording')
+        .sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+      const toEvict: RecordedSessionListItem[] = [];
+      for (const candidate of evictable) {
+        if (
+          remainingCount + 1 <= this.maxStoredSessions &&
+          remainingBytes + neededBytes <= this.maxStoreBytes
+        ) {
+          break;
+        }
+        toEvict.push(candidate);
+        remainingCount -= 1;
+        remainingBytes = Math.max(0, remainingBytes - candidate.sizeBytes);
+      }
+
+      if (remainingCount + 1 > this.maxStoredSessions || remainingBytes + neededBytes > this.maxStoreBytes) {
+        throw new SessionStoreError(
+          'quota_exceeded',
+          'Reports store limit reached by kept or active sessions. Unkeep or delete a session first.',
+        );
+      }
+
+      await ensureSecureSessionsDir(this.dir);
+
+      for (const candidate of toEvict) {
+        await unlinkRegularFileIfPresent(this.jsonlPath(candidate.id));
+        await unlinkRegularFileIfPresent(this.metaPath(candidate.id));
+      }
+
+      const newJsonlPath = this.jsonlPath(newId);
+      const newMetaPath = this.metaPath(newId);
+      await writeAtomicRegularFile(newJsonlPath, jsonlText);
+      try {
+        await writeAtomicRegularFile(newMetaPath, metaText);
+      } catch (error) {
+        await rm(newJsonlPath, { force: true }).catch(() => undefined);
+        throw error;
+      }
+
+      const item = listItemFromHeader(canonical.header, neededBytes, false);
+      return { item, session: canonical, sizeBytes: neededBytes };
+    });
+  }
+}
