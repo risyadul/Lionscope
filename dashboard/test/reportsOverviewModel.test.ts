@@ -513,4 +513,82 @@ describe('Reports overview data mapping and empty states', () => {
       label: 'Last 5 min',
     });
   });
+
+  it('takes lateFrames and slowScreens tile tones from R2 analysis statuses rather than client-side verdicts', () => {
+    const screenKey = 'activity:com.example.fieldnotes.Checkout:Checkout';
+    const session = makeSession({
+      visits: [makeVisit(1, screenKey, 5_000, 1_300)],
+      buckets: [
+        {
+          type: 'bucket',
+          atMs: 0,
+          frames: { total: 300, late: 15, frozen: 0 },
+          cpuPercent: { mean: 20, max: 40 },
+          memoryPssKbMax: 150_000,
+          stallCount: 0,
+          screen: screenKey,
+        },
+        {
+          type: 'bucket',
+          atMs: 60_000,
+          frames: { total: 300, late: 1, frozen: 0 },
+          cpuPercent: { mean: 12, max: 20 },
+          memoryPssKbMax: 145_000,
+          stallCount: 0,
+          screen: 'activity:Other:Other',
+        },
+      ],
+    });
+
+    const baseAnalysis = analyzeRecordedSession(session);
+    expect(baseAnalysis.lateFrameClusters.length).toBeGreaterThan(0);
+
+    // Override R2 tile statuses independently of cluster array / per-screen count to fail if UI re-computes them.
+    const forcedOk = buildOverviewStatTiles(
+      {
+        ...baseAnalysis,
+        tiles: {
+          ...baseAnalysis.tiles,
+          slowestScreen: { ...baseAnalysis.tiles.slowestScreen, status: 'slow' },
+          lateFrames: { ...baseAnalysis.tiles.lateFrames, status: 'ok', statusLabel: 'OK' },
+        },
+      },
+      null,
+      null,
+    );
+    expect(forcedOk[2]?.tone).toBe('slow');
+    expect(forcedOk[3]?.tone).toBe('ok');
+
+    const forcedUnavailable = buildOverviewStatTiles(
+      {
+        ...baseAnalysis,
+        lateFrameClusters: [],
+        tiles: {
+          ...baseAnalysis.tiles,
+          lateFrames: {
+            ...baseAnalysis.tiles.lateFrames,
+            status: 'unavailable',
+            statusLabel: 'Not available yet',
+          },
+        },
+      },
+      null,
+      null,
+    );
+    expect(forcedUnavailable[3]?.tone).toBe('default');
+
+    const forcedClusterTone = buildOverviewStatTiles(
+      {
+        ...baseAnalysis,
+        lateFrameClusters: [],
+        tiles: {
+          ...baseAnalysis.tiles,
+          lateFrames: { ...baseAnalysis.tiles.lateFrames, status: 'a_bit_slow', statusLabel: 'A bit slow' },
+        },
+      },
+      null,
+      null,
+    );
+    expect(forcedClusterTone[3]?.tone).toBe('a_bit_slow');
+  });
 });

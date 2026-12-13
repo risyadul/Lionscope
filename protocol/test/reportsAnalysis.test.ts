@@ -1291,6 +1291,8 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
     expect(report.tiles.typicalTimeToReady.valueLabel).toBe(NOT_AVAILABLE_YET);
     expect(report.tiles.startup.valueLabel).toBe(NOT_AVAILABLE_YET);
     expect(report.tiles.lateFrames.valueLabel).toBe(NOT_AVAILABLE_YET);
+    expect(report.tiles.lateFrames.status).toBe('unavailable');
+    expect(report.tiles.lateFrames.statusLabel).toBe(NOT_AVAILABLE_YET);
     expect(report.overallStatus).toBe('unavailable');
     expect(report.overallStatusLabel).toBe(NOT_AVAILABLE_YET);
     expect(report.findings).toEqual([]);
@@ -1396,5 +1398,42 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
     const cmp = compareRecordedSessions(before, after);
     expect(cmp.screens.map((s) => s.screenKey)).toEqual([upperB, lowerA]);
     expect(cmp.measuredDrivers.map((d) => d.screenKey)).toEqual([upperB, lowerA]);
+  });
+
+  it('derives lateFrames tile status in R2 across unavailable, ok, and cluster-detected sessions', () => {
+    const screenKey = 'activity:com.example.shop.Home:Home';
+    const noFrames = analyzeRecordedSession(
+      makeSession({
+        visits: [makeVisit(1, screenKey, { timeToReadyMs: 500, frames: { total: 0, late: 0, frozen: 0 } })],
+      }),
+    );
+    expect(noFrames.tiles.lateFrames.status).toBe('unavailable');
+    expect(noFrames.tiles.lateFrames.statusLabel).toBe(NOT_AVAILABLE_YET);
+
+    const steadyFrames = analyzeRecordedSession(
+      makeSession({
+        visits: [makeVisit(1, screenKey, { enterMs: 5_000, timeToReadyMs: 500 })],
+        buckets: [
+          makeBucket(0, { frames: { total: 300, late: 3, frozen: 0 }, screen: screenKey }),
+          makeBucket(60_000, { frames: { total: 300, late: 3, frozen: 0 }, screen: 'activity:Other:Other' }),
+        ],
+      }),
+    );
+    expect(steadyFrames.lateFrameClusters).toEqual([]);
+    expect(steadyFrames.tiles.lateFrames.status).toBe('ok');
+    expect(steadyFrames.tiles.lateFrames.statusLabel).toBe('OK');
+
+    const clusteredFrames = analyzeRecordedSession(
+      makeSession({
+        visits: [makeVisit(1, screenKey, { enterMs: 5_000, timeToReadyMs: 500 })],
+        buckets: [
+          makeBucket(0, { frames: { total: 300, late: 14, frozen: 0 }, screen: screenKey }),
+          makeBucket(60_000, { frames: { total: 300, late: 2, frozen: 0 }, screen: 'activity:Other:Other' }),
+        ],
+      }),
+    );
+    expect(clusteredFrames.lateFrameClusters.length).toBeGreaterThan(0);
+    expect(clusteredFrames.tiles.lateFrames.status).toBe('a_bit_slow');
+    expect(clusteredFrames.tiles.lateFrames.statusLabel).toBe('A bit slow');
   });
 });

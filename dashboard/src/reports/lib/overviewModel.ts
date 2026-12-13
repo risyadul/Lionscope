@@ -378,7 +378,7 @@ export function buildOverviewStatTiles(
   if (measuredScreens.length > 0) {
     slowScreensValue = String(slowCount);
     slowScreensUnit = `of ${measuredScreens.length}`;
-    slowScreensTone = slowCount > 0 ? 'slow' : aBitSlowCount > 0 ? 'a_bit_slow' : 'ok';
+    slowScreensTone = statusToTileTone(slowestScreen.status);
     slowScreensSpark = capSparklineBars(
       measuredScreens.map((screen) => ({
         value: screen.medianTimeToReadyMs!,
@@ -435,7 +435,7 @@ export function buildOverviewStatTiles(
     title: 'Late frames',
     value: lateSplit?.value ?? null,
     ...(lateSplit?.unit ? { unit: lateSplit.unit } : {}),
-    tone: analysis.lateFrameClusters.length > 0 ? 'a_bit_slow' : 'default',
+    tone: statusToTileTone(lateFrames.status),
     subtitle: lateSubtitle,
     sparkline: lateSpark,
     sparklineAriaLabel: lateSpark.length > 0 ? 'Late frames per minute' : undefined,

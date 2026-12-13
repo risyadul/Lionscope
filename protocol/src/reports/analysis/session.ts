@@ -114,6 +114,8 @@ export interface SessionOverviewTiles {
     frozenFrames: number;
     latePercent: number | null;
     valueLabel: string;
+    status: ReportStatus;
+    statusLabel: string;
   };
   stability: {
     crashesCount: number;
@@ -346,6 +348,8 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
     }
   }
   const latePercent = totalFrames > 0 ? normalizeZero((lateFrames / totalFrames) * 100) : null;
+  const lateFramesStatus: ReportStatus =
+    totalFrames === 0 ? 'unavailable' : lateFrameClusters.length > 0 ? 'a_bit_slow' : 'ok';
 
   let totalStalls = 0;
   let totalStallBlockedMs = 0;
@@ -392,6 +396,8 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
       frozenFrames,
       latePercent,
       valueLabel: latePercent !== null ? `${latePercent.toFixed(1)}%` : NOT_AVAILABLE_YET,
+      status: lateFramesStatus,
+      statusLabel: statusLabelOf(lateFramesStatus),
     },
     stability: {
       crashesCount,
