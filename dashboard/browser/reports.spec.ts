@@ -93,8 +93,53 @@ const SYNTHETIC_SESSIONS_RESPONSE = {
         },
       },
     },
+    {
+      id: 'ses_fixture_03',
+      title: 'Catalog browsing pass',
+      status: 'complete',
+      kept: false,
+      startedAt: 1_759_980_000_000,
+      endedAt: 1_759_980_300_000,
+      durationMs: 300_000,
+      sizeBytes: 192_000,
+      active: false,
+      header: {
+        type: 'header',
+        id: 'ses_fixture_03',
+        schemaVersion: 1,
+        startedAt: 1_759_980_000_000,
+        endedAt: 1_759_980_300_000,
+        status: 'complete',
+        title: 'Catalog browsing pass',
+        kept: false,
+        app: {
+          packageName: 'com.example.catalog',
+          versionName: '1.9.2',
+          versionCode: 192,
+          debuggable: true,
+          sdkVersion: '0.14.0',
+          sdkOptions: null,
+        },
+        device: {
+          model: 'Pixel 8',
+          apiLevel: 35,
+          emulator: true,
+          renderer: null,
+          refreshRateHz: 60,
+          cores: 8,
+        },
+        network: {
+          type: 'wifi',
+          mocksActive: false,
+        },
+        privacy: {
+          storageRead: true,
+          networkBodies: true,
+        },
+      },
+    },
   ],
-  totalBytes: 640_000,
+  totalBytes: 832_000,
   limits: {
     maxStoredSessions: 30,
     maxStoreBytes: 268_435_456,
@@ -200,8 +245,30 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   await themeButton.click();
   expect(await page.evaluate(() => document.documentElement.hasAttribute('data-theme'))).toBe(false);
 
-  // Switch session and verify null network renders honestly + URL state survives reload.
+  // Switch session and verify unselected options stay aligned in column 2, null network renders honestly, and URL state survives reload.
   await page.getByRole('combobox', { name: 'Recorded session' }).click();
+  const options = page.getByRole('option');
+  await expect(options).toHaveCount(3);
+
+  const optionBodyLefts: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const option = options.nth(i);
+    const optionBox = await bounds(option);
+    const bodyBox = await bounds(option.locator('.r-select-item-body'));
+    const labelBox = await bounds(option.locator('.r-select-item-label'));
+
+    expect(optionBox.x).toBeGreaterThanOrEqual(0);
+    expect(optionBox.x + optionBox.width).toBeLessThanOrEqual(viewportWidth + 1);
+    expect(optionBox.width).toBeGreaterThanOrEqual(200);
+    expect(optionBox.height).toBeLessThanOrEqual(72);
+    expect(bodyBox.width).toBeGreaterThanOrEqual(160);
+    expect(labelBox.height).toBeLessThanOrEqual(28);
+    optionBodyLefts.push(bodyBox.x);
+  }
+  for (const leftX of optionBodyLefts) {
+    expect(Math.abs(leftX - optionBodyLefts[0]!)).toBeLessThanOrEqual(1);
+  }
+
   await page.getByRole('option', { name: /Offline smoke run/ }).click();
   await expect(page.getByText('Not available yet')).toBeVisible();
   await page.getByRole('button', { name: 'Screens' }).click();

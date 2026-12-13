@@ -82,6 +82,7 @@
 }
 
 .r-select-item-check {
+  grid-column: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -90,6 +91,7 @@
 }
 
 .r-select-item-body {
+  grid-column: 2;
   display: flex;
   flex-direction: column;
   min-width: 0;
