@@ -42,7 +42,7 @@ import {
   TRUNCATION_REASONS,
   type TruncationReason,
 } from './bounds.ts';
-import { DB_LABEL_HIDDEN } from './redaction.ts';
+import { DB_LABEL_HIDDEN, looksLikeRawSql } from './redaction.ts';
 import {
   BREAKDOWN_CATEGORIES,
   BREAKDOWN_CONFIDENCES,
@@ -1407,6 +1407,14 @@ function validateSessionInvariants(
     }
 
     if (!storageReadAllowed) {
+      for (let lIdx = 0; lIdx < detail.labels.length; lIdx++) {
+        if (looksLikeRawSql(detail.labels[lIdx]!)) {
+          return fail(
+            `details.${i}.labels.${lIdx}`,
+            'unmasked SQL label is not allowed when privacy.storageRead is false',
+          );
+        }
+      }
       for (let sIdx = 0; sIdx < detail.spans.length; sIdx++) {
         const span = detail.spans[sIdx]!;
         if (span.kind !== 'db') continue;

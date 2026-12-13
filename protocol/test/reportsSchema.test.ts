@@ -10,6 +10,7 @@ import {
   DETAIL_VISIT_SLOTS,
   formatScreenKey,
   isValidRecordedSessionId,
+  looksLikeRawSql,
   MAX_DETAIL_LABELS,
   MAX_DETAIL_LIBRARIES,
   MAX_DETAIL_METHOD_STATS_ROWS,
@@ -618,6 +619,12 @@ describe('privacy redaction helpers', () => {
 
     // Relative paths & malformed percent encoding do not throw
     expect(redactUrlToTemplate('/v1/orders/42/%E0%A4%A?secret=1')).toBe('/v1/orders/{id}/%E0%A4%A');
+
+    // Userinfo containing '?' or '#' must not leak before host extraction
+    expect(redactUrlToTemplate('https://user:pa?ss@host.com/x')).toBe('host.com/x');
+    expect(redactUrlToTemplate('https://user:pa#ss@host.com/x?token=1')).toBe('host.com/x');
+    expect(redactUrlToTemplate('https://user:p@ss?w@host.com/x')).toBe('host.com/x');
+    expect(redactUrlToTemplate('https://host.com?email=a@b.com')).toBe('host.com/');
   });
 
   it('redacts API span names before truncation', () => {
@@ -626,6 +633,15 @@ describe('privacy redaction helpers', () => {
     );
     expect(redactApiSpanName('POST /v1/orders/550e8400-e29b-41d4-a716-446655440000?key=1')).toBe(
       'POST /v1/orders/{id}',
+    );
+    // Relative / hostless API targets still redact query strings and path IDs before truncation
+    expect(redactApiSpanName('GET users/123456/orders?email=a@b.com')).toBe('GET users/{id}/orders');
+    const shortRelative = redactApiSpanName('GET users/123456/orders?email=a@b.com', 18);
+    expect(shortRelative.length).toBeLessThanOrEqual(18);
+    expect(shortRelative).not.toContain('123456');
+    expect(shortRelative).not.toContain('a@b.com');
+    expect(redactApiSpanName('GET content://com.example.provider/users/987654/profile?auth=secret')).toBe(
+      'GET com.example.provider/users/{id}/profile',
     );
     const short = redactApiSpanName(
       'GET https://user:pw@api.example.com/v1/users/9988776655/details?auth=leak',
@@ -640,7 +656,7 @@ describe('privacy redaction helpers', () => {
     );
   });
 
-  it('masks DB labels when Storage read is off and templates embedded image URLs', () => {
+  it('masks DB labels when Storage read is off and templates URL-like tokens across all spans', () => {
     expect(redactDbLabel('SELECT * FROM orders', false)).toEqual({
       label: DB_LABEL_HIDDEN,
       hidden: true,
@@ -661,6 +677,52 @@ describe('privacy redaction helpers', () => {
     ).toEqual({
       name: 'load cdn.example.com/u/{id}/avatar.jpg',
     });
+
+    // Non-http schemes, scheme-less, and relative URL-like tokens in other spans
+    expect(
+      redactSpanName(
+        'image',
+        'load content://com.example.provider/users/12345/photo?sig=secret&email=a@b.com',
+        { storageReadAllowed: true },
+      ),
+    ).toEqual({
+      name: 'load com.example.provider/users/{id}/photo',
+    });
+    expect(
+      redactSpanName('image', 'load //cdn.example.com/u/12345/img.jpg?sig=secret&email=a@b.com', {
+        storageReadAllowed: true,
+      }),
+    ).toEqual({
+      name: 'load cdn.example.com/u/{id}/img.jpg',
+    });
+    expect(
+      redactSpanName('custom', 'fetch cdn.example.com/u/12345/img?sig=secret&email=a@b.com', {
+        storageReadAllowed: true,
+      }),
+    ).toEqual({
+      name: 'fetch cdn.example.com/u/{id}/img',
+    });
+    expect(
+      redactSpanName('custom', 'open users/123456/profile?sig=abc&email=a@b.com', {
+        storageReadAllowed: true,
+      }),
+    ).toEqual({
+      name: 'open users/{id}/profile',
+    });
+
+    // Normal code symbols and fractions stay intact
+    expect(redactSpanName('method', 'HomeActivity.onCreate', { storageReadAllowed: true }).name).toBe(
+      'HomeActivity.onCreate',
+    );
+    expect(redactSpanName('method', 'Choreographer#doFrame', { storageReadAllowed: true }).name).toBe(
+      'Choreographer#doFrame',
+    );
+    expect(redactSpanName('method', 'onClick(View?)', { storageReadAllowed: true }).name).toBe(
+      'onClick(View?)',
+    );
+    expect(redactSpanName('custom', 'loaded 3/10 items', { storageReadAllowed: true }).name).toBe(
+      'loaded 3/10 items',
+    );
   });
 
   it('truncates surrogate pairs safely and sanitizes single-line text', () => {
@@ -810,6 +872,58 @@ describe('validator rejection of malformed lines and privacy violations', () => 
       ],
     });
     expect(parseRecordedSessionObject(leakedDbLabel).ok).toBe(false);
+
+    // When storageRead is false, raw SQL in ANY detail label (orphan or non-DB span) is rejected
+    expect(looksLikeRawSql('SELECT * FROM users')).toBe(true);
+    expect(looksLikeRawSql('CatalogDao.selectFromCache')).toBe(false);
+    expect(looksLikeRawSql('GET api.example.com/v1/select/from')).toBe(false);
+
+    const orphanSql = makeMinimalSession({
+      header: makeHeader({ privacy: { storageRead: false, networkBodies: false } }),
+      details: [
+        makeDetail(1, 'slowest', undefined, {
+          labels: ['GET api.example.com/v1/items/{id}', 'SELECT * FROM users'],
+          libraries: ['com.squareup.okhttp3:okhttp'],
+        }),
+      ],
+    });
+    const orphanRes = parseRecordedSessionObject(orphanSql);
+    expect(orphanRes.ok).toBe(false);
+    if (!orphanRes.ok) expect(orphanRes.error).toContain('labels.1');
+
+    for (const sqlText of [
+      'UPDATE accounts SET balance = 0',
+      'INSERT INTO tokens VALUES (1)',
+      'DELETE FROM sessions',
+      "PRAGMA key = 'secret'",
+    ]) {
+      const nonDbSql = makeMinimalSession({
+        header: makeHeader({ privacy: { storageRead: false, networkBodies: false } }),
+        details: [
+          makeDetail(1, 'slowest', undefined, {
+            labels: [sqlText],
+            libraries: ['app'],
+            spans: [
+              {
+                id: 10,
+                parent: null,
+                kind: 'method',
+                nameIdx: 0,
+                libIdx: 0,
+                thread: 'main',
+                startOffsetMs: 1,
+                durationMs: 5,
+                selfMs: 5,
+                attribution: 'causal',
+                confidence: 'measured',
+              },
+            ],
+          }),
+        ],
+      });
+      expect(parseRecordedSessionObject(nonDbSql).ok).toBe(false);
+    }
+
     expect(parseRecordedSessionHeader(header).ok).toBe(true);
   });
 

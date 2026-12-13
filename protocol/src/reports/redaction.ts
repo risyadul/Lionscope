@@ -21,7 +21,25 @@ const CONTROL_OR_FORMAT_GLOBAL = /[\p{Cc}\p{Cf}]/gu;
 const HTTP_METHODS_PREFIX = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT)\s+(.+)$/;
 const URL_SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:\/\//i;
 const HOST_PREFIX = /^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|localhost)(?::\d{1,5})?$/;
-const EMBEDDED_HTTP_URL = /https?:\/\/[^\s"'<>]+/gi;
+const SINGLE_LABEL_HOST = /^[A-Za-z0-9-]+(?::\d{1,5})?$/;
+const QUERY_PRESENT_TOKEN = /^[^\s?#]+\?[^\s]+$/;
+const ASCII_LETTER = /[A-Za-z]/;
+const WHITESPACE_TOKEN = /\S+/g;
+const LEADING_WRAPPER = /^[([<"']+/;
+const TRAILING_WRAPPER = /[)\]>"',;]+$/;
+
+const SQL_PATTERNS: readonly RegExp[] = [
+  /\bSELECT\s+(?:DISTINCT\s+|ALL\s+)?(?:[*]|[A-Za-z0-9_"`[(])[^;]{0,200}\s+FROM\s+[A-Za-z_"`[]/i,
+  /\bINSERT\s+(?:OR\s+(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK)\s+)?INTO\b/i,
+  /\bREPLACE\s+INTO\b/i,
+  /\bUPDATE\s+(?:OR\s+(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK)\s+)?["`[\w.]+\s+SET\b/i,
+  /\bDELETE\s+FROM\b/i,
+  /\b(?:CREATE|DROP)\s+(?:TEMP(?:ORARY)?\s+)?(?:TABLE|INDEX|VIEW|TRIGGER)\b/i,
+  /\bALTER\s+TABLE\b/i,
+  /\bPRAGMA\s+[A-Za-z_][\w.]*/i,
+  /\b(?:ATTACH|DETACH)\s+DATABASE\b/i,
+  /\bWITH\s+(?:RECURSIVE\s+)?[A-Za-z_][\w]*\s*(?:\([^)]*\)\s*)?AS\s*\(/i,
+];
 
 const DEFAULT_PORTS: Readonly<Record<string, string>> = {
   http: ':80',
@@ -107,12 +125,88 @@ function stripAuthorityUserinfo(authorityCandidate: string): string {
 }
 
 /**
+ * Strips authority userinfo BEFORE splitting off `?query` and `#fragment` so credentials
+ * containing `?` or `#` (e.g. `https://user:pa?ss@host.com/x`) never leak as hosts.
+ */
+function stripSchemeAuthorityUserinfo(afterScheme: string): string {
+  const firstSlash = afterScheme.indexOf('/');
+  const limit = firstSlash === -1 ? afterScheme.length : firstSlash;
+  const firstQ = afterScheme.indexOf('?');
+  const firstH = afterScheme.indexOf('#');
+  const stdAuthEnd = Math.min(
+    limit,
+    firstQ === -1 ? afterScheme.length : firstQ,
+    firstH === -1 ? afterScheme.length : firstH,
+  );
+  const atBeforeSlash = afterScheme.lastIndexOf('@', limit - 1);
+  if (atBeforeSlash === -1) return afterScheme;
+  if (atBeforeSlash < stdAuthEnd) {
+    return afterScheme.slice(atBeforeSlash + 1);
+  }
+  // An `@` appeared after `?` or `#` but before the first `/`: treat it as userinfo when the
+  // suffix looks like a host and the prefix isn't a real host followed by `key=value@...`.
+  const beforeDelim = afterScheme.slice(0, stdAuthEnd);
+  const betweenDelimAndAt = afterScheme.slice(stdAuthEnd + 1, atBeforeSlash);
+  const candidateHost = (afterScheme.slice(atBeforeSlash + 1).split(/[/?#]/, 1)[0] ?? '').trim();
+  const hostLooksValid =
+    HOST_PREFIX.test(candidateHost) || (beforeDelim.includes(':') && SINGLE_LABEL_HOST.test(candidateHost));
+  if (hostLooksValid && (!HOST_PREFIX.test(beforeDelim) || !betweenDelimAndAt.includes('='))) {
+    return afterScheme.slice(atBeforeSlash + 1);
+  }
+  return afterScheme;
+}
+
+function stripQueryAndFragment(value: string): string {
+  const hash = value.indexOf('#');
+  const withoutHash = hash === -1 ? value : value.slice(0, hash);
+  const question = withoutHash.indexOf('?');
+  return question === -1 ? withoutHash : withoutHash.slice(0, question);
+}
+
+function isUrlLikeToken(token: string): boolean {
+  if (token.length === 0) return false;
+  if (URL_SCHEME_PREFIX.test(token)) return true;
+  if (token.startsWith('//') && token.length > 2 && token[2] !== '/') return true;
+  if (token.startsWith('/') && token.length > 1) return true;
+  if (QUERY_PRESENT_TOKEN.test(token)) return true;
+  if (token.includes('/')) {
+    const qIdx = token.search(/[?#]/);
+    const beforeQuery = qIdx === -1 ? token : token.slice(0, qIdx);
+    const slash = beforeQuery.indexOf('/');
+    const first = slash === -1 ? beforeQuery : beforeQuery.slice(0, slash);
+    if (HOST_PREFIX.test(stripAuthorityUserinfo(first))) return true;
+    if (ASCII_LETTER.test(beforeQuery)) return true;
+  }
+  return false;
+}
+
+function redactEmbeddedUrlTokens(text: string): string {
+  return text.replace(WHITESPACE_TOKEN, (token) => {
+    const leading = LEADING_WRAPPER.exec(token)?.[0] ?? '';
+    const withoutLead = token.slice(leading.length);
+    const trailing = TRAILING_WRAPPER.exec(withoutLead)?.[0] ?? '';
+    const core = trailing.length > 0 ? withoutLead.slice(0, -trailing.length) : withoutLead;
+    if (!isUrlLikeToken(core)) return token;
+    return `${leading}${redactUrlToTemplate(core, Number.MAX_SAFE_INTEGER)}${trailing}`;
+  });
+}
+
+/**
+ * Returns whether `text` contains an unmasked SQL statement or clause (used to enforce
+ * `privacy.storageRead: false` across every detail label, including orphan or non-DB labels).
+ */
+export function looksLikeRawSql(text: string): boolean {
+  return SQL_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/**
  * Redacts a full URL to `host + path template` BEFORE truncating to `maxChars`.
  *
- * Strips scheme, `user:pass@` userinfo, `?query`, `#fragment`, and default `:80`/`:443` ports,
- * and replaces identifying path segments (numeric IDs, UUIDs, long hex hashes, JWTs, emails, and
- * long opaque tokens) with `{id}`. Redaction always runs on the full input before `safeTruncate` so
- * sensitive query strings, userinfo, or segments past the cut boundary never leak.
+ * Strips scheme, `user:pass@` userinfo (even when credentials contain `?` or `#`), `?query`,
+ * `#fragment`, and default `:80`/`:443` ports, and replaces identifying path segments (numeric IDs,
+ * UUIDs, long hex hashes, JWTs, emails, and long opaque tokens) with `{id}`. Redaction always runs
+ * on the full input before `safeTruncate` so sensitive query strings, userinfo, or segments past
+ * the cut boundary never leak.
  */
 export function redactUrlToTemplate(
   rawUrl: string,
@@ -121,48 +215,47 @@ export function redactUrlToTemplate(
   const cleaned = rawUrl.replace(CONTROL_OR_FORMAT_GLOBAL, '').trim();
   if (cleaned.length === 0) return '';
 
-  // Strip #fragment then ?query BEFORE searching for '/' so slashes inside query/fragment
-  // never affect authority/path splitting.
-  const hash = cleaned.indexOf('#');
-  const withoutHash = hash === -1 ? cleaned : cleaned.slice(0, hash);
-  const question = withoutHash.indexOf('?');
-  const base = question === -1 ? withoutHash : withoutHash.slice(0, question);
-  if (base.length === 0) return '';
-
   let formatted: string;
-  const schemeIdx = base.indexOf('://');
-  if (schemeIdx !== -1) {
-    const scheme = base.slice(0, schemeIdx).toLowerCase();
-    const afterScheme = base.slice(schemeIdx + 3);
+  const schemeMatch = URL_SCHEME_PREFIX.exec(cleaned);
+  if (schemeMatch) {
+    const scheme = cleaned.slice(0, schemeMatch[0].length - 3).toLowerCase();
+    const afterScheme = stripQueryAndFragment(
+      stripSchemeAuthorityUserinfo(cleaned.slice(schemeMatch[0].length)),
+    );
     const slash = afterScheme.indexOf('/');
     const rawAuthority = slash === -1 ? afterScheme : afterScheme.slice(0, slash);
     const rawPath = slash === -1 ? '/' : afterScheme.slice(slash);
     const host = normalizeAuthority(rawAuthority, scheme);
     formatted = `${host}${templatePath(rawPath)}`;
-  } else if (base.startsWith('//')) {
-    const afterSlashes = base.slice(2);
+  } else if (cleaned.startsWith('//')) {
+    const afterSlashes = stripQueryAndFragment(stripSchemeAuthorityUserinfo(cleaned.slice(2)));
     const slash = afterSlashes.indexOf('/');
     const rawAuthority = slash === -1 ? afterSlashes : afterSlashes.slice(0, slash);
     const rawPath = slash === -1 ? '/' : afterSlashes.slice(slash);
     const host = normalizeAuthority(rawAuthority, '');
     formatted = `${host}${templatePath(rawPath)}`;
-  } else if (base.startsWith('/')) {
-    formatted = templatePath(base);
   } else {
-    const slash = base.indexOf('/');
-    const first = slash === -1 ? base : base.slice(0, slash);
-    const maybeHost = stripAuthorityUserinfo(first);
-    if (HOST_PREFIX.test(maybeHost)) {
-      const host = normalizeAuthority(first, '');
-      const rawPath = slash === -1 ? '/' : base.slice(slash);
-      formatted = `${host}${templatePath(rawPath)}`;
+    const base = stripQueryAndFragment(cleaned);
+    if (base.length === 0) return '';
+
+    if (base.startsWith('/')) {
+      formatted = templatePath(base);
     } else {
-      formatted = redactFreeText(
-        base
-          .split('/')
-          .map((segment) => (isDynamicPathSegment(segment) ? URL_TEMPLATE_PLACEHOLDER : segment))
-          .join('/'),
-      );
+      const slash = base.indexOf('/');
+      const first = slash === -1 ? base : base.slice(0, slash);
+      const maybeHost = stripAuthorityUserinfo(first);
+      if (HOST_PREFIX.test(maybeHost)) {
+        const host = normalizeAuthority(first, '');
+        const rawPath = slash === -1 ? '/' : base.slice(slash);
+        formatted = `${host}${templatePath(rawPath)}`;
+      } else {
+        formatted = redactFreeText(
+          base
+            .split('/')
+            .map((segment) => (isDynamicPathSegment(segment) ? URL_TEMPLATE_PLACEHOLDER : segment))
+            .join('/'),
+        );
+      }
     }
   }
 
@@ -170,8 +263,9 @@ export function redactUrlToTemplate(
 }
 
 /**
- * Redacts an `api` span name (`METHOD target`, full URL, or custom label) BEFORE truncation.
- * Preserves the HTTP verb when present and templates the URL/path portion.
+ * Redacts an `api` span name (`METHOD target`, URL-like target, or custom label) BEFORE truncation.
+ * Preserves the HTTP verb when present and templates every URL/path target regardless of scheme or
+ * leading slash.
  */
 export function redactApiSpanName(name: string, maxChars: number = MAX_SESSION_LABEL_CHARS): string {
   const cleaned = name.replace(CONTROL_OR_FORMAT_GLOBAL, ' ').trim();
@@ -181,32 +275,18 @@ export function redactApiSpanName(name: string, maxChars: number = MAX_SESSION_L
   if (match) {
     const method = match[1]!;
     const target = match[2]!.trim();
-    const targetLooksLikeUrl =
-      URL_SCHEME_PREFIX.test(target) ||
-      target.startsWith('//') ||
-      target.startsWith('/') ||
-      (() => {
-        const q = target.split(/[?#]/, 1)[0] ?? '';
-        const slash = q.indexOf('/');
-        const first = slash === -1 ? q : q.slice(0, slash);
-        return HOST_PREFIX.test(stripAuthorityUserinfo(first));
-      })();
-
-    if (targetLooksLikeUrl) {
+    if (!/\s/.test(target) && isUrlLikeToken(target)) {
       const templated = redactUrlToTemplate(target, Number.MAX_SAFE_INTEGER);
       return safeTruncate(`${method} ${templated}`, maxChars);
     }
-    return safeTruncate(`${method} ${redactFreeText(target)}`, maxChars);
+    return safeTruncate(`${method} ${redactFreeText(redactEmbeddedUrlTokens(target))}`, maxChars);
   }
 
-  if (URL_SCHEME_PREFIX.test(cleaned)) {
+  if (!/\s/.test(cleaned) && isUrlLikeToken(cleaned)) {
     return redactUrlToTemplate(cleaned, maxChars);
   }
 
-  const withRedactedUrls = cleaned.replace(EMBEDDED_HTTP_URL, (url) =>
-    redactUrlToTemplate(url, Number.MAX_SAFE_INTEGER),
-  );
-  return safeTruncate(redactFreeText(withRedactedUrls), maxChars);
+  return safeTruncate(redactFreeText(redactEmbeddedUrlTokens(cleaned)), maxChars);
 }
 
 /**
@@ -237,7 +317,8 @@ export interface RedactSpanNameOptions {
  * Applies kind-aware privacy redaction and masking to a span name BEFORE truncation:
  * - `db`: masked to `[hidden: storage read disabled]` (`labelHidden: true`) when Storage read is off.
  * - `api`: redacted via `redactApiSpanName` (host + path template, no query/fragment/userinfo).
- * - `image` and other spans: embedded URLs templated before `redactFreeText` and `safeTruncate`.
+ * - `image` and other spans: URL-like tokens (any scheme, scheme-less, or relative path) templated
+ *   before `redactFreeText` and `safeTruncate`.
  */
 export function redactSpanName(
   kind: SpanKind,
@@ -253,8 +334,6 @@ export function redactSpanName(
     return { name: redactApiSpanName(name, maxChars) };
   }
   const cleaned = name.replace(CONTROL_OR_FORMAT_GLOBAL, ' ').replace(/\s+/g, ' ').trim();
-  const withRedactedUrls = cleaned.replace(EMBEDDED_HTTP_URL, (url) =>
-    redactUrlToTemplate(url, Number.MAX_SAFE_INTEGER),
-  );
+  const withRedactedUrls = redactEmbeddedUrlTokens(cleaned);
   return { name: safeTruncate(redactFreeText(withRedactedUrls), maxChars) };
 }
