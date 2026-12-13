@@ -2,6 +2,7 @@ import { stat, rm, mkdir, lstat } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  MAX_RECORDER_OPEN_VISIT_BUCKETS,
   MAX_SESSION_TRUNCATION_MARKERS,
   MAX_STORED_SESSIONS,
   MAX_STORE_BYTES,
@@ -45,13 +46,16 @@ export interface DiskSessionTarget {
   overflowAwaitingHealthyDrain: boolean;
   lineOversizeDroppedCount: number;
   lineOversizeFirstDropAtMs: number | null;
+  lateSpansDroppedCount: number;
+  lateSpansFirstDropAtMs: number | null;
   bytesCapped: boolean;
   initialized: boolean;
   failed: boolean;
   abortedStoreFull: boolean;
   finished: boolean;
   handle: FileHandle | null;
-  readonly queue: WriteTask[];
+  queue: WriteTask[];
+  queueHead: number;
   queueBytes: number;
   draining: boolean;
   drainPromise: Promise<void> | null;
@@ -65,11 +69,14 @@ const STORE_FULL_NOTICE_MESSAGE =
 const QUEUE_OVERFLOW_NOTICE_MESSAGE =
   'Session recorder write queue full; dropping records to avoid blocking profiling.';
 
+const WRITE_BATCH_TARGET_BYTES = 256 * 1024;
+
 export interface SessionWriterOptions {
   dir: string;
   now: () => number;
   maxSessionBytes: number;
   maxLineBytes: number;
+  maxOpenVisitBuckets?: number;
   maxStoredSessions?: number;
   maxStoreBytes?: number;
   maxQueueEntries: number;
@@ -88,6 +95,7 @@ export class SessionWriter {
   private readonly now: () => number;
   private readonly maxSessionBytes: number;
   private readonly maxLineBytes: number;
+  private readonly maxOpenVisitBuckets: number;
   private readonly maxQueueEntries: number;
   private readonly maxQueueBytes: number;
   private readonly onNoticeCallback: ((notice: RecorderNotice) => void) | undefined;
@@ -103,6 +111,7 @@ export class SessionWriter {
     this.now = options.now;
     this.maxSessionBytes = options.maxSessionBytes;
     this.maxLineBytes = options.maxLineBytes;
+    this.maxOpenVisitBuckets = Math.max(1, options.maxOpenVisitBuckets ?? MAX_RECORDER_OPEN_VISIT_BUCKETS);
     this.maxStoredSessions = options.maxStoredSessions ?? MAX_STORED_SESSIONS;
     this.maxStoreBytes = options.maxStoreBytes ?? MAX_STORE_BYTES;
     this.maxQueueEntries = options.maxQueueEntries;
@@ -138,6 +147,21 @@ export class SessionWriter {
     await this.storeOps.catch(() => undefined);
     if (activeTarget) {
       await this.drainQueue(activeTarget);
+      if (
+        activeTarget.initialized &&
+        !activeTarget.finished &&
+        !activeTarget.failed &&
+        !activeTarget.abortedStoreFull &&
+        (activeTarget.lateSpansDroppedCount > 0 ||
+          activeTarget.queueDroppedCount > 0 ||
+          activeTarget.lineOversizeDroppedCount > 0)
+      ) {
+        try {
+          await this.writePendingAggregatedMarkers(activeTarget);
+        } catch (error: unknown) {
+          this.failTarget(activeTarget, error);
+        }
+      }
     }
     if (this.pendingFinishes.size > 0) {
       await Promise.all([...this.pendingFinishes]);
@@ -192,12 +216,43 @@ export class SessionWriter {
     }
   }
 
+  noteLateSpansDropped(target: DiskSessionTarget, count: number, offsetMs: number): void {
+    if (target.failed || target.abortedStoreFull || count <= 0) return;
+    target.lateSpansDroppedCount += count;
+    const clamped = clampOffsetMs(offsetMs);
+    if (target.lateSpansFirstDropAtMs === null || clamped < target.lateSpansFirstDropAtMs) {
+      target.lateSpansFirstDropAtMs = clamped;
+    }
+  }
+
+  private pendingQueueLength(target: DiskSessionTarget): number {
+    return target.queue.length - target.queueHead;
+  }
+
+  private clearQueue(target: DiskSessionTarget): void {
+    target.queue.length = 0;
+    target.queueHead = 0;
+    target.queueBytes = 0;
+  }
+
+  private compactQueueIfNeeded(target: DiskSessionTarget): void {
+    if (target.queueHead >= target.queue.length) {
+      target.queue.length = 0;
+      target.queueHead = 0;
+      return;
+    }
+    if (target.queueHead > 256 && target.queueHead * 2 >= target.queue.length) {
+      target.queue = target.queue.slice(target.queueHead);
+      target.queueHead = 0;
+    }
+  }
+
   enqueueTask(target: DiskSessionTarget, task: WriteTask): boolean {
     if (target.failed || target.abortedStoreFull) return false;
 
     if (task.kind === 'line') {
       if (
-        target.queue.length >= this.maxQueueEntries ||
+        this.pendingQueueLength(target) >= this.maxQueueEntries ||
         target.queueBytes + task.bytes > this.maxQueueBytes
       ) {
         this.noteQueueOverflow(target, task.offsetMs);
@@ -234,14 +289,17 @@ export class SessionWriter {
   }
 
   private scheduleDrain(target: DiskSessionTarget): void {
-    if (!target.initialized || target.draining || target.queue.length === 0) return;
+    if (!target.initialized || target.draining || this.pendingQueueLength(target) === 0) return;
     void this.drainQueue(target);
   }
 
   private async writePendingAggregatedMarkers(target: DiskSessionTarget): Promise<void> {
     if (target.abortedStoreFull || target.failed || !target.handle) return;
 
-    const pending: { kind: 'queue' | 'line'; marker: ReturnType<typeof createTruncationMarker> }[] = [];
+    const pending: {
+      kind: 'queue' | 'line' | 'late_spans';
+      marker: ReturnType<typeof createTruncationMarker>;
+    }[] = [];
     if (target.queueDroppedCount > 0) {
       pending.push({
         kind: 'queue',
@@ -259,6 +317,16 @@ export class SessionWriter {
           limit: this.maxLineBytes,
           limitKind: 'bytes',
           dropped: target.lineOversizeDroppedCount,
+        }),
+      });
+    }
+    if (target.lateSpansDroppedCount > 0) {
+      pending.push({
+        kind: 'late_spans',
+        marker: createTruncationMarker('late_spans_dropped', target.lateSpansFirstDropAtMs ?? 0, {
+          limit: this.maxOpenVisitBuckets,
+          limitKind: 'count',
+          dropped: target.lateSpansDroppedCount,
         }),
       });
     }
@@ -285,32 +353,37 @@ export class SessionWriter {
       if (kind === 'queue') {
         target.queueDroppedCount = 0;
         target.queueFirstDropAtMs = null;
-      } else {
+      } else if (kind === 'line') {
         target.lineOversizeDroppedCount = 0;
         target.lineOversizeFirstDropAtMs = null;
+      } else {
+        target.lateSpansDroppedCount = 0;
+        target.lateSpansFirstDropAtMs = null;
       }
     }
   }
 
   private drainQueue(target: DiskSessionTarget): Promise<void> {
     if (target.drainPromise) return target.drainPromise;
-    if (!target.initialized || target.queue.length === 0) return Promise.resolve();
+    if (!target.initialized || this.pendingQueueLength(target) === 0) return Promise.resolve();
 
     target.draining = true;
     const promise = (async () => {
       let wroteCleanBatch = false;
-      while (target.queue.length > 0) {
-        const head = target.queue[0]!;
+      while (target.queueHead < target.queue.length) {
+        const head = target.queue[target.queueHead]!;
         if (head.kind === 'line') {
           let batch = '';
           let batchBytes = 0;
-          while (target.queue.length > 0 && target.queue[0]!.kind === 'line') {
-            const next = target.queue.shift() as Extract<WriteTask, { kind: 'line' }>;
+          while (target.queueHead < target.queue.length && target.queue[target.queueHead]!.kind === 'line') {
+            const next = target.queue[target.queueHead]! as Extract<WriteTask, { kind: 'line' }>;
+            target.queueHead += 1;
             target.queueBytes = Math.max(0, target.queueBytes - next.bytes);
             batch += next.line;
             batchBytes += next.bytes;
-            if (batchBytes >= 64 * 1024) break;
+            if (batchBytes >= WRITE_BATCH_TARGET_BYTES) break;
           }
+          this.compactQueueIfNeeded(target);
           if (target.abortedStoreFull || target.failed || !target.handle) continue;
 
           if (this.estimatedStoreBytes + batchBytes > this.maxStoreBytes) {
@@ -321,13 +394,14 @@ export class SessionWriter {
           await target.handle.write(batch, null, 'utf8');
           this.estimatedStoreBytes += batchBytes;
           wroteCleanBatch = true;
-          if (target.queue.length < this.maxQueueEntries) {
+          if (this.pendingQueueLength(target) < this.maxQueueEntries) {
             await this.writePendingAggregatedMarkers(target);
           }
           continue;
         }
 
-        target.queue.shift();
+        target.queueHead += 1;
+        this.compactQueueIfNeeded(target);
         if (head.kind === 'meta') {
           if (target.abortedStoreFull || target.failed) continue;
           await writeAtomicJsonFile(target.metaPath, head.header);
@@ -358,6 +432,7 @@ export class SessionWriter {
           target.resolveFinish?.();
         }
       }
+      this.compactQueueIfNeeded(target);
 
       // Clear rate-limited queue-overflow notice once the session stays alive and writes cleanly after recovery.
       if (
@@ -379,7 +454,7 @@ export class SessionWriter {
       .finally(() => {
         target.draining = false;
         target.drainPromise = null;
-        if (target.queue.length > 0 && !target.failed) {
+        if (this.pendingQueueLength(target) > 0 && !target.failed) {
           this.scheduleDrain(target);
         }
       });
@@ -438,6 +513,10 @@ export class SessionWriter {
     }
 
     const handle = await openExclusiveJsonlFile(target.jsonlPath);
+    if (target.failed || target.abortedStoreFull) {
+      await handle.close().catch(() => undefined);
+      return;
+    }
     target.handle = handle;
     await handle.write(headerLine, null, 'utf8');
     await writeAtomicJsonFile(target.metaPath, target.header);
@@ -506,8 +585,7 @@ export class SessionWriter {
     target.abortedStoreFull = true;
     this.trackPendingFinish(target);
     target.onStopOrAbort();
-    target.queue.length = 0;
-    target.queueBytes = 0;
+    this.clearQueue(target);
 
     if (finalizeExistingFile) {
       const endedAt = Math.ceil(
@@ -538,12 +616,19 @@ export class SessionWriter {
     target.failed = true;
     this.trackPendingFinish(target);
     target.onStopOrAbort();
-    target.queue.length = 0;
-    target.queueBytes = 0;
-    void target.handle?.close().catch(() => undefined);
+    this.clearQueue(target);
+    const handle = target.handle;
     target.handle = null;
     target.finished = true;
-    target.resolveFinish?.();
+    const finish = () => target.resolveFinish?.();
+    if (handle) {
+      void handle
+        .close()
+        .catch(() => undefined)
+        .finally(finish);
+    } else {
+      finish();
+    }
 
     const detail = errorMessage(error);
     this.surfaceNotice('reports_write_error', `Session recording stopped due to a write error: ${detail}`);

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { mkdirSync } from 'node:fs';
 import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -32,6 +33,7 @@ import {
   type RecorderNotice,
   type RecorderSessionSource,
 } from '../src/reports/sessionRecorder.ts';
+import { SessionWriter } from '../src/reports/sessionWriter.ts';
 import { ClockAnchorMapper } from '../src/store/clockAnchor.ts';
 import { SessionStore } from '../src/store/sessionStore.ts';
 import type { ScreenVisitRecord } from '../src/store/screenVisits.ts';
@@ -1295,5 +1297,159 @@ describe('SessionRecorder', () => {
     expect(meta.status).toBe('complete');
     expect(meta.endedAt).not.toBeNull();
     expect(combined.visits).toHaveLength(1);
+  });
+
+  it('cleans up listeners, timers, and open files when startRecording fails partway', async () => {
+    const startClock = 1_765_620_000_000;
+    const now = () => startClock;
+
+    const makeTrackedSource = (opts: { throwOnFrames?: boolean } = {}) => {
+      const base = createFakeSource(startClock, now);
+      const unsubSpies: ReturnType<typeof vi.fn<() => void>>[] = [];
+      const wrapUnsub = (realUnsub: () => void) => {
+        const spy = vi.fn(() => realUnsub());
+        unsubSpies.push(spy);
+        return spy;
+      };
+
+      // Pre-populate an incomplete startup run so startRecording schedules a settle timer.
+      base.store.startups.addSdkStartup({
+        pid: 1200,
+        runId: 1,
+        ts: startClock,
+        launchType: 'cold',
+        classificationSource: 'application_start_info',
+        activity: SCREEN_HOME.className,
+        ttidMs: 420,
+        ttfdMs: null,
+        phases: [],
+        milestones: [],
+      });
+
+      const trackedSource: RecorderSessionSource = {
+        ...base.source,
+        visits: {
+          subscribeClosed: (listener) => wrapUnsub(base.source.visits.subscribeClosed(listener)),
+          currentOpen: () => base.source.visits.currentOpen(),
+        },
+        spans: {
+          forVisit: (visitId) => base.source.spans.forVisit(visitId),
+          subscribeBatch: (listener) => wrapUnsub(base.source.spans.subscribeBatch!(listener)),
+        },
+        methodStats: {
+          getByVisitId: (visitId) => base.source.methodStats!.getByVisitId(visitId),
+          subscribe: (listener) => wrapUnsub(base.source.methodStats!.subscribe!(listener)),
+        },
+        startups: {
+          list: () => base.source.startups!.list(),
+          subscribe: (listener) => wrapUnsub(base.source.startups!.subscribe(listener)),
+        },
+        subscribeStream: (stream, listener) => {
+          if (opts.throwOnFrames && stream === 'frames') {
+            throw new Error('stream attach boom');
+          }
+          return wrapUnsub(base.source.subscribeStream(stream, listener));
+        },
+        subscribeCrash: (listener) => wrapUnsub(base.source.subscribeCrash!(listener)),
+        subscribeAnr: (listener) => wrapUnsub(base.source.subscribeAnr!(listener)),
+      };
+
+      return { ...base, trackedSource, unsubSpies };
+    };
+
+    // (a) Synchronous failure mid-subscribeSources unsubscribes earlier listeners and clears startup timers.
+    const dirA = await makeTempDir();
+    const noticesA: RecorderNotice[] = [];
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const recorderA = new SessionRecorder({
+      dir: dirA,
+      now,
+      useBucketTimer: false,
+      startupSettleMs: 5_000,
+      onNotice: (n) => noticesA.push(n),
+    });
+    const srcA = makeTrackedSource({ throwOnFrames: true });
+    expect(recorderA.startRecording(srcA.trackedSource, makeBaseMeta())).toBeNull();
+    expect(srcA.unsubSpies.length).toBeGreaterThanOrEqual(6);
+    for (const spy of srcA.unsubSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+    expect(recorderA.status()).toMatchObject({
+      enabled: true,
+      recording: false,
+      activeSessionId: null,
+      notice: { code: 'reports_write_error' },
+    });
+    expect(recorderA.diagnostics()).toEqual({
+      openVisitSpanBuckets: 0,
+      closedGraceEntries: 0,
+      pendingWorkCount: 0,
+    });
+    // Subsequent store events do not leak into the failed recorder, and a healthy start works cleanly.
+    srcA.store.appendScreen(startClock + 10, SCREEN_HOME, { visit: 1 });
+    srcA.store.closeScreen(startClock + 50);
+    const cleanSource = createFakeSource(startClock + 1000, () => startClock + 1000);
+    const cleanId = recorderA.startRecording(cleanSource.source, makeBaseMeta());
+    expect(cleanId).not.toBeNull();
+    cleanSource.store.appendScreen(startClock + 1010, SCREEN_HOME, { visit: 1 });
+    cleanSource.store.closeScreen(startClock + 1050);
+    await recorderA.stopRecording();
+    expect(recorderA.status().notice).toBeNull();
+    expect((await readAndValidateSession(dirA, cleanId!)).combined.visits).toHaveLength(1);
+
+    // (b) Synchronous failure after bucketTimer creation clears the interval timer too.
+    const dirB = await makeTempDir();
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    vi.spyOn(SessionWriter.prototype, 'startDiskSession').mockImplementationOnce(() => {
+      throw new Error('disk start boom');
+    });
+    const recorderB = new SessionRecorder({
+      dir: dirB,
+      now,
+      useBucketTimer: true,
+      bucketIntervalMs: 1_000,
+      startupSettleMs: 5_000,
+    });
+    const srcB = makeTrackedSource();
+    expect(recorderB.startRecording(srcB.trackedSource, makeBaseMeta())).toBeNull();
+    expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+    for (const spy of srcB.unsubSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+    expect(recorderB.status()).toMatchObject({
+      recording: false,
+      activeSessionId: null,
+      notice: { code: 'reports_write_error' },
+    });
+    await recorderB.close();
+
+    // (c) Asynchronous failure after openExclusiveJsonlFile opens the JSONL handle closes handle & cleans up.
+    const dirC = await makeTempDir();
+    const recorderC = new SessionRecorder({
+      dir: dirC,
+      now,
+      useBucketTimer: true,
+      bucketIntervalMs: 1_000,
+      startupSettleMs: 5_000,
+    });
+    const srcC = makeTrackedSource();
+    const idC = recorderC.startRecording(srcC.trackedSource, makeBaseMeta());
+    expect(idC).not.toBeNull();
+    // Create a directory at `<id>.meta.json` so initializeRecording opens & writes the JSONL handle,
+    // then fails with EISDIR when atomically renaming the sidecar metadata file.
+    mkdirSync(path.join(dirC, `${idC}.meta.json`), { recursive: true });
+    await recorderC.flush();
+
+    expect((await stat(path.join(dirC, `${idC}.jsonl`))).isFile()).toBe(true);
+    for (const spy of srcC.unsubSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+    expect(recorderC.status()).toMatchObject({
+      recording: false,
+      activeSessionId: null,
+      notice: { code: 'reports_write_error' },
+    });
+    await recorderC.close();
   });
 });

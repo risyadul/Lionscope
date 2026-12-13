@@ -26,6 +26,7 @@ import {
 import type { StoredMethodStats } from '../store/methodStatsStore.ts';
 import type { ScreenVisitRecord } from '../store/screenVisits.ts';
 import type { StoredSpan } from '../store/spanStore.ts';
+import { errorMessage } from '../log.ts';
 import {
   buildInitialHeader,
   generateRecordedSessionId,
@@ -33,7 +34,7 @@ import {
   type SessionRecorderMetadataInput,
   type SessionRecorderMetadataPatch,
 } from './headerMetadata.ts';
-import { buildVisitBreakdown } from './recordBuilders.ts';
+import { buildVisitBreakdown, clampOffsetMs } from './recordBuilders.ts';
 import {
   DEFAULT_LATE_SPAN_GRACE_MS,
   DEFAULT_MAX_OPEN_VISIT_BUCKETS,
@@ -49,6 +50,7 @@ import {
   pruneSampleWindows,
   resetBucketAccumulator,
   sweepClosedVisitGrace,
+  type LateSpanDropStats,
 } from './recorderBuffers.ts';
 import {
   DEFAULT_RECORDER_SETTINGS,
@@ -91,13 +93,22 @@ export {
   type SessionRecorderOptions,
 };
 
-const DEFAULT_MAX_QUEUE_BYTES = 4 * 1024 * 1024;
+const DEFAULT_MAX_QUEUE_BYTES = MAX_SESSION_BYTES;
 const DEFAULT_STARTUP_SETTLE_MS = 1500;
 
 /**
  * Automatically records every Lionscope profiling session to append-only `RecordedSessionV1` JSONL
  * files (`<id>.jsonl`) and atomic metadata sidecars (`<id>.meta.json`) under
  * `${LIONSCOPE_STATE_DIR || ~/.lionscope}/reports/sessions/`.
+ *
+ * Uses bounded in-memory queues (`MAX_RECORDER_QUEUE_ENTRIES` = 4,096 items, `MAX_PENDING_WORK_SPANS` =
+ * 200,000 pending span references, and an `8 MiB` serialized writer byte cap equal to one session file)
+ * processed asynchronously in short `setImmediate` slices so store hooks do not block profiling.
+ *
+ * Causal spans arriving shortly after visit close (within `lateSpanGraceMs`) are attached if the
+ * visit record has not yet been serialized and written; spans arriving after the visit is written,
+ * after grace expiry, or after open-bucket eviction (`maxOpenVisitBuckets`) are discarded and
+ * tallied in an aggregated `late_spans_dropped` truncation marker.
  */
 export class SessionRecorder {
   readonly dir: string;
@@ -140,6 +151,7 @@ export class SessionRecorder {
       now: this.now,
       maxSessionBytes,
       maxLineBytes,
+      maxOpenVisitBuckets: this.maxOpenVisitBuckets,
       maxStoredSessions: options.maxStoredSessions,
       maxStoreBytes: options.maxStoreBytes,
       maxQueueEntries,
@@ -209,45 +221,59 @@ export class SessionRecorder {
       void this.stopRecording();
     }
 
-    const perms = this.permissions();
-    const id = this.allocateSessionId(source.startedAt);
-    const header = buildInitialHeader(id, source.startedAt, metadata, {
-      storageRead: perms.storageRead,
-      networkBodies: perms.networkBodies,
-    });
-    const headerLine = `${JSON.stringify(header)}\n`;
-    const headerBytes = Buffer.byteLength(headerLine, 'utf8');
+    let recording: ActiveRecording | null = null;
+    try {
+      const perms = this.permissions();
+      const id = this.allocateSessionId(source.startedAt);
+      const header = buildInitialHeader(id, source.startedAt, metadata, {
+        storageRead: perms.storageRead,
+        networkBodies: perms.networkBodies,
+      });
+      const headerLine = `${JSON.stringify(header)}\n`;
+      const headerBytes = Buffer.byteLength(headerLine, 'utf8');
 
-    const recording = createActiveRecordingState({
-      id,
-      dir: this.dir,
-      header,
-      headerBytes,
-      source,
-      onStopOrAbort: (target) => {
-        if (this.active === target) {
-          this.active = null;
-        }
-        target.stopping = true;
-        this.processor.clearPendingWork(target);
-        this.unsubscribeSources(target);
-      },
-    });
+      const nextRecording = createActiveRecordingState({
+        id,
+        dir: this.dir,
+        header,
+        headerBytes,
+        source,
+        onStopOrAbort: (target) => {
+          if (this.active === target) {
+            this.active = null;
+          }
+          target.stopping = true;
+          this.processor.clearPendingWork(target);
+          this.unsubscribeSources(target);
+        },
+      });
+      recording = nextRecording;
 
-    this.active = recording;
-    this.subscribeSources(recording);
+      this.active = nextRecording;
+      this.subscribeSources(nextRecording);
 
-    if (this.useBucketTimer) {
-      const timer = setInterval(() => {
-        if (this.active !== recording || recording.stopping || recording.finished) return;
-        this.advanceBucketsTo(recording, this.now());
-      }, this.bucketIntervalMs);
-      timer.unref?.();
-      recording.bucketTimer = timer;
+      if (this.useBucketTimer) {
+        const timer = setInterval(() => {
+          if (this.active !== nextRecording || nextRecording.stopping || nextRecording.finished) return;
+          this.advanceBucketsTo(nextRecording, this.now());
+        }, this.bucketIntervalMs);
+        timer.unref?.();
+        nextRecording.bucketTimer = timer;
+      }
+
+      this.writer.startDiskSession(nextRecording, headerLine, headerBytes);
+      return id;
+    } catch (error: unknown) {
+      if (recording) {
+        this.writer.failTarget(recording, error);
+      } else {
+        this.writer.surfaceNotice(
+          'reports_write_error',
+          `Session recording failed to start: ${errorMessage(error)}`,
+        );
+      }
+      return null;
     }
-
-    this.writer.startDiskSession(recording, headerLine, headerBytes);
-    return id;
   }
 
   updateMetadata(patch: SessionRecorderMetadataPatch): void {
@@ -270,12 +296,13 @@ export class SessionRecorder {
   async flush(): Promise<void> {
     const recording = this.active;
     if (recording) {
-      sweepClosedVisitGrace(
+      const sweepDrops = sweepClosedVisitGrace(
         recording.spanState,
         this.now(),
         this.maxOpenVisitBuckets,
         recording.source.visits.currentOpen()?.id,
       );
+      this.reportLateSpanDrops(recording, sweepDrops);
       this.enqueuePendingStartups(recording);
       await this.processor.awaitPendingWorkDrain(recording);
     }
@@ -354,15 +381,23 @@ export class SessionRecorder {
       source.subscribeStream('cpu', (items) => {
         for (const item of items) this.onCpuSample(recording, item);
       }),
+    );
+    recording.unsubscribers.push(
       source.subscribeStream('memory', (items) => {
         for (const item of items) this.onMemorySample(recording, item);
       }),
+    );
+    recording.unsubscribers.push(
       source.subscribeStream('frames', (items) => {
         for (const item of items) this.onFrameSample(recording, item);
       }),
+    );
+    recording.unsubscribers.push(
       source.subscribeStream('stalls', (items) => {
         for (const item of items) this.onStallSample(recording, item);
       }),
+    );
+    recording.unsubscribers.push(
       source.subscribeStream('inflates', (items) => {
         for (const item of items) this.onInflateSample(recording, item);
       }),
@@ -385,15 +420,27 @@ export class SessionRecorder {
     return recording.stopping || recording.finished || recording.failed || recording.abortedStoreFull;
   }
 
+  private reportLateSpanDrops(recording: ActiveRecording, drops: LateSpanDropStats): void {
+    if (drops.droppedCount <= 0) return;
+    const ts = drops.firstDropTs ?? this.now();
+    this.writer.noteLateSpansDropped(
+      recording,
+      drops.droppedCount,
+      clampOffsetMs(ts - recording.header.startedAt),
+    );
+  }
+
   private onSpansBatch(recording: ActiveRecording, spans: readonly StoredSpan[]): void {
     if (this.isEventDroppedState(recording)) return;
-    ingestSpansBatch(
+    const drops = ingestSpansBatch(
       recording.spanState,
       spans,
       this.now(),
       this.maxOpenVisitBuckets,
       recording.source.visits.currentOpen()?.id,
+      recording.settledVisitIds,
     );
+    this.reportLateSpanDrops(recording, drops);
   }
 
   private onCpuSample(recording: ActiveRecording, sample: CpuSample): void {
@@ -435,13 +482,14 @@ export class SessionRecorder {
 
     this.advanceBucketsTo(recording, visit.end);
 
-    const spans = detachOpenVisitSpans(
+    const { spans, drops } = detachOpenVisitSpans(
       recording.spanState,
       visit.id,
       this.now(),
       this.lateSpanGraceMs,
       this.maxOpenVisitBuckets,
     );
+    this.reportLateSpanDrops(recording, drops);
     const visitEnd = visit.end;
     const frames = collectSamplesInRange(recording.samples.frames, visit.start, visitEnd, true);
     const stalls = collectSamplesInRange(recording.samples.stalls, visit.start, visitEnd, false);
@@ -464,6 +512,13 @@ export class SessionRecorder {
   private onMethodStats(recording: ActiveRecording, stats: StoredMethodStats): void {
     if (this.isEventDroppedState(recording)) return;
     if (stats.visitId === null) return;
+    const storageReadAtEvent = this.effectiveStorageRead(recording);
+    const pendingVisit = recording.pendingVisitById.get(stats.visitId);
+    if (pendingVisit) {
+      pendingVisit.initialMethodStats = stats;
+      pendingVisit.storageReadAtEvent = pendingVisit.storageReadAtEvent && storageReadAtEvent;
+      return;
+    }
     if (
       recording.recordedVisitIds.has(stats.visitId) &&
       !recording.latestDetailByVisitId.has(stats.visitId)
@@ -473,7 +528,7 @@ export class SessionRecorder {
     this.processor.enqueueWork(recording, {
       kind: 'methodStats',
       stats,
-      storageReadAtEvent: this.effectiveStorageRead(recording),
+      storageReadAtEvent,
     });
   }
 
@@ -541,12 +596,13 @@ export class SessionRecorder {
     const targetIndex = Math.floor(offset / this.bucketIntervalMs);
     if (recording.bucket.index >= targetIndex) return;
 
-    sweepClosedVisitGrace(
+    const sweepDrops = sweepClosedVisitGrace(
       recording.spanState,
       this.now(),
       this.maxOpenVisitBuckets,
       recording.source.visits.currentOpen()?.id,
     );
+    this.reportLateSpanDrops(recording, sweepDrops);
     const screen = recording.source.currentScreen();
     const storageReadAtEvent = this.effectiveStorageRead(recording);
     while (recording.bucket.index < targetIndex) {

@@ -27,6 +27,7 @@ import {
   redactScreenRef,
 } from './recordBuilders.ts';
 import {
+  MAX_PENDING_WORK_SPANS,
   cloneBucketAccumulator,
   flushBucketToRecords,
   mergeSpansBySeqId,
@@ -69,10 +70,17 @@ export class SessionProcessor {
   enqueueWork(recording: ActiveRecording, item: PendingWorkItem): void {
     if (
       item.kind !== 'finalize' &&
-      recording.pendingWork.length - recording.pendingWorkHead >= this.limits.maxQueueEntries
+      (recording.pendingWork.length - recording.pendingWorkHead >= this.limits.maxQueueEntries ||
+        (item.kind === 'visit' &&
+          recording.pendingWorkSpans > 0 &&
+          recording.pendingWorkSpans + item.spans.length > MAX_PENDING_WORK_SPANS))
     ) {
       this.writer.noteQueueOverflow(recording, this.offsetForWorkItem(recording, item));
       return;
+    }
+    if (item.kind === 'visit') {
+      recording.pendingVisitById.set(item.visit.id, item);
+      recording.pendingWorkSpans += item.spans.length;
     }
     recording.pendingWork.push(item);
     this.schedulePendingWork(recording);
@@ -139,6 +147,8 @@ export class SessionProcessor {
     recording.pendingStartups.clear();
     recording.pendingWork.length = 0;
     recording.pendingWorkHead = 0;
+    recording.pendingVisitById.clear();
+    recording.pendingWorkSpans = 0;
     this.resolveWaiters(recording);
   }
 
@@ -161,6 +171,12 @@ export class SessionProcessor {
         }
         const item = recording.pendingWork[recording.pendingWorkHead]!;
         recording.pendingWorkHead += 1;
+        if (item.kind === 'visit') {
+          if (recording.pendingVisitById.get(item.visit.id) === item) {
+            recording.pendingVisitById.delete(item.visit.id);
+          }
+          recording.pendingWorkSpans = Math.max(0, recording.pendingWorkSpans - item.spans.length);
+        }
         this.processItem(recording, item);
         if (
           recording.pendingWorkHead < recording.pendingWork.length &&
@@ -233,6 +249,12 @@ export class SessionProcessor {
     }
   }
 
+  private markVisitSettled(recording: ActiveRecording, visitId: number): void {
+    if (recording.settledVisitIds.size < this.limits.maxVisits * 2) {
+      recording.settledVisitIds.add(visitId);
+    }
+  }
+
   private processVisitClosed(
     recording: ActiveRecording,
     item: Extract<PendingWorkItem, { kind: 'visit' }>,
@@ -246,6 +268,8 @@ export class SessionProcessor {
 
     if (recording.visitsWritten >= this.limits.maxVisits) {
       recording.spanState.openVisitSpans.delete(visit.id);
+      recording.spanState.closedVisitGrace.delete(visit.id);
+      this.markVisitSettled(recording, visit.id);
       this.emitTruncationOnce(recording, 'max_visits', this.relativeMs(recording, visit.end), {
         visitId: visit.id,
         screenKey,
@@ -258,6 +282,8 @@ export class SessionProcessor {
       recording.distinctScreens.size >= this.limits.maxScreens
     ) {
       recording.spanState.openVisitSpans.delete(visit.id);
+      recording.spanState.closedVisitGrace.delete(visit.id);
+      this.markVisitSettled(recording, visit.id);
       this.emitTruncationOnce(recording, 'max_screens', this.relativeMs(recording, visit.end), {
         visitId: visit.id,
         screenKey,
@@ -267,6 +293,7 @@ export class SessionProcessor {
 
     const lateGraceSpans = recording.spanState.openVisitSpans.get(visit.id) ?? [];
     recording.spanState.openVisitSpans.delete(visit.id);
+    recording.spanState.closedVisitGrace.delete(visit.id);
     const unattributed = pullMatchingUnattributedSpans(recording.spanState, visit);
     let visitSpans = mergeSpansBySeqId(item.spans, lateGraceSpans);
     if (unattributed.length > 0) {
@@ -289,11 +316,15 @@ export class SessionProcessor {
       startups: item.startups,
     });
 
+    this.markVisitSettled(recording, visit.id);
     if (!this.appendRecord(recording, built.record, built.exitMs)) return;
 
     recording.visitsWritten += 1;
     recording.distinctScreens.add(screenKey);
     recording.recordedVisitIds.add(visit.id);
+
+    const methodStats =
+      item.initialMethodStats ?? recording.source.methodStats?.getByVisitId(visit.id) ?? null;
 
     this.maybeWriteDetails(
       recording,
@@ -302,7 +333,7 @@ export class SessionProcessor {
       built.readyMs,
       built.exitMs,
       visitSpans,
-      item.initialMethodStats,
+      methodStats,
       storageReadAllowed,
     );
   }

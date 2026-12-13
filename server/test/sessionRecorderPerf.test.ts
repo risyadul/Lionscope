@@ -201,7 +201,8 @@ describe('SessionRecorder performance & bounded hot paths', () => {
       lateSpanGraceMs: 500,
       maxOpenVisitBuckets: 16,
     });
-    recorder.startRecording(h.source, baseMeta());
+    const id = recorder.startRecording(h.source, baseMeta());
+    expect(id).not.toBeNull();
 
     let spanId = 1;
     let seq = 1;
@@ -245,7 +246,7 @@ describe('SessionRecorder performance & bounded hot paths', () => {
       expect(recorder.diagnostics().closedGraceEntries).toBeLessThanOrEqual(16);
     }
 
-    // Advance past lateSpanGraceMs and verify expired closed entries are released and dropped on arrival.
+    // Advance past lateSpanGraceMs and verify expired closed entries are released synchronously on sweep before flush.
     const lateClock = startClock + 300 * 20 + 2000;
     h.setClock(lateClock);
     const lateAnchor = h.anchorAt(lateClock);
@@ -270,12 +271,189 @@ describe('SessionRecorder performance & bounded hot paths', () => {
       },
       h.mapper,
     );
-    await recorder.flush();
-
     expect(recorder.diagnostics().openVisitSpanBuckets).toBe(0);
     expect(recorder.diagnostics().closedGraceEntries).toBe(0);
 
     await recorder.stopRecording();
+
+    const parsedJsonl = parseRecordedSessionJsonl(await readFile(path.join(dir, `${id}.jsonl`), 'utf8'));
+    expect(parsedJsonl.ok).toBe(true);
+    if (!parsedJsonl.ok) throw new Error(parsedJsonl.error);
+    const droppedMarker = parsedJsonl.value.truncations.find((t) => t.reason === 'late_spans_dropped');
+    expect(droppedMarker?.dropped).toBeGreaterThanOrEqual(1);
+    expect(droppedMarker?.limit).toBe(16);
+    expect(droppedMarker?.limitKind).toBe('count');
+  });
+
+  it('attaches late spans arriving before deferred visit write and records late_spans_dropped after write', async () => {
+    const dir = await makeTempDir();
+    const startClock = 1_765_620_000_000;
+    const h = createHarness(startClock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: h.now,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      lateSpanGraceMs: 2_000,
+    });
+    const id = recorder.startRecording(h.source, baseMeta());
+    expect(id).not.toBeNull();
+
+    const enterAnchor = h.anchorAt(startClock);
+    h.store.appendScreen(startClock, SCREEN_HOME, {
+      visit: 1,
+      linkId: 1,
+      monoNs: enterAnchor.monoNs,
+    });
+    h.setClock(startClock + 100);
+    h.store.closeScreen(startClock + 100, h.anchorAt(startClock + 100).monoNs);
+
+    // Late causal span arrives right after visit close while deferred processing has not written visit 1 yet.
+    h.setClock(startClock + 120);
+    h.store.spans.addBatch(
+      1,
+      {
+        type: 'spans',
+        seq: 1,
+        anchor: enterAnchor,
+        dropped: 0,
+        spans: [
+          {
+            id: 1,
+            visit: 1,
+            kind: 'api',
+            name: 'GET https://api.example.com/v1/checkout',
+            lib: 'com.squareup.okhttp3:okhttp',
+            thread: 42,
+            startNs: enterAnchor.monoNs,
+            durNs: '40000000',
+          },
+        ],
+      },
+      h.mapper,
+    );
+
+    await recorder.flush();
+    expect(recorder.diagnostics().openVisitSpanBuckets).toBe(0);
+
+    // Three late causal spans arrive AFTER visit 1 was already written: drop cleanly and count in one aggregated marker.
+    for (let i = 0; i < 3; i += 1) {
+      const ts = startClock + 200 + i * 20;
+      h.setClock(ts);
+      h.store.spans.addBatch(
+        1,
+        {
+          type: 'spans',
+          seq: 2 + i,
+          anchor: enterAnchor,
+          dropped: 0,
+          spans: [
+            {
+              id: 10 + i,
+              visit: 1,
+              kind: 'api',
+              name: `GET https://api.example.com/v1/late/${i}`,
+              lib: 'com.squareup.okhttp3:okhttp',
+              thread: 42,
+              startNs: enterAnchor.monoNs,
+              durNs: '15000000',
+            },
+          ],
+        },
+        h.mapper,
+      );
+    }
+    expect(recorder.diagnostics().openVisitSpanBuckets).toBe(0);
+    expect(recorder.status().notice).toBeNull();
+
+    await recorder.stopRecording();
+
+    const parsedJsonl = parseRecordedSessionJsonl(await readFile(path.join(dir, `${id}.jsonl`), 'utf8'));
+    const parsedMeta = parseRecordedSessionHeader(
+      JSON.parse(await readFile(path.join(dir, `${id}.meta.json`), 'utf8')),
+    );
+    expect(parsedJsonl.ok).toBe(true);
+    expect(parsedMeta.ok).toBe(true);
+    if (!parsedJsonl.ok || !parsedMeta.ok) throw new Error('parse failed');
+
+    const combined = parseRecordedSessionObject({ ...parsedJsonl.value, header: parsedMeta.value });
+    expect(combined.ok).toBe(true);
+    if (!combined.ok) throw new Error(combined.error);
+
+    expect(combined.value.visits).toHaveLength(1);
+    expect(combined.value.visits[0]?.breakdown.api?.waitingMs).toBeGreaterThan(0);
+    const marker = combined.value.truncations.find((t) => t.reason === 'late_spans_dropped');
+    expect(marker).toBeDefined();
+    expect(marker?.dropped).toBe(3);
+    expect(marker?.limit).toBe(32);
+    expect(marker?.limitKind).toBe('count');
+  });
+
+  it('deletes expired openVisitSpans buckets synchronously on grace-window sweep before flush', async () => {
+    const dir = await makeTempDir();
+    const startClock = 1_765_620_000_000;
+    const h = createHarness(startClock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: h.now,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      lateSpanGraceMs: 500,
+      maxOpenVisitBuckets: 16,
+    });
+    const id = recorder.startRecording(h.source, baseMeta());
+    expect(id).not.toBeNull();
+
+    const enterAnchor = h.anchorAt(startClock);
+    h.store.appendScreen(startClock, SCREEN_HOME, {
+      visit: 1,
+      linkId: 1,
+      monoNs: enterAnchor.monoNs,
+    });
+    h.setClock(startClock + 100);
+    h.store.closeScreen(startClock + 100, h.anchorAt(startClock + 100).monoNs);
+
+    // Late span arrives inside the grace window before deferred processing runs.
+    h.setClock(startClock + 150);
+    h.store.spans.addBatch(
+      1,
+      {
+        type: 'spans',
+        seq: 1,
+        anchor: enterAnchor,
+        dropped: 0,
+        spans: [
+          {
+            id: 1,
+            visit: 1,
+            kind: 'custom',
+            name: 'grace_retained_span',
+            thread: 'main',
+            startNs: enterAnchor.monoNs,
+            durNs: '5000000',
+          },
+        ],
+      },
+      h.mapper,
+    );
+
+    expect(recorder.diagnostics().openVisitSpanBuckets).toBe(1);
+    expect(recorder.diagnostics().closedGraceEntries).toBe(1);
+
+    // Advance past lateSpanGraceMs and trigger a bucket sweep BEFORE flush/setImmediate runs.
+    h.setClock(startClock + 12_000);
+    h.store.append('cpu', { ts: startClock + 12_000, percent: 15, percentSingleCore: 40, threads: 12 });
+
+    expect(recorder.diagnostics().closedGraceEntries).toBe(0);
+    expect(recorder.diagnostics().openVisitSpanBuckets).toBe(0);
+
+    await recorder.stopRecording();
+
+    const parsedJsonl = parseRecordedSessionJsonl(await readFile(path.join(dir, `${id}.jsonl`), 'utf8'));
+    expect(parsedJsonl.ok).toBe(true);
+    if (!parsedJsonl.ok) throw new Error(parsedJsonl.error);
+    const marker = parsedJsonl.value.truncations.find((t) => t.reason === 'late_spans_dropped');
+    expect(marker?.dropped).toBe(1);
   });
 
   it('completes the 2,000-visit x 250-span (50% interval) benchmark with zero forVisit scans and bounded transition block', async () => {
@@ -291,6 +469,8 @@ describe('SessionRecorder performance & bounded hot paths', () => {
     expect(report.on.forVisitCalls).toBe(0);
     expect(report.on.validated).toBe(true);
     expect(report.on.recordedVisits).toBe(2000);
+    expect(report.on.recordedBuckets).toBe(61);
+    expect(report.on.truncationsCount).toBe(0);
     expect(report.on.maxTransitionBlockMs).toBeLessThan(50);
     expect(report.on.cpuTotalMs).toBeLessThan(15_000);
   }, 25_000);

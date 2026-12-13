@@ -8,7 +8,7 @@ import type {
   StallSample,
 } from '@lionscope/protocol';
 import { parseMonoNs } from '@lionscope/protocol/insights';
-import type { RecordedBucketRecord } from '@lionscope/protocol/reports';
+import { MAX_RECORDER_OPEN_VISIT_BUCKETS, type RecordedBucketRecord } from '@lionscope/protocol/reports';
 import type { StoredMethodStats } from '../store/methodStatsStore.ts';
 import type { ScreenVisitRecord } from '../store/screenVisits.ts';
 import type { StoredSpan } from '../store/spanStore.ts';
@@ -24,7 +24,39 @@ export const MAX_OPEN_VISIT_SPANS = 10_000;
 export const MAX_UNATTRIBUTED_SPANS = 256;
 export const MAX_RECENT_SAMPLES = 2048;
 export const DEFAULT_LATE_SPAN_GRACE_MS = 2_000;
-export const DEFAULT_MAX_OPEN_VISIT_BUCKETS = 32;
+export const DEFAULT_MAX_OPEN_VISIT_BUCKETS = MAX_RECORDER_OPEN_VISIT_BUCKETS;
+export const MAX_PENDING_WORK_SPANS = 200_000;
+
+export interface LateSpanDropStats {
+  droppedCount: number;
+  firstDropTs: number | null;
+}
+
+function emptyDrops(): LateSpanDropStats {
+  return { droppedCount: 0, firstDropTs: null };
+}
+
+function recordDrop(drops: LateSpanDropStats, count: number, ts: number | null): void {
+  if (count <= 0) return;
+  drops.droppedCount += count;
+  if (ts !== null && (drops.firstDropTs === null || ts < drops.firstDropTs)) {
+    drops.firstDropTs = ts;
+  }
+}
+
+function mergeDrops(target: LateSpanDropStats, extra: LateSpanDropStats): void {
+  if (extra.droppedCount <= 0) return;
+  recordDrop(target, extra.droppedCount, extra.firstDropTs);
+}
+
+function earliestSpanTs(spans: readonly StoredSpan[]): number | null {
+  if (spans.length === 0) return null;
+  let earliest = spans[0]!.ts;
+  for (let i = 1; i < spans.length; i += 1) {
+    if (spans[i]!.ts < earliest) earliest = spans[i]!.ts;
+  }
+  return earliest;
+}
 
 export interface SampleRing<T> {
   items: T[];
@@ -45,18 +77,20 @@ export interface VisitSpanState {
   unattributedHead: number;
 }
 
+export type PendingVisitWorkItem = {
+  kind: 'visit';
+  visit: ScreenVisitRecord;
+  spans: StoredSpan[];
+  frames: FrameSample[];
+  stalls: StallSample[];
+  inflates: InflateSample[];
+  startups: readonly AppStartupRun[];
+  initialMethodStats: StoredMethodStats | null;
+  storageReadAtEvent: boolean;
+};
+
 export type PendingWorkItem =
-  | {
-      kind: 'visit';
-      visit: ScreenVisitRecord;
-      spans: StoredSpan[];
-      frames: FrameSample[];
-      stalls: StallSample[];
-      inflates: InflateSample[];
-      startups: readonly AppStartupRun[];
-      initialMethodStats: StoredMethodStats | null;
-      storageReadAtEvent: boolean;
-    }
+  | PendingVisitWorkItem
   | {
       kind: 'methodStats';
       stats: StoredMethodStats;
@@ -215,7 +249,11 @@ export function pruneSampleWindows(windows: SampleWindows, openStart: number | u
   pruneRing(windows.inflates, openStart);
 }
 
-function expireVisitGraceEntry(state: VisitSpanState, visitId: number): void {
+function expireVisitGraceEntry(state: VisitSpanState, visitId: number, drops: LateSpanDropStats): void {
+  const leftover = state.openVisitSpans.get(visitId);
+  if (leftover && leftover.length > 0) {
+    recordDrop(drops, leftover.length, earliestSpanTs(leftover));
+  }
   state.closedVisitGrace.delete(visitId);
   state.openVisitSpans.delete(visitId);
   if (visitId > state.expiredClosedWatermark) {
@@ -228,11 +266,12 @@ export function sweepClosedVisitGrace(
   currentNowMs: number,
   maxOpenBuckets: number,
   currentOpenVisitId?: number,
-): void {
+): LateSpanDropStats {
+  const drops = emptyDrops();
   if (state.closedVisitGrace.size > 0) {
     for (const [id, expiresAt] of state.closedVisitGrace) {
       if (currentNowMs >= expiresAt) {
-        expireVisitGraceEntry(state, id);
+        expireVisitGraceEntry(state, id, drops);
       }
     }
   }
@@ -243,19 +282,24 @@ export function sweepClosedVisitGrace(
   ) {
     const oldestClosedId = state.closedVisitGrace.keys().next().value;
     if (oldestClosedId === undefined) break;
-    expireVisitGraceEntry(state, oldestClosedId);
+    expireVisitGraceEntry(state, oldestClosedId, drops);
   }
 
   while (state.openVisitSpans.size > maxOpenBuckets) {
     let evicted = false;
     for (const key of state.openVisitSpans.keys()) {
       if (key === currentOpenVisitId) continue;
+      const leftover = state.openVisitSpans.get(key);
+      if (leftover && leftover.length > 0) {
+        recordDrop(drops, leftover.length, earliestSpanTs(leftover));
+      }
       state.openVisitSpans.delete(key);
       evicted = true;
       break;
     }
     if (!evicted) break;
   }
+  return drops;
 }
 
 export function ingestSpansBatch(
@@ -264,32 +308,56 @@ export function ingestSpansBatch(
   currentNowMs: number,
   maxOpenBuckets: number,
   currentOpenVisitId?: number,
-): void {
+  settledVisitIds?: ReadonlySet<number>,
+): LateSpanDropStats {
+  const drops = emptyDrops();
   if (state.closedVisitGrace.size > 0 || state.openVisitSpans.size >= maxOpenBuckets) {
-    sweepClosedVisitGrace(state, currentNowMs, maxOpenBuckets, currentOpenVisitId);
+    mergeDrops(drops, sweepClosedVisitGrace(state, currentNowMs, maxOpenBuckets, currentOpenVisitId));
   }
 
   for (const span of spans) {
     if (span.visitId !== null) {
-      if (span.visitId <= state.expiredClosedWatermark) continue;
+      if (settledVisitIds?.has(span.visitId)) {
+        state.closedVisitGrace.delete(span.visitId);
+        const stale = state.openVisitSpans.get(span.visitId);
+        if (stale && stale.length > 0) {
+          recordDrop(drops, stale.length, earliestSpanTs(stale));
+        }
+        state.openVisitSpans.delete(span.visitId);
+        recordDrop(drops, 1, span.ts);
+        continue;
+      }
+      if (span.visitId <= state.expiredClosedWatermark) {
+        recordDrop(drops, 1, span.ts);
+        continue;
+      }
       const graceExpiresAt = state.closedVisitGrace.get(span.visitId);
       if (graceExpiresAt !== undefined && currentNowMs >= graceExpiresAt) {
-        expireVisitGraceEntry(state, span.visitId);
+        expireVisitGraceEntry(state, span.visitId, drops);
+        recordDrop(drops, 1, span.ts);
         continue;
       }
 
       let list = state.openVisitSpans.get(span.visitId);
       if (!list) {
         if (state.openVisitSpans.size >= maxOpenBuckets) {
-          sweepClosedVisitGrace(state, currentNowMs, Math.max(0, maxOpenBuckets - 1), currentOpenVisitId);
+          mergeDrops(
+            drops,
+            sweepClosedVisitGrace(state, currentNowMs, Math.max(0, maxOpenBuckets - 1), currentOpenVisitId),
+          );
         }
-        if (state.openVisitSpans.size >= maxOpenBuckets && maxOpenBuckets > 0) {
+        if (maxOpenBuckets <= 0 || state.openVisitSpans.size >= maxOpenBuckets) {
+          recordDrop(drops, 1, span.ts);
           continue;
         }
         list = [];
         state.openVisitSpans.set(span.visitId, list);
       }
-      if (list.length < MAX_OPEN_VISIT_SPANS) list.push(span);
+      if (list.length < MAX_OPEN_VISIT_SPANS) {
+        list.push(span);
+      } else {
+        recordDrop(drops, 1, span.ts);
+      }
     } else {
       state.unattributedSpans.push(span);
       if (state.unattributedSpans.length - state.unattributedHead > MAX_UNATTRIBUTED_SPANS) {
@@ -301,6 +369,7 @@ export function ingestSpansBatch(
       }
     }
   }
+  return drops;
 }
 
 export function detachOpenVisitSpans(
@@ -309,16 +378,17 @@ export function detachOpenVisitSpans(
   currentNowMs: number,
   lateSpanGraceMs: number,
   maxOpenBuckets: number,
-): StoredSpan[] {
+): { spans: StoredSpan[]; drops: LateSpanDropStats } {
   const tracked = state.openVisitSpans.get(visitId) ?? [];
   state.openVisitSpans.delete(visitId);
+  let drops = emptyDrops();
   if (lateSpanGraceMs > 0 && maxOpenBuckets > 0) {
     state.closedVisitGrace.set(visitId, currentNowMs + lateSpanGraceMs);
-    sweepClosedVisitGrace(state, currentNowMs, maxOpenBuckets);
+    drops = sweepClosedVisitGrace(state, currentNowMs, maxOpenBuckets);
   } else if (visitId > state.expiredClosedWatermark) {
     state.expiredClosedWatermark = visitId;
   }
-  return tracked;
+  return { spans: tracked, drops };
 }
 
 export function pullMatchingUnattributedSpans(state: VisitSpanState, visit: ScreenVisitRecord): StoredSpan[] {

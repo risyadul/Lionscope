@@ -18,6 +18,7 @@ import {
   createBucketAccumulator,
   createSampleWindows,
   createVisitSpanState,
+  type PendingVisitWorkItem,
   type PendingWorkItem,
   type SampleWindows,
   type VisitSpanState,
@@ -71,7 +72,7 @@ export interface SessionRecorderOptions {
   useBucketTimer?: boolean;
   /** Coalescing delay (ms) before persisting an incomplete startup run (default 1500; 0 writes at once). */
   startupSettleMs?: number;
-  /** Grace window (ms) after visit close to accept trailing late spans before eviction (default 2000). */
+  /** Grace window (ms) after visit close to attach trailing late spans before deferred processing writes the visit record; spans arriving after the visit record is written, past grace expiry, or after open-bucket eviction are counted in `late_spans_dropped` (default 2000). */
   lateSpanGraceMs?: number;
   /** Maximum per-visit span buckets held in memory while open/in-grace (default 32). */
   maxOpenVisitBuckets?: number;
@@ -114,6 +115,7 @@ export interface ActiveRecording extends DiskSessionTarget {
   readonly distinctScreens: Set<string>;
   readonly seenSyncVisitIds: Set<number>;
   readonly recordedVisitIds: Set<number>;
+  readonly settledVisitIds: Set<number>;
   readonly recordedStartupIds: Set<number>;
   readonly pendingStartups: Map<number, { run: AppStartupRun; timer: ReturnType<typeof setTimeout> | null }>;
   readonly detailTrackers: Map<string, ScreenDetailTracker>;
@@ -123,6 +125,8 @@ export interface ActiveRecording extends DiskSessionTarget {
   bucketTimer: ReturnType<typeof setInterval> | null;
   pendingWork: PendingWorkItem[];
   pendingWorkHead: number;
+  readonly pendingVisitById: Map<number, PendingVisitWorkItem>;
+  pendingWorkSpans: number;
   pendingWorkTimer: ReturnType<typeof setImmediate> | null;
   pendingWorkDraining: boolean;
   readonly pendingWorkWaiters: (() => void)[];
@@ -141,8 +145,11 @@ export interface ActiveRecording extends DiskSessionTarget {
   overflowAwaitingHealthyDrain: boolean;
   lineOversizeDroppedCount: number;
   lineOversizeFirstDropAtMs: number | null;
+  lateSpansDroppedCount: number;
+  lateSpansFirstDropAtMs: number | null;
   handle: FileHandle | null;
   queue: WriteTask[];
+  queueHead: number;
 }
 
 export function createActiveRecordingState(params: {
@@ -170,6 +177,7 @@ export function createActiveRecordingState(params: {
     distinctScreens: new Set(),
     seenSyncVisitIds: new Set(),
     recordedVisitIds: new Set(),
+    settledVisitIds: new Set(),
     recordedStartupIds: new Set(),
     pendingStartups: new Map(),
     detailTrackers: new Map(),
@@ -179,6 +187,8 @@ export function createActiveRecordingState(params: {
     bucketTimer: null,
     pendingWork: [],
     pendingWorkHead: 0,
+    pendingVisitById: new Map(),
+    pendingWorkSpans: 0,
     pendingWorkTimer: null,
     pendingWorkDraining: false,
     pendingWorkWaiters: [],
@@ -199,6 +209,8 @@ export function createActiveRecordingState(params: {
     overflowAwaitingHealthyDrain: false,
     lineOversizeDroppedCount: 0,
     lineOversizeFirstDropAtMs: null,
+    lateSpansDroppedCount: 0,
+    lateSpansFirstDropAtMs: null,
     bytesCapped: false,
     initialized: false,
     failed: false,
@@ -206,6 +218,7 @@ export function createActiveRecordingState(params: {
     finished: false,
     handle: null,
     queue: [],
+    queueHead: 0,
     queueBytes: 0,
     draining: false,
     drainPromise: null,
