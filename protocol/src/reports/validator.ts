@@ -93,9 +93,10 @@ export type RecordedSessionParseResult<T> = { ok: true; value: T } | { ok: false
 
 export interface ParseRecordedSessionJsonlOptions {
   /**
-   * When true, a malformed or incomplete *final* JSONL line (index >= 1, non-empty) is dropped as a
-   * crash-truncated write and `droppedTrailingLine: true` is returned. Line 1 (header), middle lines,
-   * and blank lines are never dropped. Defaults to `false` (strict rejection for imports).
+   * When true, a genuinely torn *final* JSONL line (non-empty, no trailing newline, and fails
+   * `JSON.parse`) is dropped as a crash-truncated write and `droppedTrailingLine: true` is
+   * returned. Complete JSON lines that fail schema validation, lines ending with a newline, line 1
+   * (header), middle lines, and blank lines are never dropped. Defaults to `false`.
    */
   allowTruncatedLastLine?: boolean;
 }
@@ -293,6 +294,21 @@ function parseIntInRange(
   }
   if (value < min || value > max) {
     return fail(path, `must be an integer between ${min} and ${max}`);
+  }
+  return ok(value === 0 ? 0 : value);
+}
+
+function parseTableIndex(
+  value: unknown,
+  tableLen: number,
+  tableName: string,
+  path: string,
+): RecordedSessionParseResult<number> {
+  if (typeof value !== 'number' || !Number.isInteger(value) || !Number.isSafeInteger(value)) {
+    return fail(path, 'expected safe integer');
+  }
+  if (value < 0 || value >= tableLen) {
+    return fail(path, `index ${value} out of bounds (${tableName} length ${tableLen})`);
   }
   return ok(value === 0 ? 0 : value);
 }
@@ -523,6 +539,9 @@ function parseHeaderAt(value: unknown, path: string): RecordedSessionParseResult
 
   if (status.value === 'complete' && endedAt.value === null) {
     return fail(`${path}.endedAt`, 'complete session must define endedAt');
+  }
+  if (status.value === 'recording' && endedAt.value !== null) {
+    return fail(`${path}.endedAt`, 'recording session must have endedAt: null');
   }
   if (endedAt.value !== null && endedAt.value < startedAt.value) {
     return fail(`${path}.endedAt`, 'endedAt must be greater than or equal to startedAt');
@@ -913,17 +932,20 @@ function parseCompactSpan(
   if (!parent.ok) return parent;
   const kind = parseEnum<SpanKind>(value.kind, SPAN_KIND_SET, `${path}.kind`);
   if (!kind.ok) return kind;
-  const nameIdx = parseIntInRange(value.nameIdx, 0, labelsLen - 1, `${path}.nameIdx`);
-  if (!nameIdx.ok) return fail(`${path}.nameIdx`, `out of bounds (labels length ${labelsLen})`);
+  const nameIdx = parseTableIndex(value.nameIdx, labelsLen, 'labels', `${path}.nameIdx`);
+  if (!nameIdx.ok) return nameIdx;
 
   let labelHidden: true | undefined;
   if (Object.hasOwn(value, 'labelHidden') && value.labelHidden !== undefined) {
     if (value.labelHidden !== true) return fail(`${path}.labelHidden`, 'expected true');
+    if (kind.value !== 'db') {
+      return fail(`${path}.labelHidden`, 'labelHidden is only allowed on db spans');
+    }
     labelHidden = true;
   }
 
-  const libIdx = parseIntInRange(value.libIdx, 0, libsLen - 1, `${path}.libIdx`);
-  if (!libIdx.ok) return fail(`${path}.libIdx`, `out of bounds (libraries length ${libsLen})`);
+  const libIdx = parseTableIndex(value.libIdx, libsLen, 'libraries', `${path}.libIdx`);
+  if (!libIdx.ok) return libIdx;
 
   let thread: 'main' | number;
   if (value.thread === 'main') {
@@ -1003,15 +1025,13 @@ function parseMethodStatRow(
   const keyErr = checkAllowedKeys(value, METHOD_STAT_ROW_KEYS, path);
   if (keyErr) return { ok: false, error: keyErr };
 
-  const libIdx = parseIntInRange(value.libIdx, 0, libsLen - 1, `${path}.libIdx`);
-  if (!libIdx.ok) return fail(`${path}.libIdx`, `out of bounds (libraries length ${libsLen})`);
+  const libIdx = parseTableIndex(value.libIdx, libsLen, 'libraries', `${path}.libIdx`);
+  if (!libIdx.ok) return libIdx;
 
   let methodIdx: number | undefined;
   if (Object.hasOwn(value, 'methodIdx') && value.methodIdx !== undefined) {
-    const parsedMethod = parseIntInRange(value.methodIdx, 0, labelsLen - 1, `${path}.methodIdx`);
-    if (!parsedMethod.ok) {
-      return fail(`${path}.methodIdx`, `out of bounds (labels length ${labelsLen})`);
-    }
+    const parsedMethod = parseTableIndex(value.methodIdx, labelsLen, 'labels', `${path}.methodIdx`);
+    if (!parsedMethod.ok) return parsedMethod;
     methodIdx = parsedMethod.value;
   }
 
@@ -1145,7 +1165,7 @@ function parseDetailRecord(
     return fail(`${path}.spans`, `exceeds max length ${MAX_DETAIL_SPANS_PER_VISIT}`);
   }
 
-  const seenSpanIds = new Set<number>();
+  const spanById = new Map<number, RecordedCompactSpan>();
   const spans: RecordedCompactSpan[] = [];
   for (let i = 0; i < value.spans.length; i++) {
     const span = parseCompactSpan(value.spans[i], labels.length, libraries.length, `${path}.spans.${i}`);
@@ -1153,11 +1173,36 @@ function parseDetailRecord(
     if (span.value.parent !== null && span.value.parent === span.value.id) {
       return fail(`${path}.spans.${i}.parent`, `span ${span.value.id} cannot be its own parent`);
     }
-    if (seenSpanIds.has(span.value.id)) {
+    if (spanById.has(span.value.id)) {
       return fail(`${path}.spans.${i}.id`, `duplicate span id ${span.value.id}`);
     }
-    seenSpanIds.add(span.value.id);
+    spanById.set(span.value.id, span.value);
     spans.push(span.value);
+  }
+
+  for (let i = 0; i < spans.length; i++) {
+    const span = spans[i]!;
+    if (span.parent !== null && !spanById.has(span.parent)) {
+      return fail(`${path}.spans.${i}.parent`, `parent span ${span.parent} does not exist in detail`);
+    }
+  }
+
+  // Linear-time cycle check across all parent chains (0/undefined = unvisited, 1 = visiting, 2 = acyclic).
+  const cycleState = new Map<number, 1 | 2>();
+  for (let i = 0; i < spans.length; i++) {
+    let cursor: RecordedCompactSpan | undefined = spans[i]!;
+    const trail: number[] = [];
+    while (cursor !== undefined) {
+      const state = cycleState.get(cursor.id);
+      if (state === 2) break;
+      if (state === 1) {
+        return fail(`${path}.spans.${i}.parent`, `parent cycle detected involving span ${cursor.id}`);
+      }
+      cycleState.set(cursor.id, 1);
+      trail.push(cursor.id);
+      cursor = cursor.parent === null ? undefined : spanById.get(cursor.parent);
+    }
+    for (const id of trail) cycleState.set(id, 2);
   }
 
   const spansTruncated = parseBoolean(value.spansTruncated, `${path}.spansTruncated`);
@@ -1352,11 +1397,29 @@ function validateSessionInvariants(
 
   const visitById = new Map<number, RecordedVisitRecord>();
   const distinctScreens = new Set<string>();
+  const completeLengthMs =
+    session.header.status === 'complete' && session.header.endedAt !== null
+      ? session.header.endedAt - session.header.startedAt
+      : null;
 
   for (let i = 0; i < session.visits.length; i++) {
     const visit = session.visits[i]!;
     if (visitById.has(visit.visitId)) {
       return fail(`visits.${i}.visitId`, `duplicate visitId ${visit.visitId}`);
+    }
+    if (completeLengthMs !== null) {
+      if (visit.enterMs > completeLengthMs) {
+        return fail(
+          `visits.${i}.enterMs`,
+          `enterMs (${visit.enterMs}) exceeds session duration (${completeLengthMs})`,
+        );
+      }
+      if (visit.exitMs !== null && visit.exitMs > completeLengthMs) {
+        return fail(
+          `visits.${i}.exitMs`,
+          `exitMs (${visit.exitMs}) exceeds session duration (${completeLengthMs})`,
+        );
+      }
     }
     visitById.set(visit.visitId, visit);
     distinctScreens.add(visit.screenKey);
@@ -1365,16 +1428,56 @@ function validateSessionInvariants(
     }
   }
 
-  const seenDetailVisitIds = new Set<number>();
+  if (completeLengthMs !== null) {
+    for (let i = 0; i < session.startups.length; i++) {
+      const startup = session.startups[i]!;
+      if (startup.atMs > completeLengthMs) {
+        return fail(
+          `startups.${i}.atMs`,
+          `atMs (${startup.atMs}) exceeds session duration (${completeLengthMs})`,
+        );
+      }
+    }
+    for (let i = 0; i < session.buckets.length; i++) {
+      const bucket = session.buckets[i]!;
+      if (bucket.atMs > completeLengthMs) {
+        return fail(
+          `buckets.${i}.atMs`,
+          `atMs (${bucket.atMs}) exceeds session duration (${completeLengthMs})`,
+        );
+      }
+    }
+    for (let i = 0; i < session.crashes.length; i++) {
+      const crash = session.crashes[i]!;
+      if (crash.atMs > completeLengthMs) {
+        return fail(
+          `crashes.${i}.atMs`,
+          `atMs (${crash.atMs}) exceeds session duration (${completeLengthMs})`,
+        );
+      }
+    }
+    for (let i = 0; i < session.anrs.length; i++) {
+      const anr = session.anrs[i]!;
+      if (anr.atMs > completeLengthMs) {
+        return fail(`anrs.${i}.atMs`, `atMs (${anr.atMs}) exceeds session duration (${completeLengthMs})`);
+      }
+    }
+    for (let i = 0; i < session.truncations.length; i++) {
+      const marker = session.truncations[i]!;
+      if (marker.atMs > completeLengthMs) {
+        return fail(
+          `truncations.${i}.atMs`,
+          `atMs (${marker.atMs}) exceeds session duration (${completeLengthMs})`,
+        );
+      }
+    }
+  }
+
   const detailSlotsByScreen = new Map<string, Set<DetailVisitSlot>>();
   const storageReadAllowed = session.header.privacy.storageRead;
 
   for (let i = 0; i < session.details.length; i++) {
     const detail = session.details[i]!;
-    if (seenDetailVisitIds.has(detail.visitId)) {
-      return fail(`details.${i}.visitId`, `duplicate detail visitId ${detail.visitId}`);
-    }
-    seenDetailVisitIds.add(detail.visitId);
 
     const visit = visitById.get(detail.visitId);
     if (!visit) {
@@ -1391,12 +1494,6 @@ function validateSessionInvariants(
     if (!slots) {
       slots = new Set<DetailVisitSlot>();
       detailSlotsByScreen.set(detail.screenKey, slots);
-    }
-    if (slots.has(detail.slot)) {
-      return fail(
-        `details.${i}.slot`,
-        `duplicate detail slot "${detail.slot}" for screen "${detail.screenKey}"`,
-      );
     }
     slots.add(detail.slot);
     if (slots.size > MAX_DETAIL_VISITS_PER_SCREEN) {
@@ -1494,7 +1591,7 @@ export function parseRecordedSessionObject(value: unknown): RecordedSessionParse
 
   const details = parseArray<RecordedDetailRecord>(
     value.details,
-    MAX_SESSION_SCREENS * MAX_DETAIL_VISITS_PER_SCREEN,
+    MAX_SESSION_VISITS * MAX_DETAIL_VISITS_PER_SCREEN,
     'details',
     (item, p) =>
       isPlainObject(item) && item.type === 'detail'
@@ -1573,6 +1670,7 @@ export function parseRecordedSessionJsonl(
     return fail('', `recorded session exceeds maximum size of ${MAX_SESSION_BYTES} bytes`);
   }
 
+  const hasTrailingNewline = raw.endsWith('\n');
   const normalized = raw.endsWith('\r\n') ? raw.slice(0, -2) : raw.endsWith('\n') ? raw.slice(0, -1) : raw;
   if (normalized.length === 0) {
     return fail('', 'empty recorded session JSONL');
@@ -1602,68 +1700,85 @@ export function parseRecordedSessionJsonl(
     const rawLine = lines[idx] ?? '';
     const isLastLine = idx === lines.length - 1;
     const lineNo = idx + 1;
+    const linePath = `line ${lineNo}`;
 
     if (rawLine.trim().length === 0) {
-      return fail(`line ${lineNo}`, 'empty line');
+      return fail(linePath, 'empty line');
+    }
+    if (
+      rawLine.length > MAX_SESSION_JSONL_LINE_BYTES ||
+      utf8.encode(rawLine).length > MAX_SESSION_JSONL_LINE_BYTES
+    ) {
+      return fail(linePath, `line exceeds ${MAX_SESSION_JSONL_LINE_BYTES} byte limit`);
     }
 
-    const parsed = parseRecordedSessionLine(rawLine, lineNo);
-    if (!parsed.ok) {
-      if (options.allowTruncatedLastLine && isLastLine) {
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawLine);
+    } catch {
+      if (options.allowTruncatedLastLine && isLastLine && !hasTrailingNewline) {
         droppedTrailingLine = true;
         break;
       }
-      return parsed;
+      return fail(linePath, 'invalid JSON');
     }
 
-    if (parsed.value.type === 'header') {
-      return fail(`line ${lineNo}`, 'unexpected duplicate header record');
+    if (!isPlainObject(parsedJson)) {
+      return fail(linePath, 'expected JSON object');
+    }
+    if (parsedJson.type === 'header') {
+      return fail(linePath, 'unexpected duplicate header record');
+    }
+
+    const parsed = parseRecordAt(parsedJson, linePath);
+    if (!parsed.ok) {
+      return parsed;
     }
 
     switch (parsed.value.type) {
       case 'visit':
         session.visits.push(parsed.value);
         if (session.visits.length > MAX_SESSION_VISITS) {
-          return fail(`line ${lineNo}`, `visits exceed cap of ${MAX_SESSION_VISITS}`);
+          return fail(linePath, `visits exceed cap of ${MAX_SESSION_VISITS}`);
         }
         break;
       case 'startup':
         session.startups.push(parsed.value);
         if (session.startups.length > MAX_SESSION_STARTUPS) {
-          return fail(`line ${lineNo}`, `startups exceed cap of ${MAX_SESSION_STARTUPS}`);
+          return fail(linePath, `startups exceed cap of ${MAX_SESSION_STARTUPS}`);
         }
         break;
       case 'bucket':
         session.buckets.push(parsed.value);
         if (session.buckets.length > MAX_SESSION_BUCKETS) {
-          return fail(`line ${lineNo}`, `buckets exceed cap of ${MAX_SESSION_BUCKETS}`);
+          return fail(linePath, `buckets exceed cap of ${MAX_SESSION_BUCKETS}`);
         }
         break;
       case 'detail':
         session.details.push(parsed.value);
-        if (session.details.length > MAX_SESSION_SCREENS * MAX_DETAIL_VISITS_PER_SCREEN) {
+        if (session.details.length > MAX_SESSION_VISITS * MAX_DETAIL_VISITS_PER_SCREEN) {
           return fail(
-            `line ${lineNo}`,
-            `detail records exceed cap of ${MAX_SESSION_SCREENS * MAX_DETAIL_VISITS_PER_SCREEN}`,
+            linePath,
+            `detail records exceed cap of ${MAX_SESSION_VISITS * MAX_DETAIL_VISITS_PER_SCREEN}`,
           );
         }
         break;
       case 'crash':
         session.crashes.push(parsed.value);
         if (session.crashes.length > MAX_SESSION_CRASHES) {
-          return fail(`line ${lineNo}`, `crashes exceed cap of ${MAX_SESSION_CRASHES}`);
+          return fail(linePath, `crashes exceed cap of ${MAX_SESSION_CRASHES}`);
         }
         break;
       case 'anr':
         session.anrs.push(parsed.value);
         if (session.anrs.length > MAX_SESSION_ANRS) {
-          return fail(`line ${lineNo}`, `anrs exceed cap of ${MAX_SESSION_ANRS}`);
+          return fail(linePath, `anrs exceed cap of ${MAX_SESSION_ANRS}`);
         }
         break;
       case 'truncated':
         session.truncations.push(parsed.value);
         if (session.truncations.length > MAX_SESSION_TRUNCATION_MARKERS) {
-          return fail(`line ${lineNo}`, `truncations exceed cap of ${MAX_SESSION_TRUNCATION_MARKERS}`);
+          return fail(linePath, `truncations exceed cap of ${MAX_SESSION_TRUNCATION_MARKERS}`);
         }
         break;
     }

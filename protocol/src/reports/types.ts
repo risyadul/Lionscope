@@ -311,6 +311,18 @@ export function formatScreenKey(screen: Pick<ScreenRef, 'kind' | 'className' | '
   return `${screen.kind}:${screen.className}:${screen.name}`;
 }
 
+/**
+ * Resolves append-only `detail` records so the last record wins for each `(screenKey, slot)` pair.
+ * Returns at most `MAX_DETAIL_VISITS_PER_SCREEN` active detail records per screen.
+ */
+export function resolveLatestDetails(details: readonly RecordedDetailRecord[]): RecordedDetailRecord[] {
+  const latest = new Map<string, RecordedDetailRecord>();
+  for (const detail of details) {
+    latest.set(`${detail.screenKey}\0${detail.slot}`, detail);
+  }
+  return [...latest.values()];
+}
+
 export interface CreateTruncationMarkerOptions {
   limit?: number;
   dropped?: number;

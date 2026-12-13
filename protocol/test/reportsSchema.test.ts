@@ -51,6 +51,7 @@ import {
   redactDbLabel,
   redactSpanName,
   redactUrlToTemplate,
+  resolveLatestDetails,
   safeTruncate,
   sanitizeSingleLine,
   serializeRecordedSessionJsonl,
@@ -411,11 +412,15 @@ describe('bounds enforcement and truncation markers', () => {
   });
 
   it('enforces MAX_SESSION_VISITS (10,000 pass / 10,001 fail)', () => {
+    const longHeader = makeHeader({ endedAt: 1_765_620_000_000 + 12_000_000 });
     const visits = Array.from({ length: MAX_SESSION_VISITS }, (_, i) => makeVisit(i + 1));
-    const session = makeMinimalSession({ visits });
+    const session = makeMinimalSession({ header: longHeader, visits });
     expect(parseRecordedSessionObject(session).ok).toBe(true);
 
-    const overflow = makeMinimalSession({ visits: [...visits, makeVisit(MAX_SESSION_VISITS + 1)] });
+    const overflow = makeMinimalSession({
+      header: longHeader,
+      visits: [...visits, makeVisit(MAX_SESSION_VISITS + 1)],
+    });
     const objRes = parseRecordedSessionObject(overflow);
     expect(objRes.ok).toBe(false);
     if (!objRes.ok) expect(objRes.error).toContain(String(MAX_SESSION_VISITS));
@@ -426,36 +431,51 @@ describe('bounds enforcement and truncation markers', () => {
   });
 
   it('enforces MAX_SESSION_BUCKETS (720 pass / 721 fail)', () => {
+    const longHeader = makeHeader({ endedAt: 1_765_620_000_000 + 12_000_000 });
     const buckets = Array.from({ length: MAX_SESSION_BUCKETS }, (_, i) => makeBucket(i * SESSION_BUCKET_MS));
-    const atLimit = makeMinimalSession({ buckets });
+    const atLimit = makeMinimalSession({ header: longHeader, buckets });
     expect(parseRecordedSessionObject(atLimit).ok).toBe(true);
 
     const overLimit = makeMinimalSession({
+      header: longHeader,
       buckets: [...buckets, makeBucket(MAX_SESSION_BUCKETS * SESSION_BUCKET_MS)],
     });
     expect(parseRecordedSessionObject(overLimit).ok).toBe(false);
     expect(parseRecordedSessionJsonl(serializeRecordedSessionJsonl(overLimit)).ok).toBe(false);
   });
 
-  it('enforces MAX_DETAIL_VISITS_PER_SCREEN (2 pass / 3 or duplicate slot fail)', () => {
+  it('supports append-only detail replacement (last wins per screen+slot) and rejects unknown slots', () => {
     const screenKey = 'activity:com.example.shop.CatalogActivity:Catalog';
+    const otherScreenKey = 'activity:com.example.shop.CartActivity:Cart';
+    const appendedDetails: RecordedDetailRecord[] = [
+      makeDetail(1, 'slowest', screenKey),
+      makeDetail(2, 'median', screenKey),
+      // Append-only replacement: visit 3 becomes slowest, visit 1 demoted to median, plus another screen
+      makeDetail(3, 'slowest', screenKey),
+      makeDetail(1, 'median', screenKey),
+      makeDetail(4, 'slowest', otherScreenKey),
+    ];
     const okSession = makeMinimalSession({
-      visits: [makeVisit(1, screenKey), makeVisit(2, screenKey), makeVisit(3, screenKey)],
-      details: [makeDetail(1, 'slowest', screenKey), makeDetail(2, 'median', screenKey)],
+      visits: [
+        makeVisit(1, screenKey),
+        makeVisit(2, screenKey),
+        makeVisit(3, screenKey),
+        makeVisit(4, otherScreenKey),
+      ],
+      details: appendedDetails,
     });
     expect(parseRecordedSessionObject(okSession).ok).toBe(true);
+    const reparsed = parseRecordedSessionJsonl(serializeRecordedSessionJsonl(okSession));
+    expect(reparsed.ok).toBe(true);
 
-    // Duplicate slot for the same screen
-    const dupSlot = makeMinimalSession({
-      visits: [makeVisit(1, screenKey), makeVisit(2, screenKey)],
-      details: [makeDetail(1, 'slowest', screenKey), makeDetail(2, 'slowest', screenKey)],
-    });
-    const dupSlotRes = parseRecordedSessionObject(dupSlot);
-    expect(dupSlotRes.ok).toBe(false);
-    if (!dupSlotRes.ok) expect(dupSlotRes.error).toMatch(/duplicate detail slot/);
+    const active = resolveLatestDetails(appendedDetails);
+    expect(active).toHaveLength(3);
+    expect(active.find((d) => d.screenKey === screenKey && d.slot === 'slowest')?.visitId).toBe(3);
+    expect(active.find((d) => d.screenKey === screenKey && d.slot === 'median')?.visitId).toBe(1);
+    expect(active.find((d) => d.screenKey === otherScreenKey && d.slot === 'slowest')?.visitId).toBe(4);
 
-    // More than 2 detail records per screen
-    const threeDetails = makeMinimalSession({
+    // Invalid slot still rejected
+    const invalidSlot = makeMinimalSession({
       visits: [makeVisit(1, screenKey), makeVisit(2, screenKey), makeVisit(3, screenKey)],
       details: [
         makeDetail(1, 'slowest', screenKey),
@@ -463,16 +483,18 @@ describe('bounds enforcement and truncation markers', () => {
         { ...makeDetail(3, 'median', screenKey), slot: 'extra' as 'median' },
       ],
     });
-    expect(parseRecordedSessionObject(threeDetails).ok).toBe(false);
+    expect(parseRecordedSessionObject(invalidSlot).ok).toBe(false);
   });
 
   it('enforces MAX_SESSION_SCREENS (100 pass / 101 fail)', () => {
+    const longHeader = makeHeader({ endedAt: 1_765_620_000_000 + 12_000_000 });
     const visits = Array.from({ length: MAX_SESSION_SCREENS }, (_, i) =>
       makeVisit(i + 1, `activity:com.example.shop.Screen${i}:Screen${i}`),
     );
-    expect(parseRecordedSessionObject(makeMinimalSession({ visits })).ok).toBe(true);
+    expect(parseRecordedSessionObject(makeMinimalSession({ header: longHeader, visits })).ok).toBe(true);
 
     const overScreens = makeMinimalSession({
+      header: longHeader,
       visits: [...visits, makeVisit(MAX_SESSION_SCREENS + 1, 'activity:com.example.shop.Extra:Extra')],
     });
     const res = parseRecordedSessionObject(overScreens);
@@ -499,32 +521,41 @@ describe('bounds enforcement and truncation markers', () => {
   });
 
   it('enforces secondary collection and per-record bounds', () => {
+    const longHeader = makeHeader({ endedAt: 1_765_620_000_000 + 12_000_000 });
     const startups = Array.from({ length: MAX_SESSION_STARTUPS }, (_, i) => makeStartup(i * 1_000));
-    expect(parseRecordedSessionObject(makeMinimalSession({ startups })).ok).toBe(true);
+    expect(parseRecordedSessionObject(makeMinimalSession({ header: longHeader, startups })).ok).toBe(true);
     expect(
-      parseRecordedSessionObject(makeMinimalSession({ startups: [...startups, makeStartup(99_000)] })).ok,
+      parseRecordedSessionObject(
+        makeMinimalSession({ header: longHeader, startups: [...startups, makeStartup(99_000)] }),
+      ).ok,
     ).toBe(false);
 
     const crashes = Array.from({ length: MAX_SESSION_CRASHES }, (_, i) => makeCrash(i * 100));
-    expect(parseRecordedSessionObject(makeMinimalSession({ crashes })).ok).toBe(true);
+    expect(parseRecordedSessionObject(makeMinimalSession({ header: longHeader, crashes })).ok).toBe(true);
     expect(
-      parseRecordedSessionObject(makeMinimalSession({ crashes: [...crashes, makeCrash(99_000)] })).ok,
+      parseRecordedSessionObject(
+        makeMinimalSession({ header: longHeader, crashes: [...crashes, makeCrash(99_000)] }),
+      ).ok,
     ).toBe(false);
 
     const anrs = Array.from({ length: MAX_SESSION_ANRS }, (_, i) => makeAnr(i * 100));
-    expect(parseRecordedSessionObject(makeMinimalSession({ anrs })).ok).toBe(true);
-    expect(parseRecordedSessionObject(makeMinimalSession({ anrs: [...anrs, makeAnr(99_000)] })).ok).toBe(
-      false,
-    );
+    expect(parseRecordedSessionObject(makeMinimalSession({ header: longHeader, anrs })).ok).toBe(true);
+    expect(
+      parseRecordedSessionObject(makeMinimalSession({ header: longHeader, anrs: [...anrs, makeAnr(99_000)] }))
+        .ok,
+    ).toBe(false);
 
     const truncations: RecordedTruncationRecord[] = Array.from(
       { length: MAX_SESSION_TRUNCATION_MARKERS },
       (_, i) => createTruncationMarker('max_visits', i * 100),
     );
-    expect(parseRecordedSessionObject(makeMinimalSession({ truncations })).ok).toBe(true);
+    expect(parseRecordedSessionObject(makeMinimalSession({ header: longHeader, truncations })).ok).toBe(true);
     expect(
       parseRecordedSessionObject(
-        makeMinimalSession({ truncations: [...truncations, createTruncationMarker('max_buckets', 99_000)] }),
+        makeMinimalSession({
+          header: longHeader,
+          truncations: [...truncations, createTruncationMarker('max_buckets', 99_000)],
+        }),
       ).ok,
     ).toBe(false);
 
@@ -756,7 +787,7 @@ describe('validator rejection of malformed lines and privacy violations', () => 
       false,
     );
 
-    // Corrupt last line rejected strictly by default, dropped only with allowTruncatedLastLine: true
+    // Genuinely torn last line (no trailing newline and fails JSON.parse) dropped ONLY with allowTruncatedLastLine: true
     const truncatedAtEnd = `${headerStr}\n${visitStr}\n{"type":"bucket","atMs":100`;
     expect(parseRecordedSessionJsonl(truncatedAtEnd).ok).toBe(false);
     const recovered = parseRecordedSessionJsonl(truncatedAtEnd, { allowTruncatedLastLine: true });
@@ -765,6 +796,16 @@ describe('validator rejection of malformed lines and privacy violations', () => 
       expect(recovered.droppedTrailingLine).toBe(true);
       expect(recovered.value.visits).toHaveLength(1);
     }
+
+    // Invalid JSON last line WITH trailing newline is NOT torn and must be rejected
+    expect(parseRecordedSessionJsonl(`${truncatedAtEnd}\n`, { allowTruncatedLastLine: true }).ok).toBe(false);
+
+    // Complete JSON but schema-invalid last line must be rejected even without trailing newline
+    const schemaInvalidLast = `${headerStr}\n${visitStr}\n{"type":"bucket","atMs":-1}`;
+    expect(parseRecordedSessionJsonl(schemaInvalidLast, { allowTruncatedLastLine: true }).ok).toBe(false);
+    expect(parseRecordedSessionJsonl(`${schemaInvalidLast}\n`, { allowTruncatedLastLine: true }).ok).toBe(
+      false,
+    );
 
     // Corrupt middle line STILL fails even with allowTruncatedLastLine: true
     const corruptMiddle = `${headerStr}\n{"type":"visit","bad":true}\n${visitStr}`;
@@ -939,6 +980,9 @@ describe('validator rejection of malformed lines and privacy violations', () => 
     expect(parseRecordedSessionHeader(makeHeader({ schemaVersion: 2 as 1 })).ok).toBe(false);
     expect(parseRecordedSessionHeader(makeHeader({ status: 'complete', endedAt: null })).ok).toBe(false);
     expect(
+      parseRecordedSessionHeader(makeHeader({ status: 'recording', endedAt: 1_765_620_045_000 })).ok,
+    ).toBe(false);
+    expect(
       parseRecordedSessionHeader(makeHeader({ startedAt: 2_000, endedAt: 1_000, status: 'complete' })).ok,
     ).toBe(false);
     expect(parseRecordedSessionHeader(makeHeader({ title: 'bad\nline' })).ok).toBe(false);
@@ -994,7 +1038,93 @@ describe('validator rejection of malformed lines and privacy violations', () => 
     );
     expect(parseRecordedSessionRecordObject(makeBucket(0, { memoryPssKbMax: Number.NaN })).ok).toBe(false);
 
-    // Detail invariants (bounds, duplicate span ids, self-parent, selfMs > durationMs, orphan detail)
+    // Detail invariants (bounds, index types, labelHidden on non-db, dangling/cyclic parents, duplicate span ids)
+    const idxOutOfBounds = parseRecordedSessionRecordObject(
+      makeDetail(1, 'slowest', undefined, {
+        spans: [
+          {
+            id: 1,
+            parent: null,
+            kind: 'api',
+            nameIdx: 99,
+            libIdx: 0,
+            thread: 'main',
+            startOffsetMs: 0,
+            durationMs: 10,
+            selfMs: 10,
+            attribution: 'causal',
+            confidence: 'measured',
+          },
+        ],
+      }),
+    );
+    expect(idxOutOfBounds.ok).toBe(false);
+    if (!idxOutOfBounds.ok) expect(idxOutOfBounds.error).toContain('out of bounds');
+
+    const idxTypeErr = parseRecordedSessionRecordObject(
+      makeDetail(1, 'slowest', undefined, {
+        spans: [
+          {
+            id: 1,
+            parent: null,
+            kind: 'api',
+            nameIdx: '0' as unknown as number,
+            libIdx: 0,
+            thread: 'main',
+            startOffsetMs: 0,
+            durationMs: 10,
+            selfMs: 10,
+            attribution: 'causal',
+            confidence: 'measured',
+          },
+        ],
+      }),
+    );
+    expect(idxTypeErr.ok).toBe(false);
+    if (!idxTypeErr.ok) expect(idxTypeErr.error).toContain('expected safe integer');
+
+    const libIdxTypeErr = parseRecordedSessionRecordObject(
+      makeDetail(1, 'slowest', undefined, {
+        spans: [
+          {
+            id: 1,
+            parent: null,
+            kind: 'api',
+            nameIdx: 0,
+            libIdx: 1.5,
+            thread: 'main',
+            startOffsetMs: 0,
+            durationMs: 10,
+            selfMs: 10,
+            attribution: 'causal',
+            confidence: 'measured',
+          },
+        ],
+      }),
+    );
+    expect(libIdxTypeErr.ok).toBe(false);
+    if (!libIdxTypeErr.ok) expect(libIdxTypeErr.error).toContain('expected safe integer');
+
+    const methodIdxTypeErr = parseRecordedSessionRecordObject(
+      makeDetail(1, 'slowest', undefined, {
+        methodStats: {
+          truncated: false,
+          rows: [
+            {
+              libIdx: 0,
+              methodIdx: null as unknown as number,
+              count: 1,
+              totalMs: 5,
+              maxMs: 5,
+            },
+          ],
+        },
+      }),
+    );
+    expect(methodIdxTypeErr.ok).toBe(false);
+    if (!methodIdxTypeErr.ok) expect(methodIdxTypeErr.error).toContain('expected safe integer');
+
+    // labelHidden on non-db span rejected
     expect(
       parseRecordedSessionRecordObject(
         makeDetail(1, 'slowest', undefined, {
@@ -1003,7 +1133,8 @@ describe('validator rejection of malformed lines and privacy violations', () => 
               id: 1,
               parent: null,
               kind: 'api',
-              nameIdx: 99,
+              nameIdx: 0,
+              labelHidden: true,
               libIdx: 0,
               thread: 'main',
               startOffsetMs: 0,
@@ -1016,6 +1147,129 @@ describe('validator rejection of malformed lines and privacy violations', () => 
         }),
       ).ok,
     ).toBe(false);
+
+    // Valid multi-level parent chain passes; dangling parent & cycles rejected
+    const baseSpan = {
+      kind: 'method' as const,
+      nameIdx: 0,
+      libIdx: 0,
+      thread: 'main' as const,
+      startOffsetMs: 0,
+      durationMs: 10,
+      selfMs: 2,
+      attribution: 'causal' as const,
+      confidence: 'measured' as const,
+    };
+    expect(
+      parseRecordedSessionRecordObject(
+        makeDetail(1, 'slowest', undefined, {
+          spans: [
+            { ...baseSpan, id: 1, parent: null },
+            { ...baseSpan, id: 2, parent: 1 },
+            { ...baseSpan, id: 3, parent: 2 },
+          ],
+        }),
+      ).ok,
+    ).toBe(true);
+
+    const danglingParent = parseRecordedSessionRecordObject(
+      makeDetail(1, 'slowest', undefined, {
+        spans: [{ ...baseSpan, id: 1, parent: 999 }],
+      }),
+    );
+    expect(danglingParent.ok).toBe(false);
+    if (!danglingParent.ok) expect(danglingParent.error).toContain('does not exist');
+
+    const twoCycle = parseRecordedSessionRecordObject(
+      makeDetail(1, 'slowest', undefined, {
+        spans: [
+          { ...baseSpan, id: 1, parent: 2 },
+          { ...baseSpan, id: 2, parent: 1 },
+        ],
+      }),
+    );
+    expect(twoCycle.ok).toBe(false);
+    if (!twoCycle.ok) expect(twoCycle.error).toContain('cycle');
+
+    const threeCycle = parseRecordedSessionRecordObject(
+      makeDetail(1, 'slowest', undefined, {
+        spans: [
+          { ...baseSpan, id: 1, parent: 3 },
+          { ...baseSpan, id: 2, parent: 1 },
+          { ...baseSpan, id: 3, parent: 2 },
+        ],
+      }),
+    );
+    expect(threeCycle.ok).toBe(false);
+    if (!threeCycle.ok) expect(threeCycle.error).toContain('cycle');
+
+    // Complete session rejects record offsets beyond session length; interrupted session allows them
+    const complete45s = makeHeader({ startedAt: 1_000_000, endedAt: 1_045_000, status: 'complete' });
+    const interrupted = makeHeader({ startedAt: 1_000_000, endedAt: null, status: 'interrupted' });
+    expect(
+      parseRecordedSessionObject(
+        makeMinimalSession({
+          header: complete45s,
+          visits: [makeVisit(1, undefined, { enterMs: 50_000, exitMs: 50_500 })],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionObject(
+        makeMinimalSession({
+          header: complete45s,
+          visits: [makeVisit(1, undefined, { enterMs: 1_000, exitMs: 46_000 })],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionObject(
+        makeMinimalSession({
+          header: complete45s,
+          startups: [makeStartup(46_000)],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionObject(
+        makeMinimalSession({
+          header: complete45s,
+          buckets: [makeBucket(46_000)],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionObject(
+        makeMinimalSession({
+          header: complete45s,
+          crashes: [makeCrash(46_000)],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionObject(
+        makeMinimalSession({
+          header: complete45s,
+          anrs: [makeAnr(46_000)],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionObject(
+        makeMinimalSession({
+          header: complete45s,
+          truncations: [createTruncationMarker('max_visits', 46_000)],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionObject(
+        makeMinimalSession({
+          header: interrupted,
+          visits: [makeVisit(1, undefined, { enterMs: 50_000, exitMs: 50_500 })],
+        }),
+      ).ok,
+    ).toBe(true);
 
     expect(
       parseRecordedSessionRecordObject(
