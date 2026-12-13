@@ -1,0 +1,135 @@
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+
+export const REPORTS_THEME_MODES = ['system', 'light', 'dark'] as const;
+export type ReportsThemeMode = (typeof REPORTS_THEME_MODES)[number];
+export type ResolvedReportsTheme = 'light' | 'dark';
+
+export const REPORTS_THEME_STORAGE_KEY = 'lionscope.reports.theme';
+
+export const REPORTS_THEME_LABELS: Readonly<Record<ReportsThemeMode, string>> = {
+  system: 'System',
+  light: 'Light',
+  dark: 'Dark',
+};
+
+function getSafeStorage(
+  explicit?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null {
+  if (explicit) return explicit;
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads stored theme override (`light` or `dark`), falling back to `system`. */
+export function readStoredReportsTheme(
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+): ReportsThemeMode {
+  const store = getSafeStorage(storage);
+  if (!store) return 'system';
+  try {
+    const raw = store.getItem(REPORTS_THEME_STORAGE_KEY);
+    return raw === 'light' || raw === 'dark' ? raw : 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+/** Persists `light`/`dark` or clears storage when reverting to OS `system`. */
+export function writeStoredReportsTheme(
+  mode: ReportsThemeMode,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+): void {
+  const store = getSafeStorage(storage);
+  if (!store) return;
+  try {
+    if (mode === 'system') {
+      store.removeItem(REPORTS_THEME_STORAGE_KEY);
+    } else {
+      store.setItem(REPORTS_THEME_STORAGE_KEY, mode);
+    }
+  } catch {
+    // Ignore storage access denials in restricted browser contexts.
+  }
+}
+
+/** Cycles System -> Light -> Dark -> System. */
+export function nextReportsThemeMode(mode: ReportsThemeMode): ReportsThemeMode {
+  const idx = REPORTS_THEME_MODES.indexOf(mode);
+  return REPORTS_THEME_MODES[(idx + 1) % REPORTS_THEME_MODES.length] ?? 'system';
+}
+
+/** Applies the theme attribute and `<meta name="color-scheme">` hint to `doc`. */
+export function applyReportsTheme(mode: ReportsThemeMode, doc: Document = document): void {
+  const root = doc.documentElement;
+  const meta = doc.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (mode === 'system') {
+    root.removeAttribute('data-theme');
+    if (meta) meta.content = 'light dark';
+  } else {
+    root.setAttribute('data-theme', mode);
+    if (meta) meta.content = mode;
+  }
+}
+
+/** Applies persisted theme immediately before React mounts to prevent color flashes. */
+export function initReportsTheme(doc: Document = document): ReportsThemeMode {
+  const mode = readStoredReportsTheme();
+  applyReportsTheme(mode, doc);
+  return mode;
+}
+
+function subscribeOsDark(callback: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => {};
+  }
+  const media = window.matchMedia('(prefers-color-scheme: dark)');
+  media.addEventListener('change', callback);
+  return () => media.removeEventListener('change', callback);
+}
+
+function getOsDarkSnapshot(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+/** Manages System / Light / Dark theme preference with OS tracking and cross-tab sync. */
+export function useReportsTheme() {
+  const [mode, setMode] = useState<ReportsThemeMode>(() => readStoredReportsTheme());
+  const osDark = useSyncExternalStore(subscribeOsDark, getOsDarkSnapshot, () => false);
+
+  useEffect(() => {
+    applyReportsTheme(mode);
+  }, [mode]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === REPORTS_THEME_STORAGE_KEY) {
+        setMode(readStoredReportsTheme());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  const setThemeMode = useCallback((next: ReportsThemeMode) => {
+    writeStoredReportsTheme(next);
+    applyReportsTheme(next);
+    setMode(next);
+  }, []);
+
+  const cycleTheme = useCallback(() => {
+    setMode((prev) => {
+      const next = nextReportsThemeMode(prev);
+      writeStoredReportsTheme(next);
+      applyReportsTheme(next);
+      return next;
+    });
+  }, []);
+
+  const resolved: ResolvedReportsTheme = mode === 'system' ? (osDark ? 'dark' : 'light') : mode;
+
+  return { mode, resolved, setThemeMode, cycleTheme };
+}
