@@ -328,6 +328,7 @@ export interface RecordedSessionV1 {
   visits: RecordedVisitRecord[];
   startups: RecordedStartupRecord[];
   buckets: RecordedBucketRecord[];
+  /** Live per-screen `(slowest, median)` detail records resolved via `resolveLatestDetails`. */
   details: RecordedDetailRecord[];
   crashes: RecordedCrashRecord[];
   anrs: RecordedAnrRecord[];

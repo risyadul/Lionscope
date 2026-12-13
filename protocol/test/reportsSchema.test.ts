@@ -516,7 +516,7 @@ describe('bounds enforcement and truncation markers', () => {
     expect(parseRecordedSessionJsonl(serializeRecordedSessionJsonl(overLimit)).ok).toBe(false);
   });
 
-  it('supports append-only detail replacement (last wins per screen+slot) and rejects unknown slots', () => {
+  it('supports append-only detail replacement (last wins per screen+slot), resolves live details on parse/export, and rejects unknown slots', () => {
     const screenKey = 'activity:com.example.shop.CatalogActivity:Catalog';
     const otherScreenKey = 'activity:com.example.shop.CartActivity:Cart';
     const appendedDetails: RecordedDetailRecord[] = [
@@ -527,24 +527,69 @@ describe('bounds enforcement and truncation markers', () => {
       makeDetail(1, 'median', screenKey),
       makeDetail(4, 'slowest', otherScreenKey),
     ];
+    const visits = [
+      makeVisit(1, screenKey),
+      makeVisit(2, screenKey),
+      makeVisit(3, screenKey),
+      makeVisit(4, otherScreenKey),
+    ];
     const okSession = makeMinimalSession({
-      visits: [
-        makeVisit(1, screenKey),
-        makeVisit(2, screenKey),
-        makeVisit(3, screenKey),
-        makeVisit(4, otherScreenKey),
-      ],
+      visits,
       details: appendedDetails,
     });
-    expect(parseRecordedSessionObject(okSession).ok).toBe(true);
-    const reparsed = parseRecordedSessionJsonl(serializeRecordedSessionJsonl(okSession));
-    expect(reparsed.ok).toBe(true);
 
-    const active = resolveLatestDetails(appendedDetails);
-    expect(active).toHaveLength(3);
-    expect(active.find((d) => d.screenKey === screenKey && d.slot === 'slowest')?.visitId).toBe(3);
-    expect(active.find((d) => d.screenKey === screenKey && d.slot === 'median')?.visitId).toBe(1);
-    expect(active.find((d) => d.screenKey === otherScreenKey && d.slot === 'slowest')?.visitId).toBe(4);
+    const expectedLive = resolveLatestDetails(appendedDetails);
+    expect(expectedLive).toHaveLength(3);
+    expect(expectedLive.find((d) => d.screenKey === screenKey && d.slot === 'slowest')?.visitId).toBe(3);
+    expect(expectedLive.find((d) => d.screenKey === screenKey && d.slot === 'median')?.visitId).toBe(1);
+    expect(expectedLive.find((d) => d.screenKey === otherScreenKey && d.slot === 'slowest')?.visitId).toBe(4);
+
+    // parseRecordedSessionObject and parseRecordedSessionJson resolve superseded details to live ones
+    const objRes = parseRecordedSessionObject(okSession);
+    expect(objRes.ok).toBe(true);
+    if (objRes.ok) {
+      expect(objRes.value.details).toEqual(expectedLive);
+    }
+    const jsonRes = parseRecordedSessionJson(JSON.stringify(okSession));
+    expect(jsonRes.ok).toBe(true);
+    if (jsonRes.ok) {
+      expect(jsonRes.value.details).toEqual(expectedLive);
+    }
+
+    // Raw append-only JSONL containing all 5 appended detail lines parses to the 3 live details,
+    // and serializeRecordedSessionJsonl exports only the 3 live details (omitting superseded ones).
+    const rawAppendOnlyJsonl =
+      [
+        JSON.stringify(okSession.header),
+        ...visits.map((v) => JSON.stringify(v)),
+        ...appendedDetails.map((d) => JSON.stringify(d)),
+      ].join('\n') + '\n';
+    const reparsed = parseRecordedSessionJsonl(rawAppendOnlyJsonl);
+    expect(reparsed.ok).toBe(true);
+    if (!reparsed.ok) return;
+    expect(reparsed.value.details).toEqual(expectedLive);
+
+    const exportedFromParsed = serializeRecordedSessionJsonl(reparsed.value);
+    const exportedFromUnresolved = serializeRecordedSessionJsonl(okSession);
+    expect(exportedFromUnresolved).toBe(exportedFromParsed);
+    const exportedLines = exportedFromParsed
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { type: string; visitId?: number; slot?: string });
+    const exportedDetails = exportedLines.filter((l) => l.type === 'detail');
+    expect(exportedDetails).toHaveLength(3);
+    expect(exportedDetails.some((d) => d.visitId === 2 && d.slot === 'median')).toBe(false);
+
+    // Superseded detail records are still validated before resolution (e.g. unmasked SQL or invalid visitId)
+    const invalidSuperseded = makeMinimalSession({
+      header: makeHeader({ privacy: { storageRead: false, networkBodies: false } }),
+      visits: [makeVisit(1, screenKey), makeVisit(3, screenKey)],
+      details: [
+        makeDetail(1, 'slowest', screenKey, { labels: ['SELECT * FROM users'] }),
+        makeDetail(3, 'slowest', screenKey, { labels: ['GET api.example.com/v1/items/{id}'] }),
+      ],
+    });
+    expect(parseRecordedSessionObject(invalidSuperseded).ok).toBe(false);
 
     // Invalid slot still rejected
     const invalidSlot = makeMinimalSession({
@@ -725,6 +770,13 @@ describe('bounds enforcement and truncation markers', () => {
     });
     expect(measureRecordedRecordBytes(maximalDetail)).toBeLessThanOrEqual(MAX_DETAIL_RECORD_BYTES);
     expect(detailRecordFitsBudget(maximalDetail)).toBe(true);
+    expect(
+      detailRecordFitsBudget(
+        makeDetail(1, 'slowest', undefined, {
+          labels: ['a'.repeat(MAX_DETAIL_RECORD_BYTES + 1)],
+        }),
+      ),
+    ).toBe(false);
     expect(parseRecordedSessionLine(JSON.stringify(maximalDetail), 2).ok).toBe(true);
 
     // Labels/libraries caps enforced
@@ -1036,6 +1088,30 @@ describe('validator rejection of malformed lines and privacy violations', () => 
     expect(parseRecordedSessionJsonl(`${schemaInvalidLast}\n`, { allowTruncatedLastLine: true }).ok).toBe(
       false,
     );
+
+    // Genuinely torn final line OVER 1 MiB (no trailing newline, unparseable) is dropped cleanly
+    // during crash recovery, whereas a trailing newline or valid >1 MiB JSON line is still rejected.
+    const oversizedTornLast = `${headerStr}\n${visitStr}\n{"type":"detail","labels":["${'a'.repeat(MAX_SESSION_JSONL_LINE_BYTES + 100)}`;
+    expect(parseRecordedSessionJsonl(oversizedTornLast).ok).toBe(false);
+    const recoveredOversizedTorn = parseRecordedSessionJsonl(oversizedTornLast, {
+      allowTruncatedLastLine: true,
+    });
+    expect(recoveredOversizedTorn.ok).toBe(true);
+    if (recoveredOversizedTorn.ok) {
+      expect(recoveredOversizedTorn.droppedTrailingLine).toBe(true);
+      expect(recoveredOversizedTorn.value.visits).toHaveLength(1);
+    }
+    expect(parseRecordedSessionJsonl(`${oversizedTornLast}\n`, { allowTruncatedLastLine: true }).ok).toBe(
+      false,
+    );
+    const oversizedValidJsonLast = `${headerStr}\n${visitStr}\n${JSON.stringify({ type: 'bucket', pad: 'a'.repeat(MAX_SESSION_JSONL_LINE_BYTES + 100) })}`;
+    const oversizedJsonRes = parseRecordedSessionJsonl(oversizedValidJsonLast, {
+      allowTruncatedLastLine: true,
+    });
+    expect(oversizedJsonRes.ok).toBe(false);
+    if (!oversizedJsonRes.ok) {
+      expect(oversizedJsonRes.error).toContain(String(MAX_SESSION_JSONL_LINE_BYTES));
+    }
 
     // Corrupt middle line STILL fails even with allowTruncatedLastLine: true
     const corruptMiddle = `${headerStr}\n{"type":"visit","bad":true}\n${visitStr}`;

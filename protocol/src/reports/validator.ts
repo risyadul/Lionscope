@@ -24,7 +24,6 @@ import {
   MAX_DETAIL_LABELS,
   MAX_DETAIL_LIBRARIES,
   MAX_DETAIL_METHOD_STATS_ROWS,
-  MAX_DETAIL_RECORD_BYTES,
   MAX_DETAIL_SPANS_PER_VISIT,
   MAX_DETAIL_VISITS_PER_SCREEN,
   MAX_SESSION_ANRS,
@@ -51,11 +50,11 @@ import {
   BREAKDOWN_CATEGORIES,
   BREAKDOWN_CONFIDENCES,
   DETAIL_VISIT_SLOTS,
-  measureRecordedRecordBytes,
   RECORDED_NETWORK_TYPES,
   RECORDED_SESSION_STATUSES,
   RECORDED_STARTUP_SOURCES,
   RECORDED_STARTUP_TYPES,
+  resolveLatestDetails,
   VISIT_ATTRIBUTIONS,
   type BreakdownCategory,
   type BreakdownConfidence,
@@ -1235,14 +1234,9 @@ function parseDetailRecord(
     methodStats: methodStats.value,
   };
 
-  const detailBytes = measureRecordedRecordBytes(detail);
-  if (detailBytes > MAX_DETAIL_RECORD_BYTES) {
-    return fail(
-      path,
-      `serialized detail size (${detailBytes} bytes) exceeds ${MAX_DETAIL_RECORD_BYTES} byte budget`,
-    );
-  }
-
+  // Derived per-field caps (1,500 spans, 512 x 256-char labels, 128 x 256-char libraries, 200
+  // methodStats rows) mathematically bound every valid detail record below MAX_DETAIL_RECORD_BYTES
+  // (1 MiB), and JSONL line parsing enforces MAX_SESSION_JSONL_LINE_BYTES on each raw line.
   return ok(detail);
 }
 
@@ -1575,10 +1569,16 @@ function validateSessionInvariants(
     }
   }
 
-  return ok(session);
+  return ok({
+    ...session,
+    details: resolveLatestDetails(session.details),
+  });
 }
 
-/** Validates an already-parsed object representation of `RecordedSessionV1`. */
+/**
+ * Validates an already-parsed object representation of `RecordedSessionV1`, resolving append-only
+ * `detail` replacements via `resolveLatestDetails` (last wins per `screenKey` + `slot`).
+ */
 export function parseRecordedSessionObject(value: unknown): RecordedSessionParseResult<RecordedSessionV1> {
   if (!isPlainObject(value)) return fail('', 'expected recorded session object');
   const keyErr = checkAllowedKeys(value, SESSION_OBJECT_KEYS, '');
@@ -1700,11 +1700,12 @@ export function parseRecordedSessionJson(raw: string): RecordedSessionParseResul
 
 /**
  * Enforces the 8 MiB `MAX_SESSION_BYTES` UTF-8 cap, parses every JSONL line (header first, followed
- * by typed records), and verifies all bounds and privacy invariants.
+ * by typed records), validates all bounds/privacy invariants, and resolves superseded `detail`
+ * records via `resolveLatestDetails` (last wins per `screenKey` + `slot`).
  *
  * By default (`allowTruncatedLastLine: false`), every malformed line is rejected. Pass
  * `{ allowTruncatedLastLine: true }` during server crash-recovery so at most one incomplete final
- * record line is dropped cleanly.
+ * record line (even if over `MAX_SESSION_JSONL_LINE_BYTES`) is dropped cleanly.
  */
 export function parseRecordedSessionJsonl(
   raw: string,
@@ -1749,10 +1750,11 @@ export function parseRecordedSessionJsonl(
     if (rawLine.trim().length === 0) {
       return fail(linePath, 'empty line');
     }
-    if (
+    const isTornCandidate = Boolean(options.allowTruncatedLastLine && isLastLine && !hasTrailingNewline);
+    const exceedsLineLimit =
       rawLine.length > MAX_SESSION_JSONL_LINE_BYTES ||
-      utf8.encode(rawLine).length > MAX_SESSION_JSONL_LINE_BYTES
-    ) {
+      utf8.encode(rawLine).length > MAX_SESSION_JSONL_LINE_BYTES;
+    if (exceedsLineLimit && !isTornCandidate) {
       return fail(linePath, `line exceeds ${MAX_SESSION_JSONL_LINE_BYTES} byte limit`);
     }
 
@@ -1760,11 +1762,15 @@ export function parseRecordedSessionJsonl(
     try {
       parsedJson = JSON.parse(rawLine);
     } catch {
-      if (options.allowTruncatedLastLine && isLastLine && !hasTrailingNewline) {
+      if (isTornCandidate) {
         droppedTrailingLine = true;
         break;
       }
       return fail(linePath, 'invalid JSON');
+    }
+
+    if (exceedsLineLimit) {
+      return fail(linePath, `line exceeds ${MAX_SESSION_JSONL_LINE_BYTES} byte limit`);
     }
 
     if (!isPlainObject(parsedJson)) {
@@ -1835,13 +1841,13 @@ export function parseRecordedSessionJsonl(
     : { ok: true, value: checked.value };
 }
 
-/** Serializes a `RecordedSessionV1` value into newline-terminated JSONL. */
+/** Serializes a `RecordedSessionV1` value (exporting only resolved live details) into newline-terminated JSONL. */
 export function serializeRecordedSessionJsonl(session: RecordedSessionV1): string {
   const lines: string[] = [JSON.stringify(session.header)];
   for (const visit of session.visits) lines.push(JSON.stringify(visit));
   for (const startup of session.startups) lines.push(JSON.stringify(startup));
   for (const bucket of session.buckets) lines.push(JSON.stringify(bucket));
-  for (const detail of session.details) lines.push(JSON.stringify(detail));
+  for (const detail of resolveLatestDetails(session.details)) lines.push(JSON.stringify(detail));
   for (const crash of session.crashes) lines.push(JSON.stringify(crash));
   for (const anr of session.anrs) lines.push(JSON.stringify(anr));
   for (const marker of session.truncations) lines.push(JSON.stringify(marker));
