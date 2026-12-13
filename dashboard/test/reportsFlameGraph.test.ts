@@ -6,6 +6,7 @@ import {
   buildTimeOrderFlameLayout,
   findFlameNodeAt,
   getFlameBreadcrumbChain,
+  getFlameZoomAncestorIds,
   isNonBlockingMainAsync,
   listFlameThreads,
   type FlameLayout,
@@ -188,5 +189,27 @@ describe('Reports flame graph hit-testing and breadcrumbs', () => {
     const chain = getFlameBreadcrumbChain(layout, layout.nodeIdBySpanId.get(child.id)!);
     expect(chain.map((n) => n.name)).toEqual(['root', 'child']);
     expect(getFlameBreadcrumbChain(layout, null)).toEqual([]);
+  });
+});
+
+describe('Reports flame graph zoom ancestors', () => {
+  it('lists only real call-tree ancestors, not an overlapping root on a shallower row', () => {
+    nextId = 1;
+    const parent = span({ nameIdx: 0, startOffsetMs: 0, durationMs: 100, selfMs: 40 });
+    const child = span({ nameIdx: 1, parent: parent.id, startOffsetMs: 10, durationMs: 60 });
+    // An unrelated root that overlaps the parent lands on row 1, above the child on row 2.
+    const overlapping = span({ nameIdx: 2, startOffsetMs: 5, durationMs: 200 });
+    const layout = buildTimeOrderFlameLayout(
+      detail([parent, child, overlapping], ['parent', 'child', 'other']),
+    );
+    const childNode = layout.nodesById.get(layout.nodeIdBySpanId.get(child.id)!)!;
+    const otherNode = layout.nodesById.get(layout.nodeIdBySpanId.get(overlapping.id)!)!;
+    expect(otherNode.depth).toBeLessThan(childNode.depth);
+
+    const ancestors = getFlameZoomAncestorIds(layout, childNode.id);
+    expect([...ancestors]).toEqual([layout.nodeIdBySpanId.get(parent.id)]);
+    expect(ancestors.has(otherNode.id)).toBe(false);
+    expect(ancestors.has(childNode.id)).toBe(false);
+    expect(getFlameZoomAncestorIds(layout, null).size).toBe(0);
   });
 });

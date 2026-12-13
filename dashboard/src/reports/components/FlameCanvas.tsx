@@ -23,6 +23,7 @@ import {
   findFlameNodeAt,
   formatFlameThread,
   getFlameBreadcrumbChain,
+  getFlameZoomAncestorIds,
   type FlameLayout,
   type FlameLayoutNode,
   type FlameTone,
@@ -201,6 +202,7 @@ export function FlameCanvas({
     RULER_HEIGHT + layout.rows.length * ROW_STRIDE + BOTTOM_PAD,
   );
   const breadcrumbs = useMemo(() => getFlameBreadcrumbChain(layout, zoomId), [layout, zoomId]);
+  const zoomAncestors = useMemo(() => getFlameZoomAncestorIds(layout, zoomId), [layout, zoomId]);
   const selected = selectedNodeId !== null ? (layout.nodesById.get(selectedNodeId) ?? null) : null;
   const hovered = hoveredId !== null ? (layout.nodesById.get(hoveredId) ?? null) : null;
 
@@ -247,7 +249,6 @@ export function FlameCanvas({
     }
 
     const elidedPattern = hatchPattern(ctx, palette.hatch);
-    const zoomDepth = zoomed ? zoomed.depth : -1;
     for (let rowIdx = 0; rowIdx < layout.rows.length; rowIdx++) {
       const row = layout.rows[rowIdx]!;
       const y = RULER_HEIGHT + 2 + rowIdx * ROW_STRIDE;
@@ -294,7 +295,7 @@ export function FlameCanvas({
         const drawW = Math.max(1, barW - (barW > 3 ? 1 : 0));
         ctx.save();
         // Zoom parents stay opaque (AA-tested fills and labels) and get a dashed inner outline instead.
-        const isZoomParent = zoomed !== null && rowIdx < zoomDepth;
+        const isZoomParent = zoomAncestors.has(node.id);
         if (node.synthetic) {
           ctx.fillStyle = palette.inset;
           ctx.fillRect(px0, y, drawW, ROW_HEIGHT);
@@ -342,6 +343,7 @@ export function FlameCanvas({
     viewEnd,
     viewSpan,
     zoomed,
+    zoomAncestors,
     selectedNodeId,
     hoveredId,
     resolvedTheme,
@@ -491,7 +493,7 @@ export function FlameCanvas({
 
       <p className="r-flame-readout r-mono" aria-live="polite" aria-atomic="true">
         {readout
-          ? `${describeFlameNode(readout, layout.mode)}${zoomed && readout.depth < zoomed.depth ? ' · zoom parent' : ''}`
+          ? `${describeFlameNode(readout, layout.mode)}${zoomAncestors.has(readout.id) ? ' · zoom parent' : ''}`
           : 'Select a frame to read it · double-click or Enter zooms · Escape zooms out'}
       </p>
     </div>

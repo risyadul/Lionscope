@@ -556,3 +556,15 @@ export function getFlameBreadcrumbChain(layout: FlameLayout, nodeId: string | nu
   }
   return chain.reverse();
 }
+
+/**
+ * Returns the ids of the frames the zoomed frame sits inside (its real call-tree ancestors, excluding the
+ * zoom target). Row position is not used: Time Order may put an unrelated overlapping frame on a shallower row.
+ */
+export function getFlameZoomAncestorIds(layout: FlameLayout, zoomId: string | null): ReadonlySet<string> {
+  return new Set(
+    getFlameBreadcrumbChain(layout, zoomId)
+      .slice(0, -1)
+      .map((node) => node.id),
+  );
+}

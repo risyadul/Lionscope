@@ -352,6 +352,17 @@ test('Screens keeps the selected row in ?screen= across reload and supports the 
   await assertZoomParentContrast(page);
   const crumbs = page.getByRole('navigation', { name: /zoom path/ });
   await expect(crumbs.locator('[aria-current="location"]')).toHaveText('inflate activity_orders');
+  // Only real ancestors of the zoomed frame are zoom parents; a frame beside them on the same row is not.
+  const readout = page.locator('.r-flame-readout');
+  await page.keyboard.press('ArrowUp');
+  await expect(readout).toContainText('OrdersActivity.onCreate');
+  await expect(readout).toContainText('zoom parent');
+  await page.keyboard.press('ArrowRight');
+  await expect(readout).toContainText('OrderDao.recent()');
+  await expect(readout).not.toContainText('zoom parent');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowDown');
+  await expect(readout).toContainText('inflate activity_orders');
   // Escape zooms out one level at a time, then leaves the graph unzoomed.
   await page.keyboard.press('Escape');
   await expect(crumbs.locator('[aria-current="location"]')).toHaveText('OrdersActivity.onCreate');
