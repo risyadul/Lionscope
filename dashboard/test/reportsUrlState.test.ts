@@ -44,6 +44,9 @@ describe('Reports URL state', () => {
     expect(serializeReportsUrlState(parsed)).toBe(
       '?menu=compare&session=ses_02&screen=scr_home&before=ses_01&after=ses_02',
     );
+    expect(serializeReportsUrlState(parsed, '?scenario=reports&menu=overview')).toBe(
+      '?scenario=reports&menu=compare&session=ses_02&screen=scr_home&before=ses_01&after=ses_02',
+    );
   });
 
   it('syncs hook state via history pushState and popstate events', () => {

@@ -43,9 +43,19 @@ export function parseReportsUrlState(search: string): ReportsRouteState {
   };
 }
 
+const ROUTE_KEYS = ['menu', 'session', 'screen', 'before', 'after'] as const;
+
 /** Serializes Reports route state to a deterministic query string beginning with `?`. */
-export function serializeReportsUrlState(state: ReportsRouteState): string {
+export function serializeReportsUrlState(state: ReportsRouteState, existingSearch = ''): string {
+  const existing = new URLSearchParams(
+    existingSearch.startsWith('?') ? existingSearch.slice(1) : existingSearch,
+  );
   const params = new URLSearchParams();
+  for (const [key, value] of existing.entries()) {
+    if (!(ROUTE_KEYS as readonly string[]).includes(key)) {
+      params.append(key, value);
+    }
+  }
   params.set('menu', state.menu);
   if (state.session) params.set('session', state.session);
   if (state.screen) params.set('screen', state.screen);
@@ -76,7 +86,8 @@ export function useReportsUrlState() {
   const updateRoute = useCallback((updater: ReportsRouteUpdater, options?: { replace?: boolean }) => {
     setRoute((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
-      const serialized = serializeReportsUrlState(next);
+      const existingSearch = typeof window !== 'undefined' ? window.location.search : '';
+      const serialized = serializeReportsUrlState(next, existingSearch);
       if (typeof window !== 'undefined' && window.location.search !== serialized) {
         const nextUrl = `${window.location.pathname}${serialized}${window.location.hash}`;
         if (options?.replace) {
