@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -391,5 +391,60 @@ describe('RecordedSessionStore concurrency and quota coordination', () => {
     await expectErrorCode(store.importSession(smallPayload), 'quota_exceeded');
     expect((await store.read(impOld.item.id)).session.header.kept).toBe(true);
     expect((await store.read(impFit.item.id)).session.header.kept).toBe(true);
+  });
+
+  it('kills active-id guard mutants when disk status is complete and prevents active import id collision', async () => {
+    const dir = makeTempDir('lionscope-active-guard-');
+    let activeId: string | null = 'ses_active_complete';
+    const store = new RecordedSessionStore({
+      dir,
+      activeSessionId: () => activeId,
+      maxStoredSessions: 2,
+    });
+    writeSessionFiles(
+      dir,
+      makeSession({ header: makeHeader({ id: 'ses_active_complete', status: 'complete', kept: false }) }),
+    );
+    const origJsonl = readFileSync(path.join(dir, 'ses_active_complete.jsonl'), 'utf8');
+    const origMeta = readFileSync(path.join(dir, 'ses_active_complete.meta.json'), 'utf8');
+
+    await expectErrorCode(
+      store.updateMetadata('ses_active_complete', { title: 'Hijacked' }),
+      'active_recording',
+    );
+    await expectErrorCode(store.updateMetadata('ses_active_complete', { kept: true }), 'active_recording');
+    await expectErrorCode(store.delete('ses_active_complete'), 'active_recording');
+    expect(readFileSync(path.join(dir, 'ses_active_complete.jsonl'), 'utf8')).toBe(origJsonl);
+    expect(readFileSync(path.join(dir, 'ses_active_complete.meta.json'), 'utf8')).toBe(origMeta);
+
+    const imp1 = await store.importSession(
+      JSON.stringify(makeSession({ header: makeHeader({ id: 'ses_active_complete' }) })),
+    );
+    expect(imp1.item.id).not.toBe('ses_active_complete');
+    expect(readFileSync(path.join(dir, 'ses_active_complete.jsonl'), 'utf8')).toBe(origJsonl);
+    expect(readFileSync(path.join(dir, 'ses_active_complete.meta.json'), 'utf8')).toBe(origMeta);
+    await store.updateMetadata(imp1.item.id, { kept: true });
+
+    // Store has 2/2 slots: active unkept (complete on disk) + imp1 kept -> next import must fail quota_exceeded.
+    await expectErrorCode(
+      store.importSession(JSON.stringify(makeSession({ header: makeHeader({ id: 'ses_active_complete' }) }))),
+      'quota_exceeded',
+    );
+    expect(statSync(path.join(dir, 'ses_active_complete.jsonl')).isFile()).toBe(true);
+
+    // Importing a payload matching an active session id not yet flushed to disk also allocates a fresh id.
+    const pendingDir = makeTempDir('lionscope-pending-active-');
+    activeId = 'ses_pending_active';
+    const pendingStore = new RecordedSessionStore({
+      dir: pendingDir,
+      activeSessionId: () => activeId,
+      maxStoredSessions: 2,
+    });
+    const impPending = await pendingStore.importSession(
+      JSON.stringify(makeSession({ header: makeHeader({ id: 'ses_pending_active' }) })),
+    );
+    expect(impPending.item.id).not.toBe('ses_pending_active');
+    expect(existsSync(path.join(pendingDir, 'ses_pending_active.jsonl'))).toBe(false);
+    expect(existsSync(path.join(pendingDir, 'ses_pending_active.meta.json'))).toBe(false);
   });
 });

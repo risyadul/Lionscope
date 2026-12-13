@@ -444,9 +444,10 @@ export class RecordedSessionStore {
   }
 
   private async allocateUniqueSessionId(): Promise<string> {
+    const activeId = this.getActiveSessionId();
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const candidate = generateRecordedSessionId(this.now());
-      if (!isValidRecordedSessionId(candidate)) continue;
+      if (!isValidRecordedSessionId(candidate) || candidate === activeId) continue;
       const [hasJsonl, hasMeta] = await Promise.all([
         lstat(this.jsonlPath(candidate)).then(
           () => true,
@@ -459,7 +460,11 @@ export class RecordedSessionStore {
       ]);
       if (!hasJsonl && !hasMeta) return candidate;
     }
-    return `ses_${randomBytes(6).toString('hex')}`;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const fallback = `ses_${randomBytes(6).toString('hex')}`;
+      if (fallback !== activeId) return fallback;
+    }
+    return `ses_${randomBytes(8).toString('hex')}`;
   }
 
   /**
