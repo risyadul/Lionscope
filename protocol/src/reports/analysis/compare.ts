@@ -25,6 +25,7 @@ import { checkSessionComparability, type SessionComparability } from './comparab
 import type { ScreenAnalysis, ScreenBreakdownCategoryAnalysis } from './screens.ts';
 import { analyzeRecordedSession, type SessionReportAnalysis } from './session.ts';
 import {
+  compareCodePoints,
   computeMetricDelta,
   computeTimeToReadyDeadbandMs,
   formatMsPlain,
@@ -231,7 +232,7 @@ function buildScreenWhyChanged(
     const absDiff = Math.abs(b.deltaWaitingMs) - Math.abs(a.deltaWaitingMs);
     if (absDiff !== 0) return absDiff;
     if (a.evidence !== b.evidence) return a.evidence === 'MEASURED' ? -1 : 1;
-    return a.category.localeCompare(b.category);
+    return compareCodePoints(a.category, b.category);
   });
 
   return drivers;
@@ -260,7 +261,7 @@ function compareScreenRows(a: ScreenComparisonRow, b: ScreenComparisonRow): numb
     if (diff !== 0) return diff;
   }
 
-  return a.label.localeCompare(b.label) || a.screenKey.localeCompare(b.screenKey);
+  return compareCodePoints(a.label, b.label) || compareCodePoints(a.screenKey, b.screenKey);
 }
 
 function buildTopVerdict(
@@ -439,7 +440,7 @@ export function compareRecordedSessions(
   allDrivers.sort((a, b) => {
     const absDiff = Math.abs(b.deltaWaitingMs) - Math.abs(a.deltaWaitingMs);
     if (absDiff !== 0) return absDiff;
-    return a.screenKey.localeCompare(b.screenKey) || a.category.localeCompare(b.category);
+    return compareCodePoints(a.screenKey, b.screenKey) || compareCodePoints(a.category, b.category);
   });
 
   const measuredDrivers = allDrivers.filter((d) => d.evidence === 'MEASURED');

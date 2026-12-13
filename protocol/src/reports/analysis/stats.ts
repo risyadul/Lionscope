@@ -26,6 +26,11 @@ export function normalizeZero(value: number): number {
   return value === 0 ? 0 : value;
 }
 
+/** Deterministic, locale-independent UTF-16 code-unit comparison (`-1`, `0`, or `1`). */
+export function compareCodePoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
  * Exact deterministic median over finite numbers (`null` for empty input).
  * Never mutates the input array.

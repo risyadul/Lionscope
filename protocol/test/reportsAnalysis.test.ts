@@ -1077,7 +1077,7 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
     expect(first.findings[0]?.confirmNote).toBeNull();
   });
 
-  it('keeps protocol/src/reports/analysis free of Date.now(), Math.random(), and non-deterministic I/O', () => {
+  it('keeps protocol/src/reports/analysis free of Date.now(), Math.random(), localeCompare, and non-deterministic I/O', () => {
     const dir = new URL('../src/reports/analysis/', import.meta.url);
     for (const file of readdirSync(dir)) {
       const rawSource = readFileSync(new URL(file, dir), 'utf8');
@@ -1085,6 +1085,7 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
       expect(codeOnly, file).not.toMatch(/\bDate\.now\s*\(/);
       expect(codeOnly, file).not.toMatch(/\bMath\.random\s*\(/);
       expect(codeOnly, file).not.toMatch(/\bperformance\.now\s*\(/);
+      expect(codeOnly, file).not.toMatch(/\blocaleCompare\b/);
     }
   });
 
@@ -1192,5 +1193,44 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
       status: 'unavailable',
       statusLabel: NOT_AVAILABLE_YET,
     });
+  });
+
+  it('orders tie-breaks by UTF-16 code point rather than host ICU locale', () => {
+    // Under English ICU localeCompare, 'a' sorts before 'B'; under code-point order, 'B' (66) < 'a' (97).
+    const lowerA = 'activity:com.example.shop.a:a';
+    const upperB = 'activity:com.example.shop.B:B';
+
+    const before = makeSession({
+      visits: [
+        ...makeVisitsForMedians(lowerA, [1_200, 1_200, 1_200], 1, {
+          label: 'a',
+          breakdown: { api: { waitingMs: 500, parallelMs: 0, confidence: 'measured' } },
+        }),
+        ...makeVisitsForMedians(upperB, [1_200, 1_200, 1_200], 10, {
+          label: 'B',
+          breakdown: { api: { waitingMs: 500, parallelMs: 0, confidence: 'measured' } },
+        }),
+      ],
+    });
+    const after = makeSession({
+      visits: [
+        ...makeVisitsForMedians(lowerA, [1_600, 1_600, 1_600], 1, {
+          label: 'a',
+          breakdown: { api: { waitingMs: 900, parallelMs: 0, confidence: 'measured' } },
+        }),
+        ...makeVisitsForMedians(upperB, [1_600, 1_600, 1_600], 10, {
+          label: 'B',
+          breakdown: { api: { waitingMs: 900, parallelMs: 0, confidence: 'measured' } },
+        }),
+      ],
+    });
+
+    const report = analyzeRecordedSession(before);
+    expect(report.screens.map((s) => s.screenKey)).toEqual([upperB, lowerA]);
+    expect(report.findings.map((f) => f.screenKey)).toEqual([upperB, lowerA]);
+
+    const cmp = compareRecordedSessions(before, after);
+    expect(cmp.screens.map((s) => s.screenKey)).toEqual([upperB, lowerA]);
+    expect(cmp.measuredDrivers.map((d) => d.screenKey)).toEqual([upperB, lowerA]);
   });
 });

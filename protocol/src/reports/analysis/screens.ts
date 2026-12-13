@@ -30,6 +30,7 @@ import {
 import type { LateFrameClusterSignal } from './findings.ts';
 import {
   classifyTimeToReadyStatus,
+  compareCodePoints,
   computeMedian,
   computeTimingDistribution,
   formatMsPlain,
@@ -505,7 +506,7 @@ export function analyzeScreens(
       }
     }
     if (b.visitCount !== a.visitCount) return b.visitCount - a.visitCount;
-    return a.screenKey.localeCompare(b.screenKey);
+    return compareCodePoints(a.screenKey, b.screenKey);
   });
 
   return results;

@@ -18,7 +18,7 @@ import {
 } from './constants.ts';
 import type { ScreenAnalysis } from './screens.ts';
 import type { StartupAnalysis } from './startups.ts';
-import { formatMsPlain, normalizeZero, statusLabelOf } from './stats.ts';
+import { compareCodePoints, formatMsPlain, normalizeZero, statusLabelOf } from './stats.ts';
 
 export interface MinuteScreenOpen {
   screenKey: string;
@@ -135,7 +135,7 @@ export function aggregateLateFramesByMinute(
     const opensMap = opensByMinute.get(minuteIndex);
     const screenOpens = opensMap
       ? [...opensMap.values()].sort(
-          (a, b) => b.openCount - a.openCount || a.screenKey.localeCompare(b.screenKey),
+          (a, b) => b.openCount - a.openCount || compareCodePoints(a.screenKey, b.screenKey),
         )
       : [];
     result.push({
@@ -146,7 +146,7 @@ export function aggregateLateFramesByMinute(
       frozenFrames: acc.frozenFrames,
       stallCount: acc.stallCount,
       lateFramePercent: acc.totalFrames > 0 ? normalizeZero((acc.lateFrames / acc.totalFrames) * 100) : null,
-      activeScreens: [...acc.activeScreens].sort(),
+      activeScreens: [...acc.activeScreens].sort(compareCodePoints),
       screenOpens,
     });
   }
@@ -230,7 +230,7 @@ export function detectLateFrameClusters(
     (a, b) =>
       b.estimatedTimeLostMs - a.estimatedTimeLostMs ||
       b.openLateFrames - a.openLateFrames ||
-      a.screenKey.localeCompare(b.screenKey),
+      compareCodePoints(a.screenKey, b.screenKey),
   );
 
   return signals;
@@ -333,7 +333,7 @@ export function buildOverviewFindings(
     const statusDiff = STATUS_PRIORITY[b.status] - STATUS_PRIORITY[a.status];
     if (statusDiff !== 0) return statusDiff;
     if (a.evidence !== b.evidence) return a.evidence === 'MEASURED' ? -1 : 1;
-    return a.id.localeCompare(b.id);
+    return compareCodePoints(a.id, b.id);
   });
 
   return candidates.slice(0, MAX_OVERVIEW_FINDINGS).map((candidate, index) => ({
