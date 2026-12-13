@@ -1,0 +1,125 @@
+.r-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.r-detail-empty,
+.r-detail-visit-only {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--r-text-2);
+}
+
+.r-detail-visit-picker,
+.r-detail-thread-picker {
+  max-width: 100%;
+}
+
+.r-detail-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.r-stat-tile.r-detail-tile {
+  background: var(--r-inset);
+  border-color: var(--r-divider);
+}
+
+.r-detail-flame,
+.r-detail-table-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.r-detail-flame-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.r-detail-h {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--r-text-strong);
+}
+
+.r-detail-h-meta {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--r-muted);
+}
+
+.r-detail-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--r-muted);
+}
+
+.r-detail-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.r-detail-swatch {
+  width: 12px;
+  height: 10px;
+  flex: none;
+}
+
+.r-detail-swatch--hot {
+  background: var(--r-flame-hot);
+}
+
+.r-detail-swatch--main {
+  background: var(--r-flame-main);
+}
+
+.r-detail-swatch--other {
+  background: var(--r-flame-other);
+}
+
+.r-detail-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--r-text-2);
+}
+
+.r-detail-span-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 220px;
+  overflow-wrap: anywhere;
+}
+
+.r-detail-span-sub {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--r-muted);
+}
+
+.r-detail-evidence {
+  white-space: nowrap;
+  color: var(--r-text);
+}
+
+.r-detail-evidence--sus {
+  color: var(--r-badge-suspected);
+}

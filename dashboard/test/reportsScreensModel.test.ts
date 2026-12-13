@@ -1,0 +1,226 @@
+import { describe, expect, it } from 'vitest';
+import { analyzeRecordedSession, formatMsPlain } from '@lionscope/protocol/reports';
+import {
+  STATUS_SORT_RANK,
+  buildDetailVisitOptions,
+  buildScreenClaimPanels,
+  buildScreenWaterfall,
+  buildScreensSummary,
+  buildScreensTableRows,
+  buildSelectedScreenTiles,
+  describeMissingTimeToReady,
+  describeSingleVisit,
+  resolveSelectedScreen,
+} from '../src/reports/lib/screensModel.ts';
+import { buildDetailTiles, buildVisitDetailModel } from '../src/reports/lib/visitDetailModel.ts';
+import {
+  CATALOG_KEY,
+  HELP_KEY,
+  NETWORK_THREAD,
+  ORDERS_KEY,
+  ORDERS_MEDIAN_VISIT,
+  ORDERS_SLOWEST_VISIT,
+  PROFILE_KEY,
+  buildScreensSession,
+} from './reportsScreensFixtures.ts';
+
+const session = buildScreensSession();
+const analysis = analyzeRecordedSession(session);
+const screenOf = (key: string) => analysis.screens.find((screen) => screen.screenKey === key)!;
+
+describe('Reports Screens table mapping', () => {
+  it('keeps R2 order and copies R2 numbers, statuses and biggest time cost verbatim', () => {
+    const rows = buildScreensTableRows(analysis);
+    expect(rows.map((row) => row.screenKey)).toEqual(analysis.screens.map((screen) => screen.screenKey));
+    for (const row of rows) {
+      const screen = screenOf(row.screenKey);
+      expect(row.medianText).toBe(formatMsPlain(screen.medianTimeToReadyMs));
+      expect(row.slowestText).toBe(formatMsPlain(screen.slowestTimeToReadyMs));
+      expect(row.visitCount).toBe(screen.visitCount);
+      expect(row.status).toBe(screen.status);
+      expect(row.statusLabel).toBe(screen.statusLabel);
+      expect(row.statusRank).toBe(STATUS_SORT_RANK[screen.status]);
+    }
+    const orders = rows.find((row) => row.screenKey === ORDERS_KEY)!;
+    const cost = screenOf(ORDERS_KEY).biggestTimeCost!;
+    expect(orders.biggestText).toBe(`${cost.label}, ${formatMsPlain(cost.meanWaitingMs)} per visit`);
+    expect(orders.biggestMs).toBe(cost.meanWaitingMs);
+  });
+
+  it('builds one sparkline bar per visit coloured by the R2 visit status', () => {
+    const orders = buildScreensTableRows(analysis).find((row) => row.screenKey === ORDERS_KEY)!;
+    const points = analysis.visitTimeline.filter((point) => point.screenKey === ORDERS_KEY);
+    expect(orders.sparkline).toHaveLength(points.length);
+    expect(orders.sparkline.map((bar) => bar.value)).toEqual(points.map((point) => point.timeToReadyMs));
+    expect(orders.sparkline.every((bar) => bar.tone === 'slow')).toBe(true);
+    expect(orders.sparklineAriaLabel).toBe(
+      `Time to ready for each of 3 visits: ${points.map((p) => formatMsPlain(p.timeToReadyMs)).join(', ')}`,
+    );
+  });
+
+  it('leaves medians undefined for screens without a time to ready so sorting puts them last', () => {
+    const help = buildScreensTableRows(analysis).find((row) => row.screenKey === HELP_KEY)!;
+    expect(help.medianMs).toBeUndefined();
+    expect(help.medianText).toBe('Not available yet');
+    expect(help.biggestText).toBe('Not available yet');
+    expect(help.statusRank).toBe(0);
+    expect(help.sparkline.every((bar) => bar.value === 0)).toBe(true);
+  });
+
+  it('summarises screen counts and slow verdicts', () => {
+    expect(buildScreensSummary(analysis)).toBe(
+      '4 screens and actions · 1 slow, 1 a bit slow · median of all visits in this session',
+    );
+  });
+});
+
+describe('Reports Screens URL selection', () => {
+  it('selects the ?screen= row, falls back to the slowest screen, and flags unknown keys', () => {
+    expect(resolveSelectedScreen(analysis, CATALOG_KEY)).toEqual({
+      screen: screenOf(CATALOG_KEY),
+      missingKey: null,
+    });
+    expect(resolveSelectedScreen(analysis, null)).toEqual({ screen: analysis.screens[0], missingKey: null });
+    expect(resolveSelectedScreen(analysis, 'activity:gone:Gone')).toEqual({
+      screen: analysis.screens[0],
+      missingKey: 'activity:gone:Gone',
+    });
+  });
+
+  it('returns no screen for an analysis without screens', () => {
+    expect(resolveSelectedScreen({ ...analysis, screens: [] }, ORDERS_KEY)).toEqual({
+      screen: null,
+      missingKey: ORDERS_KEY,
+    });
+  });
+});
+
+describe('Reports selected-screen tiles, waterfall and panels', () => {
+  it('builds median, slowest, fastest and biggest step tiles from R2', () => {
+    const orders = screenOf(ORDERS_KEY);
+    const tiles = buildSelectedScreenTiles(orders);
+    expect(tiles.map((tile) => [tile.id, tile.value, tile.unit])).toEqual([
+      ['median', (orders.medianTimeToReadyMs! / 1000).toFixed(2), 's'],
+      ['slowest', (orders.slowestTimeToReadyMs! / 1000).toFixed(2), 's'],
+      ['fastest', (orders.fastestTimeToReadyMs! / 1000).toFixed(2), 's'],
+      ['biggest', (orders.biggestTimeCost!.meanWaitingMs / 1000).toFixed(2), 's'],
+    ]);
+    expect(tiles[0]!.tone).toBe('slow');
+    expect(tiles[0]!.subtitle).toBe('of 3 visits');
+    expect(tiles[3]!.subtitle).toBe(`${orders.biggestTimeCost!.label} · average per visit`);
+  });
+
+  it('shows Not available yet tiles and an explanation for a screen without time to ready', () => {
+    const help = screenOf(HELP_KEY);
+    const tiles = buildSelectedScreenTiles(help);
+    expect(tiles.every((tile) => tile.value === null)).toBe(true);
+    expect(tiles[0]!.subtitle).toBe('of 0 visits with a ready time (2 total)');
+    expect(describeMissingTimeToReady(help)).toMatch(/^Not available yet: none of the 2 visits recorded/);
+    expect(buildScreenWaterfall(help)).toBeNull();
+    expect(buildDetailVisitOptions(analysis, help)).toEqual([]);
+  });
+
+  it('explains a single-visit screen', () => {
+    expect(describeSingleVisit(screenOf(PROFILE_KEY))).toMatch(/Only one visit/);
+    expect(describeSingleVisit(screenOf(ORDERS_KEY))).toBeNull();
+    expect(buildSelectedScreenTiles(screenOf(PROFILE_KEY))[0]!.subtitle).toBe('of 1 visit');
+  });
+
+  it('lays waiting categories back to back, hatches parallel work and sums the shown values', () => {
+    const orders = screenOf(ORDERS_KEY);
+    const model = buildScreenWaterfall(orders)!;
+    const waiting = model.segments.filter((segment) => !segment.parallel);
+    const parallel = model.segments.filter((segment) => segment.parallel);
+    expect(waiting.map((segment) => segment.id)).toEqual(['wait:api', 'wait:inflate']);
+    expect(waiting[0]).toMatchObject({ startMs: 0, hot: true });
+    expect(waiting[1]!.startMs).toBeCloseTo(waiting[0]!.durationMs);
+    expect(parallel).toEqual([
+      expect.objectContaining({ id: 'parallel:db', startMs: 0, durationMs: 480, parallel: true }),
+    ]);
+    const api = orders.breakdown.find((item) => item.category === 'api')!;
+    const inflate = orders.breakdown.find((item) => item.category === 'inflate')!;
+    expect(api.meanWaitingMs).toBeCloseTo(1_353.33, 1);
+    expect(model.summary).toBe(`Waiting path: 1.35 + 0.40 = 1.75 s`);
+    expect(inflate.meanWaitingMs).toBeCloseTo(400);
+    expect(model.summaryNote).toBe('· 0.48 s running at the same time not added');
+    expect(model.title).toBe('Where the time went · average of 3 visits');
+    expect(model.totalMs).toBeCloseTo(api.meanWaitingMs + inflate.meanWaitingMs);
+  });
+
+  it('marks estimated waiting steps and splits R2 claims into MEASURED and SUSPECTED panels', () => {
+    const catalog = screenOf(CATALOG_KEY);
+    expect(buildScreenWaterfall(catalog)!.segments[0]).toMatchObject({ note: 'estimated, not proven' });
+    const panels = buildScreenClaimPanels(catalog);
+    expect(panels.measured).toEqual([]);
+    expect(panels.suspected.map((claim) => claim.id)).toEqual(
+      catalog.claims.filter((claim) => claim.evidence === 'SUSPECTED').map((claim) => claim.id),
+    );
+    expect(panels.suspected.every((claim) => claim.confirmNote !== null)).toBe(true);
+    expect(panels.advice).toEqual(catalog.advice);
+
+    const orders = buildScreenClaimPanels(screenOf(ORDERS_KEY));
+    expect(orders.measured.map((claim) => claim.id)).toEqual(['breakdown:api', 'breakdown:inflate']);
+  });
+
+  it('lists the typical visit before the slowest one with R2 time to ready', () => {
+    expect(buildDetailVisitOptions(analysis, screenOf(ORDERS_KEY))).toEqual([
+      { slot: 'median', visitId: ORDERS_MEDIAN_VISIT, label: 'Typical visit (visit 2 of 3, 2.26 s)' },
+      { slot: 'slowest', visitId: ORDERS_SLOWEST_VISIT, label: 'Slowest visit (visit 3 of 3, 2.61 s)' },
+    ]);
+  });
+});
+
+describe('Reports Show details visit model', () => {
+  const detail = session.details[0]!;
+  const ordersVisit = session.visits.find((v) => v.visitId === ORDERS_MEDIAN_VISIT)!;
+
+  it('builds TTID, TTFD, blocked and late frame tiles from the visit record', () => {
+    expect(buildDetailTiles(ordersVisit)).toEqual([
+      expect.objectContaining({ id: 'ttid', value: null }),
+      expect.objectContaining({ id: 'ttfd', value: '2.26', unit: 's' }),
+      expect.objectContaining({
+        id: 'blocked',
+        value: '320',
+        unit: 'ms',
+        subtitle: '1 stall · screen not responding',
+      }),
+      expect.objectContaining({ id: 'frames', value: '11', subtitle: 'of 96 frames · 1 frozen' }),
+    ]);
+  });
+
+  it('labels spans with R2 evidence, orders them by start and picks the hot span by own time', () => {
+    const model = buildVisitDetailModel(ordersVisit, detail);
+    expect(model.rows.map((row) => row.spanId)).toEqual([1, 2, 3, 4, 5]);
+    const byId = new Map(model.rows.map((row) => [row.spanId, row]));
+    expect(byId.get(3)).toMatchObject({
+      evidence: 'MEASURED',
+      evidenceText: 'Measured · waiting path',
+      threadLabel: `thread ${NETWORK_THREAD}`,
+      library: 'okhttp3',
+      hot: true,
+    });
+    expect(byId.get(4)).toMatchObject({
+      evidence: 'SUSPECTED',
+      evidenceText: 'Suspected · runs at the same time',
+    });
+    expect(model.hotSpanId).toBe(3);
+    expect(model.threads).toEqual(['main', NETWORK_THREAD]);
+    expect(model.spanCountByThread.get('main')).toBe(4);
+    expect(model.toneOfSpan(detail.spans[2]!)).toBe('hot');
+    expect(model.toneOfSpan(detail.spans[0]!)).toBe('main');
+    expect(model.toneOfSpan(detail.spans[3]!)).toBe('other');
+    expect(model.notes).toEqual([
+      '1 async main-thread span does not block the thread, so the main-thread graph leaves it out. The span table still lists it.',
+    ]);
+  });
+
+  it('notes truncated spans and hidden database labels', () => {
+    const model = buildVisitDetailModel(ordersVisit, {
+      ...detail,
+      spansTruncated: true,
+      spans: detail.spans.map((span) => (span.kind === 'db' ? { ...span, labelHidden: true } : span)),
+    });
+    expect(model.notes[0]).toBe('Only the first 5 spans of this visit were kept, so the graph is partial.');
+    expect(model.notes[1]).toMatch(/Database query names are hidden/);
+  });
+});

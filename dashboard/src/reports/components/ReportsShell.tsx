@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { NOT_AVAILABLE_YET, type SessionComparisonAnalysis } from '@lionscope/protocol/reports';
 import {
   ArrowLeft,
@@ -45,6 +46,11 @@ import {
 import { OverviewPage } from './OverviewPage.tsx';
 import './reportsShell.css';
 
+// Screens (with its flame graph) loads on first visit so Overview's initial chunk does not grow.
+const ScreensPage = lazy(() =>
+  import('./ScreensPage.tsx').then((module) => ({ default: module.ScreensPage })),
+);
+
 export interface ReportsShellProps {
   route: ReportsRouteState;
   onSelectMenu: (menu: ReportsMenu) => void;
@@ -74,6 +80,7 @@ export interface ReportsShellProps {
   onRetryDetail: () => void;
   onRefreshOverview: () => void;
   onOpenScreen: (screenKey: string | null) => void;
+  onSelectScreen: (screenKey: string) => void;
   onOpenCompare: (beforeId: string, afterId: string) => void;
 }
 
@@ -122,6 +129,7 @@ export function ReportsShell({
   onRetryDetail,
   onRefreshOverview,
   onOpenScreen,
+  onSelectScreen,
   onOpenCompare,
 }: ReportsShellProps) {
   const sessionList = sessionsState.data?.sessions ?? [];
@@ -341,18 +349,25 @@ export function ReportsShell({
 
           {route.menu === 'screens' && (
             <section className="r-view" aria-labelledby="r-h-screens">
-              <div className="r-view-head">
-                <h1 id="r-h-screens" className="r-view-title">
-                  Screens
-                </h1>
-                {route.screen && <span className="r-mono r-view-sub">Selected screen: {route.screen}</span>}
-              </div>
-              <Panel title="Per-screen timings">
-                <p className="r-placeholder-copy">
-                  Per-screen table, waiting-path breakdown, and flame-graph details will appear here once a
-                  session is analyzed in this view.
-                </p>
-              </Panel>
+              {missingSessionId === null && (
+                <Suspense
+                  fallback={
+                    <Panel title="Loading screens">
+                      <p className="r-placeholder-copy">Loading the Screens view.</p>
+                    </Panel>
+                  }
+                >
+                  <ScreensPage
+                    screenKey={route.screen}
+                    resolvedTheme={resolvedTheme}
+                    sessionsState={sessionsState}
+                    activeSession={activeSession}
+                    detailState={sessionDetailState}
+                    onRetryDetail={onRetryDetail}
+                    onSelectScreen={onSelectScreen}
+                  />
+                </Suspense>
+              )}
             </section>
           )}
 

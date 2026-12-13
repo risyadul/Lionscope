@@ -214,6 +214,13 @@ export function ReportsApp() {
     [updateRoute],
   );
 
+  const handleSelectScreen = useCallback(
+    (screenKey: string) => {
+      updateRoute({ screen: screenKey });
+    },
+    [updateRoute],
+  );
+
   const handleOpenCompare = useCallback(
     (beforeId: string, afterId: string) => {
       updateRoute({ menu: 'compare', screen: null, before: beforeId, after: afterId });
@@ -258,6 +265,7 @@ export function ReportsApp() {
           onRetryDetail={handleRetryDetail}
           onRefreshOverview={handleRefreshOverview}
           onOpenScreen={handleOpenScreen}
+          onSelectScreen={handleSelectScreen}
           onOpenCompare={handleOpenCompare}
         />
       </ReportsTooltipProvider>

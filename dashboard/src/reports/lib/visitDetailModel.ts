@@ -1,0 +1,188 @@
+/**
+ * Maps one R4 visit detail (`RecordedVisitRecord` + `RecordedDetailRecord`) to the Show details view:
+ * technical tiles, span rows with R2 evidence labels, flame tones and capture notes.
+ */
+import {
+  classifyDetailSpanEvidence,
+  formatMsPlain,
+  isDetailSpanOnWaitingPath,
+  type EvidenceLevel,
+  type RecordedCompactSpan,
+  type RecordedDetailRecord,
+  type RecordedVisitRecord,
+} from '@lionscope/protocol/reports';
+import {
+  formatFlameThread,
+  isNonBlockingMainAsync,
+  listFlameThreads,
+  SPAN_KIND_LABELS,
+  type FlameThread,
+  type FlameTone,
+} from './flameGraph.ts';
+import { splitFormattedMetric } from './overviewModel.ts';
+
+/** Formats milliseconds as seconds with three decimals for the span table (`0.150`). */
+export function formatSpanSeconds(ms: number): string {
+  return Number.isFinite(ms) ? (ms / 1000).toFixed(3) : '–';
+}
+
+export interface DetailTileModel {
+  id: 'ttid' | 'ttfd' | 'blocked' | 'frames';
+  title: string;
+  value: string | null;
+  unit?: string;
+  subtitle: string;
+}
+
+function msTile(ms: number | null): { value: string | null; unit?: string } {
+  const parts = splitFormattedMetric(formatMsPlain(ms));
+  return parts ? { value: parts.value, unit: parts.unit } : { value: null };
+}
+
+/** Builds the TTID / TTFD / main thread blocked / late frames tiles from the recorded visit. */
+export function buildDetailTiles(visit: RecordedVisitRecord): DetailTileModel[] {
+  const stallCount = visit.stalls.count;
+  return [
+    {
+      id: 'ttid',
+      title: 'TTID',
+      value: null,
+      subtitle: 'first frame shown · recorded for app start only',
+    },
+    {
+      id: 'ttfd',
+      title: 'TTFD',
+      ...msTile(visit.timeToReadyMs),
+      subtitle:
+        visit.timeToReadyConfidence === 'approximate'
+          ? 'full content shown · estimated time to ready'
+          : 'full content shown · time to ready',
+    },
+    {
+      id: 'blocked',
+      title: 'Main thread blocked',
+      ...msTile(visit.stalls.blockedMs),
+      subtitle: `${stallCount} ${stallCount === 1 ? 'stall' : 'stalls'} · screen not responding`,
+    },
+    {
+      id: 'frames',
+      title: 'Late frames',
+      value: String(visit.frames.late),
+      subtitle: `of ${visit.frames.total} frames · ${visit.frames.frozen} frozen`,
+    },
+  ];
+}
+
+export interface DetailSpanRow {
+  id: string;
+  spanId: number;
+  name: string;
+  kindLabel: string;
+  library: string;
+  thread: FlameThread;
+  threadLabel: string;
+  startMs: number;
+  durationMs: number;
+  selfMs: number;
+  evidence: EvidenceLevel;
+  onWaitingPath: boolean;
+  evidenceText: string;
+  carriedOver: boolean;
+  hot: boolean;
+}
+
+export interface VisitDetailModel {
+  rows: DetailSpanRow[];
+  threads: FlameThread[];
+  spanCountByThread: ReadonlyMap<FlameThread, number>;
+  hotSpanId: number | null;
+  toneOfSpan: (span: RecordedCompactSpan) => FlameTone;
+  notes: string[];
+}
+
+function describeEvidence(evidence: EvidenceLevel, onWaitingPath: boolean): string {
+  if (evidence === 'MEASURED') return 'Measured · waiting path';
+  return onWaitingPath ? 'Suspected · waiting path, not proven' : 'Suspected · runs at the same time';
+}
+
+/**
+ * Builds span rows (chronological), the thread list and flame tones. The "hot" span is the measured
+ * waiting-path span with the most own time, matching the waterfall's "longest step" colour.
+ */
+export function buildVisitDetailModel(
+  visit: RecordedVisitRecord,
+  detail: RecordedDetailRecord,
+): VisitDetailModel {
+  const readyMs = visit.timeToReadyMs;
+  let hotSpanId: number | null = null;
+  let hotSelf = -1;
+  const evidenceById = new Map<number, { evidence: EvidenceLevel; onPath: boolean }>();
+  for (const span of detail.spans) {
+    const onPath = isDetailSpanOnWaitingPath(span, readyMs);
+    const evidence = classifyDetailSpanEvidence(span, readyMs);
+    evidenceById.set(span.id, { evidence, onPath });
+    if (evidence === 'MEASURED' && span.selfMs > hotSelf) {
+      hotSelf = span.selfMs;
+      hotSpanId = span.id;
+    }
+  }
+
+  const rows: DetailSpanRow[] = detail.spans
+    .map((span) => {
+      const info = evidenceById.get(span.id)!;
+      return {
+        id: String(span.id),
+        spanId: span.id,
+        name: detail.labels[span.nameIdx] ?? '',
+        kindLabel: SPAN_KIND_LABELS[span.kind] ?? span.kind,
+        library: detail.libraries[span.libIdx] ?? 'unknown',
+        thread: span.thread,
+        threadLabel: formatFlameThread(span.thread),
+        startMs: span.startOffsetMs,
+        durationMs: span.durationMs,
+        selfMs: span.selfMs,
+        evidence: info.evidence,
+        onWaitingPath: info.onPath,
+        evidenceText: describeEvidence(info.evidence, info.onPath),
+        carriedOver: span.carriedOver === true,
+        hot: span.id === hotSpanId,
+      };
+    })
+    .sort((a, b) => a.startMs - b.startMs || a.spanId - b.spanId);
+
+  const spanCountByThread = new Map<FlameThread, number>();
+  for (const span of detail.spans) {
+    spanCountByThread.set(span.thread, (spanCountByThread.get(span.thread) ?? 0) + 1);
+  }
+
+  const notes: string[] = [];
+  if (detail.spansTruncated) {
+    notes.push(
+      `Only the first ${detail.spans.length} spans of this visit were kept, so the graph is partial.`,
+    );
+  }
+  if (detail.spans.some((span) => span.labelHidden === true)) {
+    notes.push('Database query names are hidden because Storage read was off while recording.');
+  }
+  const asyncCount = detail.spans.filter((span) => isNonBlockingMainAsync(span)).length;
+  if (asyncCount > 0) {
+    notes.push(
+      `${asyncCount} async main-thread ${asyncCount === 1 ? 'span does' : 'spans do'} not block the thread, so the main-thread graph leaves ${asyncCount === 1 ? 'it' : 'them'} out. The span table still lists ${asyncCount === 1 ? 'it' : 'them'}.`,
+    );
+  }
+  if (detail.spans.some((span) => span.carriedOver === true)) {
+    notes.push('Spans marked "carried over" started before this screen opened or ended after it closed.');
+  }
+
+  return {
+    rows,
+    threads: listFlameThreads(detail.spans),
+    spanCountByThread,
+    hotSpanId,
+    toneOfSpan: (span) => {
+      if (span.id === hotSpanId) return 'hot';
+      return evidenceById.get(span.id)?.onPath ? 'main' : 'other';
+    },
+    notes,
+  };
+}
