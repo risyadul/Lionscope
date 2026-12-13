@@ -44,13 +44,14 @@ import type { StoredSpan } from '../store/spanStore.ts';
 import { CollectorErrorReporter } from './collectorErrors.ts';
 import { AppPidResolver } from './appPids.ts';
 import { CollectorScheduler } from './collectorScheduler.ts';
-import { DEFAULT_DEVICE_FACTS, probeDevice } from './deviceProbe.ts';
+import { DEFAULT_DEVICE_FACTS, probeDevice, type DeviceFacts } from './deviceProbe.ts';
 import { LogBatcher, startLogcatStream } from './logcatStream.ts';
 import type { LogcatStream } from './logcatStream.ts';
 import { MockRules, NO_SESSION_MOCKS_MESSAGE } from './mockRules.ts';
 import type { MockOrigin } from './mockRules.ts';
 import { NO_SESSION_MARKERS_MESSAGE, RunMarkers } from './runMarkers.ts';
 import type { RunMarker } from './runMarkers.ts';
+import type { RecorderSessionSource } from '../reports/sessionRecorder.ts';
 
 export interface CollectorIntervals {
   cpuMs: number;
@@ -70,6 +71,7 @@ export const DEFAULT_INTERVALS: CollectorIntervals = {
 };
 
 const TIMEOUTS = { cpu: 3000, frames: 8000, memory: 10_000 };
+const ANR_LOG_PROCESS = /^ANR in ([^\s(]+)/;
 
 type SdkStorageWriteResult = Extract<SdkLinkMessage, { type: 'storageWriteResult' }>;
 
@@ -139,6 +141,7 @@ export class ProfilingSession {
   private readonly sdk: SdkBridge;
   private readonly mocks: MockRules;
   private readonly markers = new RunMarkers();
+  private readonly anrListeners = new Set<(anr: { ts: number }) => void>();
 
   constructor(options: ProfilingSessionOptions) {
     if (!isValidSerial(options.serial)) throw new Error('invalid adb serial');
@@ -206,6 +209,22 @@ export class ProfilingSession {
       now: this.now,
       flush: (entries) => {
         this.store.startups.addLogs(entries);
+        if (this.anrListeners.size > 0) {
+          for (const entry of entries) {
+            if (entry.tag !== 'ActivityManager') continue;
+            const match = ANR_LOG_PROCESS.exec(entry.message);
+            const proc = match?.[1];
+            if (proc === this.packageName || proc?.startsWith(`${this.packageName}:`)) {
+              for (const listener of this.anrListeners) {
+                try {
+                  listener({ ts: entry.ts });
+                } catch {
+                  // Recorder listeners must never break log ingestion.
+                }
+              }
+            }
+          }
+        }
       },
     });
     this.mocks = new MockRules({ now: this.now, emit: this.emit });
@@ -340,6 +359,37 @@ export class ProfilingSession {
   /** Measured laptop-minus-device wall clock offset (ms) for this session. */
   clockOffsetMs(): number {
     return this.device.clockOffsetMs;
+  }
+
+  /** Probed device facts (`apiLevel`, `cores`, `coresMeasured`, clock calibration). */
+  get deviceFacts(): Readonly<DeviceFacts> {
+    return { ...this.device };
+  }
+
+  /** Display refresh rate reported by the verified SDK hello, or null when unavailable. */
+  get sdkRefreshRateHz(): number | null {
+    return this.sdk.refreshRateHz;
+  }
+
+  /** Store subscription adapter for automatic `SessionRecorder` capture. */
+  recorderSource(): RecorderSessionSource {
+    return {
+      packageName: this.packageName,
+      startedAt: this.startedAt,
+      visits: this.store.visits,
+      spans: this.store.spans,
+      methodStats: this.store.methodStats,
+      startups: this.store.startups,
+      subscribeStream: (stream, listener) => this.store.subscribeStream(stream, listener),
+      subscribeCrash: (listener) => this.crashLog.subscribe(listener),
+      subscribeAnr: (listener) => {
+        this.anrListeners.add(listener);
+        return () => {
+          this.anrListeners.delete(listener);
+        };
+      },
+      currentScreen: () => this.store.currentScreen(),
+    };
   }
 
   /** The session's mock rules (empty once it stopped). */

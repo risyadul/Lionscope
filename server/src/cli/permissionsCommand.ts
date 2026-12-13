@@ -25,7 +25,15 @@ export async function runPermissionsCommand(argv: readonly string[]): Promise<vo
     );
     return;
   }
-  if (args.foreground || args.dev || args.adb || args.devicePort || args.version)
+  if (
+    args.foreground ||
+    args.dev ||
+    args.adb ||
+    args.devicePort ||
+    args.version ||
+    args.disableSessionRecording ||
+    args.allowSessionRecording
+  )
     throw new Error('Use permissions --help for supported options.');
   const config = loadConfig(process.env, args);
   const permissions = await requestPermissions(config.port, permissionOverrides(args));

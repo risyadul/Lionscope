@@ -8,6 +8,7 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Automatic session recording (`reports/sessions/` JSONL + sidecar metadata) and start-time app/connectivity metadata probes with `--disable-session-recording` / `--allow-session-recording` and `LIONSCOPE_RECORD_SESSIONS` configuration
 - Default-on method probe scopes, boundary tracing, build-configured thresholds, and session-end hot-package report
   (`#84`, ADR 0005): turns the Gradle plugin's `ProbeClassVisitorFactory` pass on by default in `extended` scope
   (skipping base runtime packages plus `androidx.`, `com.google.android.material.`, `com.google.protobuf.`, and

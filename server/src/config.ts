@@ -38,6 +38,10 @@ export interface LionscopeConfig {
   allowStorageRead: boolean;
   /** `--allow-storage-write`: it may edit them too (needs `--allow-storage-read`). */
   allowStorageWrite: boolean;
+  /** `--disable-session-recording` / `--allow-session-recording`: record every profiling session automatically. */
+  recordSessions: boolean;
+  /** Explicit session-recording override from CLI flag or `LIONSCOPE_RECORD_SESSIONS`, if any. */
+  recordSessionsOverride?: boolean;
 }
 
 const PORT_PATTERN = /^\d{1,5}$/;
@@ -97,6 +101,8 @@ Options:
   --disable-storage-write   Keep Storage read-only
   --allow-device-control / --allow-network-bodies / --allow-storage-read / --allow-storage-write
                             Re-enable a permission. Flags also update an already running server.
+  --disable-session-recording / --allow-session-recording
+                            Disable or re-enable automatic JSONL session recording (enabled by default; saved per port).
   -h, --help            Show this help
   -v, --version         Print the version
 `;
@@ -121,6 +127,8 @@ export interface CliArgs {
   allowNetworkBodies: boolean;
   allowStorageRead: boolean;
   allowStorageWrite: boolean;
+  disableSessionRecording: boolean;
+  allowSessionRecording: boolean;
 }
 
 function argsError(detail: string, cause?: unknown): Error {
@@ -154,6 +162,8 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
         'disable-network-bodies': { type: 'boolean' },
         'disable-storage-read': { type: 'boolean' },
         'disable-storage-write': { type: 'boolean' },
+        'allow-session-recording': { type: 'boolean' },
+        'disable-session-recording': { type: 'boolean' },
       },
     });
   } catch (error) {
@@ -173,6 +183,9 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     if (values[`allow-${name}`] && values[`disable-${name}`])
       throw argsError(`Conflicting permissions for ${name}`);
   }
+  if (values['allow-session-recording'] && values['disable-session-recording']) {
+    throw argsError('Conflicting options for session-recording');
+  }
   return {
     disableDeviceControl: values['disable-device-control'] === true,
     disableNetworkBodies: values['disable-network-bodies'] === true,
@@ -189,6 +202,8 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     allowNetworkBodies: values['allow-network-bodies'] === true,
     allowStorageRead: values['allow-storage-read'] === true,
     allowStorageWrite: values['allow-storage-write'] === true,
+    disableSessionRecording: values['disable-session-recording'] === true,
+    allowSessionRecording: values['allow-session-recording'] === true,
   };
 }
 
@@ -206,6 +221,12 @@ export function loadConfig(
 ): LionscopeConfig {
   const overrides = permissionOverrides(args);
   const permissions = mergePermissions(DEFAULT_PERMISSIONS, overrides);
+  let recordSessionsOverride: boolean | undefined;
+  if (args.allowSessionRecording || args.disableSessionRecording) {
+    recordSessionsOverride = !args.disableSessionRecording;
+  } else if (env.LIONSCOPE_RECORD_SESSIONS === '0' || env.LIONSCOPE_RECORD_SESSIONS === '1') {
+    recordSessionsOverride = env.LIONSCOPE_RECORD_SESSIONS === '1';
+  }
   return {
     permissionOverrides: overrides,
     host: HOST,
@@ -220,6 +241,8 @@ export function loadConfig(
     allowNetworkBodies: permissions.networkBodies,
     allowStorageRead: permissions.storageRead,
     allowStorageWrite: permissions.storageWrite,
+    recordSessions: recordSessionsOverride ?? true,
+    ...(recordSessionsOverride !== undefined ? { recordSessionsOverride } : {}),
   };
 }
 

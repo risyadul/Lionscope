@@ -17,6 +17,7 @@ describe('config', () => {
       allowNetworkBodies: true,
       allowStorageRead: true,
       allowStorageWrite: true,
+      recordSessions: true,
     });
   });
 
@@ -38,6 +39,7 @@ describe('config', () => {
       allowNetworkBodies: true,
       allowStorageRead: true,
       allowStorageWrite: true,
+      recordSessions: true,
     });
     expect(parsePort(' ')).toBe(8701);
     expect(() => loadConfig({ LIONSCOPE_DEVICE_PORT: '70000' }, NO_ARGS)).toThrow(/LIONSCOPE_DEVICE_PORT/);
@@ -70,6 +72,40 @@ describe('config', () => {
     expect([both.allowStorageRead, both.allowStorageWrite]).toEqual([true, true]);
     expect(USAGE).toContain('--allow-storage-read');
     expect(USAGE).toContain('--allow-storage-write');
+  });
+
+  it('enables automatic session recording by default and supports disable/allow flags and env', () => {
+    const defaults = loadConfig({}, NO_ARGS);
+    expect(defaults.recordSessions).toBe(true);
+    expect(defaults.recordSessionsOverride).toBeUndefined();
+
+    const envDisabled = loadConfig({ LIONSCOPE_RECORD_SESSIONS: '0' }, NO_ARGS);
+    expect(envDisabled.recordSessions).toBe(false);
+    expect(envDisabled.recordSessionsOverride).toBe(false);
+
+    const envEnabled = loadConfig({ LIONSCOPE_RECORD_SESSIONS: '1' }, NO_ARGS);
+    expect(envEnabled.recordSessions).toBe(true);
+    expect(envEnabled.recordSessionsOverride).toBe(true);
+
+    const cliDisabled = loadConfig(
+      { LIONSCOPE_RECORD_SESSIONS: '1' },
+      parseCliArgs(['--disable-session-recording']),
+    );
+    expect(cliDisabled.recordSessions).toBe(false);
+    expect(cliDisabled.recordSessionsOverride).toBe(false);
+
+    const cliAllowed = loadConfig(
+      { LIONSCOPE_RECORD_SESSIONS: '0' },
+      parseCliArgs(['--allow-session-recording']),
+    );
+    expect(cliAllowed.recordSessions).toBe(true);
+    expect(cliAllowed.recordSessionsOverride).toBe(true);
+
+    expect(USAGE).toContain('--disable-session-recording');
+    expect(USAGE).toContain('--allow-session-recording');
+    expect(() => parseCliArgs(['--allow-session-recording', '--disable-session-recording'])).toThrow(
+      /Conflicting options for session-recording/,
+    );
   });
 
   it.each(['0', '8701', '65535', '00080'])('accepts port %j', (raw) => {
@@ -110,6 +146,8 @@ describe('command-line flags', () => {
       allowNetworkBodies: false,
       allowStorageRead: false,
       allowStorageWrite: false,
+      disableSessionRecording: false,
+      allowSessionRecording: false,
     });
     expect(
       parseCliArgs([
@@ -142,6 +180,8 @@ describe('command-line flags', () => {
       allowNetworkBodies: true,
       allowStorageRead: true,
       allowStorageWrite: true,
+      disableSessionRecording: false,
+      allowSessionRecording: false,
     });
     expect(parseCliArgs(['--help']).help).toBe(true);
     expect(parseCliArgs(['--version']).version).toBe(true);
