@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -28,11 +27,5 @@ export default defineConfig({
     emptyOutDir: true,
     // Fonts ship as files, never data: URIs, so the server CSP can stay at font-src 'self'.
     assetsInlineLimit: 0,
-    rolldownOptions: {
-      input: {
-        main: fileURLToPath(new URL('./index.html', import.meta.url)),
-        reports: fileURLToPath(new URL('./reports.html', import.meta.url)),
-      },
-    },
   },
 });
