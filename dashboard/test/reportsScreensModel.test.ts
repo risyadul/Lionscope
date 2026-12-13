@@ -366,7 +366,7 @@ describe('Reports Show details visit model', () => {
       spansTruncated: true,
       spans: detail.spans.map((span) => (span.kind === 'db' ? { ...span, labelHidden: true } : span)),
     });
-    expect(model.notes[0]).toBe('Only the first 5 spans of this visit were kept, so the graph is partial.');
+    expect(model.notes[0]).toBe('5 spans retained. This graph is partial.');
     expect(model.notes[1]).toMatch(/Database query names are hidden/);
   });
 });

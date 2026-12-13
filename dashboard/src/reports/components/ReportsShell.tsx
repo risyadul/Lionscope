@@ -46,7 +46,8 @@ import {
 import { OverviewPage } from './OverviewPage.tsx';
 import './reportsShell.css';
 
-// Screens (with its flame graph) loads on first visit so Overview's initial chunk does not grow.
+// Screens (with its flame graph) loads on first visit. The Reports entry chunk still grows by the UI kit
+// modules Screens reaches through the kit barrel (Base UI Tabs and Waterfall); the Profiler bundle does not.
 const ScreensPage = lazy(() =>
   import('./ScreensPage.tsx').then((module) => ({ default: module.ScreensPage })),
 );

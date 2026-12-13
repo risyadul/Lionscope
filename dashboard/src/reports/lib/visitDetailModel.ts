@@ -186,9 +186,8 @@ export function buildVisitDetailModel(
 
   const notes: string[] = [];
   if (detail.spansTruncated) {
-    notes.push(
-      `Only the first ${detail.spans.length} spans of this visit were kept, so the graph is partial.`,
-    );
+    // The recorder keeps the longest spans (and trims to a byte budget), so this is not a time prefix.
+    notes.push(`${detail.spans.length} spans retained. This graph is partial.`);
   }
   if (detail.spans.some((span) => span.labelHidden === true)) {
     notes.push('Database query names are hidden because Storage read was off while recording.');
