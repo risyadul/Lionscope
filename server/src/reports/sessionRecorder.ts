@@ -74,7 +74,12 @@ import {
 } from './recorderTypes.ts';
 import { recoverInterruptedSessions, type RecoverInterruptedResult } from './sessionFiles.ts';
 import { SessionProcessor } from './sessionProcessor.ts';
-import { SessionWriter, type RecorderNotice, type RecorderNoticeCode } from './sessionWriter.ts';
+import {
+  SessionWriter,
+  formatRecorderErrorNotice,
+  type RecorderNotice,
+  type RecorderNoticeCode,
+} from './sessionWriter.ts';
 
 export {
   DEFAULT_RECORDER_SETTINGS,
@@ -274,6 +279,7 @@ export class SessionRecorder {
       } else {
         this.writer.surfaceNotice(
           'reports_write_error',
+          formatRecorderErrorNotice('Session recording failed to start', error),
           `Session recording failed to start: ${errorMessage(error)}`,
         );
       }

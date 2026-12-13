@@ -13,6 +13,7 @@ import {
 } from '@lionscope/protocol/reports';
 import { SessionRecorder, type RecorderSessionSource } from '../src/reports/sessionRecorder.ts';
 import { RecordedSessionStore, SessionStoreError } from '../src/reports/sessionStore.ts';
+import { formatRecorderErrorNotice } from '../src/reports/sessionWriter.ts';
 import { StoreMutationQueue } from '../src/reports/storeLock.ts';
 
 const dirs: string[] = [];
@@ -446,5 +447,41 @@ describe('RecordedSessionStore concurrency and quota coordination', () => {
     expect(impPending.item.id).not.toBe('ses_pending_active');
     expect(existsSync(path.join(pendingDir, 'ses_pending_active.jsonl'))).toBe(false);
     expect(existsSync(path.join(pendingDir, 'ses_pending_active.meta.json'))).toBe(false);
+  });
+
+  it('omits Unix and Windows filesystem paths from formatRecorderErrorNotice and startRecording failures', async () => {
+    const unixErrno = Object.assign(
+      new Error("EACCES: permission denied, open '/Users/alice/.lionscope/reports/sessions/ses_1.jsonl'"),
+      { code: 'EACCES' },
+    );
+    const unixMsg = formatRecorderErrorNotice('Session recording stopped due to a write error', unixErrno);
+    expect(unixMsg).toBe('Session recording stopped due to a write error (EACCES).');
+    expect(unixMsg).not.toContain('/');
+    expect(unixMsg).not.toContain('alice');
+    expect(unixMsg).not.toContain('ses_1');
+
+    const winPlain = new Error('Failed writing C:\\Users\\alice\\.lionscope\\sessions\\ses_2.jsonl');
+    const winMsg = formatRecorderErrorNotice('Session recording failed to start', winPlain);
+    expect(winMsg).toBe('Session recording failed to start.');
+    expect(winMsg).not.toContain('\\');
+    expect(winMsg).not.toContain('C:');
+    expect(winMsg).not.toContain('alice');
+
+    const dir = makeTempDir('lionscope-start-notice-');
+    const { source } = makeFakeRecorderSource(1_765_620_500_000);
+    const recorder = new SessionRecorder({
+      dir,
+      useBucketTimer: false,
+      permissions: () => {
+        throw unixErrno;
+      },
+    });
+    expect(recorder.startRecording(source, { app: { packageName: PKG } })).toBeNull();
+    const notice = recorder.status().notice;
+    expect(notice?.code).toBe('reports_write_error');
+    expect(notice?.message).toBe('Session recording failed to start (EACCES).');
+    expect(notice?.message).not.toContain('/');
+    expect(notice?.message).not.toContain('alice');
+    await recorder.close();
   });
 });

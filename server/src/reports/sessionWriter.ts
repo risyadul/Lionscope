@@ -69,6 +69,19 @@ const STORE_FULL_NOTICE_MESSAGE =
   'Automatic session recording stopped: kept sessions fill the Reports store (30 sessions / 256 MiB limit). Unkeep or delete old sessions to resume recording.';
 const QUEUE_OVERFLOW_NOTICE_MESSAGE =
   'Session recorder write queue full; dropping records to avoid blocking profiling.';
+const SAFE_ERRNO_CODE = /^[A-Z][A-Z0-9_]{1,31}$/;
+
+function extractSafeErrorCode(error: unknown): string | null {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && SAFE_ERRNO_CODE.test(code) ? code : null;
+}
+
+/** Formats a user-facing recorder error notice with only a safe error code, never filesystem paths. */
+export function formatRecorderErrorNotice(prefix: string, error: unknown): string {
+  const code = extractSafeErrorCode(error);
+  return code ? `${prefix} (${code}).` : `${prefix}.`;
+}
 
 const WRITE_BATCH_TARGET_BYTES = 256 * 1024;
 
@@ -279,8 +292,8 @@ export class SessionWriter {
     return true;
   }
 
-  surfaceNotice(code: RecorderNoticeCode, message: string): void {
-    log.warn(message);
+  surfaceNotice(code: RecorderNoticeCode, message: string, logDetail?: string): void {
+    log.warn(logDetail ?? message);
     const notice: RecorderNotice = { code, message, at: this.now() };
     this.currentNotice = notice;
     try {
@@ -647,6 +660,10 @@ export class SessionWriter {
     }
 
     const detail = errorMessage(error);
-    this.surfaceNotice('reports_write_error', `Session recording stopped due to a write error: ${detail}`);
+    this.surfaceNotice(
+      'reports_write_error',
+      formatRecorderErrorNotice('Session recording stopped due to a write error', error),
+      `Session recording stopped due to a write error: ${detail}`,
+    );
   }
 }

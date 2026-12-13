@@ -876,4 +876,55 @@ describe('Lionscope /api/reports HTTP API', () => {
     expect(metaOnDisk.kept).toBe(true);
     expect(metaOnDisk.title).toBe('Stopped session');
   });
+
+  it('omits absolute filesystem paths from recorder write-error notices on HTTP list and WebSocket', async () => {
+    const { port, reportsDir, server: srv } = await startServer();
+
+    const ws = await Client.open(port);
+    clients.push(ws);
+    await ws.waitFor('devices', (m) => m.devices.some((d) => d.serial === 'emulator-5554'));
+
+    ws.send({ type: 'startSession', serial: 'emulator-5554', packageName: PKG });
+    await ws.waitFor('session', (m) => m.session.status === 'running');
+
+    let activeId = '';
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        const current = srv.sessionRecorder.status().activeSessionId;
+        if (current) {
+          activeId = current;
+          resolve();
+          return;
+        }
+        setTimeout(check, 20);
+      };
+      check();
+    });
+
+    await srv.sessionRecorder.flush();
+
+    // Replace <activeId>.meta.json with a directory so atomic rename fails with EISDIR embedding the path.
+    const metaPath = path.join(reportsDir, `${activeId}.meta.json`);
+    rmSync(metaPath, { force: true });
+    mkdirSync(metaPath, { recursive: true });
+
+    srv.sessionRecorder.updateMetadata({ network: { type: 'cellular' } });
+    const wsNotice = await ws.waitFor('error', (m) => m.code === 'reports_write_error');
+
+    const listRes = await rawRequest(port, '/api/reports/sessions');
+    expect(listRes.status).toBe(200);
+    const listBody = JSON.parse(listRes.body) as {
+      recorder: { notice: { code: string; message: string; at: number } | null };
+    };
+    expect(listBody.recorder.notice).not.toBeNull();
+    expect(listBody.recorder.notice?.code).toBe('reports_write_error');
+    expect(listBody.recorder.notice?.message).toBe(wsNotice.message);
+    expect(wsNotice.message).toContain('write error');
+    expect(wsNotice.message).toContain('EISDIR');
+    expect(wsNotice.message).not.toContain(reportsDir);
+    expect(wsNotice.message).not.toContain(tmpDir!);
+    expect(wsNotice.message).not.toContain(activeId);
+    expect(wsNotice.message).not.toContain('/');
+    expect(wsNotice.message).not.toContain('\\');
+  });
 });
