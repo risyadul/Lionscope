@@ -68,13 +68,17 @@ export class SessionProcessor {
   ) {}
 
   enqueueWork(recording: ActiveRecording, item: PendingWorkItem): void {
+    const totalPendingSpans = recording.pendingWorkSpans + recording.delayedVisitSpans;
     if (
       item.kind !== 'finalize' &&
       (recording.pendingWork.length - recording.pendingWorkHead >= this.limits.maxQueueEntries ||
         (item.kind === 'visit' &&
-          recording.pendingWorkSpans > 0 &&
-          recording.pendingWorkSpans + item.spans.length > MAX_PENDING_WORK_SPANS))
+          totalPendingSpans > 0 &&
+          totalPendingSpans + item.spans.length > MAX_PENDING_WORK_SPANS))
     ) {
+      if (item.kind === 'visit') {
+        this.markVisitSettled(recording, item.visit.id);
+      }
       this.writer.noteQueueOverflow(recording, this.offsetForWorkItem(recording, item));
       return;
     }
@@ -137,6 +141,12 @@ export class SessionProcessor {
   }
 
   clearPendingWork(recording: ActiveRecording): void {
+    if (recording.delayedVisitTimer !== null) {
+      clearTimeout(recording.delayedVisitTimer);
+      recording.delayedVisitTimer = null;
+    }
+    recording.delayedVisits.clear();
+    recording.delayedVisitSpans = 0;
     if (recording.pendingWorkTimer !== null) {
       clearImmediate(recording.pendingWorkTimer);
       recording.pendingWorkTimer = null;

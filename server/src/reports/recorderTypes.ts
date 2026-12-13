@@ -72,7 +72,7 @@ export interface SessionRecorderOptions {
   useBucketTimer?: boolean;
   /** Coalescing delay (ms) before persisting an incomplete startup run (default 1500; 0 writes at once). */
   startupSettleMs?: number;
-  /** Grace window (ms) after visit close to attach trailing late spans before deferred processing writes the visit record; spans arriving after the visit record is written, past grace expiry, or after open-bucket eviction are counted in `late_spans_dropped` (default 2000). */
+  /** Grace window (ms) after visit close during which visit record building waits so trailing spans from the SDK's next flush can attach before the visit record is written; flushed immediately on `flush()` or session stop (default 2000). */
   lateSpanGraceMs?: number;
   /** Maximum per-visit span buckets held in memory while open/in-grace (default 32). */
   maxOpenVisitBuckets?: number;
@@ -91,6 +91,12 @@ export interface SessionRecorderOptions {
   maxQueueBytes?: number;
   /** Called whenever a visible store-full or write-error notice is raised. */
   onNotice?: (notice: RecorderNotice) => void;
+}
+
+export interface DelayedVisitEntry {
+  readonly item: PendingVisitWorkItem;
+  readonly releaseAtMs: number;
+  readonly initialSpanCount: number;
 }
 
 export interface ScreenDetailTracker {
@@ -127,6 +133,9 @@ export interface ActiveRecording extends DiskSessionTarget {
   pendingWorkHead: number;
   readonly pendingVisitById: Map<number, PendingVisitWorkItem>;
   pendingWorkSpans: number;
+  readonly delayedVisits: Map<number, DelayedVisitEntry>;
+  delayedVisitSpans: number;
+  delayedVisitTimer: ReturnType<typeof setTimeout> | null;
   pendingWorkTimer: ReturnType<typeof setImmediate> | null;
   pendingWorkDraining: boolean;
   readonly pendingWorkWaiters: (() => void)[];
@@ -189,6 +198,9 @@ export function createActiveRecordingState(params: {
     pendingWorkHead: 0,
     pendingVisitById: new Map(),
     pendingWorkSpans: 0,
+    delayedVisits: new Map(),
+    delayedVisitSpans: 0,
+    delayedVisitTimer: null,
     pendingWorkTimer: null,
     pendingWorkDraining: false,
     pendingWorkWaiters: [],

@@ -38,6 +38,7 @@ import { buildVisitBreakdown, clampOffsetMs } from './recordBuilders.ts';
 import {
   DEFAULT_LATE_SPAN_GRACE_MS,
   DEFAULT_MAX_OPEN_VISIT_BUCKETS,
+  MAX_PENDING_WORK_SPANS,
   applyCpuSampleToBucket,
   applyFrameSample,
   applyInflateSample,
@@ -47,10 +48,12 @@ import {
   collectSamplesInRange,
   detachOpenVisitSpans,
   ingestSpansBatch,
+  mergeSpansBySeqId,
   pruneSampleWindows,
   resetBucketAccumulator,
   sweepClosedVisitGrace,
   type LateSpanDropStats,
+  type PendingVisitWorkItem,
 } from './recorderBuffers.ts';
 import {
   DEFAULT_RECORDER_SETTINGS,
@@ -105,10 +108,10 @@ const DEFAULT_STARTUP_SETTLE_MS = 1500;
  * 200,000 pending span references, and an `8 MiB` serialized writer byte cap equal to one session file)
  * processed asynchronously in short `setImmediate` slices so store hooks do not block profiling.
  *
- * Causal spans arriving shortly after visit close (within `lateSpanGraceMs`) are attached if the
- * visit record has not yet been serialized and written; spans arriving after the visit is written,
- * after grace expiry, or after open-bucket eviction (`maxOpenVisitBuckets`) are discarded and
- * tallied in an aggregated `late_spans_dropped` truncation marker.
+ * Visit record building is delayed for `lateSpanGraceMs` (flushed immediately on `flush()` or session
+ * stop) so trailing causal spans from the SDK's next flush attach before the record is serialized and
+ * written. Spans arriving after grace expiry, after open-bucket eviction (`maxOpenVisitBuckets`), or
+ * after an immediate flush are discarded and tallied in an aggregated `late_spans_dropped` marker.
  */
 export class SessionRecorder {
   readonly dir: string;
@@ -296,6 +299,7 @@ export class SessionRecorder {
   async flush(): Promise<void> {
     const recording = this.active;
     if (recording) {
+      this.releaseAllDelayedVisits(recording);
       const sweepDrops = sweepClosedVisitGrace(
         recording.spanState,
         this.now(),
@@ -324,6 +328,7 @@ export class SessionRecorder {
       recording.stopping = true;
       this.unsubscribeSources(recording);
       this.trackPendingWorkFinish(recording);
+      this.releaseAllDelayedVisits(recording);
       this.enqueuePendingStartups(recording);
       recording.pendingWork.push({ kind: 'finalize', status: 'complete' });
       this.processor.schedulePendingWork(recording);
@@ -430,17 +435,110 @@ export class SessionRecorder {
     );
   }
 
+  private markVisitSettled(recording: ActiveRecording, visitId: number): void {
+    if (recording.settledVisitIds.size < this.maxVisits * 2) {
+      recording.settledVisitIds.add(visitId);
+    }
+  }
+
+  private clearDelayedVisitTimer(recording: ActiveRecording): void {
+    if (recording.delayedVisitTimer !== null) {
+      clearTimeout(recording.delayedVisitTimer);
+      recording.delayedVisitTimer = null;
+    }
+  }
+
+  private scheduleDelayedVisitTimer(recording: ActiveRecording): void {
+    this.clearDelayedVisitTimer(recording);
+    if (this.isEventDroppedState(recording) || recording.delayedVisits.size === 0) return;
+
+    let minReleaseAt = Infinity;
+    for (const entry of recording.delayedVisits.values()) {
+      if (entry.releaseAtMs < minReleaseAt) minReleaseAt = entry.releaseAtMs;
+    }
+    if (!Number.isFinite(minReleaseAt)) return;
+
+    const delayMs = Math.max(1, minReleaseAt - this.now());
+    const timer = setTimeout(() => {
+      recording.delayedVisitTimer = null;
+      if (this.isEventDroppedState(recording)) return;
+      this.releaseExpiredDelayedVisits(recording, this.now());
+      this.scheduleDelayedVisitTimer(recording);
+    }, delayMs);
+    timer.unref?.();
+    recording.delayedVisitTimer = timer;
+  }
+
+  private releaseDelayedVisit(recording: ActiveRecording, visitId: number): void {
+    const entry = recording.delayedVisits.get(visitId);
+    if (!entry) return;
+    recording.delayedVisits.delete(visitId);
+    recording.delayedVisitSpans = Math.max(0, recording.delayedVisitSpans - entry.initialSpanCount);
+
+    const lateGraceSpans = recording.spanState.openVisitSpans.get(visitId) ?? [];
+    recording.spanState.openVisitSpans.delete(visitId);
+    recording.spanState.closedVisitGrace.delete(visitId);
+    this.markVisitSettled(recording, visitId);
+    if (lateGraceSpans.length > 0) {
+      entry.item.spans = mergeSpansBySeqId(entry.item.spans, lateGraceSpans);
+    }
+    this.processor.enqueueWork(recording, entry.item);
+  }
+
+  private releaseExpiredDelayedVisits(
+    recording: ActiveRecording,
+    nowMs: number,
+    maxRemaining = this.maxOpenVisitBuckets,
+  ): void {
+    if (recording.delayedVisits.size === 0) return;
+    const expiredIds: number[] = [];
+    for (const [visitId, entry] of recording.delayedVisits) {
+      if (nowMs >= entry.releaseAtMs) {
+        expiredIds.push(visitId);
+      }
+    }
+    for (const visitId of expiredIds) {
+      this.releaseDelayedVisit(recording, visitId);
+    }
+    while (recording.delayedVisits.size > maxRemaining) {
+      const oldestId = recording.delayedVisits.keys().next().value;
+      if (oldestId === undefined) break;
+      this.releaseDelayedVisit(recording, oldestId);
+    }
+  }
+
+  private releaseAllDelayedVisits(recording: ActiveRecording): void {
+    this.clearDelayedVisitTimer(recording);
+    if (recording.delayedVisits.size === 0) return;
+    for (const visitId of [...recording.delayedVisits.keys()]) {
+      this.releaseDelayedVisit(recording, visitId);
+    }
+  }
+
   private onSpansBatch(recording: ActiveRecording, spans: readonly StoredSpan[]): void {
     if (this.isEventDroppedState(recording)) return;
+    const nowMs = this.now();
+    this.releaseExpiredDelayedVisits(recording, nowMs);
+    while (
+      recording.spanState.openVisitSpans.size >= this.maxOpenVisitBuckets &&
+      recording.delayedVisits.size > 0
+    ) {
+      const oldestId = recording.delayedVisits.keys().next().value;
+      if (oldestId === undefined) break;
+      this.releaseDelayedVisit(recording, oldestId);
+    }
     const drops = ingestSpansBatch(
       recording.spanState,
       spans,
-      this.now(),
+      nowMs,
       this.maxOpenVisitBuckets,
       recording.source.visits.currentOpen()?.id,
       recording.settledVisitIds,
     );
     this.reportLateSpanDrops(recording, drops);
+    if (recording.delayedVisits.size > 0 && recording.delayedVisitTimer === null) {
+      this.scheduleDelayedVisitTimer(recording);
+    }
   }
 
   private onCpuSample(recording: ActiveRecording, sample: CpuSample): void {
@@ -482,10 +580,16 @@ export class SessionRecorder {
 
     this.advanceBucketsTo(recording, visit.end);
 
+    const nowMs = this.now();
+    const useGraceDelay = this.lateSpanGraceMs > 0 && this.maxOpenVisitBuckets > 0;
+    if (useGraceDelay) {
+      this.releaseExpiredDelayedVisits(recording, nowMs, Math.max(0, this.maxOpenVisitBuckets - 1));
+    }
+
     const { spans, drops } = detachOpenVisitSpans(
       recording.spanState,
       visit.id,
-      this.now(),
+      nowMs,
       this.lateSpanGraceMs,
       this.maxOpenVisitBuckets,
     );
@@ -496,7 +600,7 @@ export class SessionRecorder {
     const inflates = collectSamplesInRange(recording.samples.inflates, visit.start, visitEnd, false);
     pruneSampleWindows(recording.samples, recording.source.visits.currentOpen()?.start);
 
-    this.processor.enqueueWork(recording, {
+    const visitItem: PendingVisitWorkItem = {
       kind: 'visit',
       visit,
       spans,
@@ -506,14 +610,36 @@ export class SessionRecorder {
       startups: recording.source.startups?.list() ?? [],
       initialMethodStats: recording.source.methodStats?.getByVisitId(visit.id) ?? null,
       storageReadAtEvent: this.effectiveStorageRead(recording),
-    });
+    };
+
+    if (useGraceDelay) {
+      const totalPendingSpans = recording.pendingWorkSpans + recording.delayedVisitSpans;
+      if (totalPendingSpans > 0 && totalPendingSpans + spans.length > MAX_PENDING_WORK_SPANS) {
+        recording.spanState.openVisitSpans.delete(visit.id);
+        recording.spanState.closedVisitGrace.delete(visit.id);
+        this.markVisitSettled(recording, visit.id);
+        this.writer.noteQueueOverflow(recording, clampOffsetMs(visitEnd - recording.header.startedAt));
+        return;
+      }
+      recording.delayedVisits.set(visit.id, {
+        item: visitItem,
+        releaseAtMs: nowMs + this.lateSpanGraceMs,
+        initialSpanCount: spans.length,
+      });
+      recording.delayedVisitSpans += spans.length;
+      this.scheduleDelayedVisitTimer(recording);
+      return;
+    }
+
+    this.processor.enqueueWork(recording, visitItem);
   }
 
   private onMethodStats(recording: ActiveRecording, stats: StoredMethodStats): void {
     if (this.isEventDroppedState(recording)) return;
     if (stats.visitId === null) return;
     const storageReadAtEvent = this.effectiveStorageRead(recording);
-    const pendingVisit = recording.pendingVisitById.get(stats.visitId);
+    const pendingVisit =
+      recording.delayedVisits.get(stats.visitId)?.item ?? recording.pendingVisitById.get(stats.visitId);
     if (pendingVisit) {
       pendingVisit.initialMethodStats = stats;
       pendingVisit.storageReadAtEvent = pendingVisit.storageReadAtEvent && storageReadAtEvent;
@@ -596,9 +722,11 @@ export class SessionRecorder {
     const targetIndex = Math.floor(offset / this.bucketIntervalMs);
     if (recording.bucket.index >= targetIndex) return;
 
+    const nowMs = this.now();
+    this.releaseExpiredDelayedVisits(recording, nowMs);
     const sweepDrops = sweepClosedVisitGrace(
       recording.spanState,
-      this.now(),
+      nowMs,
       this.maxOpenVisitBuckets,
       recording.source.visits.currentOpen()?.id,
     );
@@ -618,6 +746,7 @@ export class SessionRecorder {
   }
 
   private unsubscribeSources(recording: ActiveRecording): void {
+    this.clearDelayedVisitTimer(recording);
     if (recording.bucketTimer) {
       clearInterval(recording.bucketTimer);
       recording.bucketTimer = null;

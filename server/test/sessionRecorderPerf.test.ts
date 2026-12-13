@@ -10,9 +10,12 @@ import {
   parseRecordedSessionObject,
   resolveLatestDetails,
 } from '@lionscope/protocol/reports';
+import { MAX_PENDING_WORK_SPANS } from '../src/reports/recorderBuffers.ts';
 import { SessionRecorder, type RecorderSessionSource } from '../src/reports/sessionRecorder.ts';
 import { ClockAnchorMapper } from '../src/store/clockAnchor.ts';
+import type { ScreenVisitRecord } from '../src/store/screenVisits.ts';
 import { SessionStore } from '../src/store/sessionStore.ts';
+import type { StoredSpan } from '../src/store/spanStore.ts';
 import { runSessionRecorderBenchmark } from './bench/sessionRecorderBench.ts';
 
 const dirs: string[] = [];
@@ -426,11 +429,12 @@ describe('SessionRecorder performance & bounded hot paths', () => {
           {
             id: 1,
             visit: 1,
-            kind: 'custom',
-            name: 'grace_retained_span',
+            kind: 'api',
+            name: 'GET https://api.example.com/v1/grace',
+            lib: 'com.squareup.okhttp3:okhttp',
             thread: 'main',
             startNs: enterAnchor.monoNs,
-            durNs: '5000000',
+            durNs: '25000000',
           },
         ],
       },
@@ -440,11 +444,38 @@ describe('SessionRecorder performance & bounded hot paths', () => {
     expect(recorder.diagnostics().openVisitSpanBuckets).toBe(1);
     expect(recorder.diagnostics().closedGraceEntries).toBe(1);
 
-    // Advance past lateSpanGraceMs and trigger a bucket sweep BEFORE flush/setImmediate runs.
+    // Advance past lateSpanGraceMs and trigger a bucket sweep BEFORE flush/setImmediate runs:
+    // the in-grace span is attached to visit 1 and its buckets are released synchronously.
     h.setClock(startClock + 12_000);
     h.store.append('cpu', { ts: startClock + 12_000, percent: 15, percentSingleCore: 40, threads: 12 });
 
     expect(recorder.diagnostics().closedGraceEntries).toBe(0);
+    expect(recorder.diagnostics().openVisitSpanBuckets).toBe(0);
+
+    // A span arriving after grace expiry is dropped synchronously and tallied once.
+    const afterExpiryAnchor = h.anchorAt(startClock + 12_010);
+    h.setClock(startClock + 12_010);
+    h.store.spans.addBatch(
+      1,
+      {
+        type: 'spans',
+        seq: 2,
+        anchor: afterExpiryAnchor,
+        dropped: 0,
+        spans: [
+          {
+            id: 2,
+            visit: 1,
+            kind: 'custom',
+            name: 'post_expiry_late_span',
+            thread: 'main',
+            startNs: afterExpiryAnchor.monoNs,
+            durNs: '5000000',
+          },
+        ],
+      },
+      h.mapper,
+    );
     expect(recorder.diagnostics().openVisitSpanBuckets).toBe(0);
 
     await recorder.stopRecording();
@@ -452,9 +483,256 @@ describe('SessionRecorder performance & bounded hot paths', () => {
     const parsedJsonl = parseRecordedSessionJsonl(await readFile(path.join(dir, `${id}.jsonl`), 'utf8'));
     expect(parsedJsonl.ok).toBe(true);
     if (!parsedJsonl.ok) throw new Error(parsedJsonl.error);
+    expect(parsedJsonl.value.visits[0]?.breakdown.api?.waitingMs).toBeGreaterThan(0);
     const marker = parsedJsonl.value.truncations.find((t) => t.reason === 'late_spans_dropped');
     expect(marker?.dropped).toBe(1);
   });
+
+  it('delays visit record building through the late-span grace window so spans from the SDK next ~300 ms flush attach', async () => {
+    // (a) Deterministic clock: crossing multiple setImmediate ticks before +300 ms keeps visit open to late spans.
+    const dirA = await makeTempDir();
+    const startClock = 1_765_620_000_000;
+    const h = createHarness(startClock);
+    const recorderA = new SessionRecorder({
+      dir: dirA,
+      now: h.now,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      lateSpanGraceMs: 500,
+    });
+    const idA = recorderA.startRecording(h.source, baseMeta());
+    expect(idA).not.toBeNull();
+
+    const enterAnchor = h.anchorAt(startClock);
+    h.store.appendScreen(startClock, SCREEN_HOME, {
+      visit: 1,
+      linkId: 1,
+      monoNs: enterAnchor.monoNs,
+    });
+    h.setClock(startClock + 100);
+    h.store.closeScreen(startClock + 100, h.anchorAt(startClock + 100).monoNs);
+
+    // Yield across several setImmediate ticks (the old recorder would have built & settled the visit here).
+    for (let i = 0; i < 4; i += 1) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    expect(recorderA.diagnostics().closedGraceEntries).toBe(1);
+
+    // Simulate SDK's next ~300 ms flush delivering a causal API span for visit 1.
+    h.setClock(startClock + 400);
+    h.store.spans.addBatch(
+      1,
+      {
+        type: 'spans',
+        seq: 1,
+        anchor: enterAnchor,
+        dropped: 0,
+        spans: [
+          {
+            id: 1,
+            visit: 1,
+            kind: 'api',
+            name: 'GET https://api.example.com/v1/next-flush',
+            lib: 'com.squareup.okhttp3:okhttp',
+            thread: 'main',
+            startNs: enterAnchor.monoNs,
+            durNs: '45000000',
+          },
+        ],
+      },
+      h.mapper,
+    );
+
+    // Advance clock past grace window and emit a sample to release visit 1 without calling flush().
+    h.setClock(startClock + 700);
+    h.store.append('cpu', { ts: startClock + 700, percent: 18, percentSingleCore: 40, threads: 10 });
+    await vi.waitFor(async () => {
+      const parsed = parseRecordedSessionJsonl(await readFile(path.join(dirA, `${idA}.jsonl`), 'utf8'));
+      expect(parsed.ok && parsed.value.visits.length === 1).toBe(true);
+    });
+    await recorderA.stopRecording();
+
+    const parsedA = parseRecordedSessionJsonl(await readFile(path.join(dirA, `${idA}.jsonl`), 'utf8'));
+    expect(parsedA.ok).toBe(true);
+    if (!parsedA.ok) throw new Error(parsedA.error);
+    expect(parsedA.value.visits).toHaveLength(1);
+    expect(parsedA.value.visits[0]?.breakdown.api?.waitingMs).toBeGreaterThan(0);
+    expect(parsedA.value.details[0]?.labels).toContain('GET api.example.com/v1/next-flush');
+    expect(parsedA.value.truncations.some((t) => t.reason === 'late_spans_dropped')).toBe(false);
+
+    // (b) Real wall-clock grace timer: auto-writes the visit once grace elapses after late arrival.
+    const dirB = await makeTempDir();
+    const realStart = Date.now();
+    const hB = createHarness(realStart);
+    const recorderB = new SessionRecorder({
+      dir: dirB,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      lateSpanGraceMs: 120,
+    });
+    const idB = recorderB.startRecording(hB.source, baseMeta());
+    expect(idB).not.toBeNull();
+
+    const anchorB = hB.anchorAt(realStart);
+    hB.store.appendScreen(realStart, SCREEN_HOME, { visit: 1, linkId: 1, monoNs: anchorB.monoNs });
+    hB.store.closeScreen(realStart + 20, hB.anchorAt(realStart + 20).monoNs);
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    hB.store.spans.addBatch(
+      1,
+      {
+        type: 'spans',
+        seq: 1,
+        anchor: anchorB,
+        dropped: 0,
+        spans: [
+          {
+            id: 2,
+            visit: 1,
+            kind: 'api',
+            name: 'POST https://api.example.com/v1/delayed-timer',
+            lib: 'com.squareup.okhttp3:okhttp',
+            thread: 'main',
+            startNs: anchorB.monoNs,
+            durNs: '30000000',
+          },
+        ],
+      },
+      hB.mapper,
+    );
+
+    await vi.waitFor(async () => {
+      const parsed = parseRecordedSessionJsonl(await readFile(path.join(dirB, `${idB}.jsonl`), 'utf8'));
+      expect(parsed.ok && parsed.value.visits.length === 1).toBe(true);
+    });
+    await recorderB.stopRecording();
+
+    const parsedB = parseRecordedSessionJsonl(await readFile(path.join(dirB, `${idB}.jsonl`), 'utf8'));
+    expect(parsedB.ok).toBe(true);
+    if (!parsedB.ok) throw new Error(parsedB.error);
+    expect(parsedB.value.visits[0]?.breakdown.api?.waitingMs).toBeGreaterThan(0);
+    expect(parsedB.value.truncations.some((t) => t.reason === 'late_spans_dropped')).toBe(false);
+  });
+
+  it('enforces the 200,000 pending-span cap (MAX_PENDING_WORK_SPANS) without exceeding memory bounds', async () => {
+    const startClock = 1_765_620_000_000;
+    const makeSpan = (visitId: number, seqId: number): StoredSpan => ({
+      seqId,
+      id: seqId,
+      sdkVisitId: visitId,
+      visitId,
+      visitAttribution: 'causal',
+      carriedOver: false,
+      confidence: 'measured',
+      kind: 'custom',
+      name: 'work',
+      lib: PKG,
+      thread: 'main',
+      startNs: '1000000000',
+      durNs: '5000000',
+      ts: startClock + visitId * 100,
+      endTs: startClock + visitId * 100 + 5,
+      durationMs: 5,
+      approximate: false,
+      linkId: 1,
+    });
+
+    const runCapScenario = async (lateSpanGraceMs: number) => {
+      const dir = await makeTempDir();
+      let visitClosedListener: ((visit: ScreenVisitRecord) => void) | null = null;
+      let batchListener: ((spans: readonly StoredSpan[]) => void) | null = null;
+      let currentOpen: ScreenVisitRecord | null = null;
+
+      const source: RecorderSessionSource = {
+        packageName: PKG,
+        startedAt: startClock,
+        visits: {
+          subscribeClosed: (listener) => {
+            visitClosedListener = listener;
+            return () => {
+              visitClosedListener = null;
+            };
+          },
+          currentOpen: () => currentOpen,
+        },
+        spans: {
+          forVisit: () => [],
+          subscribeBatch: (listener) => {
+            batchListener = listener;
+            return () => {
+              batchListener = null;
+            };
+          },
+        },
+        subscribeStream: () => () => undefined,
+        currentScreen: () => currentOpen?.screen ?? null,
+      };
+
+      const recorder = new SessionRecorder({
+        dir,
+        now: () => startClock,
+        useBucketTimer: false,
+        startupSettleMs: 0,
+        lateSpanGraceMs,
+        maxQueueEntries: 4_096,
+      });
+      const id = recorder.startRecording(source, baseMeta());
+      expect(id).not.toBeNull();
+
+      let nextSeq = 1;
+      const emitClosedVisit = (visitId: number, spanCount: number) => {
+        const visit: ScreenVisitRecord = {
+          id: visitId,
+          sdkVisitId: visitId,
+          linkId: 1,
+          screen: SCREEN_HOME,
+          start: startClock + visitId * 100,
+          end: startClock + visitId * 100 + 50,
+          startMonoNs: '1000000000',
+          endMonoNs: '1050000000',
+          approximate: false,
+        };
+        currentOpen = { ...visit, end: null, endMonoNs: null };
+        const spans = Array.from({ length: spanCount }, () => makeSpan(visitId, nextSeq++));
+        batchListener?.(spans);
+        currentOpen = null;
+        visitClosedListener?.(visit);
+      };
+
+      // 20 visits x 10,000 spans = exactly MAX_PENDING_WORK_SPANS (200,000) -> accepted with no notice.
+      for (let v = 1; v <= 20; v += 1) {
+        emitClosedVisit(v, 10_000);
+      }
+      expect(MAX_PENDING_WORK_SPANS).toBe(200_000);
+      expect(recorder.status().notice).toBeNull();
+
+      // Visit 21 adds 1 more span (200,001 > MAX_PENDING_WORK_SPANS) -> dropped with queue overflow marker.
+      emitClosedVisit(21, 1);
+      expect(recorder.status().notice?.code).toBe('reports_write_error');
+
+      await recorder.stopRecording();
+
+      const parsedJsonl = parseRecordedSessionJsonl(await readFile(path.join(dir, `${id}.jsonl`), 'utf8'));
+      const parsedMeta = parseRecordedSessionHeader(
+        JSON.parse(await readFile(path.join(dir, `${id}.meta.json`), 'utf8')),
+      );
+      expect(parsedJsonl.ok).toBe(true);
+      expect(parsedMeta.ok).toBe(true);
+      if (!parsedJsonl.ok || !parsedMeta.ok) throw new Error('parse failed');
+
+      const combined = parseRecordedSessionObject({ ...parsedJsonl.value, header: parsedMeta.value });
+      expect(combined.ok).toBe(true);
+      if (!combined.ok) throw new Error(combined.error);
+
+      expect(combined.value.visits).toHaveLength(20);
+      const overflow = combined.value.truncations.find((t) => t.reason === 'write_queue_overflow');
+      expect(overflow).toBeDefined();
+      expect(overflow?.dropped).toBe(1);
+    };
+
+    await runCapScenario(0);
+    await runCapScenario(2_000);
+  }, 15_000);
 
   it('completes the 2,000-visit x 250-span (50% interval) benchmark with zero forVisit scans and bounded transition block', async () => {
     const report = await runSessionRecorderBenchmark({
