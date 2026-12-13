@@ -78,14 +78,20 @@ describe('config', () => {
     const defaults = loadConfig({}, NO_ARGS);
     expect(defaults.recordSessions).toBe(true);
     expect(defaults.recordSessionsOverride).toBeUndefined();
+    expect(defaults.recordSessionsCliOverride).toBeUndefined();
+    expect(defaults.recordSessionsEnvOverride).toBeUndefined();
 
     const envDisabled = loadConfig({ LIONSCOPE_RECORD_SESSIONS: '0' }, NO_ARGS);
     expect(envDisabled.recordSessions).toBe(false);
     expect(envDisabled.recordSessionsOverride).toBe(false);
+    expect(envDisabled.recordSessionsEnvOverride).toBe(false);
+    expect(envDisabled.recordSessionsCliOverride).toBeUndefined();
 
     const envEnabled = loadConfig({ LIONSCOPE_RECORD_SESSIONS: '1' }, NO_ARGS);
     expect(envEnabled.recordSessions).toBe(true);
     expect(envEnabled.recordSessionsOverride).toBe(true);
+    expect(envEnabled.recordSessionsEnvOverride).toBe(true);
+    expect(envEnabled.recordSessionsCliOverride).toBeUndefined();
 
     const cliDisabled = loadConfig(
       { LIONSCOPE_RECORD_SESSIONS: '1' },
@@ -93,6 +99,8 @@ describe('config', () => {
     );
     expect(cliDisabled.recordSessions).toBe(false);
     expect(cliDisabled.recordSessionsOverride).toBe(false);
+    expect(cliDisabled.recordSessionsCliOverride).toBe(false);
+    expect(cliDisabled.recordSessionsEnvOverride).toBe(true);
 
     const cliAllowed = loadConfig(
       { LIONSCOPE_RECORD_SESSIONS: '0' },
@@ -100,9 +108,12 @@ describe('config', () => {
     );
     expect(cliAllowed.recordSessions).toBe(true);
     expect(cliAllowed.recordSessionsOverride).toBe(true);
+    expect(cliAllowed.recordSessionsCliOverride).toBe(true);
+    expect(cliAllowed.recordSessionsEnvOverride).toBe(false);
 
     expect(USAGE).toContain('--disable-session-recording');
     expect(USAGE).toContain('--allow-session-recording');
+    expect(USAGE).toContain('stop a running instance before changing');
     expect(() => parseCliArgs(['--allow-session-recording', '--disable-session-recording'])).toThrow(
       /Conflicting options for session-recording/,
     );

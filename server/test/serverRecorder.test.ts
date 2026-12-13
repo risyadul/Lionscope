@@ -307,4 +307,40 @@ describe('Lionscope server automatic session recording', () => {
     expect(commands).not.toContain(`dumpsys package ${PKG}`);
     expect(commands).not.toContain('dumpsys connectivity');
   });
+
+  it('keeps profiling operational when sessionRecorder hooks throw', async () => {
+    const { dist, reportsDir } = setupDirs();
+    const commands: string[] = [];
+    server = createLionscopeServer({
+      port: 0,
+      devicePort: 0,
+      adb: makeFakeServerAdb(commands),
+      emulatorHost: noEmulatorHost(),
+      dashboardDir: dist,
+      reportsDir,
+      devicePollMs: 50,
+      sessionIntervals: { cpuMs: 50, framesMs: 50, memoryMs: 50, logFlushMs: 20 },
+    });
+    vi.spyOn(server.sessionRecorder, 'startRecording').mockImplementation(() => {
+      throw new Error('recorder boom');
+    });
+    const { port } = await server.listen();
+
+    const ws = await Client.open(port);
+    clients.push(ws);
+    await ws.waitFor('devices', (m) => m.devices.some((d) => d.serial === 'emulator-5554'));
+
+    ws.send({ type: 'startSession', serial: 'emulator-5554', packageName: PKG });
+    await ws.waitFor('session', (m) => m.session.status === 'running');
+
+    expect(statusData(agentCtx(server)).reports).toEqual({
+      enabled: true,
+      recording: false,
+      activeSessionId: null,
+      notice: null,
+    });
+
+    ws.send({ type: 'stopSession' });
+    await ws.next('session', (m) => m.session.status === 'idle');
+  });
 });

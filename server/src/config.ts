@@ -40,6 +40,10 @@ export interface LionscopeConfig {
   allowStorageWrite: boolean;
   /** `--disable-session-recording` / `--allow-session-recording`: record every profiling session automatically. */
   recordSessions: boolean;
+  /** Explicit session-recording override from CLI flags (`--disable-session-recording` / `--allow-session-recording`). */
+  recordSessionsCliOverride?: boolean;
+  /** Explicit session-recording override from `LIONSCOPE_RECORD_SESSIONS=0|1`. */
+  recordSessionsEnvOverride?: boolean;
   /** Explicit session-recording override from CLI flag or `LIONSCOPE_RECORD_SESSIONS`, if any. */
   recordSessionsOverride?: boolean;
 }
@@ -102,7 +106,7 @@ Options:
   --allow-device-control / --allow-network-bodies / --allow-storage-read / --allow-storage-write
                             Re-enable a permission. Flags also update an already running server.
   --disable-session-recording / --allow-session-recording
-                            Disable or re-enable automatic JSONL session recording (enabled by default; saved per port).
+                            Disable or re-enable automatic JSONL session recording (enabled by default; saved per port; stop a running instance before changing)
   -h, --help            Show this help
   -v, --version         Print the version
 `;
@@ -221,12 +225,13 @@ export function loadConfig(
 ): LionscopeConfig {
   const overrides = permissionOverrides(args);
   const permissions = mergePermissions(DEFAULT_PERMISSIONS, overrides);
-  let recordSessionsOverride: boolean | undefined;
-  if (args.allowSessionRecording || args.disableSessionRecording) {
-    recordSessionsOverride = !args.disableSessionRecording;
-  } else if (env.LIONSCOPE_RECORD_SESSIONS === '0' || env.LIONSCOPE_RECORD_SESSIONS === '1') {
-    recordSessionsOverride = env.LIONSCOPE_RECORD_SESSIONS === '1';
-  }
+  const recordSessionsCliOverride =
+    args.allowSessionRecording || args.disableSessionRecording ? !args.disableSessionRecording : undefined;
+  const recordSessionsEnvOverride =
+    env.LIONSCOPE_RECORD_SESSIONS === '0' || env.LIONSCOPE_RECORD_SESSIONS === '1'
+      ? env.LIONSCOPE_RECORD_SESSIONS === '1'
+      : undefined;
+  const recordSessionsOverride = recordSessionsCliOverride ?? recordSessionsEnvOverride;
   return {
     permissionOverrides: overrides,
     host: HOST,
@@ -242,6 +247,8 @@ export function loadConfig(
     allowStorageRead: permissions.storageRead,
     allowStorageWrite: permissions.storageWrite,
     recordSessions: recordSessionsOverride ?? true,
+    ...(recordSessionsCliOverride !== undefined ? { recordSessionsCliOverride } : {}),
+    ...(recordSessionsEnvOverride !== undefined ? { recordSessionsEnvOverride } : {}),
     ...(recordSessionsOverride !== undefined ? { recordSessionsOverride } : {}),
   };
 }

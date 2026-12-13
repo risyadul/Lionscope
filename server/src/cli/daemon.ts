@@ -33,6 +33,7 @@ const stateSchema = z.object({
     allowNetworkBodies: z.boolean(),
     allowStorageRead: z.boolean(),
     allowStorageWrite: z.boolean(),
+    recordSessions: z.boolean().optional(),
     adb: z.string().optional(),
     devicePort: z.number().int(),
   }),
@@ -111,6 +112,16 @@ async function checkRequestedOptions(state: DaemonState, args: CliArgs): Promise
   }
   const patch = permissionOverrides(args);
   if (Object.keys(patch).length) await requestPermissions(state.port, patch);
+  const requestedRecording = args.disableSessionRecording
+    ? false
+    : args.allowSessionRecording
+      ? true
+      : undefined;
+  if (requestedRecording !== undefined && state.options.recordSessions !== requestedRecording) {
+    throw new Error(
+      'The running instance has a different session-recording setting. Stop it before changing session recording.',
+    );
+  }
 }
 
 export async function startBackground(
@@ -140,7 +151,13 @@ export async function startBackground(
         }
         await delay(100);
       }
-      if (args.devicePort !== undefined || args.adb !== undefined || args.dev) {
+      if (
+        args.devicePort !== undefined ||
+        args.adb !== undefined ||
+        args.dev ||
+        args.disableSessionRecording ||
+        args.allowSessionRecording
+      ) {
         throw new Error(
           'A Lionscope instance started elsewhere already uses this port. Its startup options were not changed.',
         );
@@ -262,6 +279,7 @@ export async function runDaemonChild(argv: readonly string[]): Promise<void> {
       allowNetworkBodies: server.permissions.value.networkBodies,
       allowStorageRead: server.permissions.value.storageRead,
       allowStorageWrite: server.permissions.value.storageWrite,
+      recordSessions: server.recorderSettings.value.enabled,
       adb: config.adb,
       devicePort: config.devicePort,
     },
@@ -396,8 +414,12 @@ export async function runLifecycle(command: 'stop' | 'status' | 'logs', argv: st
           }
         : state.options;
       printRunning(state);
+      const recordingLine =
+        current.recordSessions !== undefined
+          ? `Session recording: ${current.recordSessions ? 'on' : 'off'}\n`
+          : '';
       process.stdout.write(
-        `Started: ${state.startedAt}\nVersion: ${state.version}\nSDK port: ${state.devicePort ?? 'unavailable'}\nDevice control: ${current.allowDeviceControl ? 'on' : 'off'}\nNetwork bodies: ${current.allowNetworkBodies ? 'on' : 'off'}\nStorage: ${current.allowStorageRead ? (current.allowStorageWrite ? 'read/write' : 'read only') : 'off'}\n`,
+        `Started: ${state.startedAt}\nVersion: ${state.version}\nSDK port: ${state.devicePort ?? 'unavailable'}\nDevice control: ${current.allowDeviceControl ? 'on' : 'off'}\nNetwork bodies: ${current.allowNetworkBodies ? 'on' : 'off'}\nStorage: ${current.allowStorageRead ? (current.allowStorageWrite ? 'read/write' : 'read only') : 'off'}\n${recordingLine}`,
       );
       return;
     }

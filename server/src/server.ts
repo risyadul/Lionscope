@@ -262,17 +262,21 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
           const key = JSON.stringify([sdk.sdkVersion, sdkOptions, refreshRateHz, sdkApiLevel]);
           if (key !== lastSdkMetaKey) {
             lastSdkMetaKey = key;
-            sessionRecorder.updateMetadata({
-              app: { sdkVersion: sdk.sdkVersion, sdkOptions },
-              ...(refreshRateHz !== null || sdkApiLevel !== null
-                ? {
-                    device: {
-                      ...(refreshRateHz !== null ? { refreshRateHz } : {}),
-                      ...(sdkApiLevel !== null ? { apiLevel: sdkApiLevel } : {}),
-                    },
-                  }
-                : {}),
-            });
+            try {
+              sessionRecorder.updateMetadata({
+                app: { sdkVersion: sdk.sdkVersion, sdkOptions },
+                ...(refreshRateHz !== null || sdkApiLevel !== null
+                  ? {
+                      device: {
+                        ...(refreshRateHz !== null ? { refreshRateHz } : {}),
+                        ...(sdkApiLevel !== null ? { apiLevel: sdkApiLevel } : {}),
+                      },
+                    }
+                  : {}),
+              });
+            } catch (error: unknown) {
+              log.warn(`Session recorder metadata update failed: ${errorMessage(error)}`);
+            }
           }
         }
       }
@@ -283,7 +287,11 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
         message.mocks.rules.some((rule) => rule.enabled)
       ) {
         sessionMocksActive = true;
-        sessionRecorder.updateMetadata({ network: { mocksActive: true } });
+        try {
+          sessionRecorder.updateMetadata({ network: { mocksActive: true } });
+        } catch (error: unknown) {
+          log.warn(`Session recorder mock metadata update failed: ${errorMessage(error)}`);
+        }
       }
       gateway?.broadcast(message);
     },
@@ -300,52 +308,63 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       activeRecordedSession = session;
       lastSdkMetaKey = null;
       sessionMocksActive = session.networkMocks.rules.some((rule) => rule.enabled);
-      const device = manager.getDevices().find((candidate) => candidate.serial === session.serial);
-      const emulatorInfo = emulators.getEmulators().find((candidate) => candidate.serial === session.serial);
-      const facts = session.deviceFacts;
-      const recordedId = sessionRecorder.startRecording(session.recorderSource(), {
-        app: { packageName: session.packageName },
-        device: {
-          model: device?.model ?? null,
-          apiLevel: facts.apiLevel,
-          emulator: isEmulatorSerial(session.serial),
-          renderer: emulatorInfo?.renderer ?? null,
-          refreshRateHz: session.sdkRefreshRateHz,
-          cores: facts.coresMeasured ? facts.cores : null,
-        },
-        network: { mocksActive: sessionMocksActive },
-      });
-      if (recordedId !== null) {
-        const abort = new AbortController();
-        activeProbeAbort = abort;
-        void runMetadataProbe(options.adb, session.serial, session.packageName, {
-          signal: abort.signal,
-        })
-          .then((meta) => {
-            if (activeRecordedSession !== session || abort.signal.aborted) return;
-            sessionRecorder.updateMetadata({
-              app: {
-                versionName: meta.versionName,
-                versionCode: meta.versionCode,
-                debuggable: meta.debuggable,
-              },
-              network: { type: meta.networkType },
-            });
+      try {
+        const device = manager.getDevices().find((candidate) => candidate.serial === session.serial);
+        const emulatorInfo = emulators
+          .getEmulators()
+          .find((candidate) => candidate.serial === session.serial);
+        const facts = session.deviceFacts;
+        const recordedId = sessionRecorder.startRecording(session.recorderSource(), {
+          app: { packageName: session.packageName },
+          device: {
+            model: device?.model ?? null,
+            apiLevel: facts.apiLevel,
+            emulator: isEmulatorSerial(session.serial),
+            renderer: emulatorInfo?.renderer ?? null,
+            refreshRateHz: session.sdkRefreshRateHz,
+            cores: facts.coresMeasured ? facts.cores : null,
+          },
+          network: { mocksActive: sessionMocksActive },
+        });
+        if (recordedId !== null) {
+          const abort = new AbortController();
+          activeProbeAbort = abort;
+          void runMetadataProbe(options.adb, session.serial, session.packageName, {
+            signal: abort.signal,
           })
-          .catch((error: unknown) => {
-            log.warn(`App metadata probe failed: ${errorMessage(error)}`);
-          });
+            .then((meta) => {
+              if (activeRecordedSession !== session || abort.signal.aborted) return;
+              sessionRecorder.updateMetadata({
+                app: {
+                  versionName: meta.versionName,
+                  versionCode: meta.versionCode,
+                  debuggable: meta.debuggable,
+                },
+                network: { type: meta.networkType },
+              });
+            })
+            .catch((error: unknown) => {
+              log.warn(`App metadata probe failed: ${errorMessage(error)}`);
+            });
+        }
+      } catch (error: unknown) {
+        activeRecordedSession = null;
+        log.warn(`Session recorder start failed: ${errorMessage(error)}`);
       }
     },
     onSessionReady: (session) => {
       if (activeRecordedSession !== session) return;
-      const facts = session.deviceFacts;
-      sessionRecorder.updateMetadata({
-        device: {
-          apiLevel: facts.apiLevel,
-          cores: facts.coresMeasured ? facts.cores : null,
-        },
-      });
+      try {
+        const facts = session.deviceFacts;
+        sessionRecorder.updateMetadata({
+          device: {
+            apiLevel: facts.apiLevel,
+            cores: facts.coresMeasured ? facts.cores : null,
+          },
+        });
+      } catch (error: unknown) {
+        log.warn(`Session recorder ready update failed: ${errorMessage(error)}`);
+      }
     },
     onSessionStopped: (session) => {
       if (activeRecordedSession !== session) return;
@@ -354,7 +373,13 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       activeRecordedSession = null;
       lastSdkMetaKey = null;
       sessionMocksActive = false;
-      void sessionRecorder.stopRecording();
+      try {
+        void sessionRecorder.stopRecording().catch((error: unknown) => {
+          log.warn(`Session recorder stop failed: ${errorMessage(error)}`);
+        });
+      } catch (error: unknown) {
+        log.warn(`Session recorder stop failed: ${errorMessage(error)}`);
+      }
     },
   });
   const storage: StorageService = new StorageService({

@@ -73,7 +73,7 @@ export async function startLionscope(
       recSettings = recorderSettings(address.port);
     }
     if (Object.keys(config.permissionOverrides ?? {}).length) await settings.save(permissions);
-    if (config.recordSessionsOverride !== undefined) await recSettings.save({ enabled: recordSessions });
+    if (config.recordSessionsCliOverride !== undefined) await recSettings.save({ enabled: recordSessions });
     log.info(`Lionscope running at http://localhost:${address.port}`);
     if (server.deviceAddress) log.info(`SDK gateway on ${config.host}:${server.deviceAddress.port}`);
     if (config.dev)
