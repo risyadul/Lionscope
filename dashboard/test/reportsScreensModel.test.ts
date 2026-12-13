@@ -67,9 +67,20 @@ describe('Reports Screens table mapping', () => {
     expect(help.sparkline.every((bar) => bar.value === 0)).toBe(true);
   });
 
-  it('summarises screen counts and slow verdicts', () => {
+  it('summarises verdicts for screens with a ready time and counts the rest separately', () => {
     expect(buildScreensSummary(analysis)).toBe(
-      '4 screens and actions · 1 slow, 1 a bit slow · median of all visits in this session',
+      '4 screens and actions · 1 slow, 1 a bit slow, 1 OK · 1 without a time to ready · median of visits with a time to ready',
+    );
+  });
+
+  it('gives no reassuring verdict when no screen has a time to ready', () => {
+    const helpOnly = analyzeRecordedSession({
+      ...session,
+      visits: session.visits.filter((v) => v.screenKey === HELP_KEY),
+      details: [],
+    });
+    expect(buildScreensSummary(helpOnly)).toBe(
+      '1 screen or action · no time to ready recorded yet, so no status',
     );
   });
 });

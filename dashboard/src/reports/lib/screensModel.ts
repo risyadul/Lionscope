@@ -124,17 +124,30 @@ export function buildScreensTableRows(analysis: SessionReportAnalysis): ScreensT
   });
 }
 
-/** Summary line next to the Screens heading (`7 screens and actions · 3 slow, 1 a bit slow`). */
+/**
+ * Summary line next to the Screens heading. Verdict counts cover only screens with a ready time; screens
+ * without one are counted separately, and no verdict is given when none qualify.
+ */
 export function buildScreensSummary(analysis: SessionReportAnalysis): string {
   const total = analysis.screens.length;
-  const slow = analysis.screens.filter((screen) => screen.status === 'slow').length;
-  const mid = analysis.screens.filter((screen) => screen.status === 'a_bit_slow').length;
+  const count = (status: ReportStatus) =>
+    analysis.screens.filter((screen) => screen.status === status).length;
+  const unavailable = count('unavailable');
+  const rated = total - unavailable;
   const head = `${total} ${total === 1 ? 'screen or action' : 'screens and actions'}`;
-  const parts: string[] = [];
-  if (slow > 0) parts.push(`${slow} slow`);
-  if (mid > 0) parts.push(`${mid} a bit slow`);
-  const verdict = parts.length > 0 ? parts.join(', ') : 'none slow';
-  return `${head} · ${verdict} · median of all visits in this session`;
+  if (rated === 0) {
+    return `${head} · no time to ready recorded yet, so no status`;
+  }
+  const verdict = [
+    [count('slow'), 'slow'],
+    [count('a_bit_slow'), 'a bit slow'],
+    [count('ok'), 'OK'],
+  ]
+    .filter(([n]) => (n as number) > 0)
+    .map(([n, label]) => `${n} ${label}`)
+    .join(', ');
+  const missing = unavailable > 0 ? ` · ${unavailable} without a time to ready` : '';
+  return `${head} · ${verdict}${missing} · median of visits with a time to ready`;
 }
 
 export interface SelectedScreenResolution {

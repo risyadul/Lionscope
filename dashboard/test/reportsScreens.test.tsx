@@ -111,7 +111,9 @@ describe('Reports Screens view', () => {
 
     await screen.findByRole('region', { name: 'Screens and actions in this session' });
     expect(bodyRowLabels()).toEqual(analysis.screens.map((s) => s.label));
-    expect(screen.getByText(/^4 screens and actions · 1 slow, 1 a bit slow/)).toBeTruthy();
+    expect(
+      screen.getByText(/^4 screens and actions · 1 slow, 1 a bit slow, 1 OK · 1 without a time to ready/),
+    ).toBeTruthy();
 
     const orders = analysis.screens.find((s) => s.screenKey === ORDERS_KEY)!;
     expect(screen.getByRole('heading', { level: 2, name: 'Orders' })).toBeTruthy();

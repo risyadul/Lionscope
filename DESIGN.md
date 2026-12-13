@@ -122,7 +122,8 @@ because navigation, the emulator and a row editor are visible together.
   coarse pointers.
 - **Reports Screens (`/reports?menu=screens`, R7):** renders only R2 `analyzeRecordedSession` output and R4 visit
   detail: a sortable `DataTable` (screen or action, median, slowest, visits, status chip, per-visit `Sparkline`
-  coloured by each visit's R2 status, biggest time cost) that scrolls inside its panel on phones; the selected row
+  coloured by each visit's R2 status, biggest time cost) that scrolls inside its panel on phones, under a summary that gives verdict counts only for
+  screens with a time to ready, counts the rest separately and gives no status when none has one; the selected row
   lives in `?screen=` and survives reload, with an unknown key falling back to the slowest screen and a notice. Screens analyses the whole session, so the header time-range picker is disabled there and reads Whole session (with the reason in its label and tooltip) while Overview keeps its own choice. Below
   it: median/slowest/fastest/biggest-step tiles, a `Waterfall` of R2 average-per-visit waiting categories laid back to
   back (largest first, with a note that the order within a visit is not recorded) plus hatched work off the waiting path and a
