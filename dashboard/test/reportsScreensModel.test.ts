@@ -11,6 +11,7 @@ import {
   describeMissingTimeToReady,
   describeSingleVisit,
   resolveSelectedScreen,
+  sampleVisitIndicesKeepingExtremes,
 } from '../src/reports/lib/screensModel.ts';
 import { buildDetailTiles, buildVisitDetailModel } from '../src/reports/lib/visitDetailModel.ts';
 import {
@@ -56,6 +57,39 @@ describe('Reports Screens table mapping', () => {
     expect(orders.sparklineAriaLabel).toBe(
       `Time to ready for each of 3 visits: ${points.map((p) => formatMsPlain(p.timeToReadyMs)).join(', ')}`,
     );
+  });
+
+  it('keeps the 25th visit outlier in a sampled sparkline and discloses the sampling', () => {
+    const base = session.visits.find((v) => v.screenKey === PROFILE_KEY)!;
+    const visits = Array.from({ length: 25 }, (_, i) => ({
+      ...base,
+      visitId: 100 + i,
+      enterMs: 10_000 + i * 1_000,
+      exitMs: 10_500 + i * 1_000,
+      timeToReadyMs: i === 24 ? 5_000 : 100,
+    }));
+    const many = analyzeRecordedSession({ ...session, visits, details: [] });
+    const row = buildScreensTableRows(many)[0]!;
+    expect(row.slowestText).toBe('5.00 s');
+    expect(row.sparkline).toHaveLength(24);
+    expect(row.sparkline.at(-1)).toMatchObject({ value: 5_000, tone: 'slow' });
+    expect(row.sparkline.at(-1)!.label).toBe('Visit 25: 5.00 s (Slow)');
+    expect(row.sparklineNote).toBe('24 of 25 visits · slowest and fastest kept');
+    expect(row.sparklineAriaLabel).toBe(
+      'Time to ready for 25 visits; 24 shown, including the slowest 5.00 s and the fastest 100 ms',
+    );
+  });
+
+  it('samples evenly while always keeping the slowest and fastest visit', () => {
+    const points = Array.from({ length: 50 }, (_, i) => ({ timeToReadyMs: 500 + i }));
+    points[17] = { timeToReadyMs: 9_000 };
+    points[33] = { timeToReadyMs: 10 };
+    const picked = sampleVisitIndicesKeepingExtremes(points, 24);
+    expect(picked).toHaveLength(24);
+    expect(picked).toContain(17);
+    expect(picked).toContain(33);
+    expect([...picked].sort((a, b) => a - b)).toEqual(picked);
+    expect(sampleVisitIndicesKeepingExtremes(points.slice(0, 3), 24)).toEqual([0, 1, 2]);
   });
 
   it('leaves medians undefined for screens without a time to ready so sorting puts them last', () => {

@@ -130,3 +130,15 @@
 .r-screens-table-panel .r-status-chip {
   white-space: nowrap;
 }
+
+.r-screens-spark {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.r-screens-spark-note {
+  font-size: 11px;
+  color: var(--r-muted);
+  white-space: nowrap;
+}

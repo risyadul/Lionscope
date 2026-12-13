@@ -63,12 +63,19 @@ const SCREEN_COLUMNS = rowHelper.columns([
     id: 'sparkline',
     header: 'Each visit',
     cell: (info) => (
-      <Sparkline
-        bars={info.row.original.sparkline}
-        ariaLabel={info.row.original.sparklineAriaLabel}
-        barWidth={5}
-        gap={2}
-      />
+      <span className="r-screens-spark">
+        <Sparkline
+          bars={info.row.original.sparkline}
+          ariaLabel={info.row.original.sparklineAriaLabel}
+          barWidth={5}
+          gap={2}
+        />
+        {info.row.original.sparklineNote && (
+          <span className="r-screens-spark-note" aria-hidden="true">
+            {info.row.original.sparklineNote}
+          </span>
+        )}
+      </span>
     ),
   }),
   rowHelper.accessor('biggestMs', {

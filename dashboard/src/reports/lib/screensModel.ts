@@ -21,7 +21,7 @@ import {
   type StatTileTone,
   type WaterfallSegment,
 } from '../ui/index.ts';
-import { capSparklineBars, splitFormattedMetric } from './overviewModel.ts';
+import { splitFormattedMetric } from './overviewModel.ts';
 
 const MAX_TABLE_SPARKLINE_BARS = 24;
 
@@ -46,6 +46,8 @@ export interface ScreensTableRow {
   slowestText: string;
   sparkline: SparklineBar[];
   sparklineAriaLabel: string;
+  /** Visible note when not every visit fits, e.g. `24 of 25 visits · slowest and fastest kept`. */
+  sparklineNote: string | null;
   biggestText: string;
   biggestMs: number | undefined;
 }
@@ -93,6 +95,38 @@ function buildVisitSparkline(points: readonly VisitTimelinePoint[]): SparklineBa
   }));
 }
 
+/**
+ * Picks at most `max` visit indices in visit order: evenly spaced, but always including the slowest and
+ * fastest visit with a time to ready so an outlier never disappears from the sparkline.
+ */
+export function sampleVisitIndicesKeepingExtremes(
+  points: readonly Pick<VisitTimelinePoint, 'timeToReadyMs'>[],
+  max: number,
+): number[] {
+  const n = points.length;
+  if (n <= max) return points.map((_, index) => index);
+  let slowest = -1;
+  let fastest = -1;
+  points.forEach((point, index) => {
+    const ms = point.timeToReadyMs;
+    if (ms === null) return;
+    if (slowest < 0 || ms > points[slowest]!.timeToReadyMs!) slowest = index;
+    if (fastest < 0 || ms < points[fastest]!.timeToReadyMs!) fastest = index;
+  });
+  const picked = Array.from({ length: max }, (_, i) => Math.floor((i * n) / max));
+  const extremes = [...new Set([slowest, fastest].filter((index) => index >= 0))];
+  for (const extreme of extremes) {
+    if (picked.includes(extreme)) continue;
+    let replaceAt = -1;
+    picked.forEach((index, at) => {
+      if (extremes.includes(index)) return;
+      if (replaceAt < 0 || Math.abs(index - extreme) < Math.abs(picked[replaceAt]! - extreme)) replaceAt = at;
+    });
+    if (replaceAt >= 0) picked[replaceAt] = extreme;
+  }
+  return [...new Set(picked)].sort((a, b) => a - b);
+}
+
 function formatBiggestCost(screen: ScreenAnalysis): string {
   const cost = screen.biggestTimeCost;
   if (!cost) return screen.biggestTimeCostLabel;
@@ -103,8 +137,13 @@ function formatBiggestCost(screen: ScreenAnalysis): string {
 export function buildScreensTableRows(analysis: SessionReportAnalysis): ScreensTableRow[] {
   return analysis.screens.map((screen) => {
     const points = screenVisitPoints(analysis, screen.screenKey);
-    const sparkline = capSparklineBars(buildVisitSparkline(points), MAX_TABLE_SPARKLINE_BARS);
+    const allBars = buildVisitSparkline(points);
+    const shown = sampleVisitIndicesKeepingExtremes(points, MAX_TABLE_SPARKLINE_BARS);
+    const sampled = shown.length < points.length;
     const readyValues = points.map((point) => formatMsPlain(point.timeToReadyMs));
+    const sparklineAriaLabel = sampled
+      ? `Time to ready for ${points.length} visits; ${shown.length} shown, including the slowest ${formatMsPlain(screen.slowestTimeToReadyMs)} and the fastest ${formatMsPlain(screen.fastestTimeToReadyMs)}`
+      : `Time to ready for each of ${points.length} ${visitWord(points.length)}: ${readyValues.join(', ')}`;
     return {
       screenKey: screen.screenKey,
       label: screen.label,
@@ -116,8 +155,9 @@ export function buildScreensTableRows(analysis: SessionReportAnalysis): ScreensT
       statusRank: STATUS_SORT_RANK[screen.status],
       medianText: formatMsPlain(screen.medianTimeToReadyMs),
       slowestText: formatMsPlain(screen.slowestTimeToReadyMs),
-      sparkline,
-      sparklineAriaLabel: `Time to ready for each of ${points.length} ${visitWord(points.length)}: ${readyValues.join(', ')}`,
+      sparkline: shown.map((index) => allBars[index]!),
+      sparklineAriaLabel,
+      sparklineNote: sampled ? `${shown.length} of ${points.length} visits · slowest and fastest kept` : null,
       biggestText: formatBiggestCost(screen),
       biggestMs: screen.biggestTimeCost?.meanWaitingMs ?? undefined,
     };
