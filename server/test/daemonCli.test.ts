@@ -213,4 +213,63 @@ describe('background CLI lifecycle', () => {
     await expect.poll(async () => (await probeServer(port, 200)).kind, { timeout: 15_000 }).toBe('none');
     await expect(readFile(path.join(directory, `${port}.json`))).rejects.toMatchObject({ code: 'ENOENT' });
   }, 60_000);
+
+  it('rejects changing session recording flags while a daemon is running and keeps env overrides single-run', async () => {
+    expect((await command()).code).toBe(0);
+    const runningStatus = await command(['status']);
+    expect(runningStatus.code).toBe(0);
+    expect(runningStatus.stdout).toContain('Session recording: on');
+
+    const conflictDisable = await command(['--disable-session-recording']);
+    expect(conflictDisable.code).toBe(1);
+    expect(conflictDisable.stderr).toContain('Stop it before changing session recording');
+
+    const mixedConflict = await command(['--disable-storage-write', '--disable-session-recording']);
+    expect(mixedConflict.code).toBe(1);
+    expect(mixedConflict.stderr).toContain('Stop it before changing session recording');
+    expect((await command(['status'])).stdout).toContain('Storage: read/write');
+
+    expect((await command(['stop'])).code).toBe(0);
+    await expect.poll(async () => (await probeServer(port, 200)).kind, { timeout: 15_000 }).toBe('none');
+
+    expect((await command(['--disable-session-recording'])).code).toBe(0);
+    const recorderPath = path.join(directory, `${port}.recorder.json`);
+    const savedDisabled = JSON.parse(await readFile(recorderPath, 'utf8')) as { enabled?: boolean };
+    expect(savedDisabled.enabled).toBe(false);
+
+    const offStatus = await command(['status']);
+    expect(offStatus.code).toBe(0);
+    expect(offStatus.stdout).toContain('Session recording: off');
+
+    expect((await command(['--disable-session-recording'])).code).toBe(0);
+    const conflictAllow = await command(['--allow-session-recording']);
+    expect(conflictAllow.code).toBe(1);
+    expect(conflictAllow.stderr).toContain('Stop it before changing session recording');
+
+    expect((await command(['stop'])).code).toBe(0);
+    await expect.poll(async () => (await probeServer(port, 200)).kind, { timeout: 15_000 }).toBe('none');
+
+    expect((await command(['--allow-session-recording'])).code).toBe(0);
+    const savedAllowed = JSON.parse(await readFile(recorderPath, 'utf8')) as { enabled?: boolean };
+    expect(savedAllowed.enabled).toBe(true);
+
+    expect((await command(['stop'])).code).toBe(0);
+    await expect.poll(async () => (await probeServer(port, 200)).kind, { timeout: 15_000 }).toBe('none');
+
+    env.LIONSCOPE_RECORD_SESSIONS = '0';
+    try {
+      expect((await command()).code).toBe(0);
+      const envOffStatus = await command(['status']);
+      expect(envOffStatus.code).toBe(0);
+      expect(envOffStatus.stdout).toContain('Session recording: off');
+    } finally {
+      delete env.LIONSCOPE_RECORD_SESSIONS;
+    }
+
+    const stillSavedAllowed = JSON.parse(await readFile(recorderPath, 'utf8')) as { enabled?: boolean };
+    expect(stillSavedAllowed.enabled).toBe(true);
+
+    expect((await command(['stop'])).code).toBe(0);
+    await expect.poll(async () => (await probeServer(port, 200)).kind, { timeout: 15_000 }).toBe('none');
+  }, 60_000);
 });

@@ -106,6 +106,7 @@ export function statusData(ctx: AgentContext) {
     sdk: sdkView(session),
     network: networkView(ctx, session),
     markers: markersView(ctx.sessions.getMarkers()),
+    ...(ctx.sessionRecorder ? { reports: ctx.sessionRecorder.status() } : {}),
   };
 }
 

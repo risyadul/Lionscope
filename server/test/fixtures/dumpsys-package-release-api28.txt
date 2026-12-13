@@ -1,0 +1,16 @@
+Packages:
+  Package [com.example.shop] (9912ab):
+    userId=10123
+    versionCode=10203 minSdk=23 targetSdk=28
+    versionName=1.2.3
+    pkgFlags=[ HAS_CODE ALLOW_BACKUP ]
+    privateFlags=[ PRIVATE_FLAG_ACTIVITIES_RESIZE_MODE_RESIZEABLE ]
+    requested permissions:
+      android.permission.INTERNET
+      flags=[ DEBUGGABLE ]
+
+  Package [com.example.other] (aa44ff):
+    userId=10124
+    versionCode=500 minSdk=23 targetSdk=28
+    versionName=5.0.0-debug
+    flags=[ DEBUGGABLE HAS_CODE ]
