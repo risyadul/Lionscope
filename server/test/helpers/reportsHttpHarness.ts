@@ -153,6 +153,9 @@ export function writeSession(dir: string, session: RecordedSessionV1): void {
   });
 }
 
+export type ChunkedOversizeResult =
+  { kind: 'response'; response: RawResponse } | { kind: 'reset'; code: 'ECONNRESET' | 'EPIPE' };
+
 export function sendBodyRequest(
   port: number,
   rawPath: string,
@@ -162,15 +165,31 @@ export function sendBodyRequest(
   ignoreWriteReset = false,
 ): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (response: RawResponse) => {
+      if (settled) return;
+      settled = true;
+      resolve(response);
+    };
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
     const req = request({ host: '127.0.0.1', port, path: rawPath, method, headers }, (res) => {
       let chunks = '';
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => (chunks += chunk));
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: chunks }));
+      res.on('end', () => finish({ status: res.statusCode ?? 0, headers: res.headers, body: chunks }));
+      res.on('close', () => {
+        if (res.statusCode !== undefined) {
+          finish({ status: res.statusCode, headers: res.headers, body: chunks });
+        }
+      });
     });
     req.on('error', (error: NodeJS.ErrnoException) => {
       if (ignoreWriteReset && (error.code === 'ECONNRESET' || error.code === 'EPIPE')) return;
-      reject(error);
+      fail(error);
     });
     if (body !== undefined) req.write(body);
     req.end();
@@ -181,9 +200,13 @@ export function sendChunkedOversize(
   port: number,
   rawPath: string,
   headers: Record<string, string>,
-): Promise<RawResponse> {
+): Promise<ChunkedOversizeResult> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let receivedResponse = false;
+    let stopWriting = false;
+    let lastResetCode: 'ECONNRESET' | 'EPIPE' | null = null;
+
     const req = request(
       {
         host: '127.0.0.1',
@@ -193,29 +216,81 @@ export function sendChunkedOversize(
         headers: { ...headers, 'Transfer-Encoding': 'chunked' },
       },
       (res) => {
+        receivedResponse = true;
+        stopWriting = true;
         let body = '';
         res.setEncoding('utf8');
         res.on('data', (chunk: string) => (body += chunk));
         res.on('end', () => {
+          finish({ kind: 'response', response: { status: res.statusCode ?? 0, headers: res.headers, body } });
+        });
+        res.on('error', (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ECONNRESET' || error.code === 'EPIPE') {
+            if (res.statusCode !== undefined) {
+              finish({ kind: 'response', response: { status: res.statusCode, headers: res.headers, body } });
+            } else {
+              finish({ kind: 'reset', code: error.code });
+            }
+            return;
+          }
+          fail(error);
+        });
+        res.on('close', () => {
           if (settled) return;
-          settled = true;
-          resolve({ status: res.statusCode ?? 0, headers: res.headers, body });
+          if (res.statusCode !== undefined) {
+            finish({ kind: 'response', response: { status: res.statusCode, headers: res.headers, body } });
+          } else if (lastResetCode !== null) {
+            finish({ kind: 'reset', code: lastResetCode });
+          } else {
+            fail(new Error('Response closed before completion'));
+          }
         });
       },
     );
+
+    const finish = (result: ChunkedOversizeResult) => {
+      if (settled) return;
+      settled = true;
+      stopWriting = true;
+      if (!req.destroyed) req.destroy();
+      resolve(result);
+    };
+
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      stopWriting = true;
+      if (!req.destroyed) req.destroy();
+      reject(error);
+    };
+
     req.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ECONNRESET' || error.code === 'EPIPE') return;
-      if (!settled) {
-        settled = true;
-        reject(error);
+      if (error.code === 'ECONNRESET' || error.code === 'EPIPE') {
+        stopWriting = true;
+        lastResetCode = error.code;
+        if (!receivedResponse) {
+          finish({ kind: 'reset', code: error.code });
+        }
+        return;
       }
+      fail(error);
     });
-    const chunk = 'a'.repeat(512 * 1024);
-    for (let i = 0; i < 18; i += 1) {
-      if (req.destroyed) break;
-      req.write(chunk);
-    }
-    req.end();
+
+    const chunk = Buffer.alloc(512 * 1024, 0x61);
+    let sent = 0;
+    const writeNext = () => {
+      while (sent < 18 && !stopWriting && !req.destroyed) {
+        sent += 1;
+        if (!req.write(chunk)) {
+          req.once('drain', writeNext);
+          return;
+        }
+      }
+      if (!stopWriting && !req.destroyed) {
+        req.end();
+      }
+    };
+    writeNext();
   });
 }
 
