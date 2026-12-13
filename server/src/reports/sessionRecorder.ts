@@ -1253,6 +1253,8 @@ export class SessionRecorder {
   private notice: RecorderNotice | null = null;
   private estimatedStoreBytes = 0;
   private storeOps: Promise<void> = Promise.resolve();
+  private readonly pendingFinishes = new Set<Promise<void>>();
+  private readonly trackedFinishes = new WeakSet<Promise<void>>();
   private closed = false;
 
   constructor(options: SessionRecorderOptions = {}) {
@@ -1497,22 +1499,29 @@ export class SessionRecorder {
     this.enqueueTask(recording, { kind: 'meta', header: updated });
   }
 
-  /** Flushes all pending startups, open buckets, and queued writes to disk (never rejects). */
+  /** Flushes all pending startups, queued writes, and in-flight finalizations to disk (never rejects). */
   async flush(): Promise<void> {
     const recording = this.active;
-    if (!recording) {
-      await this.storeOps.catch(() => undefined);
-      return;
+    if (recording) {
+      this.flushPendingStartups(recording);
     }
-    this.flushPendingStartups(recording);
     await this.storeOps.catch(() => undefined);
-    await this.drainQueue(recording);
+    if (recording) {
+      await this.drainQueue(recording);
+    }
+    if (this.pendingFinishes.size > 0) {
+      await Promise.all([...this.pendingFinishes]);
+    }
   }
 
   /** Finalizes the active recording (`status: 'complete'`), closes its file handle, and resolves when flushed. */
   stopRecording(): Promise<void> {
     const recording = this.active;
-    if (!recording) return this.storeOps.catch(() => undefined);
+    if (!recording) {
+      return Promise.all([this.storeOps.catch(() => undefined), ...this.pendingFinishes]).then(
+        () => undefined,
+      );
+    }
     if (recording.finished) return recording.finishPromise;
 
     this.active = null;
@@ -2413,9 +2422,19 @@ export class SessionRecorder {
     return resolved;
   }
 
+  private trackPendingFinish(recording: ActiveRecording): void {
+    if (this.trackedFinishes.has(recording.finishPromise)) return;
+    this.trackedFinishes.add(recording.finishPromise);
+    const trackedFinish = recording.finishPromise.finally(() => {
+      this.pendingFinishes.delete(trackedFinish);
+    });
+    this.pendingFinishes.add(trackedFinish);
+  }
+
   private async abortStoreFull(recording: ActiveRecording, finalizeExistingFile: boolean): Promise<void> {
     if (recording.abortedStoreFull) return;
     recording.abortedStoreFull = true;
+    this.trackPendingFinish(recording);
     if (this.active === recording) {
       this.active = null;
     }
@@ -2449,6 +2468,8 @@ export class SessionRecorder {
 
   private finalizeRecording(recording: ActiveRecording, status: 'complete' | 'interrupted'): void {
     if (recording.finished) return;
+
+    this.trackPendingFinish(recording);
 
     this.flushPendingStartups(recording);
     if (recording.bucket.hasData) {

@@ -1060,4 +1060,33 @@ describe('SessionRecorder', () => {
     await recorder.stopRecording();
     await expect(stat(sessionsDir)).rejects.toThrow();
   });
+
+  it('awaits in-flight finalizations when flush() or stopRecording() runs after fire-and-forget stop', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_620_000_000;
+    const { store, source } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+    });
+
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    clock += 1000;
+    store.appendScreen(clock, SCREEN_HOME, { visit: 1 });
+    clock += 50;
+    store.closeScreen(clock);
+
+    // Simulate SessionManager's fire-and-forget stop hook followed immediately by flush().
+    void recorder.stopRecording();
+    await recorder.flush();
+
+    const { meta, combined } = await readAndValidateSession(dir, id!);
+    expect(meta.status).toBe('complete');
+    expect(meta.endedAt).not.toBeNull();
+    expect(combined.visits).toHaveLength(1);
+  });
 });
