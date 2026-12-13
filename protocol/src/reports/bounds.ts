@@ -75,11 +75,14 @@ export const MAX_SESSION_SCREEN_KEY_CHARS = 512;
 export const MAX_SESSION_URL_TEMPLATE_CHARS = 256;
 /** Maximum UTF-8 byte size of a single JSONL line on import/parse (1 MiB). */
 export const MAX_SESSION_JSONL_LINE_BYTES = 1024 * 1024;
-/**
- * Maximum UTF-8 JSON byte budget for one serialized `detail` record (aligned with
+/** Maximum UTF-8 JSON byte budget for one serialized `detail` record (aligned with
  * `MAX_SESSION_JSONL_LINE_BYTES`; per-field caps are derived so a maximal detail record stays under 1 MiB).
  */
 export const MAX_DETAIL_RECORD_BYTES = MAX_SESSION_JSONL_LINE_BYTES;
+/** Maximum total UTF-8 bytes allocated to `detail` records in one recorded session (half of `MAX_SESSION_BYTES`). */
+export const MAX_SESSION_DETAIL_BYTES = 4 * 1024 * 1024;
+/** Maximum queued records buffered in memory by the asynchronous session recorder. */
+export const MAX_RECORDER_QUEUE_ENTRIES = 2_048;
 /** Maximum `truncated` marker records in one recorded session. */
 export const MAX_SESSION_TRUNCATION_MARKERS = 1_000;
 
@@ -93,6 +96,7 @@ export const RECORDED_SESSION_LIMITS = Object.freeze({
   maxDetailVisitsPerScreen: MAX_DETAIL_VISITS_PER_SCREEN,
   maxScreens: MAX_SESSION_SCREENS,
   maxSessionBytes: MAX_SESSION_BYTES,
+  maxDetailBytes: MAX_SESSION_DETAIL_BYTES,
   maxStoredSessions: MAX_STORED_SESSIONS,
   maxStoreBytes: MAX_STORE_BYTES,
   maxStartups: MAX_SESSION_STARTUPS,
@@ -103,6 +107,7 @@ export const RECORDED_SESSION_LIMITS = Object.freeze({
   maxDetailLabels: MAX_DETAIL_LABELS,
   maxDetailLibraries: MAX_DETAIL_LIBRARIES,
   maxDetailRecordBytes: MAX_DETAIL_RECORD_BYTES,
+  maxRecorderQueueEntries: MAX_RECORDER_QUEUE_ENTRIES,
   maxTitleChars: MAX_SESSION_TITLE_CHARS,
   maxLabelChars: MAX_SESSION_LABEL_CHARS,
   maxScreenKeyChars: MAX_SESSION_SCREEN_KEY_CHARS,
@@ -122,11 +127,14 @@ export const TRUNCATION_REASONS = [
   'max_detail_visits_per_screen',
   'max_screens',
   'max_session_bytes',
+  'max_detail_bytes',
   'max_startups',
   'max_crashes',
   'max_anrs',
   'max_detail_spans',
   'max_detail_method_stats',
+  'max_line_bytes',
+  'write_queue_overflow',
   'store_full_kept_sessions',
 ] as const;
 
@@ -143,11 +151,14 @@ export const TRUNCATION_REASON_LIMITS: Readonly<Record<TruncationReason, number>
   max_detail_visits_per_screen: MAX_DETAIL_VISITS_PER_SCREEN,
   max_screens: MAX_SESSION_SCREENS,
   max_session_bytes: MAX_SESSION_BYTES,
+  max_detail_bytes: MAX_SESSION_DETAIL_BYTES,
   max_startups: MAX_SESSION_STARTUPS,
   max_crashes: MAX_SESSION_CRASHES,
   max_anrs: MAX_SESSION_ANRS,
   max_detail_spans: MAX_DETAIL_SPANS_PER_VISIT,
   max_detail_method_stats: MAX_DETAIL_METHOD_STATS_ROWS,
+  max_line_bytes: MAX_SESSION_JSONL_LINE_BYTES,
+  write_queue_overflow: MAX_RECORDER_QUEUE_ENTRIES,
   store_full_kept_sessions: MAX_STORED_SESSIONS,
 });
 
@@ -159,10 +170,13 @@ export const TRUNCATION_REASON_LIMIT_KINDS: Readonly<Record<TruncationReason, Tr
     max_detail_visits_per_screen: 'count',
     max_screens: 'count',
     max_session_bytes: 'bytes',
+    max_detail_bytes: 'bytes',
     max_startups: 'count',
     max_crashes: 'count',
     max_anrs: 'count',
     max_detail_spans: 'count',
     max_detail_method_stats: 'count',
+    max_line_bytes: 'bytes',
+    write_queue_overflow: 'count',
     store_full_kept_sessions: 'count',
   });
