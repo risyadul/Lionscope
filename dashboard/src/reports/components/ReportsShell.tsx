@@ -14,6 +14,7 @@ import {
   buildVariableBarItems,
   formatByteCount,
   formatSessionOptionLabel,
+  formatSessionStatus,
   type ReportsSessionListItem,
   type ReportsSessionListResponse,
 } from '../lib/api.ts';
@@ -46,6 +47,7 @@ export interface ReportsShellProps {
   route: ReportsRouteState;
   onSelectMenu: (menu: ReportsMenu) => void;
   onSelectSession: (sessionId: string) => void;
+  onClearSession?: () => void;
   timeRange: TimeRangePreset;
   onTimeRangeChange: (preset: TimeRangePreset) => void;
   themeMode: ReportsThemeMode;
@@ -57,6 +59,7 @@ export interface ReportsShellProps {
     error: string | null;
   };
   activeSession: ReportsSessionListItem | null;
+  missingSessionId?: string | null;
   onRetryLoad: () => void;
 }
 
@@ -89,6 +92,7 @@ export function ReportsShell({
   route,
   onSelectMenu,
   onSelectSession,
+  onClearSession,
   timeRange,
   onTimeRangeChange,
   themeMode,
@@ -96,13 +100,14 @@ export function ReportsShell({
   onCycleTheme,
   sessionsState,
   activeSession,
+  missingSessionId = null,
   onRetryLoad,
 }: ReportsShellProps) {
   const sessionList = sessionsState.data?.sessions ?? [];
   const sessionOptions: ReportsSelectOption[] = sessionList.map((item) => ({
     value: item.id,
     label: formatSessionOptionLabel(item),
-    description: `${item.header.app.packageName} · ${item.status}`,
+    description: `${item.header.app.packageName} · ${formatSessionStatus(item.status)}`,
   }));
 
   const sessionPlaceholder =
@@ -110,13 +115,17 @@ export function ReportsShell({
       ? 'Loading…'
       : sessionsState.status === 'error'
         ? 'Unavailable'
-        : 'No recordings yet';
+        : missingSessionId !== null && sessionOptions.length > 0
+          ? 'Session not found — pick another'
+          : 'No recordings yet';
 
   const breadcrumbApp = activeSession
     ? activeSession.header.app.packageName
-    : sessionsState.status === 'loading'
-      ? 'Loading sessions…'
-      : 'No session selected';
+    : missingSessionId !== null
+      ? 'Session not found'
+      : sessionsState.status === 'loading'
+        ? 'Loading sessions…'
+        : 'No session selected';
 
   const nextTheme = nextReportsThemeMode(themeMode);
   const themeAria =
@@ -257,23 +266,53 @@ export function ReportsShell({
             </Panel>
           )}
 
+          {missingSessionId !== null && (
+            <Panel
+              title="Session not found"
+              meta={missingSessionId}
+              actions={
+                sessionList.length > 0 ? (
+                  <button
+                    type="button"
+                    className="r-ctl r-ctl--primary"
+                    onClick={() => onSelectSession(sessionList[0]!.id)}
+                  >
+                    Open latest session
+                  </button>
+                ) : onClearSession ? (
+                  <button type="button" className="r-ctl" onClick={onClearSession}>
+                    Clear selection
+                  </button>
+                ) : null
+              }
+            >
+              <p className="r-placeholder-copy" role="status">
+                {sessionList.length > 0
+                  ? `Recorded session "${missingSessionId}" is not in the local store. Pick another recording from the Session selector above or open the latest session.`
+                  : `Recorded session "${missingSessionId}" is not in the local store, and no recordings are available yet.`}
+              </p>
+            </Panel>
+          )}
+
           {route.menu === 'overview' && (
             <section className="r-view" aria-labelledby="r-h-overview">
               <h1 id="r-h-overview" className="r-sr-only">
                 Session overview
               </h1>
-              <Panel
-                title="Overview"
-                meta={activeSession ? formatSessionOptionLabel(activeSession) : NOT_AVAILABLE_YET}
-              >
-                <p className="r-placeholder-copy">
-                  {activeSession
-                    ? `Selected recorded session "${activeSession.title}" (${activeSession.status}). Overview summary tiles, time-to-ready charts, and ranked findings will appear here.`
-                    : sessionsState.status === 'loading'
-                      ? 'Loading recorded sessions from the local Lionscope server.'
-                      : 'No recorded sessions yet. Start profiling an app in Live Profiler to record a session automatically.'}
-                </p>
-              </Panel>
+              {missingSessionId === null && (
+                <Panel
+                  title="Overview"
+                  meta={activeSession ? formatSessionOptionLabel(activeSession) : NOT_AVAILABLE_YET}
+                >
+                  <p className="r-placeholder-copy">
+                    {activeSession
+                      ? `Selected recorded session "${activeSession.title}" (${formatSessionStatus(activeSession.status)}). Overview summary tiles, time-to-ready charts, and ranked findings will appear here.`
+                      : sessionsState.status === 'loading'
+                        ? 'Loading recorded sessions from the local Lionscope server.'
+                        : 'No recorded sessions yet. Start profiling an app in Live Profiler to record a session automatically.'}
+                  </p>
+                </Panel>
+              )}
             </section>
           )}
 

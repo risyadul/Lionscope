@@ -20,12 +20,28 @@ function ensureColorSchemeMeta(): HTMLMetaElement {
   return meta;
 }
 
+function ensureThemeColorMetas(): { light: HTMLMetaElement; dark: HTMLMetaElement } {
+  const light = document.createElement('meta');
+  light.name = 'theme-color';
+  light.media = '(prefers-color-scheme: light)';
+  light.content = '#F3F5F8';
+
+  const dark = document.createElement('meta');
+  dark.name = 'theme-color';
+  dark.media = '(prefers-color-scheme: dark)';
+  dark.content = '#0E1014';
+
+  document.head.append(light, dark);
+  return { light, dark };
+}
+
 afterEach(() => {
   cleanup();
   window.localStorage.removeItem(REPORTS_THEME_STORAGE_KEY);
   document.documentElement.removeAttribute('data-theme');
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
-  if (meta) meta.remove();
+  for (const el of document.querySelectorAll('meta[name="color-scheme"], meta[name="theme-color"]')) {
+    el.remove();
+  }
   vi.restoreAllMocks();
 });
 
@@ -36,17 +52,26 @@ describe('Reports theme preference', () => {
     expect(nextReportsThemeMode('dark')).toBe('system');
 
     const meta = ensureColorSchemeMeta();
+    const themeMetas = ensureThemeColorMetas();
     writeStoredReportsTheme('dark');
     expect(readStoredReportsTheme()).toBe('dark');
     applyReportsTheme('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(meta.content).toBe('dark');
+    expect(themeMetas.light.content).toBe('#0E1014');
+    expect(themeMetas.dark.content).toBe('#0E1014');
+
+    applyReportsTheme('light');
+    expect(themeMetas.light.content).toBe('#F3F5F8');
+    expect(themeMetas.dark.content).toBe('#F3F5F8');
 
     writeStoredReportsTheme('system');
     expect(window.localStorage.getItem(REPORTS_THEME_STORAGE_KEY)).toBeNull();
     applyReportsTheme('system');
     expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
     expect(meta.content).toBe('light dark');
+    expect(themeMetas.light.content).toBe('#F3F5F8');
+    expect(themeMetas.dark.content).toBe('#0E1014');
   });
 
   it('falls back gracefully when localStorage throws', () => {

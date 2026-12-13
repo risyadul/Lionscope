@@ -125,6 +125,20 @@ export function formatSessionNetwork(session: ReportsSessionListItem | null): st
   return mocksActive ? `${label} (mocked)` : label;
 }
 
+/** Formats recorded session lifecycle status in plain language for UI prose. */
+export function formatSessionStatus(status: RecordedSessionStatus): string {
+  switch (status) {
+    case 'complete':
+      return 'completed';
+    case 'interrupted':
+      return 'interrupted';
+    case 'recording':
+      return 'recording in progress';
+    default:
+      return status;
+  }
+}
+
 /** Formats session picker label without inventing missing fields. */
 export function formatSessionOptionLabel(session: ReportsSessionListItem): string {
   const version = session.header.app.versionName?.trim();

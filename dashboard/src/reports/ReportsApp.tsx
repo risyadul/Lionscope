@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ReportsShell } from './components/ReportsShell.tsx';
 import {
   fetchReportsSessions,
@@ -44,9 +44,25 @@ export function ReportsApp() {
     return () => controller.abort();
   }, [reloadCount]);
 
-  const sessions = sessionsState.data?.sessions ?? [];
+  const sessions = useMemo(() => sessionsState.data?.sessions ?? [], [sessionsState.data]);
+  const matchedSession: ReportsSessionListItem | null =
+    route.session !== null ? (sessions.find((item) => item.id === route.session) ?? null) : null;
+  const missingSessionId =
+    sessionsState.status === 'ready' && route.session !== null && matchedSession === null
+      ? route.session
+      : null;
   const activeSession: ReportsSessionListItem | null =
-    (route.session ? sessions.find((item) => item.id === route.session) : undefined) ?? sessions[0] ?? null;
+    sessionsState.status === 'ready'
+      ? route.session === null
+        ? (sessions[0] ?? null)
+        : matchedSession
+      : null;
+
+  useEffect(() => {
+    if (sessionsState.status === 'ready' && route.session === null && sessions.length > 0) {
+      updateRoute({ session: sessions[0]!.id }, { replace: true });
+    }
+  }, [sessionsState.status, route.session, sessions, updateRoute]);
 
   const handleSelectMenu = useCallback(
     (menu: ReportsMenu) => {
@@ -62,6 +78,10 @@ export function ReportsApp() {
     [updateRoute],
   );
 
+  const handleClearSession = useCallback(() => {
+    updateRoute({ session: null });
+  }, [updateRoute]);
+
   const handleRetryLoad = useCallback(() => {
     setSessionsState((prev) => ({ ...prev, status: 'loading', error: null }));
     setReloadCount((count) => count + 1);
@@ -74,6 +94,7 @@ export function ReportsApp() {
           route={route}
           onSelectMenu={handleSelectMenu}
           onSelectSession={handleSelectSession}
+          onClearSession={handleClearSession}
           timeRange={timeRange}
           onTimeRangeChange={setTimeRange}
           themeMode={themeMode}
@@ -81,6 +102,7 @@ export function ReportsApp() {
           onCycleTheme={cycleTheme}
           sessionsState={sessionsState}
           activeSession={activeSession}
+          missingSessionId={missingSessionId}
           onRetryLoad={handleRetryLoad}
         />
       </ReportsTooltipProvider>

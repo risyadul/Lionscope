@@ -210,6 +210,7 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   await page.goto('/?scenario=reports&menu=overview');
   await page.evaluate(() => document.fonts.ready);
   await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await expect(page).toHaveURL(/session=ses_fixture_01/);
   await assertNoHorizontalOverflow(page);
 
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(243, 245, 248)');
@@ -279,6 +280,24 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   await page.evaluate(() => document.fonts.ready);
   await expect(page.getByRole('button', { name: 'Screens' })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByText('2.0.0 (release)')).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+});
+
+test('resolves unknown session ids to a not-found state with recovery', async ({ page }) => {
+  await mockReportsApi(page);
+  await page.goto('/?scenario=reports&menu=overview&session=ses_unknown_404');
+  await page.evaluate(() => document.fonts.ready);
+
+  await expect(page.getByRole('heading', { name: 'Session not found' })).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('ses_unknown_404');
+  await expect(page.getByText('1.4.0 (debug)')).toHaveCount(0);
+  await expect(page.getByText('Not available yet').first()).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+
+  await page.getByRole('button', { name: 'Open latest session' }).click();
+  await expect(page.getByRole('heading', { name: 'Session not found' })).toHaveCount(0);
+  await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await expect(page).toHaveURL(/session=ses_fixture_01/);
   await assertNoHorizontalOverflow(page);
 });
 

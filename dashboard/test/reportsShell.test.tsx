@@ -122,11 +122,14 @@ describe('ReportsApp shell and R4 session loader', () => {
     );
 
     window.history.replaceState(null, '', '/reports?menu=overview');
+    const replaceSpy = vi.spyOn(window.history, 'replaceState');
     render(<ReportsApp />);
 
     await waitFor(() => {
       expect(screen.getByText('2.1.0 (debug)')).toBeTruthy();
     });
+    expect(window.location.search).toBe('?menu=overview&session=ses_alpha_01');
+    expect(replaceSpy).toHaveBeenCalledWith(null, '', '/reports?menu=overview&session=ses_alpha_01');
     expect(screen.getByText('Pixel 8 · emulator · API 35')).toBeTruthy();
     expect(screen.getByText('Wi-Fi')).toBeTruthy();
 
@@ -209,5 +212,63 @@ describe('ReportsApp shell and R4 session loader', () => {
       expect(screen.getByText('2.1.0 (debug)')).toBeTruthy();
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows Session not found for an unknown session id without leaking another session and lets user recover', async () => {
+    const first = makeSessionItem({ id: 'ses_alpha_01', title: 'Morning baseline' });
+    const second = makeSessionItem({ id: 'ses_beta_02', title: 'Afternoon run' });
+
+    vi.stubGlobal(
+      'fetch',
+      mockFetchOnce({
+        sessions: [first, second],
+        totalBytes: 491_520,
+        limits: { maxStoredSessions: 30, maxStoreBytes: 256 * 1024 * 1024, maxSessionBytes: 8 * 1024 * 1024 },
+      }),
+    );
+
+    window.history.replaceState(null, '', '/reports?menu=overview&session=ses_missing_99');
+    render(<ReportsApp />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Session not found' })).toBeTruthy();
+    });
+    expect(screen.getByRole('status').textContent).toContain('ses_missing_99');
+    expect(screen.queryByText('2.1.0 (debug)')).toBeNull();
+    expect(screen.getAllByText('Not available yet').length).toBeGreaterThanOrEqual(4);
+    expect(window.location.search).toBe('?menu=overview&session=ses_missing_99');
+    expect((screen.getByRole('combobox', { name: 'Recorded session' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open latest session' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Session not found' })).toBeNull();
+    });
+    expect(screen.getByText('2.1.0 (debug)')).toBeTruthy();
+    expect(window.location.search).toBe('?menu=overview&session=ses_alpha_01');
+  });
+
+  it('lets the user clear an unknown session id when the store is empty', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetchOnce({
+        sessions: [],
+        totalBytes: 0,
+        limits: { maxStoredSessions: 30, maxStoreBytes: 256 * 1024 * 1024, maxSessionBytes: 8 * 1024 * 1024 },
+      }),
+    );
+
+    window.history.replaceState(null, '', '/reports?menu=overview&session=ses_gone_00');
+    render(<ReportsApp />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Session not found' })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    await waitFor(() => {
+      expect(screen.getByText(/No recorded sessions yet\./)).toBeTruthy();
+    });
+    expect(window.location.search).toBe('?menu=overview');
   });
 });

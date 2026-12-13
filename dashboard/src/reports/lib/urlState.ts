@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const REPORTS_MENUS = ['overview', 'screens', 'sessions', 'compare'] as const;
 export type ReportsMenu = (typeof REPORTS_MENUS)[number];
@@ -75,29 +75,37 @@ export function useReportsUrlState() {
       : parseReportsUrlState(window.location.search),
   );
 
+  const routeRef = useRef(route);
+
+  useEffect(() => {
+    routeRef.current = route;
+  }, [route]);
+
   useEffect(() => {
     const onPopState = () => {
-      setRoute(parseReportsUrlState(window.location.search));
+      const next = parseReportsUrlState(window.location.search);
+      routeRef.current = next;
+      setRoute(next);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   const updateRoute = useCallback((updater: ReportsRouteUpdater, options?: { replace?: boolean }) => {
-    setRoute((prev) => {
-      const next = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
-      const existingSearch = typeof window !== 'undefined' ? window.location.search : '';
-      const serialized = serializeReportsUrlState(next, existingSearch);
-      if (typeof window !== 'undefined' && window.location.search !== serialized) {
-        const nextUrl = `${window.location.pathname}${serialized}${window.location.hash}`;
-        if (options?.replace) {
-          window.history.replaceState(null, '', nextUrl);
-        } else {
-          window.history.pushState(null, '', nextUrl);
-        }
+    const prev = routeRef.current;
+    const next = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
+    routeRef.current = next;
+    const existingSearch = typeof window !== 'undefined' ? window.location.search : '';
+    const serialized = serializeReportsUrlState(next, existingSearch);
+    if (typeof window !== 'undefined' && window.location.search !== serialized) {
+      const nextUrl = `${window.location.pathname}${serialized}${window.location.hash}`;
+      if (options?.replace) {
+        window.history.replaceState(null, '', nextUrl);
+      } else {
+        window.history.pushState(null, '', nextUrl);
       }
-      return next;
-    });
+    }
+    setRoute(next);
   }, []);
 
   return { route, updateRoute };
