@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
+import {
+  analyzeRecordedSession,
+  type RecordedSessionHeader,
+  type RecordedSessionV1,
+} from '@lionscope/protocol/reports';
 
 const SYNTHETIC_SESSIONS_RESPONSE = {
   sessions: [
@@ -175,13 +180,66 @@ async function assertNoHorizontalOverflow(page: Page) {
   expect(overflow).toBeLessThanOrEqual(1);
 }
 
+function buildDetailResponse(item: (typeof SYNTHETIC_SESSIONS_RESPONSE.sessions)[number]) {
+  const session: RecordedSessionV1 = {
+    header: item.header as unknown as RecordedSessionHeader,
+    visits: [],
+    startups: [],
+    buckets: [],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+  return {
+    session: {
+      header: session.header,
+      visits: session.visits,
+      startups: session.startups,
+      buckets: session.buckets,
+      crashes: session.crashes,
+      anrs: session.anrs,
+      truncations: session.truncations,
+    },
+    detailRefs: [],
+    analysis: analyzeRecordedSession(session),
+    sizeBytes: item.sizeBytes,
+    active: item.active,
+    droppedTrailingLine: false,
+  };
+}
+
 async function mockReportsApi(page: Page) {
-  await page.route('**/api/reports/sessions', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(SYNTHETIC_SESSIONS_RESPONSE),
-    });
+  await page.route('**/api/reports/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/api/reports/sessions') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(SYNTHETIC_SESSIONS_RESPONSE),
+      });
+      return;
+    }
+    const match = /^\/api\/reports\/sessions\/([^/]+)$/.exec(pathname);
+    if (match?.[1]) {
+      const id = decodeURIComponent(match[1]);
+      const item = SYNTHETIC_SESSIONS_RESPONSE.sessions.find((s) => s.id === id);
+      if (item) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(buildDetailResponse(item)),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: `Session "${id}" not found` }),
+      });
+      return;
+    }
+    await route.continue();
   });
 }
 
@@ -271,7 +329,9 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   }
 
   await page.getByRole('option', { name: /Offline smoke run/ }).click();
-  await expect(page.getByText('Not available yet')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Session context variables' }).getByText('Not available yet'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Screens' }).click();
   await expect(page).toHaveURL(/menu=screens/);
   await expect(page).toHaveURL(/session=ses_fixture_02/);

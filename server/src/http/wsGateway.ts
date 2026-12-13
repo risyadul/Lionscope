@@ -21,6 +21,7 @@ import { DEV_ORIGINS } from '../config.ts';
 import { PublicError } from '../errors.ts';
 import { errorMessage, log } from '../log.ts';
 import { TokenBucket } from '../net/tokenBucket.ts';
+import { isAllowedHost, isAllowedOrigin } from './httpGuards.ts';
 import type { EmulatorManager } from '../emulator/emulatorManager.ts';
 import type { InspectLinks } from '../device/inspectLinks.ts';
 import type { WirelessService } from '../device/wirelessService.ts';
@@ -32,7 +33,8 @@ import type { SessionManager } from '../session/sessionManager.ts';
 import { STORAGE_MESSAGES } from '../storage/storageService.ts';
 import type { StorageService } from '../storage/storageService.ts';
 
-const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+export { isAllowedHost, isAllowedOrigin } from './httpGuards.ts';
+
 export const MAX_CLIENTS = 8;
 /** Live samples are skipped for a client with more than this much unsent data… */
 export const SLOW_CLIENT_BUFFERED_BYTES = 4 * 1024 * 1024;
@@ -45,30 +47,10 @@ export const PING_INTERVAL_MS = 15_000;
 export const RATE_LIMIT_BURST = 20;
 export const RATE_LIMIT_PER_SECOND = 20;
 
-/** Host header must name a loopback host (any port) — defeats DNS rebinding. */
-export function isAllowedHost(host: string | undefined): boolean {
-  if (!host) return false;
-  try {
-    return LOOPBACK_HOSTNAMES.has(new URL(`http://${host}`).hostname);
-  } catch {
-    return false;
-  }
-}
-
 /** The dashboard's own origins on the bound port, plus the Vite dev server in dev mode. */
 export function buildAllowedOrigins(port: number, dev: boolean): ReadonlySet<string> {
   const origins = [`http://localhost:${port}`, `http://127.0.0.1:${port}`, `http://[::1]:${port}`];
   return new Set(dev ? [...origins, ...DEV_ORIGINS] : origins);
-}
-
-/** Exact match of the serialized origin (scheme + host + port) against the allowlist. */
-export function isAllowedOrigin(origin: string | undefined, allowed: ReadonlySet<string>): boolean {
-  if (!origin) return false;
-  try {
-    return allowed.has(new URL(origin).origin);
-  } catch {
-    return false;
-  }
 }
 
 /** Seconds a client turned away by the connection cap should wait before retrying. */

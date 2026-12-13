@@ -7,6 +7,7 @@ export interface BarGaugeItem {
   value: number;
   valueText: string;
   status: ReportStatus;
+  href?: string;
   onSelect?: () => void;
 }
 
@@ -69,8 +70,35 @@ export function BarGauge({
 
         return (
           <li key={item.id} className="r-gauge-item">
-            {item.onSelect ? (
-              <button type="button" className="r-gauge-row r-gauge-btn" onClick={item.onSelect}>
+            {item.href ? (
+              <a
+                href={item.href}
+                aria-label={`${item.label} ${item.valueText}`}
+                className="r-gauge-row r-gauge-btn r-gauge-link"
+                onClick={(event) => {
+                  if (!item.onSelect) return;
+                  if (
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey ||
+                    event.button !== 0
+                  ) {
+                    return;
+                  }
+                  event.preventDefault();
+                  item.onSelect();
+                }}
+              >
+                {content}
+              </a>
+            ) : item.onSelect ? (
+              <button
+                type="button"
+                aria-label={`${item.label} ${item.valueText}`}
+                className="r-gauge-row r-gauge-btn"
+                onClick={item.onSelect}
+              >
                 {content}
               </button>
             ) : (

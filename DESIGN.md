@@ -109,6 +109,17 @@ because navigation, the emulator and a row editor are visible together.
   `DataTable` scrolls horizontally inside its `.r-table-scroll` region; and `Waterfall` and `BarGauge` use
   container queries to stack labels and durations cleanly above full-width tracks at `430 px` and `320 px` with
   zero horizontal page overflow.
+- **Reports Overview (`/reports?menu=overview`, R6):** renders only R2 `analyzeRecordedSession` and
+  `compareRecordedSessions` output without UI-computed verdicts: an "In short" headline panel with
+  `MEASURED` / `SUSPECTED` legend, a 5-tile metric grid (`repeat(auto-fit, minmax(min(200px, 100%), 1fr))`) with
+  sparklines, a `uPlot` visits-over-time scatter plot with `--r-zone-*`/`--r-threshold-*` cutoff bands and live
+  hover readout, a 2-column grid pairing the slowest-first `BarGauge` (linking directly to `?menu=screens&screen=`)
+  with up to 3 `Findings` (`MEASURED`/`SUSPECTED` chips + `Open in Screens`), a `uPlot` `Late frames per minute`
+  bar chart with `--r-marker` screen-open annotations labelled `SUSPECTED`, expandable semantic data-table
+  disclosures below each chart, a comparison strip linking to `?menu=compare&before=&after=` only when a
+  comparable earlier session exists, and honest recording-in-progress, `Not available yet`, `Not enough data`,
+  and empty-store states. All interactive gauge/finding links maintain `44 px` touch targets below `640 px` or on
+  coarse pointers.
 
 ## Themes and interaction
 
@@ -157,6 +168,12 @@ For changes to the components below, keep the matching browser checks meaningful
   explicit unknown-session recovery, single-line aligned Select options, `Tab` traversal across header/menus/disclosure,
   internal table scrolling, accessible figure/list `Waterfall` with scale-independent hatch and non-overlapping
   labels, and built `/reports` verification under production `CONTENT_SECURITY_POLICY`.
+- **Reports Overview (`/reports?menu=overview`):** real R4 `/api/reports/*` server verification across 320, 430, 768,
+  and 1440 px in light and dark themes under production `CONTENT_SECURITY_POLICY`, exact 1:1 fidelity between
+  rendered metrics and `analyzeRecordedSession`/`compareRecordedSessions`, bounded `uPlot` canvas sizing with
+  expandable accessible data-table disclosures, keyboard navigation and `44 px` touch targets across `BarGauge` /
+  `Open in Screens` / `See comparison` links, and honest recording-in-progress, `Not available yet`,
+  `Not enough data`, and empty-store states.
 
 Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
 screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.

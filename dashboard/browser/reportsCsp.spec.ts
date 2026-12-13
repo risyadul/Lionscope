@@ -1,18 +1,41 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import {
+  analyzeRecordedSession,
+  type RecordedSessionHeader,
+  type RecordedSessionV1,
+} from '@lionscope/protocol/reports';
 import { CONTENT_SECURITY_POLICY, applySecurityHeaders } from '../../server/src/http/securityHeaders.ts';
 import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 
 const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
-const distDir = fileURLToPath(new URL('../dist', import.meta.url));
+const staleDistDir = fileURLToPath(new URL('../dist', import.meta.url));
 
-const CSP_TEST_SESSIONS = {
+interface CspSessionSummary {
+  id: string;
+  title: string;
+  status: 'complete';
+  kept: boolean;
+  startedAt: number;
+  endedAt: number;
+  durationMs: number;
+  sizeBytes: number;
+  active: boolean;
+  header: RecordedSessionHeader;
+}
+
+const CSP_TEST_SESSIONS: {
+  sessions: CspSessionSummary[];
+  totalBytes: number;
+  limits: { maxStoredSessions: number; maxStoreBytes: number; maxSessionBytes: number };
+  recorder: { enabled: boolean; recording: boolean; activeSessionId: null };
+} = {
   sessions: [
     {
       id: 'ses_csp_01',
@@ -118,27 +141,125 @@ const CSP_TEST_SESSIONS = {
   },
 };
 
+function buildCspDetail(item: CspSessionSummary) {
+  const screenKey = `activity:${item.header.app.packageName}.HomeActivity:Home`;
+  const session: RecordedSessionV1 = {
+    header: item.header,
+    visits: [
+      {
+        type: 'visit',
+        visitId: 1,
+        screenKey,
+        label: 'Home',
+        enterMs: 12_000,
+        exitMs: 13_800,
+        timeToReadyMs: 1_620,
+        timeToReadyConfidence: 'measured',
+        durationMs: 1_800,
+        ongoing: false,
+        frames: { total: 90, late: 6, frozen: 0 },
+        stalls: { count: 0, blockedMs: 0 },
+        breakdown: { api: { waitingMs: 1_050, parallelMs: 0, confidence: 'measured' } },
+      },
+      {
+        type: 'visit',
+        visitId: 2,
+        screenKey,
+        label: 'Home',
+        enterMs: 90_000,
+        exitMs: 91_500,
+        timeToReadyMs: 1_240,
+        timeToReadyConfidence: 'measured',
+        durationMs: 1_500,
+        ongoing: false,
+        frames: { total: 80, late: 2, frozen: 0 },
+        stalls: { count: 0, blockedMs: 0 },
+        breakdown: { api: { waitingMs: 740, parallelMs: 0, confidence: 'measured' } },
+      },
+    ],
+    startups: [
+      {
+        type: 'startup',
+        atMs: 0,
+        launchType: 'cold',
+        ttidMs: 1_450,
+        ttfdMs: 1_900,
+        source: 'sdk',
+        phases: [],
+      },
+    ],
+    buckets: [
+      {
+        type: 'bucket',
+        atMs: 10_000,
+        frames: { total: 300, late: 6, frozen: 0 },
+        cpuPercent: { mean: 18, max: 32 },
+        memoryPssKbMax: 150_000,
+        stallCount: 0,
+        screen: screenKey,
+      },
+      {
+        type: 'bucket',
+        atMs: 70_000,
+        frames: { total: 300, late: 2, frozen: 0 },
+        cpuPercent: { mean: 14, max: 26 },
+        memoryPssKbMax: 148_000,
+        stallCount: 0,
+        screen: screenKey,
+      },
+    ],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+  return {
+    session: {
+      header: session.header,
+      visits: session.visits,
+      startups: session.startups,
+      buckets: session.buckets,
+      crashes: session.crashes,
+      anrs: session.anrs,
+      truncations: session.truncations,
+    },
+    detailRefs: [],
+    analysis: analyzeRecordedSession(session),
+    sizeBytes: item.sizeBytes,
+    active: item.active,
+    droppedTrailingLine: false,
+  };
+}
+
 let server: Server | null = null;
 let tempDistDir: string | null = null;
 let baseUrl = '';
 
 test.beforeAll(async () => {
-  let servedDir = distDir;
-  if (!existsSync(path.join(distDir, 'index.html')) || !existsSync(path.join(distDir, 'reports.html'))) {
-    tempDistDir = mkdtempSync(path.join(tmpdir(), 'lionscope-reports-csp-'));
-    servedDir = tempDistDir;
-    execFileSync(process.execPath, [path.join(dashboardDir, 'scripts/build.mjs'), '--out-dir', tempDistDir], {
-      cwd: dashboardDir,
-      stdio: 'pipe',
-    });
-  }
-  const staticHandler = createStaticHandler(servedDir, false);
+  tempDistDir = mkdtempSync(path.join(tmpdir(), 'lionscope-reports-csp-'));
+  execFileSync(process.execPath, [path.join(dashboardDir, 'scripts/build.mjs'), '--out-dir', tempDistDir], {
+    cwd: dashboardDir,
+    stdio: 'pipe',
+  });
+  const staticHandler = createStaticHandler(tempDistDir, false);
   server = createServer((req, res) => {
     applySecurityHeaders(res);
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
     if (pathname === '/api/reports/sessions') {
       const body = JSON.stringify(CSP_TEST_SESSIONS);
       res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Length', Buffer.byteLength(body));
+      res.end(body);
+      return;
+    }
+    const detailMatch = /^\/api\/reports\/sessions\/([^/]+)$/.exec(pathname);
+    if (detailMatch?.[1]) {
+      const id = decodeURIComponent(detailMatch[1]);
+      const item = CSP_TEST_SESSIONS.sessions.find((s) => s.id === id);
+      const body = JSON.stringify(item ? buildCspDetail(item) : { error: `Session "${id}" not found` });
+      res.statusCode = item ? 200 : 404;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Content-Length', Buffer.byteLength(body));
@@ -204,8 +325,13 @@ test('loads built /reports under production CSP headers without violations acros
   expect(mainRes!.status()).toBe(200);
   expect(mainRes!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
 
+  expect(tempDistDir).not.toBeNull();
+  expect(tempDistDir).not.toBe(staleDistDir);
+
   await page.evaluate(() => document.fonts.ready);
   await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await expect(page.locator('.r-chart-host--scatter canvas')).toBeVisible();
+  await expect(page.locator('.r-chart-host--bars canvas')).toBeVisible();
   await assertCleanCspState('initial /reports load');
 
   // Exercise Select (session picker), Popover (TimeRangePicker), Tooltip (Export), Disclosure (Sessions), and Theme toggle.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 export const REPORTS_THEME_MODES = ['system', 'light', 'dark'] as const;
 export type ReportsThemeMode = (typeof REPORTS_THEME_MODES)[number];
@@ -109,7 +109,7 @@ export function useReportsTheme() {
   const modeRef = useRef<ReportsThemeMode>(mode);
   const osDark = useSyncExternalStore(subscribeOsDark, getOsDarkSnapshot, () => false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     modeRef.current = mode;
     applyReportsTheme(mode);
   }, [mode]);
@@ -119,6 +119,8 @@ export function useReportsTheme() {
       if (event.key === null || event.key === REPORTS_THEME_STORAGE_KEY) {
         const next = readStoredReportsTheme();
         modeRef.current = next;
+        // Apply DOM theme attributes synchronously before React re-renders so child chart layout effects read fresh tokens.
+        applyReportsTheme(next);
         setMode(next);
       }
     };
