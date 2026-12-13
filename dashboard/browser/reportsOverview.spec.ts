@@ -846,9 +846,9 @@ test('Overview charts re-read theme tokens on OS change, toggle click, and cross
 
     await expect
       .poll(async () => {
-        const expected = await countCanvasBandPixels(targetBars, expectedSeries, 10, barsPlotRegion);
-        const unexpected = await countCanvasBandPixels(targetBars, unexpectedSeries, 10, barsPlotRegion);
-        const marker = await countCanvasBandPixels(targetBars, expectedMarker, 10, barsPlotRegion);
+        const expected = await countCanvasBandPixels(targetBars, expectedSeries, 3, barsPlotRegion);
+        const unexpected = await countCanvasBandPixels(targetBars, unexpectedSeries, 3, barsPlotRegion);
+        const marker = await countCanvasBandPixels(targetBars, expectedMarker, 3, barsPlotRegion);
         return {
           expectedOk: expected.matched >= 50,
           unexpectedMatched: unexpected.matched,
@@ -861,8 +861,8 @@ test('Overview charts re-read theme tokens on OS change, toggle click, and cross
 
     await expect
       .poll(async () => {
-        const expected = await countCanvasBandPixels(targetScatter, expectedSlow, 10, scatterPlotRegion);
-        const unexpected = await countCanvasBandPixels(targetScatter, unexpectedSlow, 10, scatterPlotRegion);
+        const expected = await countCanvasBandPixels(targetScatter, expectedSlow, 3, scatterPlotRegion);
+        const unexpected = await countCanvasBandPixels(targetScatter, unexpectedSlow, 3, scatterPlotRegion);
         return {
           expectedOk: expected.matched >= 15,
           unexpectedMatched: unexpected.matched,
