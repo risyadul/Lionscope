@@ -10,30 +10,20 @@ import {
   type StallSample,
 } from '@lionscope/protocol';
 import {
+  MAX_RECORDER_QUEUE_ENTRIES,
   MAX_SESSION_ANRS,
   MAX_SESSION_BUCKETS,
   MAX_SESSION_BYTES,
   MAX_SESSION_CRASHES,
-  MAX_SESSION_JSONL_LINE_BYTES,
   MAX_SESSION_SCREENS,
   MAX_SESSION_STARTUPS,
-  MAX_SESSION_TRUNCATION_MARKERS,
   MAX_SESSION_VISITS,
   SESSION_BUCKET_MS,
-  createTruncationMarker,
   isValidRecordedSessionId,
-  type CreateTruncationMarkerOptions,
-  type DetailVisitSlot,
-  type RecordedAnrRecord,
-  type RecordedCrashRecord,
-  type RecordedSessionHeader,
-  type RecordedSessionRecord,
-  type TruncationReason,
 } from '@lionscope/protocol/reports';
 import type { StoredMethodStats } from '../store/methodStatsStore.ts';
 import type { ScreenVisitRecord } from '../store/screenVisits.ts';
 import type { StoredSpan } from '../store/spanStore.ts';
-import { buildDetailRecord, selectDetailSlotsForVisit } from './detailBuilder.ts';
 import {
   buildInitialHeader,
   generateRecordedSessionId,
@@ -41,26 +31,22 @@ import {
   type SessionRecorderMetadataInput,
   type SessionRecorderMetadataPatch,
 } from './headerMetadata.ts';
+import { buildVisitBreakdown } from './recordBuilders.ts';
 import {
-  MAX_SESSION_DURATION_MS,
-  buildStartupRecord,
-  buildVisitBreakdown,
-  buildVisitRecord,
-  clampOffsetMs,
-  redactScreenRef,
-} from './recordBuilders.ts';
-import {
-  MAX_OPEN_VISIT_SPANS,
-  MAX_UNATTRIBUTED_SPANS,
+  DEFAULT_LATE_SPAN_GRACE_MS,
+  DEFAULT_MAX_OPEN_VISIT_BUCKETS,
   applyCpuSampleToBucket,
   applyFrameSample,
   applyInflateSample,
   applyMemorySampleToBucket,
   applyStallSample,
-  collectVisitSpansAndClearOpen,
-  flushBucketToRecords,
+  cloneBucketAccumulator,
+  collectSamplesInRange,
+  detachOpenVisitSpans,
+  ingestSpansBatch,
   pruneSampleWindows,
   resetBucketAccumulator,
+  sweepClosedVisitGrace,
 } from './recorderBuffers.ts';
 import {
   DEFAULT_RECORDER_SETTINGS,
@@ -73,11 +59,13 @@ import {
   createActiveRecordingState,
   type ActiveRecording,
   type RecordedStreamName,
+  type RecorderDiagnostics,
   type RecorderSessionSource,
   type RecorderStatus,
   type SessionRecorderOptions,
 } from './recorderTypes.ts';
 import { recoverInterruptedSessions, type RecoverInterruptedResult } from './sessionFiles.ts';
+import { SessionProcessor } from './sessionProcessor.ts';
 import { SessionWriter, type RecorderNotice, type RecorderNoticeCode } from './sessionWriter.ts';
 
 export {
@@ -90,6 +78,7 @@ export {
   recoverInterruptedSessions,
   type RecoverInterruptedResult,
   type RecordedStreamName,
+  type RecorderDiagnostics,
   type RecorderNotice,
   type RecorderNoticeCode,
   type RecorderSessionSource,
@@ -100,8 +89,6 @@ export {
   type SessionRecorderOptions,
 };
 
-const TRUNCATION_MARKER_RESERVE_BYTES = 256;
-const DEFAULT_MAX_QUEUE_ENTRIES = 2048;
 const DEFAULT_MAX_QUEUE_BYTES = 4 * 1024 * 1024;
 const DEFAULT_STARTUP_SETTLE_MS = 1500;
 
@@ -118,16 +105,15 @@ export class SessionRecorder {
   private readonly bucketIntervalMs: number;
   private readonly useBucketTimer: boolean;
   private readonly startupSettleMs: number;
+  private readonly lateSpanGraceMs: number;
+  private readonly maxOpenVisitBuckets: number;
   private readonly maxVisits: number;
-  private readonly maxBuckets: number;
-  private readonly maxScreens: number;
-  private readonly maxSessionBytes: number;
-  private readonly maxStartups: number;
-  private readonly maxCrashes: number;
-  private readonly maxAnrs: number;
   private readonly writer: SessionWriter;
+  private readonly processor: SessionProcessor;
 
   private active: ActiveRecording | null = null;
+  private readonly pendingWorkFinishes = new Set<Promise<void>>();
+  private readonly trackedWorkFinishes = new WeakSet<Promise<void>>();
   private closed = false;
 
   constructor(options: SessionRecorderOptions = {}) {
@@ -138,32 +124,63 @@ export class SessionRecorder {
     this.bucketIntervalMs = options.bucketIntervalMs ?? SESSION_BUCKET_MS;
     this.useBucketTimer = options.useBucketTimer ?? true;
     this.startupSettleMs = options.startupSettleMs ?? DEFAULT_STARTUP_SETTLE_MS;
+    this.lateSpanGraceMs = options.lateSpanGraceMs ?? DEFAULT_LATE_SPAN_GRACE_MS;
+    this.maxOpenVisitBuckets = options.maxOpenVisitBuckets ?? DEFAULT_MAX_OPEN_VISIT_BUCKETS;
     this.maxVisits = options.maxVisits ?? MAX_SESSION_VISITS;
-    this.maxBuckets = options.maxBuckets ?? MAX_SESSION_BUCKETS;
-    this.maxScreens = options.maxScreens ?? MAX_SESSION_SCREENS;
-    this.maxSessionBytes = options.maxSessionBytes ?? MAX_SESSION_BYTES;
-    this.maxStartups = options.maxStartups ?? MAX_SESSION_STARTUPS;
-    this.maxCrashes = options.maxCrashes ?? MAX_SESSION_CRASHES;
-    this.maxAnrs = options.maxAnrs ?? MAX_SESSION_ANRS;
+
+    const maxSessionBytes = options.maxSessionBytes ?? MAX_SESSION_BYTES;
+    const maxQueueEntries = options.maxQueueEntries ?? MAX_RECORDER_QUEUE_ENTRIES;
     this.writer = new SessionWriter({
       dir: this.dir,
       now: this.now,
-      maxSessionBytes: this.maxSessionBytes,
+      maxSessionBytes,
       maxStoredSessions: options.maxStoredSessions,
       maxStoreBytes: options.maxStoreBytes,
-      maxQueueEntries: options.maxQueueEntries ?? DEFAULT_MAX_QUEUE_ENTRIES,
+      maxQueueEntries,
       maxQueueBytes: options.maxQueueBytes ?? DEFAULT_MAX_QUEUE_BYTES,
       onNotice: options.onNotice,
     });
+    this.processor = new SessionProcessor(
+      {
+        bucketIntervalMs: this.bucketIntervalMs,
+        maxVisits: this.maxVisits,
+        maxBuckets: options.maxBuckets ?? MAX_SESSION_BUCKETS,
+        maxScreens: options.maxScreens ?? MAX_SESSION_SCREENS,
+        maxSessionBytes,
+        maxStartups: options.maxStartups ?? MAX_SESSION_STARTUPS,
+        maxCrashes: options.maxCrashes ?? MAX_SESSION_CRASHES,
+        maxAnrs: options.maxAnrs ?? MAX_SESSION_ANRS,
+        maxQueueEntries,
+        now: this.now,
+        isStorageReadAllowed: () => this.permissions().storageRead,
+      },
+      this.writer,
+    );
   }
 
   status(): RecorderStatus {
     return {
       enabled: this.enabled,
       recording:
-        this.active !== null && !this.active.finished && !this.active.failed && !this.active.abortedStoreFull,
+        this.active !== null &&
+        !this.active.stopping &&
+        !this.active.finished &&
+        !this.active.failed &&
+        !this.active.abortedStoreFull,
       activeSessionId: this.active?.id ?? null,
       notice: this.writer.notice,
+    };
+  }
+
+  diagnostics(): RecorderDiagnostics {
+    const rec = this.active;
+    if (!rec) {
+      return { openVisitSpanBuckets: 0, closedGraceEntries: 0, pendingWorkCount: 0 };
+    }
+    return {
+      openVisitSpanBuckets: rec.spanState.openVisitSpans.size,
+      closedGraceEntries: rec.spanState.closedVisitGrace.size,
+      pendingWorkCount: rec.pendingWork.length - rec.pendingWorkHead,
     };
   }
 
@@ -203,6 +220,8 @@ export class SessionRecorder {
         if (this.active === target) {
           this.active = null;
         }
+        target.stopping = true;
+        this.processor.clearPendingWork(target);
         this.unsubscribeSources(target);
       },
     });
@@ -212,7 +231,7 @@ export class SessionRecorder {
 
     if (this.useBucketTimer) {
       const timer = setInterval(() => {
-        if (this.active !== recording || recording.finished) return;
+        if (this.active !== recording || recording.stopping || recording.finished) return;
         this.advanceBucketsTo(recording, this.now());
       }, this.bucketIntervalMs);
       timer.unref?.();
@@ -225,7 +244,15 @@ export class SessionRecorder {
 
   updateMetadata(patch: SessionRecorderMetadataPatch): void {
     const recording = this.active;
-    if (!recording || recording.finished || recording.failed || recording.abortedStoreFull) return;
+    if (
+      !recording ||
+      recording.stopping ||
+      recording.finished ||
+      recording.failed ||
+      recording.abortedStoreFull
+    ) {
+      return;
+    }
 
     const updated = patchHeaderMetadata(recording.header, patch);
     recording.header = updated;
@@ -235,7 +262,17 @@ export class SessionRecorder {
   async flush(): Promise<void> {
     const recording = this.active;
     if (recording) {
-      this.flushPendingStartups(recording);
+      sweepClosedVisitGrace(
+        recording.spanState,
+        this.now(),
+        this.maxOpenVisitBuckets,
+        recording.source.visits.currentOpen()?.id,
+      );
+      this.enqueuePendingStartups(recording);
+      await this.processor.awaitPendingWorkDrain(recording);
+    }
+    if (this.pendingWorkFinishes.size > 0) {
+      await Promise.all([...this.pendingWorkFinishes]);
     }
     await this.writer.flush(recording);
   }
@@ -243,24 +280,40 @@ export class SessionRecorder {
   stopRecording(): Promise<void> {
     const recording = this.active;
     if (!recording) {
-      return this.writer.waitAllSettled();
+      return Promise.all([this.writer.waitAllSettled(), ...this.pendingWorkFinishes]).then(() => undefined);
     }
     if (recording.finished) return recording.finishPromise;
 
     this.active = null;
-    this.finalizeRecording(recording, 'complete');
+    if (!recording.stopping) {
+      recording.stopping = true;
+      this.unsubscribeSources(recording);
+      this.trackPendingWorkFinish(recording);
+      this.enqueuePendingStartups(recording);
+      recording.pendingWork.push({ kind: 'finalize', status: 'complete' });
+      this.processor.schedulePendingWork(recording);
+    }
     return recording.finishPromise;
   }
 
   async close(): Promise<void> {
     this.closed = true;
     await this.stopRecording();
-    await this.writer.waitAllSettled();
+    await Promise.all([this.writer.waitAllSettled(), ...this.pendingWorkFinishes]);
   }
 
   private allocateSessionId(startedAt: number): string {
     const candidate = generateRecordedSessionId(startedAt);
     return isValidRecordedSessionId(candidate) ? candidate : `ses_${randomBytes(6).toString('hex')}`;
+  }
+
+  private trackPendingWorkFinish(recording: ActiveRecording): void {
+    if (this.trackedWorkFinishes.has(recording.finishPromise)) return;
+    this.trackedWorkFinishes.add(recording.finishPromise);
+    const tracked = recording.finishPromise.finally(() => {
+      this.pendingWorkFinishes.delete(tracked);
+    });
+    this.pendingWorkFinishes.add(tracked);
   }
 
   private subscribeSources(recording: ActiveRecording): void {
@@ -320,229 +373,104 @@ export class SessionRecorder {
     return recording.header.privacy.storageRead && this.permissions().storageRead;
   }
 
-  private relativeMs(recording: ActiveRecording, ts: number): number {
-    return clampOffsetMs(ts - recording.header.startedAt);
-  }
-
-  private noteOffset(recording: ActiveRecording, offsetMs: number): void {
-    if (Number.isFinite(offsetMs) && offsetMs > recording.maxOffsetMs) {
-      recording.maxOffsetMs = Math.min(offsetMs, MAX_SESSION_DURATION_MS);
-    }
+  private isEventDroppedState(recording: ActiveRecording): boolean {
+    return recording.stopping || recording.finished || recording.failed || recording.abortedStoreFull;
   }
 
   private onSpansBatch(recording: ActiveRecording, spans: readonly StoredSpan[]): void {
-    if (recording.finished || recording.failed || recording.abortedStoreFull) return;
-    for (const span of spans) {
-      if (span.visitId !== null) {
-        let list = recording.openVisitSpans.get(span.visitId);
-        if (!list) {
-          list = [];
-          recording.openVisitSpans.set(span.visitId, list);
-        }
-        if (list.length < MAX_OPEN_VISIT_SPANS) list.push(span);
-      } else {
-        if (recording.unattributedSpans.length >= MAX_UNATTRIBUTED_SPANS) {
-          recording.unattributedSpans.shift();
-        }
-        recording.unattributedSpans.push(span);
-      }
-    }
+    if (this.isEventDroppedState(recording)) return;
+    ingestSpansBatch(
+      recording.spanState,
+      spans,
+      this.now(),
+      this.maxOpenVisitBuckets,
+      recording.source.visits.currentOpen()?.id,
+    );
   }
 
   private onCpuSample(recording: ActiveRecording, sample: CpuSample): void {
-    if (recording.finished || recording.failed || recording.abortedStoreFull) return;
+    if (this.isEventDroppedState(recording)) return;
     this.advanceBucketsTo(recording, sample.ts);
     applyCpuSampleToBucket(recording.bucket, sample);
   }
 
   private onMemorySample(recording: ActiveRecording, sample: MemorySample): void {
-    if (recording.finished || recording.failed || recording.abortedStoreFull) return;
+    if (this.isEventDroppedState(recording)) return;
     this.advanceBucketsTo(recording, sample.ts);
     applyMemorySampleToBucket(recording.bucket, sample);
   }
 
   private onFrameSample(recording: ActiveRecording, sample: FrameSample): void {
-    if (recording.finished || recording.failed || recording.abortedStoreFull) return;
+    if (this.isEventDroppedState(recording)) return;
     this.advanceBucketsTo(recording, sample.ts);
     applyFrameSample(recording.bucket, recording.samples, sample);
   }
 
   private onStallSample(recording: ActiveRecording, sample: StallSample): void {
-    if (recording.finished || recording.failed || recording.abortedStoreFull) return;
+    if (this.isEventDroppedState(recording)) return;
     this.advanceBucketsTo(recording, sample.ts);
     applyStallSample(recording.bucket, recording.samples, sample);
   }
 
   private onInflateSample(recording: ActiveRecording, sample: InflateSample): void {
-    if (recording.finished || recording.failed || recording.abortedStoreFull) return;
+    if (this.isEventDroppedState(recording)) return;
     applyInflateSample(recording.samples, sample);
   }
 
   private onVisitClosed(recording: ActiveRecording, visit: ScreenVisitRecord): void {
-    if (recording.finished || recording.failed || recording.abortedStoreFull) return;
+    if (this.isEventDroppedState(recording)) return;
     if (visit.end === null || !Number.isSafeInteger(visit.id) || visit.id < 1) return;
-    if (recording.recordedVisitIds.has(visit.id)) return;
+    if (recording.seenSyncVisitIds.has(visit.id)) return;
+    if (recording.seenSyncVisitIds.size < this.maxVisits * 2) {
+      recording.seenSyncVisitIds.add(visit.id);
+    }
 
     this.advanceBucketsTo(recording, visit.end);
 
-    const storageReadAllowed = this.effectiveStorageRead(recording);
-    const { screenKey, label } = redactScreenRef(visit.screen, storageReadAllowed);
-
-    if (recording.visitsWritten >= this.maxVisits) {
-      recording.openVisitSpans.delete(visit.id);
-      this.emitTruncationOnce(recording, 'max_visits', this.relativeMs(recording, visit.end), {
-        visitId: visit.id,
-        screenKey,
-      });
-      return;
-    }
-
-    if (!recording.distinctScreens.has(screenKey) && recording.distinctScreens.size >= this.maxScreens) {
-      recording.openVisitSpans.delete(visit.id);
-      this.emitTruncationOnce(recording, 'max_screens', this.relativeMs(recording, visit.end), {
-        visitId: visit.id,
-        screenKey,
-      });
-      return;
-    }
-
-    const visitSpans = collectVisitSpansAndClearOpen(
-      recording.openVisitSpans,
+    const spans = detachOpenVisitSpans(
+      recording.spanState,
       visit.id,
-      recording.source.spans.forVisit(visit.id),
+      this.now(),
+      this.lateSpanGraceMs,
+      this.maxOpenVisitBuckets,
     );
     const visitEnd = visit.end;
-    const visitFramesList = recording.samples.frames.filter((f) => f.ts >= visit.start && f.ts <= visitEnd);
-    const visitStalls = recording.samples.stalls.filter((s) => s.ts >= visit.start && s.ts < visitEnd);
-    const visitInflates = recording.samples.inflates.filter((i) => i.ts >= visit.start && i.ts < visitEnd);
-    const startups = recording.source.startups?.list() ?? [];
-
-    const built = buildVisitRecord({
-      visit,
-      startedAt: recording.header.startedAt,
-      screenKey,
-      label,
-      packageName: recording.header.app.packageName,
-      visitSpans,
-      frames: visitFramesList,
-      stalls: visitStalls,
-      inflates: visitInflates,
-      startups,
-    });
-
-    if (!this.appendRecord(recording, built.record, built.exitMs)) return;
-
-    recording.visitsWritten += 1;
-    recording.distinctScreens.add(screenKey);
-    recording.recordedVisitIds.add(visit.id);
+    const frames = collectSamplesInRange(recording.samples.frames, visit.start, visitEnd, true);
+    const stalls = collectSamplesInRange(recording.samples.stalls, visit.start, visitEnd, false);
+    const inflates = collectSamplesInRange(recording.samples.inflates, visit.start, visitEnd, false);
     pruneSampleWindows(recording.samples, recording.source.visits.currentOpen()?.start);
 
-    const methodStats = recording.source.methodStats?.getByVisitId(visit.id) ?? null;
-    this.maybeWriteDetails(recording, visit, screenKey, built.readyMs, built.exitMs, visitSpans, methodStats);
-  }
-
-  private maybeWriteDetails(
-    recording: ActiveRecording,
-    visit: ScreenVisitRecord,
-    screenKey: string,
-    readyMs: number | null,
-    atMs: number,
-    visitSpans: readonly StoredSpan[],
-    methodStats: StoredMethodStats | null,
-  ): void {
-    if (visitSpans.length === 0 && methodStats === null) return;
-
-    const scoreMs = readyMs ?? Math.max(0, (visit.end ?? visit.start) - visit.start);
-    let tracker = recording.detailTrackers.get(screenKey);
-    if (!tracker) {
-      tracker = { scores: [], slowest: null, median: null };
-      recording.detailTrackers.set(screenKey, tracker);
-    }
-
-    const slotsToWrite = selectDetailSlotsForVisit(tracker, visit.id, scoreMs);
-    if (slotsToWrite.length === 0) return;
-
-    const storageReadAllowed = this.effectiveStorageRead(recording);
-    let trackedEntry = recording.latestDetailByVisitId.get(visit.id);
-    if (!trackedEntry) {
-      trackedEntry = { screenKey, slots: new Set(), visit, readyCutoffMs: readyMs };
-      recording.latestDetailByVisitId.set(visit.id, trackedEntry);
-    }
-
-    for (const slot of slotsToWrite) {
-      const built = buildDetailRecord(
-        visit,
-        screenKey,
-        slot,
-        visitSpans,
-        methodStats,
-        storageReadAllowed,
-        recording.header.app.packageName,
-      );
-      if (this.appendRecord(recording, built.detail, atMs)) {
-        trackedEntry.slots.add(slot);
-        if (built.spansDropped > 0) {
-          this.emitTruncationOnce(recording, 'max_detail_spans', atMs, {
-            dropped: built.spansDropped,
-            screenKey,
-            visitId: visit.id,
-          });
-        }
-        if (built.methodStatsDropped > 0) {
-          this.emitTruncationOnce(recording, 'max_detail_method_stats', atMs, {
-            dropped: built.methodStatsDropped,
-            screenKey,
-            visitId: visit.id,
-          });
-        }
-      }
-    }
-
-    const activeSlowest = tracker.slowest?.visitId;
-    const activeMedian = tracker.median?.visitId;
-    for (const [keptVisitId, info] of recording.latestDetailByVisitId) {
-      if (info.screenKey !== screenKey) continue;
-      if (keptVisitId !== activeSlowest && keptVisitId !== activeMedian) {
-        recording.latestDetailByVisitId.delete(keptVisitId);
-      }
-    }
+    this.processor.enqueueWork(recording, {
+      kind: 'visit',
+      visit,
+      spans,
+      frames,
+      stalls,
+      inflates,
+      startups: recording.source.startups?.list() ?? [],
+      initialMethodStats: recording.source.methodStats?.getByVisitId(visit.id) ?? null,
+      storageReadAtEvent: this.effectiveStorageRead(recording),
+    });
   }
 
   private onMethodStats(recording: ActiveRecording, stats: StoredMethodStats): void {
-    if (recording.finished || recording.failed || recording.abortedStoreFull) return;
-    if (stats.visitId === null || !recording.recordedVisitIds.has(stats.visitId)) return;
-
-    const info = recording.latestDetailByVisitId.get(stats.visitId);
-    if (!info) return;
-
-    const screenTracker = recording.detailTrackers.get(info.screenKey);
-    if (!screenTracker) return;
-
-    const activeSlots: DetailVisitSlot[] = [];
-    if (screenTracker.slowest?.visitId === stats.visitId) activeSlots.push('slowest');
-    if (screenTracker.median?.visitId === stats.visitId) activeSlots.push('median');
-    if (activeSlots.length === 0) return;
-
-    const storageReadAllowed = this.effectiveStorageRead(recording);
-    const spans = recording.source.spans.forVisit(stats.visitId);
-    const atMs = this.relativeMs(recording, stats.ts);
-
-    for (const slot of activeSlots) {
-      const built = buildDetailRecord(
-        info.visit,
-        info.screenKey,
-        slot,
-        spans,
-        stats,
-        storageReadAllowed,
-        recording.header.app.packageName,
-      );
-      this.appendRecord(recording, built.detail, atMs);
+    if (this.isEventDroppedState(recording)) return;
+    if (stats.visitId === null) return;
+    if (
+      recording.recordedVisitIds.has(stats.visitId) &&
+      !recording.latestDetailByVisitId.has(stats.visitId)
+    ) {
+      return;
     }
+    this.processor.enqueueWork(recording, {
+      kind: 'methodStats',
+      stats,
+      storageReadAtEvent: this.effectiveStorageRead(recording),
+    });
   }
 
   private onStartupRun(recording: ActiveRecording, run: AppStartupRun): void {
-    if (recording.finished || recording.failed || recording.abortedStoreFull) return;
+    if (this.isEventDroppedState(recording)) return;
     if (recording.recordedStartupIds.has(run.id)) return;
     if (run.ttidMs === null && run.ttfdMs === null) return;
 
@@ -552,194 +480,77 @@ export class SessionRecorder {
       if (run.ttfdMs !== null && run.type !== 'unknown') {
         if (existing.timer) clearTimeout(existing.timer);
         recording.pendingStartups.delete(run.id);
-        this.writeStartupRecord(recording, run);
+        this.processor.enqueueWork(recording, { kind: 'startup', run });
       }
       return;
     }
 
     if (this.startupSettleMs <= 0 || (run.ttfdMs !== null && run.type !== 'unknown')) {
-      this.writeStartupRecord(recording, run);
+      this.processor.enqueueWork(recording, { kind: 'startup', run });
       return;
     }
 
     const timer = setTimeout(() => {
       const pending = recording.pendingStartups.get(run.id);
-      if (!pending || recording.finished) return;
+      if (!pending || recording.stopping || recording.finished) return;
       recording.pendingStartups.delete(run.id);
-      this.writeStartupRecord(recording, pending.run);
+      this.processor.enqueueWork(recording, { kind: 'startup', run: pending.run });
     }, this.startupSettleMs);
     timer.unref?.();
     recording.pendingStartups.set(run.id, { run, timer });
   }
 
-  private flushPendingStartups(recording: ActiveRecording): void {
+  private enqueuePendingStartups(recording: ActiveRecording): void {
     for (const [id, entry] of recording.pendingStartups) {
       if (entry.timer) clearTimeout(entry.timer);
       recording.pendingStartups.delete(id);
-      this.writeStartupRecord(recording, entry.run);
-    }
-  }
-
-  private writeStartupRecord(recording: ActiveRecording, run: AppStartupRun): void {
-    if (recording.recordedStartupIds.has(run.id)) return;
-
-    const record = buildStartupRecord(run, recording.header.startedAt);
-    if (recording.startupsWritten >= this.maxStartups) {
-      recording.recordedStartupIds.add(run.id);
-      this.emitTruncationOnce(recording, 'max_startups', Math.max(0, record.atMs));
-      return;
-    }
-
-    if (this.appendRecord(recording, record, Math.max(0, record.atMs))) {
-      recording.startupsWritten += 1;
-      recording.recordedStartupIds.add(run.id);
+      recording.pendingWork.push({ kind: 'startup', run: entry.run });
     }
   }
 
   private onCrash(recording: ActiveRecording, ts: number): void {
-    if (recording.finished || recording.failed || recording.abortedStoreFull) return;
-    const atMs = this.relativeMs(recording, ts);
-    if (recording.crashesWritten >= this.maxCrashes) {
-      this.emitTruncationOnce(recording, 'max_crashes', atMs);
-      return;
-    }
-    const screen = this.currentScreenKey(recording);
-    const record: RecordedCrashRecord = { type: 'crash', atMs, screen };
-    if (this.appendRecord(recording, record, atMs)) {
-      recording.crashesWritten += 1;
-    }
+    if (this.isEventDroppedState(recording)) return;
+    this.processor.enqueueWork(recording, {
+      kind: 'crash',
+      ts,
+      screen: recording.source.currentScreen(),
+      storageReadAtEvent: this.effectiveStorageRead(recording),
+    });
   }
 
   private onAnr(recording: ActiveRecording, ts: number): void {
-    if (recording.finished || recording.failed || recording.abortedStoreFull) return;
-    const atMs = this.relativeMs(recording, ts);
-    if (recording.anrsWritten >= this.maxAnrs) {
-      this.emitTruncationOnce(recording, 'max_anrs', atMs);
-      return;
-    }
-    const screen = this.currentScreenKey(recording);
-    const record: RecordedAnrRecord = { type: 'anr', atMs, screen };
-    if (this.appendRecord(recording, record, atMs)) {
-      recording.anrsWritten += 1;
-    }
-  }
-
-  private currentScreenKey(recording: ActiveRecording): string | null {
-    const activeScreen = recording.source.currentScreen();
-    if (!activeScreen) return null;
-    return redactScreenRef(activeScreen, this.effectiveStorageRead(recording)).screenKey;
+    if (this.isEventDroppedState(recording)) return;
+    this.processor.enqueueWork(recording, {
+      kind: 'anr',
+      ts,
+      screen: recording.source.currentScreen(),
+      storageReadAtEvent: this.effectiveStorageRead(recording),
+    });
   }
 
   private advanceBucketsTo(recording: ActiveRecording, ts: number): void {
     const offset = Math.max(0, ts - recording.header.startedAt);
     const targetIndex = Math.floor(offset / this.bucketIntervalMs);
+    if (recording.bucket.index >= targetIndex) return;
+
+    sweepClosedVisitGrace(
+      recording.spanState,
+      this.now(),
+      this.maxOpenVisitBuckets,
+      recording.source.visits.currentOpen()?.id,
+    );
+    const screen = recording.source.currentScreen();
+    const storageReadAtEvent = this.effectiveStorageRead(recording);
     while (recording.bucket.index < targetIndex) {
-      if (recording.bucketsWritten >= this.maxBuckets) {
-        this.emitTruncationOnce(
-          recording,
-          'max_buckets',
-          clampOffsetMs(recording.bucket.index * this.bucketIntervalMs),
-        );
-        recording.bucket.index = targetIndex;
-        resetBucketAccumulator(recording.bucket);
-        return;
-      }
-      this.flushCurrentBucket(recording);
+      this.processor.enqueueWork(recording, {
+        kind: 'bucket',
+        bucket: cloneBucketAccumulator(recording.bucket),
+        screen,
+        storageReadAtEvent,
+      });
       recording.bucket.index += 1;
       resetBucketAccumulator(recording.bucket);
     }
-  }
-
-  private flushCurrentBucket(recording: ActiveRecording): void {
-    recording.bucketsWritten = flushBucketToRecords(
-      recording.bucket,
-      this.bucketIntervalMs,
-      recording.bucketsWritten,
-      this.maxBuckets,
-      this.currentScreenKey(recording),
-      (atMs) => this.emitTruncationOnce(recording, 'max_buckets', atMs),
-      (record, atMs) => this.appendRecord(recording, record, atMs),
-    );
-  }
-
-  private appendRecord(recording: ActiveRecording, record: RecordedSessionRecord, offsetMs: number): boolean {
-    if (recording.finished || recording.failed || recording.abortedStoreFull || recording.bytesCapped) {
-      return false;
-    }
-
-    const line = `${JSON.stringify(record)}\n`;
-    const bytes = Buffer.byteLength(line, 'utf8');
-
-    if (bytes - 1 > MAX_SESSION_JSONL_LINE_BYTES) {
-      return false;
-    }
-
-    if (recording.bytesWritten + bytes + TRUNCATION_MARKER_RESERVE_BYTES > this.maxSessionBytes) {
-      recording.bytesCapped = true;
-      this.emitTruncationOnce(recording, 'max_session_bytes', clampOffsetMs(offsetMs), {
-        limit: this.maxSessionBytes,
-        limitKind: 'bytes',
-      });
-      return false;
-    }
-
-    if (!this.writer.enqueueTask(recording, { kind: 'line', line, bytes })) {
-      return false;
-    }
-    recording.bytesWritten += bytes;
-    this.noteOffset(recording, offsetMs);
-    return true;
-  }
-
-  private emitTruncationOnce(
-    recording: ActiveRecording,
-    reason: TruncationReason,
-    atMs: number,
-    options: CreateTruncationMarkerOptions = {},
-  ): void {
-    if (recording.emittedTruncationReasons.has(reason)) return;
-    if (recording.truncationsWritten >= MAX_SESSION_TRUNCATION_MARKERS) return;
-    recording.emittedTruncationReasons.add(reason);
-
-    const safeAtMs = clampOffsetMs(atMs);
-    const marker = createTruncationMarker(reason, safeAtMs, options);
-    const line = `${JSON.stringify(marker)}\n`;
-    const bytes = Buffer.byteLength(line, 'utf8');
-    if (recording.bytesWritten + bytes > this.maxSessionBytes) return;
-
-    if (this.writer.enqueueTask(recording, { kind: 'line', line, bytes })) {
-      recording.bytesWritten += bytes;
-      recording.truncationsWritten += 1;
-      this.noteOffset(recording, safeAtMs);
-    }
-  }
-
-  private finalizeRecording(recording: ActiveRecording, status: 'complete' | 'interrupted'): void {
-    if (recording.finished) return;
-
-    this.flushPendingStartups(recording);
-    if (recording.bucket.hasData) {
-      this.flushCurrentBucket(recording);
-    }
-    this.unsubscribeSources(recording);
-
-    const endedAt =
-      status === 'complete'
-        ? Math.ceil(
-            Math.max(
-              recording.header.startedAt + Math.ceil(recording.maxOffsetMs),
-              this.now(),
-              recording.header.startedAt,
-            ),
-          )
-        : null;
-
-    const finalHeader: RecordedSessionHeader = {
-      ...recording.header,
-      status,
-      endedAt,
-    };
-    this.writer.finalizeTarget(recording, finalHeader);
   }
 
   private unsubscribeSources(recording: ActiveRecording): void {
@@ -750,7 +561,6 @@ export class SessionRecorder {
     for (const entry of recording.pendingStartups.values()) {
       if (entry.timer) clearTimeout(entry.timer);
     }
-    recording.pendingStartups.clear();
     for (const unsub of recording.unsubscribers.splice(0)) {
       try {
         unsub();

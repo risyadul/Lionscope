@@ -34,6 +34,48 @@ const MAX_JAVA_INT = 2_147_483_647;
 const LABEL_OVERFLOW_PLACEHOLDER = '[truncated]';
 const LIBRARY_OVERFLOW_PLACEHOLDER = 'other';
 
+function isSpanCarriedOver(
+  span: StoredSpan,
+  visitEndMono: bigint | null,
+  visitEndTs: number | null,
+): boolean {
+  if (span.carriedOver) return true;
+  if (visitEndMono !== null) {
+    const startNs = parseMonoNs(span.startNs);
+    const durNs = parseMonoNs(span.durNs);
+    if (startNs !== null && durNs !== null) {
+      return startNs + durNs > visitEndMono;
+    }
+  }
+  if (visitEndTs !== null) {
+    return span.ts + span.durationMs > visitEndTs;
+  }
+  return false;
+}
+
+function createTableInterner(table: string[], cap: number, placeholder: string): (raw: string) => number {
+  const index = new Map<string, number>();
+  for (let i = 0; i < table.length; i += 1) {
+    index.set(table[i]!, i);
+  }
+  return (raw: string): number => {
+    const existing = index.get(raw);
+    if (existing !== undefined) return existing;
+    if (table.length < cap - 1) {
+      const idx = table.length;
+      table.push(raw);
+      index.set(raw, idx);
+      return idx;
+    }
+    const overflow = index.get(placeholder);
+    if (overflow !== undefined) return overflow;
+    const idx = table.length;
+    table.push(placeholder);
+    index.set(placeholder, idx);
+    return idx;
+  };
+}
+
 export function selectDetailSlotsForVisit(
   tracker: ScreenDetailTracker,
   visitId: number,
@@ -174,6 +216,7 @@ export function buildDetailRecord(
   packageName: string,
 ): { detail: RecordedDetailRecord; spansDropped: number; methodStatsDropped: number } {
   const enterMono = parseMonoNs(visit.startMonoNs);
+  const visitEndMono = parseMonoNs(visit.endMonoNs);
   const selfNsBySpan = computePerLinkSelfNs(spans);
 
   let selectedSpans = [...spans];
@@ -197,36 +240,9 @@ export function buildDetailRecord(
   }
 
   const labels: string[] = [];
-  const labelIndex = new Map<string, number>();
   const libraries: string[] = [];
-  const libraryIndex = new Map<string, number>();
-
-  const internTable = (table: string[], index: Map<string, number>, cap: number, placeholder: string) => {
-    return (raw: string): number => {
-      const existing = index.get(raw);
-      if (existing !== undefined) return existing;
-      if (table.length < cap - 1) {
-        const idx = table.length;
-        table.push(raw);
-        index.set(raw, idx);
-        return idx;
-      }
-      const overflow = index.get(placeholder);
-      if (overflow !== undefined) return overflow;
-      const idx = table.length;
-      table.push(placeholder);
-      index.set(placeholder, idx);
-      return idx;
-    };
-  };
-
-  const internLabel = internTable(labels, labelIndex, MAX_DETAIL_LABELS, LABEL_OVERFLOW_PLACEHOLDER);
-  const internLibrary = internTable(
-    libraries,
-    libraryIndex,
-    MAX_DETAIL_LIBRARIES,
-    LIBRARY_OVERFLOW_PLACEHOLDER,
-  );
+  const internLabel = createTableInterner(labels, MAX_DETAIL_LABELS, LABEL_OVERFLOW_PLACEHOLDER);
+  const internLibrary = createTableInterner(libraries, MAX_DETAIL_LIBRARIES, LIBRARY_OVERFLOW_PLACEHOLDER);
 
   if (!storageReadAllowed && selectedSpans.some((s) => s.kind === 'db')) {
     internLabel(DB_LABEL_HIDDEN);
@@ -269,6 +285,7 @@ export function buildDetailRecord(
           : 1;
 
     parentOf.set(mappedId, mappedParent);
+    const carriedOver = isSpanCarriedOver(span, visitEndMono, visit.end);
     compactSpans.push({
       id: mappedId,
       parent: mappedParent,
@@ -282,7 +299,7 @@ export function buildDetailRecord(
       selfMs,
       attribution: resolveSpanAttribution(span),
       confidence: resolveSpanConfidence(span),
-      ...(span.carriedOver ? { carriedOver: true as const } : {}),
+      ...(carriedOver ? { carriedOver: true as const } : {}),
       ...(span.async ? { async: true as const } : {}),
     });
   }
@@ -328,4 +345,72 @@ export function buildDetailRecord(
   };
 
   return fitDetailToBudget(detail, spansDropped, statsResult.methodStatsDropped);
+}
+
+/**
+ * Attaches late `methodStats` to an existing `RecordedDetailRecord` without rescanning `SpanStore`,
+ * applying stricter `storageRead` redaction if Storage permission was revoked after the initial build.
+ */
+export function updateDetailWithMethodStats(
+  existing: RecordedDetailRecord,
+  methodStats: StoredMethodStats,
+  storageReadAllowed: boolean,
+  packageName: string,
+  builtWithStorageRead: boolean,
+): { detail: RecordedDetailRecord; methodStatsDropped: number } {
+  const needsDowngradeRedaction = builtWithStorageRead && !storageReadAllowed;
+  let labels: string[];
+  let libraries: string[];
+  let compactSpans: RecordedCompactSpan[];
+  let internLabel: (raw: string) => number;
+  let internLibrary: (raw: string) => number;
+
+  if (!needsDowngradeRedaction) {
+    labels = [...existing.labels];
+    libraries = [...existing.libraries];
+    compactSpans = existing.spans;
+    internLabel = createTableInterner(labels, MAX_DETAIL_LABELS, LABEL_OVERFLOW_PLACEHOLDER);
+    internLibrary = createTableInterner(libraries, MAX_DETAIL_LIBRARIES, LIBRARY_OVERFLOW_PLACEHOLDER);
+  } else {
+    labels = [];
+    libraries = [];
+    internLabel = createTableInterner(labels, MAX_DETAIL_LABELS, LABEL_OVERFLOW_PLACEHOLDER);
+    internLibrary = createTableInterner(libraries, MAX_DETAIL_LIBRARIES, LIBRARY_OVERFLOW_PLACEHOLDER);
+    if (existing.spans.some((span) => span.kind === 'db')) {
+      internLabel(DB_LABEL_HIDDEN);
+    }
+    compactSpans = existing.spans.map((span) => {
+      const oldLabel = existing.labels[span.nameIdx] ?? '';
+      const oldLib = existing.libraries[span.libIdx] ?? '';
+      const redacted = redactSpanName(span.kind, oldLabel, {
+        storageReadAllowed: false,
+        maxChars: MAX_SESSION_LABEL_CHARS,
+      });
+      const safeLabel =
+        span.kind === 'db' ? DB_LABEL_HIDDEN : sanitizeSingleLine(redacted.name, MAX_SESSION_LABEL_CHARS, '');
+      return {
+        ...span,
+        nameIdx: internLabel(safeLabel),
+        ...(span.kind === 'db' ? { labelHidden: true as const } : {}),
+        libIdx: internLibrary(redactLibraryLabel(oldLib, false)),
+      };
+    });
+  }
+
+  const statsResult = buildMethodStatsPayload(
+    methodStats,
+    storageReadAllowed,
+    packageName,
+    internLabel,
+    internLibrary,
+  );
+  const updated: RecordedDetailRecord = {
+    ...existing,
+    labels,
+    libraries,
+    spans: compactSpans,
+    methodStats: statsResult.methodStats,
+  };
+  const fitted = fitDetailToBudget(updated, 0, statsResult.methodStatsDropped);
+  return { detail: fitted.detail, methodStatsDropped: fitted.methodStatsDropped };
 }

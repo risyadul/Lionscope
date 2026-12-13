@@ -1,5 +1,16 @@
-import type { CpuSample, FrameSample, InflateSample, MemorySample, StallSample } from '@lionscope/protocol';
+import type {
+  AppStartupRun,
+  CpuSample,
+  FrameSample,
+  InflateSample,
+  MemorySample,
+  ScreenRef,
+  StallSample,
+} from '@lionscope/protocol';
+import { parseMonoNs } from '@lionscope/protocol/insights';
 import type { RecordedBucketRecord } from '@lionscope/protocol/reports';
+import type { StoredMethodStats } from '../store/methodStatsStore.ts';
+import type { ScreenVisitRecord } from '../store/screenVisits.ts';
 import type { StoredSpan } from '../store/spanStore.ts';
 import {
   accumulateFrameSample,
@@ -12,11 +23,72 @@ import {
 export const MAX_OPEN_VISIT_SPANS = 10_000;
 export const MAX_UNATTRIBUTED_SPANS = 256;
 export const MAX_RECENT_SAMPLES = 2048;
+export const DEFAULT_LATE_SPAN_GRACE_MS = 2_000;
+export const DEFAULT_MAX_OPEN_VISIT_BUCKETS = 32;
+
+export interface SampleRing<T> {
+  items: T[];
+  head: number;
+}
 
 export interface SampleWindows {
-  frames: FrameSample[];
-  stalls: StallSample[];
-  inflates: InflateSample[];
+  frames: SampleRing<FrameSample>;
+  stalls: SampleRing<StallSample>;
+  inflates: SampleRing<InflateSample>;
+}
+
+export interface VisitSpanState {
+  openVisitSpans: Map<number, StoredSpan[]>;
+  closedVisitGrace: Map<number, number>;
+  expiredClosedWatermark: number;
+  unattributedSpans: (StoredSpan | null)[];
+  unattributedHead: number;
+}
+
+export type PendingWorkItem =
+  | {
+      kind: 'visit';
+      visit: ScreenVisitRecord;
+      spans: StoredSpan[];
+      frames: FrameSample[];
+      stalls: StallSample[];
+      inflates: InflateSample[];
+      startups: readonly AppStartupRun[];
+      initialMethodStats: StoredMethodStats | null;
+      storageReadAtEvent: boolean;
+    }
+  | {
+      kind: 'methodStats';
+      stats: StoredMethodStats;
+      storageReadAtEvent: boolean;
+    }
+  | {
+      kind: 'bucket';
+      bucket: BucketAccumulator;
+      screen: ScreenRef | null;
+      storageReadAtEvent: boolean;
+    }
+  | { kind: 'startup'; run: AppStartupRun }
+  | { kind: 'crash'; ts: number; screen: ScreenRef | null; storageReadAtEvent: boolean }
+  | { kind: 'anr'; ts: number; screen: ScreenRef | null; storageReadAtEvent: boolean }
+  | { kind: 'finalize'; status: 'complete' | 'interrupted' };
+
+export function createSampleWindows(): SampleWindows {
+  return {
+    frames: { items: [], head: 0 },
+    stalls: { items: [], head: 0 },
+    inflates: { items: [], head: 0 },
+  };
+}
+
+export function createVisitSpanState(): VisitSpanState {
+  return {
+    openVisitSpans: new Map(),
+    closedVisitGrace: new Map(),
+    expiredClosedWatermark: 0,
+    unattributedSpans: [],
+    unattributedHead: 0,
+  };
 }
 
 export function createBucketAccumulator(): BucketAccumulator {
@@ -32,6 +104,19 @@ export function createBucketAccumulator(): BucketAccumulator {
   };
 }
 
+export function cloneBucketAccumulator(bucket: BucketAccumulator): BucketAccumulator {
+  return {
+    index: bucket.index,
+    frames: { ...bucket.frames },
+    cpuSum: bucket.cpuSum,
+    cpuCount: bucket.cpuCount,
+    cpuMax: bucket.cpuMax,
+    memoryPssKbMax: bucket.memoryPssKbMax,
+    stallCount: bucket.stallCount,
+    hasData: bucket.hasData,
+  };
+}
+
 export function resetBucketAccumulator(bucket: BucketAccumulator): void {
   bucket.frames = { total: 0, late: 0, frozen: 0 };
   bucket.cpuSum = 0;
@@ -40,6 +125,48 @@ export function resetBucketAccumulator(bucket: BucketAccumulator): void {
   bucket.memoryPssKbMax = null;
   bucket.stallCount = 0;
   bucket.hasData = false;
+}
+
+function pushRing<T>(ring: SampleRing<T>, item: T, maxItems: number): void {
+  ring.items.push(item);
+  if (ring.items.length - ring.head > maxItems) {
+    ring.head += 1;
+    if (ring.head > 256 && ring.head * 2 >= ring.items.length) {
+      ring.items = ring.items.slice(ring.head);
+      ring.head = 0;
+    }
+  }
+}
+
+function pruneRing<T extends { ts: number }>(ring: SampleRing<T>, openStart: number | undefined): void {
+  if (openStart === undefined) {
+    ring.items.length = 0;
+    ring.head = 0;
+    return;
+  }
+  while (ring.head < ring.items.length && ring.items[ring.head]!.ts < openStart) {
+    ring.head += 1;
+  }
+  if (ring.head > 256 && ring.head * 2 >= ring.items.length) {
+    ring.items = ring.items.slice(ring.head);
+    ring.head = 0;
+  }
+}
+
+export function collectSamplesInRange<T extends { ts: number }>(
+  ring: SampleRing<T>,
+  startMs: number,
+  endMs: number,
+  inclusiveEnd: boolean,
+): T[] {
+  const out: T[] = [];
+  for (let i = ring.head; i < ring.items.length; i += 1) {
+    const item = ring.items[i]!;
+    if (item.ts < startMs) continue;
+    if (inclusiveEnd ? item.ts > endMs : item.ts >= endMs) continue;
+    out.push(item);
+  }
+  return out;
 }
 
 export function applyCpuSampleToBucket(bucket: BucketAccumulator, sample: CpuSample): void {
@@ -63,10 +190,7 @@ export function applyFrameSample(
 ): void {
   accumulateFrameSample(sample, bucket.frames);
   bucket.hasData = true;
-  windows.frames.push(sample);
-  if (windows.frames.length > MAX_RECENT_SAMPLES) {
-    windows.frames.shift();
-  }
+  pushRing(windows.frames, sample, MAX_RECENT_SAMPLES);
 }
 
 export function applyStallSample(
@@ -78,50 +202,182 @@ export function applyStallSample(
     bucket.stallCount += 1;
     bucket.hasData = true;
   }
-  windows.stalls.push(sample);
-  if (windows.stalls.length > MAX_RECENT_SAMPLES) {
-    windows.stalls.shift();
-  }
+  pushRing(windows.stalls, sample, MAX_RECENT_SAMPLES);
 }
 
 export function applyInflateSample(windows: SampleWindows, sample: InflateSample): void {
-  windows.inflates.push(sample);
-  if (windows.inflates.length > MAX_RECENT_SAMPLES) {
-    windows.inflates.shift();
-  }
+  pushRing(windows.inflates, sample, MAX_RECENT_SAMPLES);
 }
 
 export function pruneSampleWindows(windows: SampleWindows, openStart: number | undefined): void {
-  if (openStart === undefined) {
-    windows.frames.length = 0;
-    windows.stalls.length = 0;
-    windows.inflates.length = 0;
-    return;
-  }
-  while (windows.frames.length > 0 && windows.frames[0]!.ts < openStart) {
-    windows.frames.shift();
-  }
-  while (windows.stalls.length > 0 && windows.stalls[0]!.ts < openStart) {
-    windows.stalls.shift();
-  }
-  while (windows.inflates.length > 0 && windows.inflates[0]!.ts < openStart) {
-    windows.inflates.shift();
+  pruneRing(windows.frames, openStart);
+  pruneRing(windows.stalls, openStart);
+  pruneRing(windows.inflates, openStart);
+}
+
+function expireVisitGraceEntry(state: VisitSpanState, visitId: number): void {
+  state.closedVisitGrace.delete(visitId);
+  state.openVisitSpans.delete(visitId);
+  if (visitId > state.expiredClosedWatermark) {
+    state.expiredClosedWatermark = visitId;
   }
 }
 
-export function collectVisitSpansAndClearOpen(
-  openVisitSpans: Map<number, StoredSpan[]>,
-  visitId: number,
-  forVisitFallback: readonly StoredSpan[],
-): StoredSpan[] {
-  const tracked = openVisitSpans.get(visitId);
-  openVisitSpans.delete(visitId);
-  const spanBySeq = new Map<number, StoredSpan>();
-  if (tracked) {
-    for (const s of tracked) spanBySeq.set(s.seqId, s);
+export function sweepClosedVisitGrace(
+  state: VisitSpanState,
+  currentNowMs: number,
+  maxOpenBuckets: number,
+  currentOpenVisitId?: number,
+): void {
+  if (state.closedVisitGrace.size > 0) {
+    for (const [id, expiresAt] of state.closedVisitGrace) {
+      if (currentNowMs >= expiresAt) {
+        expireVisitGraceEntry(state, id);
+      }
+    }
   }
-  for (const s of forVisitFallback) spanBySeq.set(s.seqId, s);
-  return [...spanBySeq.values()];
+
+  while (
+    (state.closedVisitGrace.size > maxOpenBuckets || state.openVisitSpans.size > maxOpenBuckets) &&
+    state.closedVisitGrace.size > 0
+  ) {
+    const oldestClosedId = state.closedVisitGrace.keys().next().value;
+    if (oldestClosedId === undefined) break;
+    expireVisitGraceEntry(state, oldestClosedId);
+  }
+
+  while (state.openVisitSpans.size > maxOpenBuckets) {
+    let evicted = false;
+    for (const key of state.openVisitSpans.keys()) {
+      if (key === currentOpenVisitId) continue;
+      state.openVisitSpans.delete(key);
+      evicted = true;
+      break;
+    }
+    if (!evicted) break;
+  }
+}
+
+export function ingestSpansBatch(
+  state: VisitSpanState,
+  spans: readonly StoredSpan[],
+  currentNowMs: number,
+  maxOpenBuckets: number,
+  currentOpenVisitId?: number,
+): void {
+  if (state.closedVisitGrace.size > 0 || state.openVisitSpans.size >= maxOpenBuckets) {
+    sweepClosedVisitGrace(state, currentNowMs, maxOpenBuckets, currentOpenVisitId);
+  }
+
+  for (const span of spans) {
+    if (span.visitId !== null) {
+      if (span.visitId <= state.expiredClosedWatermark) continue;
+      const graceExpiresAt = state.closedVisitGrace.get(span.visitId);
+      if (graceExpiresAt !== undefined && currentNowMs >= graceExpiresAt) {
+        expireVisitGraceEntry(state, span.visitId);
+        continue;
+      }
+
+      let list = state.openVisitSpans.get(span.visitId);
+      if (!list) {
+        if (state.openVisitSpans.size >= maxOpenBuckets) {
+          sweepClosedVisitGrace(state, currentNowMs, Math.max(0, maxOpenBuckets - 1), currentOpenVisitId);
+        }
+        if (state.openVisitSpans.size >= maxOpenBuckets && maxOpenBuckets > 0) {
+          continue;
+        }
+        list = [];
+        state.openVisitSpans.set(span.visitId, list);
+      }
+      if (list.length < MAX_OPEN_VISIT_SPANS) list.push(span);
+    } else {
+      state.unattributedSpans.push(span);
+      if (state.unattributedSpans.length - state.unattributedHead > MAX_UNATTRIBUTED_SPANS) {
+        state.unattributedHead += 1;
+        if (state.unattributedHead > 128 && state.unattributedHead * 2 >= state.unattributedSpans.length) {
+          state.unattributedSpans = state.unattributedSpans.slice(state.unattributedHead);
+          state.unattributedHead = 0;
+        }
+      }
+    }
+  }
+}
+
+export function detachOpenVisitSpans(
+  state: VisitSpanState,
+  visitId: number,
+  currentNowMs: number,
+  lateSpanGraceMs: number,
+  maxOpenBuckets: number,
+): StoredSpan[] {
+  const tracked = state.openVisitSpans.get(visitId) ?? [];
+  state.openVisitSpans.delete(visitId);
+  if (lateSpanGraceMs > 0 && maxOpenBuckets > 0) {
+    state.closedVisitGrace.set(visitId, currentNowMs + lateSpanGraceMs);
+    sweepClosedVisitGrace(state, currentNowMs, maxOpenBuckets);
+  } else if (visitId > state.expiredClosedWatermark) {
+    state.expiredClosedWatermark = visitId;
+  }
+  return tracked;
+}
+
+export function pullMatchingUnattributedSpans(state: VisitSpanState, visit: ScreenVisitRecord): StoredSpan[] {
+  if (state.unattributedHead >= state.unattributedSpans.length) return [];
+
+  const matched: StoredSpan[] = [];
+  const startMono = parseMonoNs(visit.startMonoNs);
+  const endMono = parseMonoNs(visit.endMonoNs);
+
+  for (let i = state.unattributedHead; i < state.unattributedSpans.length; i += 1) {
+    const span = state.unattributedSpans[i];
+    if (!span) continue;
+
+    let belongs = false;
+    if (span.sdkVisitId !== undefined && visit.sdkVisitId !== null) {
+      belongs =
+        span.sdkVisitId === visit.sdkVisitId && (visit.linkId === null || span.linkId === visit.linkId);
+    } else if (startMono !== null && (visit.linkId === null || span.linkId === visit.linkId)) {
+      const spanStart = parseMonoNs(span.startNs);
+      if (spanStart !== null && spanStart >= startMono) {
+        if (endMono !== null) {
+          belongs = spanStart < endMono;
+        } else if (visit.end !== null) {
+          belongs = span.ts < visit.end;
+        }
+      }
+    }
+
+    if (belongs) {
+      matched.push(span);
+      state.unattributedSpans[i] = null;
+    }
+  }
+
+  while (
+    state.unattributedHead < state.unattributedSpans.length &&
+    state.unattributedSpans[state.unattributedHead] === null
+  ) {
+    state.unattributedHead += 1;
+  }
+  if (state.unattributedHead > 128 && state.unattributedHead * 2 >= state.unattributedSpans.length) {
+    state.unattributedSpans = state.unattributedSpans
+      .slice(state.unattributedHead)
+      .filter((item): item is StoredSpan => item !== null);
+    state.unattributedHead = 0;
+  }
+  return matched;
+}
+
+export function mergeSpansBySeqId(
+  primary: readonly StoredSpan[],
+  extra: readonly StoredSpan[],
+): StoredSpan[] {
+  if (extra.length === 0) return primary.length === 0 ? [] : [...primary];
+  if (primary.length === 0) return [...extra];
+  const bySeq = new Map<number, StoredSpan>();
+  for (const s of primary) bySeq.set(s.seqId, s);
+  for (const s of extra) bySeq.set(s.seqId, s);
+  return [...bySeq.values()];
 }
 
 export function flushBucketToRecords(

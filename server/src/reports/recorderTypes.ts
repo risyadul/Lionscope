@@ -1,15 +1,27 @@
 import path from 'node:path';
 import type { FileHandle } from 'node:fs/promises';
 import type { AppStartupRun, Permissions, ScreenRef } from '@lionscope/protocol';
-import type { DetailVisitSlot, RecordedSessionHeader, TruncationReason } from '@lionscope/protocol/reports';
+import type {
+  DetailVisitSlot,
+  RecordedDetailRecord,
+  RecordedSessionHeader,
+  TruncationReason,
+} from '@lionscope/protocol/reports';
 import type { AppStartups } from '../store/appStartups.ts';
 import type { AppCrash } from '../store/crashLog.ts';
 import type { MethodStatsStore } from '../store/methodStatsStore.ts';
 import type { ScreenVisitRecord, ScreenVisitStore } from '../store/screenVisits.ts';
 import type { SampleStream, StreamItems } from '../store/sessionStore.ts';
-import type { SpanStore, StoredSpan } from '../store/spanStore.ts';
+import type { SpanStore } from '../store/spanStore.ts';
 import type { BucketAccumulator } from './recordBuilders.ts';
-import { createBucketAccumulator, type SampleWindows } from './recorderBuffers.ts';
+import {
+  createBucketAccumulator,
+  createSampleWindows,
+  createVisitSpanState,
+  type PendingWorkItem,
+  type SampleWindows,
+  type VisitSpanState,
+} from './recorderBuffers.ts';
 import type { DiskSessionTarget, RecorderNotice, WriteTask } from './sessionWriter.ts';
 
 export interface RecorderStatus {
@@ -17,6 +29,12 @@ export interface RecorderStatus {
   recording: boolean;
   activeSessionId: string | null;
   notice: RecorderNotice | null;
+}
+
+export interface RecorderDiagnostics {
+  openVisitSpanBuckets: number;
+  closedGraceEntries: number;
+  pendingWorkCount: number;
 }
 
 export type RecordedStreamName = Extract<SampleStream, 'cpu' | 'memory' | 'frames' | 'stalls' | 'inflates'>;
@@ -53,6 +71,10 @@ export interface SessionRecorderOptions {
   useBucketTimer?: boolean;
   /** Coalescing delay (ms) before persisting an incomplete startup run (default 1500; 0 writes at once). */
   startupSettleMs?: number;
+  /** Grace window (ms) after visit close to accept trailing late spans before eviction (default 2000). */
+  lateSpanGraceMs?: number;
+  /** Maximum per-visit span buckets held in memory while open/in-grace (default 32). */
+  maxOpenVisitBuckets?: number;
   maxVisits?: number;
   maxBuckets?: number;
   maxScreens?: number;
@@ -76,18 +98,19 @@ export interface ScreenDetailTracker {
 
 export interface TrackedDetailVisit {
   screenKey: string;
-  slots: Set<DetailVisitSlot>;
   visit: ScreenVisitRecord;
   readyCutoffMs: number | null;
+  builtWithStorageRead: boolean;
+  details: Partial<Record<DetailVisitSlot, RecordedDetailRecord>>;
 }
 
 export interface ActiveRecording extends DiskSessionTarget {
   readonly source: RecorderSessionSource;
   readonly unsubscribers: (() => void)[];
-  readonly openVisitSpans: Map<number, StoredSpan[]>;
-  readonly unattributedSpans: StoredSpan[];
+  readonly spanState: VisitSpanState;
   readonly samples: SampleWindows;
   readonly distinctScreens: Set<string>;
+  readonly seenSyncVisitIds: Set<number>;
   readonly recordedVisitIds: Set<number>;
   readonly recordedStartupIds: Set<number>;
   readonly pendingStartups: Map<number, { run: AppStartupRun; timer: ReturnType<typeof setTimeout> | null }>;
@@ -96,6 +119,12 @@ export interface ActiveRecording extends DiskSessionTarget {
   readonly emittedTruncationReasons: Set<TruncationReason>;
   readonly bucket: BucketAccumulator;
   bucketTimer: ReturnType<typeof setInterval> | null;
+  pendingWork: PendingWorkItem[];
+  pendingWorkHead: number;
+  pendingWorkTimer: ReturnType<typeof setImmediate> | null;
+  pendingWorkDraining: boolean;
+  readonly pendingWorkWaiters: (() => void)[];
+  stopping: boolean;
   visitsWritten: number;
   bucketsWritten: number;
   startupsWritten: number;
@@ -126,10 +155,10 @@ export function createActiveRecordingState(params: {
     header: params.header,
     source: params.source,
     unsubscribers: [],
-    openVisitSpans: new Map(),
-    unattributedSpans: [],
-    samples: { frames: [], stalls: [], inflates: [] },
+    spanState: createVisitSpanState(),
+    samples: createSampleWindows(),
     distinctScreens: new Set(),
+    seenSyncVisitIds: new Set(),
     recordedVisitIds: new Set(),
     recordedStartupIds: new Set(),
     pendingStartups: new Map(),
@@ -138,6 +167,12 @@ export function createActiveRecordingState(params: {
     emittedTruncationReasons: new Set(),
     bucket: createBucketAccumulator(),
     bucketTimer: null,
+    pendingWork: [],
+    pendingWorkHead: 0,
+    pendingWorkTimer: null,
+    pendingWorkDraining: false,
+    pendingWorkWaiters: [],
+    stopping: false,
     bytesWritten: params.headerBytes,
     maxOffsetMs: 0,
     visitsWritten: 0,

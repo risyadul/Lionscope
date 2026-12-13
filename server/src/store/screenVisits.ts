@@ -63,6 +63,7 @@ export class ScreenVisitStore {
   private readonly maxVisits: number;
   private readonly closedListeners = new Set<(visit: ScreenVisitRecord) => void>();
   private entries: ScreenVisitRecord[] = [];
+  private entryMonoBounds: { start: bigint | null; end: bigint | null }[] = [];
   private head = 0;
   private nextId = 1;
 
@@ -110,11 +111,13 @@ export class ScreenVisitStore {
           approximate: input.approximate ?? monoNs === null,
         };
         this.entries[this.entries.length - 1] = upgraded;
+        this.entryMonoBounds[this.entries.length - 1] = this.parseMonoBounds(upgraded);
         return upgraded;
       }
       // Multi-screen startup replay arriving after a pre-welcome placeholder on the same link:
       // discard the placeholder instead of closing it at 0 ms so replayed visits keep their real timestamps.
       this.entries.pop();
+      this.entryMonoBounds.pop();
       if (this.nextId === open.id + 1) this.nextId -= 1;
     } else if (open && sameScreen(open.screen, input.screen)) {
       if (sdkVisitId === null || sdkVisitId === open.sdkVisitId) {
@@ -139,6 +142,7 @@ export class ScreenVisitStore {
       approximate: input.approximate ?? monoNs === null,
     };
     this.entries.push(visit);
+    this.entryMonoBounds.push(this.parseMonoBounds(visit));
     this.prune(Math.max(this.options.now(), start));
     return visit;
   }
@@ -156,6 +160,7 @@ export class ScreenVisitStore {
     const open = this.openPlaceholderForLink(linkId);
     if (!open) return false;
     this.entries.pop();
+    this.entryMonoBounds.pop();
     if (this.nextId === open.id + 1) this.nextId -= 1;
     return true;
   }
@@ -185,6 +190,7 @@ export class ScreenVisitStore {
         open.startMonoNs !== null && endMonoNs !== null ? clampMonoNs(endMonoNs, open.startMonoNs) : null,
     };
     this.entries[index] = closed;
+    this.entryMonoBounds[index] = this.parseMonoBounds(closed);
     if (this.closedListeners.size > 0) {
       for (const listener of this.closedListeners) {
         try {
@@ -237,18 +243,28 @@ export class ScreenVisitStore {
     const target = typeof monoNs === 'bigint' ? monoNs : BigInt(monoNs);
     for (let i = this.entries.length - 1; i >= this.head; i -= 1) {
       const entry = this.entries[i];
-      if (!entry || entry.startMonoNs === null) continue;
+      const bounds = this.entryMonoBounds[i];
+      if (!entry || !bounds || bounds.start === null) continue;
       if (linkId !== undefined && linkId !== null && entry.linkId !== linkId) continue;
-      const start = BigInt(entry.startMonoNs);
-      if (target < start) continue;
-      if (entry.endMonoNs !== null) {
-        if (target >= BigInt(entry.endMonoNs)) continue;
+      if (target < bounds.start) continue;
+      if (bounds.end !== null) {
+        if (target >= bounds.end) continue;
       } else if (entry.end !== null && laptopTs !== undefined && laptopTs >= entry.end) {
         continue;
       }
       return entry;
     }
     return null;
+  }
+
+  private parseMonoBounds(visit: Pick<ScreenVisitRecord, 'startMonoNs' | 'endMonoNs'>): {
+    start: bigint | null;
+    end: bigint | null;
+  } {
+    return {
+      start: visit.startMonoNs !== null ? BigInt(visit.startMonoNs) : null,
+      end: visit.endMonoNs !== null ? BigInt(visit.endMonoNs) : null,
+    };
   }
 
   private last(): ScreenVisitRecord | undefined {
@@ -272,6 +288,7 @@ export class ScreenVisitStore {
     }
     if (this.head > 1024 && this.head * 2 > this.entries.length) {
       this.entries = this.entries.slice(this.head);
+      this.entryMonoBounds = this.entryMonoBounds.slice(this.head);
       this.head = 0;
     }
   }
