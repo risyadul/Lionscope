@@ -117,6 +117,28 @@ export function createStaticHandler(dashboardDir: string, bundled: boolean = IS_
 
   return async (req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> => {
     const realRoot = await realpath(root).catch(() => null);
+    if (pathname === '/reports' || pathname === '/reports/') {
+      const reportsEntry = realRoot
+        ? await servableFile(realRoot, path.join(realRoot, 'reports.html'))
+        : null;
+      if (reportsEntry) {
+        sendFile(res, reportsEntry.file, reportsEntry.info, false);
+      } else {
+        sendText(res, 404, 'Not found\n');
+      }
+      return;
+    }
+    if (pathname.startsWith('/reports/')) {
+      const requested = realRoot ? resolveSafePath(realRoot, pathname) : null;
+      const found = requested && requested !== realRoot ? await servableFile(realRoot!, requested) : null;
+      if (found) {
+        sendFile(res, found.file, found.info, false);
+      } else {
+        sendText(res, 404, 'Not found\n');
+      }
+      return;
+    }
+
     const index = realRoot ? await servableFile(realRoot, path.join(realRoot, 'index.html')) : null;
     if (!realRoot || !index) {
       if (!missingLogged) {

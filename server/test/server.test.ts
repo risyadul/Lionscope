@@ -177,6 +177,61 @@ describe('Lionscope server', () => {
       expect((await rawRequest(port, WS_PATH)).status).toBe(426);
     });
 
+    it('returns clean 404 for /reports until reports.html exists (no SPA fallback or directory listing)', async () => {
+      const reportsDir = path.join(dist, 'reports');
+      mkdirSync(reportsDir, { recursive: true });
+      writeFileSync(path.join(reportsDir, 'nested.txt'), 'secret-nested');
+
+      for (const route of ['/reports', '/reports/', '/reports/unknown']) {
+        const res = await rawRequest(port, route);
+        expect(res.status).toBe(404);
+        expect(res.body).toBe('Not found\n');
+        expect(res.body).not.toContain('Lionscope');
+        expect(res.body).not.toContain('nested.txt');
+        expect(res.headers['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
+      }
+
+      // Direct subfile under /reports/ inside dist is still served safely, while symlink escape is 404.
+      expect((await rawRequest(port, '/reports/nested.txt')).status).toBe(200);
+      symlinkSync(path.join(tmp, 'outside', 'secret.txt'), path.join(reportsDir, 'leak.txt'));
+      expect((await rawRequest(port, '/reports/leak.txt')).status).toBe(404);
+    });
+
+    it('serves reports.html for /reports once present while enforcing loopback and method guards', async () => {
+      const reportsDist = path.join(tmp, 'dist-with-reports');
+      mkdirSync(reportsDist, { recursive: true });
+      writeFileSync(path.join(reportsDist, 'index.html'), '<!doctype html><title>Profiler</title>');
+      writeFileSync(path.join(reportsDist, 'reports.html'), '<!doctype html><title>Reports</title>');
+
+      const withReports = createLionscopeServer({
+        port: 0,
+        devicePort: 0,
+        adb: new FakeAdb(() => ''),
+        emulatorHost: noEmulatorHost(),
+        dashboardDir: reportsDist,
+      });
+      const { port: rPort } = await withReports.listen();
+      try {
+        for (const route of ['/reports', '/reports/']) {
+          const getRes = await rawRequest(rPort, route);
+          expect(getRes.status).toBe(200);
+          expect(getRes.headers['content-type']).toBe('text/html; charset=utf-8');
+          expect(getRes.headers['cache-control']).toBe('no-cache');
+          expect(getRes.headers['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
+          expect(getRes.body).toContain('<title>Reports</title>');
+
+          const headRes = await rawRequest(rPort, route, 'HEAD');
+          expect(headRes.status).toBe(200);
+          expect(headRes.body).toBe('');
+        }
+
+        expect((await rawRequest(rPort, '/reports', 'GET', { Host: 'evil.example' })).status).toBe(403);
+        expect((await rawRequest(rPort, '/reports', 'POST')).status).toBe(405);
+      } finally {
+        await withReports.close();
+      }
+    });
+
     it('returns 503 with a build hint (and no filesystem path) when the dashboard is not built', async () => {
       const bare = createLionscopeServer({
         port: 0,

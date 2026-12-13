@@ -31,8 +31,8 @@ import {
 } from './recordBuilders.ts';
 
 const MAX_JAVA_INT = 2_147_483_647;
-const LABEL_OVERFLOW_PLACEHOLDER = '[truncated]';
-const LIBRARY_OVERFLOW_PLACEHOLDER = 'other';
+export const LABEL_OVERFLOW_PLACEHOLDER = '[truncated]';
+export const LIBRARY_OVERFLOW_PLACEHOLDER = 'other';
 
 function isSpanCarriedOver(
   span: StoredSpan,
@@ -53,7 +53,11 @@ function isSpanCarriedOver(
   return false;
 }
 
-function createTableInterner(table: string[], cap: number, placeholder: string): (raw: string) => number {
+export function createTableInterner(
+  table: string[],
+  cap: number,
+  placeholder: string,
+): (raw: string) => number {
   const index = new Map<string, number>();
   for (let i = 0; i < table.length; i += 1) {
     index.set(table[i]!, i);
@@ -187,7 +191,7 @@ function buildMethodStatsPayload(
   };
 }
 
-function fitDetailToBudget(
+export function fitDetailToBudget(
   detail: RecordedDetailRecord,
   initialSpansDropped: number,
   initialMethodStatsDropped: number,
