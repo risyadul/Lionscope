@@ -7,7 +7,7 @@ import {
   formatMsPlain,
   type VisitTimelinePoint,
 } from '@lionscope/protocol/reports';
-import { readReportsChartTokens } from '../lib/chartTokens.ts';
+import { readReportsChartTokens, useReportsThemeAttribute } from '../lib/chartTokens.ts';
 import { formatSessionOffsetLabel, type OverviewScatterModel } from '../lib/overviewModel.ts';
 import type { ResolvedReportsTheme } from '../lib/theme.ts';
 import { Disclosure, Panel, StatusChip } from '../ui/index.ts';
@@ -76,6 +76,7 @@ export function VisitsScatterChart({
 }: VisitsScatterChartProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const openScreenRef = useRef(onOpenScreen);
+  const themeAttr = useReportsThemeAttribute();
   const [hovered, setHovered] = useState<{ model: OverviewScatterModel; visit: VisitTimelinePoint } | null>(
     null,
   );
@@ -285,7 +286,7 @@ export function VisitsScatterChart({
       resize.disconnect();
       plot.destroy();
     };
-  }, [alignedData, model, resolvedTheme]);
+  }, [alignedData, model, resolvedTheme, themeAttr]);
 
   const legend =
     model.points.length > 0 ? (

@@ -15,9 +15,10 @@ import type {
   ReportsSessionListItem,
   ReportsSessionListResponse,
 } from '../src/reports/lib/api.ts';
+import { readReportsChartTokens } from '../src/reports/lib/chartTokens.ts';
 import type { OverviewScatterModel } from '../src/reports/lib/overviewModel.ts';
 import { REPORTS_THEME_STORAGE_KEY } from '../src/reports/lib/theme.ts';
-import { REPORTS_LIGHT_TOKENS } from '../src/reports/styles/tokenDefinitions.ts';
+import { REPORTS_DARK_TOKENS, REPORTS_LIGHT_TOKENS } from '../src/reports/styles/tokenDefinitions.ts';
 import { plots, resetPlots } from './uplotMock.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
@@ -581,5 +582,34 @@ describe('Reports Overview view', () => {
     const yGridFilter = opts.axes?.[1]?.grid?.filter;
     expect(yGridFilter).toBeTypeOf('function');
     expect(yGridFilter!(fakeUAxes, [0, 1, 1.5, 2, 3], 1, 36, 1)).toEqual([0, null, null, 2, 3]);
+  });
+
+  it('readReportsChartTokens reads live computed CSS variables and switches fallback palettes by resolvedTheme', () => {
+    const host = document.createElement('div');
+    host.style.setProperty('--r-series', '#112233');
+    host.style.setProperty('--r-marker', '#445566');
+    host.style.setProperty('--r-threshold-mid', '#778899');
+    host.style.setProperty('--r-threshold-slow', '#aa1122');
+    document.body.appendChild(host);
+
+    try {
+      const fromCss = readReportsChartTokens(host, 'light');
+      expect(fromCss.series).toBe('#112233');
+      expect(fromCss.marker).toBe('#445566');
+      expect(fromCss.thresholdMid).toBe('#778899');
+      expect(fromCss.thresholdSlow).toBe('#aa1122');
+
+      const darkFallback = readReportsChartTokens(null, 'dark');
+      expect(darkFallback.series).toBe(REPORTS_DARK_TOKENS.series);
+      expect(darkFallback.marker).toBe(REPORTS_DARK_TOKENS.marker);
+      expect(darkFallback.thresholdMid).toBe(REPORTS_DARK_TOKENS['threshold-mid']);
+      expect(darkFallback.statusSlow).toBe(REPORTS_DARK_TOKENS['status-slow']);
+
+      const lightFallback = readReportsChartTokens(null, 'light');
+      expect(lightFallback.series).toBe(REPORTS_LIGHT_TOKENS.series);
+      expect(lightFallback.thresholdMid).toBe(REPORTS_LIGHT_TOKENS['threshold-mid']);
+    } finally {
+      host.remove();
+    }
   });
 });

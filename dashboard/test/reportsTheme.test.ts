@@ -1,4 +1,5 @@
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { createElement, useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   REPORTS_THEME_STORAGE_KEY,
@@ -131,5 +132,89 @@ describe('Reports theme preference', () => {
       for (const cb of listeners) cb({ matches: false } as MediaQueryListEvent);
     });
     expect(result.current.resolved).toBe('light');
+  });
+
+  it('applies data-theme synchronously before child useLayoutEffect runs on cross-tab storage and OS updates', () => {
+    ensureColorSchemeMeta();
+    const listeners = new Set<(event: MediaQueryListEvent) => void>();
+    let osDark = false;
+    vi.stubGlobal('matchMedia', () => ({
+      get matches() {
+        return osDark;
+      },
+      media: '(prefers-color-scheme: dark)',
+      addEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => listeners.add(cb),
+      removeEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => listeners.delete(cb),
+    }));
+
+    const snapshots: Array<{ mode: string; resolved: string; dataTheme: string | null }> = [];
+    let cycle: (() => void) | null = null;
+
+    function Child({ mode, resolved }: { mode: string; resolved: string }) {
+      useLayoutEffect(() => {
+        snapshots.push({
+          mode,
+          resolved,
+          dataTheme: document.documentElement.getAttribute('data-theme'),
+        });
+      }, [mode, resolved]);
+      return null;
+    }
+
+    function Harness() {
+      const theme = useReportsTheme();
+      cycle = theme.cycleTheme;
+      return createElement(Child, { mode: theme.mode, resolved: theme.resolved });
+    }
+
+    render(createElement(Harness));
+    expect(snapshots[snapshots.length - 1]).toEqual({
+      mode: 'system',
+      resolved: 'light',
+      dataTheme: null,
+    });
+
+    // Toggle System -> Light
+    act(() => {
+      cycle?.();
+    });
+    expect(snapshots[snapshots.length - 1]).toEqual({
+      mode: 'light',
+      resolved: 'light',
+      dataTheme: 'light',
+    });
+
+    // Cross-tab storage sets Dark: child useLayoutEffect must observe data-theme="dark" immediately, not stale "light".
+    act(() => {
+      window.localStorage.setItem(REPORTS_THEME_STORAGE_KEY, 'dark');
+      window.dispatchEvent(new StorageEvent('storage', { key: REPORTS_THEME_STORAGE_KEY }));
+    });
+    expect(snapshots[snapshots.length - 1]).toEqual({
+      mode: 'dark',
+      resolved: 'dark',
+      dataTheme: 'dark',
+    });
+
+    // Cross-tab storage removes key (System, while OS is light): data-theme must already be removed in useLayoutEffect.
+    act(() => {
+      window.localStorage.removeItem(REPORTS_THEME_STORAGE_KEY);
+      window.dispatchEvent(new StorageEvent('storage', { key: REPORTS_THEME_STORAGE_KEY }));
+    });
+    expect(snapshots[snapshots.length - 1]).toEqual({
+      mode: 'system',
+      resolved: 'light',
+      dataTheme: null,
+    });
+
+    // OS switches to dark while mode is system.
+    osDark = true;
+    act(() => {
+      for (const cb of listeners) cb({ matches: true } as MediaQueryListEvent);
+    });
+    expect(snapshots[snapshots.length - 1]).toEqual({
+      mode: 'system',
+      resolved: 'dark',
+      dataTheme: null,
+    });
   });
 });

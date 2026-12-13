@@ -829,3 +829,104 @@ test('Overview shows recording-in-progress, Not available yet, Not enough data, 
 
   expect(pageErrors).toEqual([]);
 });
+
+test('Overview charts re-read theme tokens on OS change, toggle click, and cross-tab storage sync', async ({
+  context,
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(`${mainServer!.baseUrl}/reports?menu=overview`);
+  await page.evaluate(() => document.fonts.ready);
+
+  const scatterCanvas = page.locator('.r-chart-host--scatter canvas');
+  const barsCanvas = page.locator('.r-chart-host--bars canvas');
+  await expect(scatterCanvas).toBeVisible();
+  await expect(barsCanvas).toBeVisible();
+
+  const scatterBox = await bounds(scatterCanvas);
+  const barsBox = await bounds(barsCanvas);
+  const scatterPlotRegion = { xStart: 58, xEnd: scatterBox.width - 30, yStart: 12, yEnd: 185 };
+  const barsPlotRegion = { xStart: 54, xEnd: barsBox.width - 28, yStart: 12, yEnd: 106 };
+
+  const lightSeriesRgb: readonly [number, number, number] = [37, 99, 201];
+  const darkSeriesRgb: readonly [number, number, number] = [110, 155, 224];
+  const lightMarkerRgb: readonly [number, number, number] = [154, 100, 0];
+  const darkMarkerRgb: readonly [number, number, number] = [245, 197, 90];
+  const lightSlowRgb: readonly [number, number, number] = [204, 42, 34];
+  const darkSlowRgb: readonly [number, number, number] = [255, 107, 91];
+
+  const assertCanvasPalette = async (
+    targetScatter: Locator,
+    targetBars: Locator,
+    palette: 'light' | 'dark',
+  ) => {
+    const expectedSeries = palette === 'light' ? lightSeriesRgb : darkSeriesRgb;
+    const unexpectedSeries = palette === 'light' ? darkSeriesRgb : lightSeriesRgb;
+    const expectedMarker = palette === 'light' ? lightMarkerRgb : darkMarkerRgb;
+    const expectedSlow = palette === 'light' ? lightSlowRgb : darkSlowRgb;
+    const unexpectedSlow = palette === 'light' ? darkSlowRgb : lightSlowRgb;
+
+    await expect
+      .poll(async () => {
+        const expected = await countCanvasBandPixels(targetBars, expectedSeries, 10, barsPlotRegion);
+        const unexpected = await countCanvasBandPixels(targetBars, unexpectedSeries, 10, barsPlotRegion);
+        const marker = await countCanvasBandPixels(targetBars, expectedMarker, 10, barsPlotRegion);
+        return {
+          expectedOk: expected.matched >= 50,
+          unexpectedMatched: unexpected.matched,
+          markerOk: marker.matched >= 15,
+          expectedMatched: expected.matched,
+          markerMatched: marker.matched,
+        };
+      })
+      .toMatchObject({ expectedOk: true, unexpectedMatched: 0, markerOk: true });
+
+    await expect
+      .poll(async () => {
+        const expected = await countCanvasBandPixels(targetScatter, expectedSlow, 10, scatterPlotRegion);
+        const unexpected = await countCanvasBandPixels(targetScatter, unexpectedSlow, 10, scatterPlotRegion);
+        return {
+          expectedOk: expected.matched >= 15,
+          unexpectedMatched: unexpected.matched,
+          expectedMatched: expected.matched,
+        };
+      })
+      .toMatchObject({ expectedOk: true, unexpectedMatched: 0 });
+  };
+
+  // 1. Initial OS light theme draws light tokens.
+  await assertCanvasPalette(scatterCanvas, barsCanvas, 'light');
+
+  // 2. OS colorScheme change while in System mode redraws charts with dark tokens, then back to light.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await assertCanvasPalette(scatterCanvas, barsCanvas, 'dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await assertCanvasPalette(scatterCanvas, barsCanvas, 'light');
+
+  // 3. Cross-tab storage sync: Tab B stays on Overview while Tab A cycles System -> Light -> Dark -> System.
+  const tabB = await context.newPage();
+  try {
+    await tabB.emulateMedia({ colorScheme: 'light' });
+    await tabB.goto(`${mainServer!.baseUrl}/reports?menu=overview`);
+    await tabB.evaluate(() => document.fonts.ready);
+    const tabBScatter = tabB.locator('.r-chart-host--scatter canvas');
+    const tabBBars = tabB.locator('.r-chart-host--bars canvas');
+    await expect(tabBScatter).toBeVisible();
+    await expect(tabBBars).toBeVisible();
+    await assertCanvasPalette(tabBScatter, tabBBars, 'light');
+
+    const themeBtn = page.getByRole('button', { name: /Color theme:/ });
+    await themeBtn.click(); // System -> Light
+    await themeBtn.click(); // Light -> Dark
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(tabB.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await assertCanvasPalette(tabBScatter, tabBBars, 'dark');
+
+    await themeBtn.click(); // Dark -> System (clear key; OS is light)
+    await expect(page.locator('html')).not.toHaveAttribute('data-theme', /./);
+    await expect(tabB.locator('html')).not.toHaveAttribute('data-theme', /./);
+    await assertCanvasPalette(tabBScatter, tabBBars, 'light');
+  } finally {
+    await tabB.close();
+  }
+});

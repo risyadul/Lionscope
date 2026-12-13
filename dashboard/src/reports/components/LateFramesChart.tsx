@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { NOT_AVAILABLE_YET, type LateFrameMinuteBucket } from '@lionscope/protocol/reports';
-import { readReportsChartTokens } from '../lib/chartTokens.ts';
+import { readReportsChartTokens, useReportsThemeAttribute } from '../lib/chartTokens.ts';
 import type { OverviewLateFramesModel } from '../lib/overviewModel.ts';
 import type { ResolvedReportsTheme } from '../lib/theme.ts';
 import { Disclosure, EvidenceChip, Panel } from '../ui/index.ts';
@@ -41,6 +41,7 @@ function formatMinuteOpens(bucket: LateFrameMinuteBucket): string {
 /** Late frames per minute bar chart rendered via uPlot with screen-open markers and SUSPECTED label. */
 export function LateFramesChart({ model, resolvedTheme }: LateFramesChartProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const themeAttr = useReportsThemeAttribute();
   const [hovered, setHovered] = useState<{
     model: OverviewLateFramesModel;
     bucket: LateFrameMinuteBucket;
@@ -200,7 +201,7 @@ export function LateFramesChart({ model, resolvedTheme }: LateFramesChartProps) 
       resize.disconnect();
       plot.destroy();
     };
-  }, [alignedData, model, resolvedTheme]);
+  }, [alignedData, model, resolvedTheme, themeAttr]);
 
   const legend =
     model.buckets.length > 0 ? (
