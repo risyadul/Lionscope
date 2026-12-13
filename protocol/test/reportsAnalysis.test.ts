@@ -746,9 +746,22 @@ describe('Reports R2 session comparability rules (ported from PR #142)', () => {
     );
   });
 
-  it('does not flag routine late_spans_dropped markers as truncated in Compare', () => {
+  it('counts late_spans_dropped markers as data_truncated in Compare while clean grace-attached sessions stay untagged', () => {
     const screen = 'activity:com.example.shop.CatalogActivity:Catalog';
-    const before = makeSession({
+    const cleanBefore = makeSession({
+      visits: makeVisitsForMedians(screen, [600, 600, 600], 1),
+      truncations: [],
+    });
+    const cleanAfter = makeSession({
+      visits: makeVisitsForMedians(screen, [600, 600, 600], 10),
+      truncations: [],
+    });
+
+    const cleanComp = checkSessionComparability(cleanBefore, cleanAfter);
+    expect(cleanComp.comparable).toBe(true);
+    expect(cleanComp.notices.some((n) => n.code === 'data_truncated')).toBe(false);
+
+    const droppedBefore = makeSession({
       visits: makeVisitsForMedians(screen, [600, 600, 600], 1),
       truncations: [
         {
@@ -761,7 +774,7 @@ describe('Reports R2 session comparability rules (ported from PR #142)', () => {
         },
       ],
     });
-    const after = makeSession({
+    const droppedAfter = makeSession({
       visits: makeVisitsForMedians(screen, [600, 600, 600], 10),
       truncations: [
         {
@@ -775,14 +788,21 @@ describe('Reports R2 session comparability rules (ported from PR #142)', () => {
       ],
     });
 
-    const comparability = checkSessionComparability(before, after);
+    const comparability = checkSessionComparability(droppedBefore, droppedAfter);
     expect(comparability.comparable).toBe(true);
-    expect(comparability.notices.some((n) => n.code === 'data_truncated')).toBe(false);
+    expect(comparability.notices.find((n) => n.code === 'data_truncated')).toMatchObject({
+      code: 'data_truncated',
+      beforeValue: '1 marker(s)',
+      afterValue: '1 marker(s)',
+    });
 
-    const compared = compareRecordedSessions(before, after);
-    expect(compared.comparability.notices.some((n) => n.code === 'data_truncated')).toBe(false);
+    const compared = compareRecordedSessions(droppedBefore, droppedAfter);
+    expect(compared.comparability.notices.find((n) => n.code === 'data_truncated')).toMatchObject({
+      beforeValue: '1 marker(s)',
+      afterValue: '1 marker(s)',
+    });
 
-    const withBoundTruncation = makeSession({
+    const withCombinedTruncation = makeSession({
       visits: makeVisitsForMedians(screen, [600, 600, 600], 20),
       truncations: [
         {
@@ -802,13 +822,13 @@ describe('Reports R2 session comparability rules (ported from PR #142)', () => {
         },
       ],
     });
-    const boundedNotice = checkSessionComparability(before, withBoundTruncation).notices.find(
+    const boundedNotice = checkSessionComparability(cleanBefore, withCombinedTruncation).notices.find(
       (n) => n.code === 'data_truncated',
     );
     expect(boundedNotice).toMatchObject({
       code: 'data_truncated',
       beforeValue: 'complete',
-      afterValue: '1 marker(s)',
+      afterValue: '2 marker(s)',
     });
   });
 });

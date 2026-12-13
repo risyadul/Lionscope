@@ -398,16 +398,13 @@ export function checkSessionComparability(
     afterMs: deriveSessionDurationMs(after),
   });
 
-  const beforeBoundTruncations = before.truncations.filter((t) => t.reason !== 'late_spans_dropped');
-  const afterBoundTruncations = after.truncations.filter((t) => t.reason !== 'late_spans_dropped');
-  if (beforeBoundTruncations.length > 0 || afterBoundTruncations.length > 0) {
+  if (before.truncations.length > 0 || after.truncations.length > 0) {
     result.notices.push({
       code: 'data_truncated',
       title: 'Capture bounds truncated data',
       message: 'At least one session hit a capture bound and truncated records.',
-      beforeValue:
-        beforeBoundTruncations.length > 0 ? `${beforeBoundTruncations.length} marker(s)` : 'complete',
-      afterValue: afterBoundTruncations.length > 0 ? `${afterBoundTruncations.length} marker(s)` : 'complete',
+      beforeValue: before.truncations.length > 0 ? `${before.truncations.length} marker(s)` : 'complete',
+      afterValue: after.truncations.length > 0 ? `${after.truncations.length} marker(s)` : 'complete',
     });
   }
 
