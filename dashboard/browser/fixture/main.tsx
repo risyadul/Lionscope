@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource/ibm-plex-sans/latin-400.css';
 import '@fontsource/ibm-plex-sans/latin-500.css';
@@ -19,6 +19,8 @@ import { PermissionsFixture } from './PermissionsFixture.tsx';
 import { ScreenTimelineFixture } from './ScreenTimelineFixture.tsx';
 import { StartupFixture } from './StartupFixture.tsx';
 import { WirelessFixture } from './WirelessFixture.tsx';
+
+const ReportsFixture = lazy(() => import('./ReportsFixture.tsx'));
 
 const services = createFixtureServices();
 const query = new URLSearchParams(location.search);
@@ -114,6 +116,13 @@ function Fixture() {
       return <StartupFixture />;
     case 'screen-timeline':
       return <ScreenTimelineFixture stateParam={query.get('state')} />;
+    case 'reports':
+    case 'reports-kit':
+      return (
+        <Suspense fallback={<p>Loading Reports fixture…</p>}>
+          <ReportsFixture mode={query.get('scenario') === 'reports-kit' ? 'reports-kit' : 'reports'} />
+        </Suspense>
+      );
     default:
       return <StorageFixture />;
   }
