@@ -8,8 +8,10 @@ import { gzipSync } from 'node:zlib';
 import react from '@vitejs/plugin-react';
 import { build } from 'vite';
 import { describe, expect, it } from 'vitest';
+import { assertProfilerChunksClean, findForbiddenProfilerModules } from '../scripts/profilerBundleGuard.mjs';
 
 const dashboardDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const reportsSrcDir = path.join(dashboardDir, 'src', 'reports');
 
 function readAttr(tag: string, name: string): string | null {
   const match = new RegExp(`\\b${name}="([^"]+)"`, 'i').exec(tag);
@@ -52,7 +54,7 @@ describe('Profiler bundle isolation under two-pass dashboard build', () => {
     const twoPassDir = path.join(workRoot, 'two-pass');
 
     try {
-      await build({
+      const soloResult = await build({
         configFile: false,
         root: dashboardDir,
         plugins: [react()],
@@ -63,6 +65,10 @@ describe('Profiler bundle isolation under two-pass dashboard build', () => {
           assetsInlineLimit: 0,
         },
       });
+      if (!Array.isArray(soloResult) && !('output' in soloResult)) {
+        throw new Error('Expected Vite build to produce bundle output');
+      }
+      expect(findForbiddenProfilerModules(soloResult, reportsSrcDir)).toEqual([]);
 
       execFileSync(
         process.execPath,
@@ -107,4 +113,94 @@ describe('Profiler bundle isolation under two-pass dashboard build', () => {
       rmSync(workRoot, { recursive: true, force: true });
     }
   }, 45_000);
+
+  it('flags forbidden Reports and UI-kit module IDs in entry or lazy Profiler chunks', () => {
+    const cleanOutput = {
+      output: [
+        {
+          type: 'chunk',
+          fileName: 'assets/index-clean.js',
+          moduleIds: [
+            '\0rolldown/runtime.js',
+            '/repo/dashboard/src/main.tsx',
+            '/repo/node_modules/@fontsource/ibm-plex-sans/latin-400.css',
+          ],
+          modules: {
+            '/repo/dashboard/src/App.tsx': {},
+          },
+        },
+        {
+          type: 'chunk',
+          fileName: 'assets/leaflet-src-clean.js',
+          moduleIds: ['/repo/node_modules/leaflet/dist/leaflet-src.js'],
+          modules: {},
+        },
+      ],
+    };
+    expect(findForbiddenProfilerModules(cleanOutput, reportsSrcDir)).toEqual([]);
+    expect(() => assertProfilerChunksClean(cleanOutput, reportsSrcDir)).not.toThrow();
+
+    const dirtyOutput = {
+      output: [
+        {
+          type: 'chunk',
+          fileName: 'assets/index-dirty.js',
+          moduleIds: [
+            '/repo/dashboard/src/main.tsx',
+            '/repo/dashboard/src/reports/ui/Panel.tsx',
+            '/repo/dashboard/src/reports/styles/tokens.css?used',
+            '/repo/node_modules/@base-ui/react/esm/select/index.js',
+            'C:\\repo\\dashboard\\src\\reports\\ReportsApp.tsx',
+          ],
+          modules: {
+            '/repo/node_modules/@tanstack/react-table/build/lib/index.mjs': {},
+          },
+        },
+        {
+          type: 'chunk',
+          fileName: 'assets/lazy-dirty.js',
+          moduleIds: ['C:\\repo\\node_modules\\lucide-react\\dist\\esm\\icons\\moon.js'],
+          modules: {},
+        },
+      ],
+    };
+
+    const violations = findForbiddenProfilerModules(dirtyOutput, reportsSrcDir);
+    expect(violations).toEqual([
+      {
+        chunk: 'assets/index-dirty.js',
+        rule: 'dashboard/src/reports/',
+        moduleId: '/repo/dashboard/src/reports/ui/Panel.tsx',
+      },
+      {
+        chunk: 'assets/index-dirty.js',
+        rule: 'dashboard/src/reports/',
+        moduleId: '/repo/dashboard/src/reports/styles/tokens.css',
+      },
+      {
+        chunk: 'assets/index-dirty.js',
+        rule: '@base-ui/react',
+        moduleId: '/repo/node_modules/@base-ui/react/esm/select/index.js',
+      },
+      {
+        chunk: 'assets/index-dirty.js',
+        rule: 'dashboard/src/reports/',
+        moduleId: 'C:/repo/dashboard/src/reports/ReportsApp.tsx',
+      },
+      {
+        chunk: 'assets/index-dirty.js',
+        rule: '@tanstack/react-table',
+        moduleId: '/repo/node_modules/@tanstack/react-table/build/lib/index.mjs',
+      },
+      {
+        chunk: 'assets/lazy-dirty.js',
+        rule: 'lucide-react',
+        moduleId: 'C:/repo/node_modules/lucide-react/dist/esm/icons/moon.js',
+      },
+    ]);
+
+    expect(() => assertProfilerChunksClean(dirtyOutput, reportsSrcDir)).toThrow(
+      /Profiler build included 6 forbidden module\(s\):/,
+    );
+  });
 });

@@ -6,10 +6,12 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
+import { assertProfilerChunksClean } from './profilerBundleGuard.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const dashboardDir = path.resolve(scriptDir, '..');
 const configFile = path.join(dashboardDir, 'vite.config.ts');
+const reportsSrcDir = path.join(dashboardDir, 'src', 'reports');
 
 function parseOutDir(argv) {
   let outDir = path.join(dashboardDir, 'dist');
@@ -93,7 +95,7 @@ async function main() {
   const outDir = parseOutDir(process.argv.slice(2));
 
   // Pass 1: build the Live Profiler entry alone so Rolldown never splits chunks with Reports.
-  await build({
+  const pass1Result = await build({
     configFile,
     root: dashboardDir,
     build: {
@@ -101,6 +103,7 @@ async function main() {
       emptyOutDir: true,
     },
   });
+  assertProfilerChunksClean(pass1Result, reportsSrcDir);
   const profilerBefore = inspectHtmlEntry(outDir, 'index.html');
 
   // Pass 2: build the standalone /reports entry into the same dist directory without altering Profiler assets.
