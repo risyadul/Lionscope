@@ -60,8 +60,6 @@ class HttpError extends Error {
   }
 }
 
-/** Returns `outcome.code` for pre-dispatch HTTP refusals. */
-
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body);
   res.statusCode = status;
