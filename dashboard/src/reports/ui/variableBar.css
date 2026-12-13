@@ -1,0 +1,39 @@
+.r-var-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.r-var-pill {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid var(--r-border-strong);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.r-var-key {
+  flex: none;
+  padding: 5px 9px;
+  background: var(--r-subtle);
+  color: var(--r-muted);
+}
+
+.r-var-val {
+  min-width: 0;
+  padding: 5px 10px;
+  background: var(--r-inset);
+  color: var(--r-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.r-var-val--missing {
+  color: var(--r-muted);
+}

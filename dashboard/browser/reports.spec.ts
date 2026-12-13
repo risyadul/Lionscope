@@ -1,0 +1,436 @@
+import { expect, test } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+
+const SYNTHETIC_SESSIONS_RESPONSE = {
+  sessions: [
+    {
+      id: 'ses_fixture_01',
+      title: 'Checkout benchmark',
+      status: 'complete',
+      kept: true,
+      startedAt: 1_760_000_000_000,
+      endedAt: 1_760_000_720_000,
+      durationMs: 720_000,
+      sizeBytes: 512_000,
+      active: false,
+      header: {
+        type: 'header',
+        id: 'ses_fixture_01',
+        schemaVersion: 1,
+        startedAt: 1_760_000_000_000,
+        endedAt: 1_760_000_720_000,
+        status: 'complete',
+        title: 'Checkout benchmark',
+        kept: true,
+        app: {
+          packageName: 'com.example.notes',
+          versionName: '1.4.0',
+          versionCode: 140,
+          debuggable: true,
+          sdkVersion: '0.14.0',
+          sdkOptions: null,
+        },
+        device: {
+          model: 'Pixel 8',
+          apiLevel: 35,
+          emulator: true,
+          renderer: null,
+          refreshRateHz: 60,
+          cores: 8,
+        },
+        network: {
+          type: 'wifi',
+          mocksActive: false,
+        },
+        privacy: {
+          storageRead: true,
+          networkBodies: true,
+        },
+      },
+    },
+    {
+      id: 'ses_fixture_02',
+      title: 'Offline smoke run',
+      status: 'interrupted',
+      kept: false,
+      startedAt: 1_759_990_000_000,
+      endedAt: 1_759_990_240_000,
+      durationMs: 240_000,
+      sizeBytes: 128_000,
+      active: false,
+      header: {
+        type: 'header',
+        id: 'ses_fixture_02',
+        schemaVersion: 1,
+        startedAt: 1_759_990_000_000,
+        endedAt: 1_759_990_240_000,
+        status: 'interrupted',
+        title: 'Offline smoke run',
+        kept: false,
+        app: {
+          packageName: 'com.example.reader',
+          versionName: '2.0.0',
+          versionCode: 200,
+          debuggable: false,
+          sdkVersion: '0.14.0',
+          sdkOptions: null,
+        },
+        device: {
+          model: 'Galaxy A54',
+          apiLevel: 34,
+          emulator: false,
+          renderer: null,
+          refreshRateHz: 120,
+          cores: 8,
+        },
+        network: {
+          type: null,
+          mocksActive: false,
+        },
+        privacy: {
+          storageRead: true,
+          networkBodies: false,
+        },
+      },
+    },
+    {
+      id: 'ses_fixture_03',
+      title: 'Catalog browsing pass',
+      status: 'complete',
+      kept: false,
+      startedAt: 1_759_980_000_000,
+      endedAt: 1_759_980_300_000,
+      durationMs: 300_000,
+      sizeBytes: 192_000,
+      active: false,
+      header: {
+        type: 'header',
+        id: 'ses_fixture_03',
+        schemaVersion: 1,
+        startedAt: 1_759_980_000_000,
+        endedAt: 1_759_980_300_000,
+        status: 'complete',
+        title: 'Catalog browsing pass',
+        kept: false,
+        app: {
+          packageName: 'com.example.catalog',
+          versionName: '1.9.2',
+          versionCode: 192,
+          debuggable: true,
+          sdkVersion: '0.14.0',
+          sdkOptions: null,
+        },
+        device: {
+          model: 'Pixel 8',
+          apiLevel: 35,
+          emulator: true,
+          renderer: null,
+          refreshRateHz: 60,
+          cores: 8,
+        },
+        network: {
+          type: 'wifi',
+          mocksActive: false,
+        },
+        privacy: {
+          storageRead: true,
+          networkBodies: true,
+        },
+      },
+    },
+  ],
+  totalBytes: 832_000,
+  limits: {
+    maxStoredSessions: 30,
+    maxStoreBytes: 268_435_456,
+    maxSessionBytes: 8_388_608,
+  },
+  recorder: {
+    enabled: true,
+    recording: false,
+    activeSessionId: null,
+  },
+};
+
+async function bounds(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error(`Expected visible bounding box for ${locator}`);
+  return box;
+}
+
+function boxesOverlap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return (
+    a.x < b.x + b.width - 0.5 &&
+    a.x + a.width > b.x + 0.5 &&
+    a.y < b.y + b.height - 0.5 &&
+    a.y + a.height > b.y + 0.5
+  );
+}
+
+async function assertNoHorizontalOverflow(page: Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+}
+
+async function mockReportsApi(page: Page) {
+  await page.route('**/api/reports/sessions', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(SYNTHETIC_SESSIONS_RESPONSE),
+    });
+  });
+}
+
+const pageErrors = new WeakMap<Page, string[]>();
+
+test.beforeEach(async ({ page }) => {
+  const errors: string[] = [];
+  pageErrors.set(page, errors);
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+});
+
+test.afterEach(async ({ page }) => {
+  expect(pageErrors.get(page)).toEqual([]);
+});
+
+test('Reports shell fits viewport in both themes, persists URL state across reloads, and respects touch sizes', async ({
+  page,
+}, info) => {
+  await mockReportsApi(page);
+  const viewportWidth = info.project.use.viewport!.width;
+
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/?scenario=reports&menu=overview');
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await expect(page).toHaveURL(/session=ses_fixture_01/);
+  await assertNoHorizontalOverflow(page);
+
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(243, 245, 248)');
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(14, 16, 20)');
+  await assertNoHorizontalOverflow(page);
+
+  for (const locator of [page.locator('.r-header'), page.locator('.r-sidebar'), page.locator('.r-main')]) {
+    const box = await bounds(locator);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewportWidth + 1);
+  }
+
+  const isTouchOrNarrow = await page.evaluate(
+    () => window.innerWidth <= 640 || window.matchMedia('(any-pointer: coarse)').matches,
+  );
+  if (isTouchOrNarrow) {
+    const navBox = await bounds(page.getByRole('button', { name: 'Overview' }));
+    expect(navBox.height).toBeGreaterThanOrEqual(44);
+    const themeBox = await bounds(page.getByRole('button', { name: /Color theme:/ }));
+    expect(themeBox.height).toBeGreaterThanOrEqual(44);
+  }
+
+  // Manual theme toggle pins Light even while OS colorScheme is dark.
+  const themeButton = page.getByRole('button', { name: /Color theme:/ });
+  await themeButton.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(243, 245, 248)');
+  await themeButton.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(14, 16, 20)');
+  await themeButton.click();
+  expect(await page.evaluate(() => document.documentElement.hasAttribute('data-theme'))).toBe(false);
+
+  // Switch session and verify unselected options stay aligned in column 2, null network renders honestly, and URL state survives reload.
+  await page.getByRole('combobox', { name: 'Recorded session' }).click();
+  const options = page.getByRole('option');
+  await expect(options).toHaveCount(3);
+
+  const optionBodyLefts: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const option = options.nth(i);
+    const optionBox = await bounds(option);
+    const bodyBox = await bounds(option.locator('.r-select-item-body'));
+    const labelBox = await bounds(option.locator('.r-select-item-label'));
+
+    expect(optionBox.x).toBeGreaterThanOrEqual(0);
+    expect(optionBox.x + optionBox.width).toBeLessThanOrEqual(viewportWidth + 1);
+    expect(optionBox.width).toBeGreaterThanOrEqual(200);
+    expect(optionBox.height).toBeLessThanOrEqual(72);
+    expect(bodyBox.width).toBeGreaterThanOrEqual(160);
+    expect(labelBox.height).toBeLessThanOrEqual(28);
+    optionBodyLefts.push(bodyBox.x);
+  }
+  for (const leftX of optionBodyLefts) {
+    expect(Math.abs(leftX - optionBodyLefts[0]!)).toBeLessThanOrEqual(1);
+  }
+
+  await page.getByRole('option', { name: /Offline smoke run/ }).click();
+  await expect(page.getByText('Not available yet')).toBeVisible();
+  await page.getByRole('button', { name: 'Screens' }).click();
+  await expect(page).toHaveURL(/menu=screens/);
+  await expect(page).toHaveURL(/session=ses_fixture_02/);
+
+  await page.reload();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page.getByRole('button', { name: 'Screens' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByText('2.0.0 (release)')).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+});
+
+test('resolves unknown session ids to a not-found state with recovery', async ({ page }) => {
+  await mockReportsApi(page);
+  await page.goto('/?scenario=reports&menu=overview&session=ses_unknown_404');
+  await page.evaluate(() => document.fonts.ready);
+
+  await expect(page.getByRole('heading', { name: 'Session not found' })).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('ses_unknown_404');
+  await expect(page.getByText('1.4.0 (debug)')).toHaveCount(0);
+  await expect(page.getByText('Not available yet').first()).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+
+  await page.getByRole('button', { name: 'Open latest session' }).click();
+  await expect(page.getByRole('heading', { name: 'Session not found' })).toHaveCount(0);
+  await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await expect(page).toHaveURL(/session=ses_fixture_01/);
+  await assertNoHorizontalOverflow(page);
+});
+
+async function tabUntilFocused(
+  page: Page,
+  target: Locator,
+  direction: 'forward' | 'backward' = 'forward',
+  maxTabs = 25,
+) {
+  const key = direction === 'backward' ? 'Shift+Tab' : 'Tab';
+  for (let i = 0; i < maxTabs; i++) {
+    await page.keyboard.press(key);
+    if (await target.evaluate((el) => document.activeElement === el)) return;
+  }
+  throw new Error(`Did not reach ${target} via ${key} within ${maxTabs} presses`);
+}
+
+test('supports keyboard navigation across header controls, menus, and disclosure', async ({ page }) => {
+  await mockReportsApi(page);
+  await page.goto('/?scenario=reports&menu=overview');
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+
+  const timeButton = page.getByRole('button', { name: /Time range:/ });
+  await tabUntilFocused(page, timeButton);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await expect(timeButton).toBeFocused();
+
+  const themeButton = page.getByRole('button', { name: /Color theme:/ });
+  await tabUntilFocused(page, themeButton);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
+  const screensNav = page.getByRole('button', { name: 'Screens' });
+  await tabUntilFocused(page, screensNav);
+  await page.keyboard.press('Enter');
+  await expect(screensNav).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/menu=screens/);
+
+  const sessionsNav = page.getByRole('button', { name: 'Sessions' });
+  await tabUntilFocused(page, sessionsNav);
+  await page.keyboard.press('Enter');
+  await expect(sessionsNav).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/menu=sessions/);
+
+  const detailsTrigger = page.getByRole('button', { name: /Show details/ });
+  await tabUntilFocused(page, detailsTrigger);
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Ready (idle)')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Hide details/ })).toBeVisible();
+
+  const compareNav = page.getByRole('button', { name: 'Compare' });
+  await tabUntilFocused(page, compareNav, 'backward');
+  await page.keyboard.press('Enter');
+  await expect(compareNav).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/menu=compare/);
+
+  const overviewNav = page.getByRole('button', { name: 'Overview' });
+  await tabUntilFocused(page, overviewNav, 'backward');
+  await page.keyboard.press('Enter');
+  await expect(overviewNav).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/menu=overview/);
+});
+
+test('UI kit prevents horizontal page scroll and label overlap on phones in both themes', async ({
+  page,
+}, info) => {
+  const viewportWidth = info.project.use.viewport!.width;
+
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.goto('/?scenario=reports-kit');
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.getByRole('heading', { name: 'Reports UI kit fixture' })).toBeVisible();
+
+    await assertNoHorizontalOverflow(page);
+
+    // DataTable scrolls inside its own container instead of widening the page.
+    const tableRegion = page.locator('.r-table-scroll');
+    const tableRegionBox = await bounds(tableRegion);
+    expect(tableRegionBox.x + tableRegionBox.width).toBeLessThanOrEqual(viewportWidth + 1);
+    if (viewportWidth <= 430) {
+      const scrollable = await tableRegion.evaluate((el) => el.scrollWidth > el.clientWidth);
+      expect(scrollable).toBe(true);
+    }
+
+    // Waterfall exposes figure/list semantics, keeps hatch patterns scale-independent, prevents label overlap, and keeps bar tracks wide.
+    await expect(page.locator('.r-wf-body')).toHaveCount(1);
+    const wfRole = await page.locator('.r-wf-body').getAttribute('role');
+    expect(wfRole).toBeNull();
+    expect(await page.locator('.r-wf-list > li').count()).toBeGreaterThanOrEqual(4);
+
+    const tickSpans = page.locator('.r-wf-ticks span');
+    expect(await tickSpans.count()).toBe(3);
+    const tickBoxes = [
+      await bounds(tickSpans.nth(0)),
+      await bounds(tickSpans.nth(1)),
+      await bounds(tickSpans.nth(2)),
+    ];
+    expect(tickBoxes[0]!.x + tickBoxes[0]!.width).toBeLessThan(tickBoxes[1]!.x);
+    expect(tickBoxes[1]!.x + tickBoxes[1]!.width).toBeLessThan(tickBoxes[2]!.x);
+    expect(tickBoxes[2]!.x + tickBoxes[2]!.width).toBeLessThanOrEqual(viewportWidth + 1);
+
+    const wfRows = page.locator('.r-wf-row');
+    const wfCount = await wfRows.count();
+    for (let i = 0; i < wfCount; i++) {
+      const row = wfRows.nth(i);
+      const labelBox = await bounds(row.locator('.r-wf-label'));
+      const durBox = await bounds(row.locator('.r-wf-dur'));
+      const trackBox = await bounds(row.locator('.r-wf-track'));
+      const svg = row.locator('.r-wf-svg');
+      expect(await svg.getAttribute('viewBox')).toBeNull();
+      expect(await svg.getAttribute('preserveAspectRatio')).toBeNull();
+      const barRect = row.locator('.r-wf-svg > rect');
+      const rectBox = await bounds(barRect);
+      expect(rectBox.width).toBeGreaterThanOrEqual(2);
+      expect(rectBox.x).toBeGreaterThanOrEqual(trackBox.x - 1);
+      expect(rectBox.x + rectBox.width).toBeLessThanOrEqual(trackBox.x + trackBox.width + 1);
+      expect(boxesOverlap(labelBox, durBox)).toBe(false);
+      expect(trackBox.width).toBeGreaterThanOrEqual(120);
+      expect(trackBox.x + trackBox.width).toBeLessThanOrEqual(viewportWidth + 1);
+    }
+
+    // BarGauge tracks stay wide enough to read even at 320 px.
+    const gaugeTracks = page.locator('.r-gauge-track');
+    const gaugeCount = await gaugeTracks.count();
+    for (let i = 0; i < gaugeCount; i++) {
+      const trackBox = await bounds(gaugeTracks.nth(i));
+      expect(trackBox.width).toBeGreaterThanOrEqual(100);
+      expect(trackBox.x + trackBox.width).toBeLessThanOrEqual(viewportWidth + 1);
+    }
+  }
+});

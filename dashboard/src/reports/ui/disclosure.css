@@ -1,0 +1,55 @@
+.r-disclosure {
+  min-width: 0;
+  border: 1px solid var(--r-border);
+  border-radius: 4px;
+  background: var(--r-panel);
+}
+
+.r-disclosure-trigger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: var(--space-2) 14px;
+  border: 0;
+  background: transparent;
+  color: var(--r-text);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.r-disclosure-trigger:hover .r-disclosure-label {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.r-disclosure-trigger:focus-visible {
+  outline: 2px solid var(--r-focus);
+  outline-offset: -2px;
+}
+
+.r-disclosure-chevron {
+  flex: none;
+  color: var(--r-muted);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.r-disclosure-trigger[data-panel-open] .r-disclosure-chevron {
+  transform: rotate(90deg);
+}
+
+.r-disclosure-sub {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--r-muted);
+}
+
+.r-disclosure-panel {
+  border-top: 1px solid var(--r-divider);
+  padding: 14px;
+  min-width: 0;
+}

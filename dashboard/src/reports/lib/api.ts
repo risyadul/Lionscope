@@ -1,0 +1,166 @@
+import {
+  type RecordedNetworkType,
+  type RecordedSessionHeader,
+  type RecordedSessionStatus,
+} from '@lionscope/protocol/reports';
+import type { VariableBarItem } from '../ui/VariableBar.tsx';
+
+export interface ReportsSessionListItem {
+  id: string;
+  title: string;
+  status: RecordedSessionStatus;
+  kept: boolean;
+  startedAt: number;
+  endedAt: number | null;
+  durationMs: number | null;
+  sizeBytes: number;
+  active: boolean;
+  header: RecordedSessionHeader;
+}
+
+export interface ReportsRecorderNotice {
+  code: string;
+  message: string;
+  at: number;
+}
+
+export interface ReportsRecorderStatus {
+  enabled: boolean;
+  recording: boolean;
+  activeSessionId: string | null;
+  notice?: ReportsRecorderNotice | null;
+}
+
+export interface ReportsStoreLimits {
+  maxStoredSessions: number;
+  maxStoreBytes: number;
+  maxSessionBytes: number;
+}
+
+export interface ReportsSessionListResponse {
+  sessions: ReportsSessionListItem[];
+  totalBytes: number;
+  limits: ReportsStoreLimits;
+  recorder?: ReportsRecorderStatus;
+}
+
+/** Loads the recorded session listing from the R4 `/api/reports/sessions` loopback endpoint. */
+export async function fetchReportsSessions(signal?: AbortSignal): Promise<ReportsSessionListResponse> {
+  const response = await fetch('/api/reports/sessions', {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    signal,
+  });
+  if (!response.ok) {
+    let detail = `Server returned HTTP ${response.status}`;
+    try {
+      const errBody = (await response.json()) as { error?: unknown };
+      if (typeof errBody.error === 'string' && errBody.error.trim().length > 0) {
+        detail = errBody.error;
+      }
+    } catch {
+      // Fall back to HTTP status string if body is non-JSON.
+    }
+    throw new Error(detail);
+  }
+  const payload = (await response.json()) as Partial<ReportsSessionListResponse>;
+  if (!payload || !Array.isArray(payload.sessions)) {
+    throw new Error('Unexpected response from /api/reports/sessions');
+  }
+  return {
+    sessions: payload.sessions,
+    totalBytes: typeof payload.totalBytes === 'number' ? payload.totalBytes : 0,
+    limits: payload.limits ?? {
+      maxStoredSessions: 30,
+      maxStoreBytes: 256 * 1024 * 1024,
+      maxSessionBytes: 8 * 1024 * 1024,
+    },
+    ...(payload.recorder ? { recorder: payload.recorder } : {}),
+  };
+}
+
+export function formatSessionBuild(session: ReportsSessionListItem | null): string | null {
+  if (!session) return null;
+  const { versionName, versionCode, debuggable } = session.header.app;
+  const base =
+    versionName && versionName.trim().length > 0
+      ? versionName.trim()
+      : versionCode !== null
+        ? `code ${versionCode}`
+        : null;
+  if (!base) return null;
+  if (debuggable === true) return `${base} (debug)`;
+  if (debuggable === false) return `${base} (release)`;
+  return base;
+}
+
+export function formatSessionDevice(session: ReportsSessionListItem | null): string | null {
+  if (!session) return null;
+  const { model, emulator, apiLevel } = session.header.device;
+  const kind = emulator ? 'emulator' : 'physical';
+  const base =
+    model && model.trim().length > 0
+      ? `${model.trim()} · ${kind}`
+      : emulator
+        ? 'Emulator'
+        : 'Physical device';
+  return apiLevel !== null ? `${base} · API ${apiLevel}` : base;
+}
+
+const NETWORK_TYPE_LABELS: Readonly<Record<RecordedNetworkType, string>> = {
+  wifi: 'Wi-Fi',
+  cellular: 'Cellular',
+  none: 'None',
+};
+
+/**
+ * Formats network type while strictly honoring ADR 0006 (`null` stays `null` so the UI displays
+ * `"Not available yet"` rather than guessing).
+ */
+export function formatSessionNetwork(session: ReportsSessionListItem | null): string | null {
+  if (!session) return null;
+  const { type, mocksActive } = session.header.network;
+  if (type === null) return null;
+  const label = NETWORK_TYPE_LABELS[type];
+  return mocksActive ? `${label} (mocked)` : label;
+}
+
+/** Formats recorded session lifecycle status in plain language for UI prose. */
+export function formatSessionStatus(status: RecordedSessionStatus): string {
+  switch (status) {
+    case 'complete':
+      return 'completed';
+    case 'interrupted':
+      return 'interrupted';
+    case 'recording':
+      return 'recording in progress';
+    default:
+      return status;
+  }
+}
+
+/** Formats session picker label without inventing missing fields. */
+export function formatSessionOptionLabel(session: ReportsSessionListItem): string {
+  const version = session.header.app.versionName?.trim();
+  const base = version ? `${session.title} · ${version}` : session.title;
+  return session.active ? `${base} (recording)` : base;
+}
+
+/** Builds the four variable-bar items (`App`, `Build`, `Device`, `Network`) from an R4 session header. */
+export function buildVariableBarItems(session: ReportsSessionListItem | null): VariableBarItem[] {
+  return [
+    { key: 'app', label: 'App', value: session ? session.header.app.packageName : null },
+    { key: 'build', label: 'Build', value: formatSessionBuild(session) },
+    { key: 'device', label: 'Device', value: formatSessionDevice(session) },
+    { key: 'network', label: 'Network', value: formatSessionNetwork(session) },
+  ];
+}
+
+export function formatByteCount(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kib = bytes / 1024;
+  if (kib < 1024) return `${kib.toFixed(1)} KiB`;
+  const mib = kib / 1024;
+  return `${mib.toFixed(1)} MiB`;
+}

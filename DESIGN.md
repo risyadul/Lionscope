@@ -102,6 +102,13 @@ because navigation, the emulator and a row editor are visible together.
   `Lower bound`). Without a trace, strips stay hidden and Visit Summary shows one quiet **System trace ·
   Optional** card on API 29+ (with Capture/Stop) or **System trace · Unavailable** on API 28 and below (capture
   and export hidden).
+- **Reports standalone page (`/reports`, ADR 0006):** uses a separate Vite entry (`dashboard/reports.html` +
+  `dashboard/src/reports/main.tsx`) and `--r-*` tokens (`dashboard/src/reports/styles/tokens.css`) reusing the
+  shared spacing/type scale so the Profiler entry does not load Reports components. Below `860 px` the sidebar
+  stacks above `<main>` as a compact grid with `44 px` touch targets below `640 px` or on coarse pointers;
+  `DataTable` scrolls horizontally inside its `.r-table-scroll` region; and `Waterfall` and `BarGauge` use
+  container queries to stack labels and durations cleanly above full-width tracks at `430 px` and `320 px` with
+  zero horizontal page overflow.
 
 ## Themes and interaction
 
@@ -115,6 +122,14 @@ pattern and an explicit `IO wait` label so colour is never the only cue.
 Retain native semantics, visible focus, pointer/disabled affordances and keyboard activation. Overlays close
 with Escape and restore a useful focus target. New motion must serve state feedback and respect reduced
 motion. A visually complete component includes its working actions and failure states.
+
+For `/reports`, `tokens.css` follows OS color preference by default and supports manual **System / Light / Dark**
+switching via `:root[data-theme]` (persisting manual overrides in `localStorage` under `lionscope.reports.theme`
+and syncing `<meta name="theme-color">`), keeping all verified text pairs at `>= 4.5:1` and graphical/threshold/hatch/flame
+pairs at `>= 3.0:1` WCAG AA (including raised dark `--r-flame-*`, `--r-threshold-*`, `--r-hatch-b`, and
+`--r-suspected-border` tokens plus light `--r-status-mid-bar` `#b87500` golden ochre for small sparkline and gauge
+bars while `--r-status-mid` `#9a6400` preserves text contrast). Base UI primitives run inside
+`<CSPProvider disableStyleElements>` so `style-src 'self'` remains unbroken.
 
 ## Browser acceptance cases
 
@@ -137,6 +152,11 @@ For changes to the components below, keep the matching browser checks meaningful
   Perfetto overlays across API 31+ (FrameTimeline, GC, Main state with non-red IO wait), API 29–30 (CPU frames
   and FrameMetrics note), no-trace optional card, API 28 SDK-only card (capture/export hidden), approximate/
   truncated styling, and Export `.pftrace`.
+- **Reports shell & UI kit:** standalone shell at 320, 430, 768, and 1440 px in light and dark themes with zero
+  horizontal overflow, manual System/Light/Dark override, `?menu=&session=&screen=&before=&after=` reload survival,
+  explicit unknown-session recovery, single-line aligned Select options, `Tab` traversal across header/menus/disclosure,
+  internal table scrolling, accessible figure/list `Waterfall` with scale-independent hatch and non-overlapping
+  labels, and built `/reports` verification under production `CONTENT_SECURITY_POLICY`.
 
 Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
 screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.
