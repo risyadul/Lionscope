@@ -28,7 +28,7 @@ export function formatSpanSeconds(ms: number): string {
 }
 
 export interface DetailTileModel {
-  id: 'ttid' | 'ttfd' | 'blocked' | 'frames';
+  id: 'ttid' | 'ttfd' | 'estimate' | 'blocked' | 'frames';
   title: string;
   value: string | null;
   unit?: string;
@@ -40,25 +40,49 @@ function msTile(ms: number | null): { value: string | null; unit?: string } {
   return parts ? { value: parts.value, unit: parts.unit } : { value: null };
 }
 
-/** Builds the TTID / TTFD / main thread blocked / late frames tiles from the recorded visit. */
+/** Returns true only when the visit's ready time came from a fully drawn signal (`reportFullyDrawn`). */
+export function hasFullyDrawnMeasurement(visit: RecordedVisitRecord): boolean {
+  return visit.timeToReadyMs !== null && visit.timeToReadyConfidence === 'measured';
+}
+
+/**
+ * Builds the technical tiles. TTFD is shown only for a fully drawn measurement; an estimated time to ready
+ * (from quiet intervals, first display or a frame sample) gets its own tile and is never called TTFD.
+ */
 export function buildDetailTiles(visit: RecordedVisitRecord): DetailTileModel[] {
   const stallCount = visit.stalls.count;
-  return [
+  const fullyDrawn = hasFullyDrawnMeasurement(visit);
+  const tiles: DetailTileModel[] = [
     {
       id: 'ttid',
       title: 'TTID',
       value: null,
       subtitle: 'first frame shown · recorded for app start only',
     },
-    {
-      id: 'ttfd',
-      title: 'TTFD',
+    fullyDrawn
+      ? {
+          id: 'ttfd',
+          title: 'TTFD',
+          ...msTile(visit.timeToReadyMs),
+          subtitle: 'full content shown · reported fully drawn',
+        }
+      : {
+          id: 'ttfd',
+          title: 'TTFD',
+          value: null,
+          subtitle: 'no fully drawn signal was reported for this visit',
+        },
+  ];
+  if (!fullyDrawn && visit.timeToReadyMs !== null) {
+    tiles.push({
+      id: 'estimate',
+      title: 'Estimated time to ready',
       ...msTile(visit.timeToReadyMs),
-      subtitle:
-        visit.timeToReadyConfidence === 'approximate'
-          ? 'full content shown · estimated time to ready'
-          : 'full content shown · time to ready',
-    },
+      subtitle: 'from visit activity, not a fully drawn signal',
+    });
+  }
+  return [
+    ...tiles,
     {
       id: 'blocked',
       title: 'Main thread blocked',

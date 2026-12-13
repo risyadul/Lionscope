@@ -128,7 +128,7 @@ because navigation, the emulator and a row editor are visible together.
   back (largest first, with a note that the order within a visit is not recorded) plus hatched parallel work and a
   path-sum line, `MEASURED` / dashed `SUSPECTED · NOT PROVEN` (with "What would confirm it") / advice panels, and a
   **Show details** disclosure that loads `GET /api/reports/sessions/:id/visits/:visitId/detail` only when opened:
-  TTID/TTFD/main-thread-blocked/late-frame tiles, a typical/slowest visit picker, a thread picker, Time order and
+  TTID/TTFD/main-thread-blocked/late-frame tiles (TTFD only for a reported fully drawn measurement; an estimated time to ready gets its own tile), a typical/slowest visit picker, a thread picker, Time order and
   Left-heavy flame graphs (`FlameCanvas` and `flameGraph.ts`, ported from closed PR #144) drawn on a device-pixel-ratio
   canvas in `--r-flame-hot` / `--r-flame-main` / `--r-flame-other` with `--r-flame-text` labels, and a filterable span
   table that is the keyboard and screen-reader path (selecting a span highlights its frame and switches thread).

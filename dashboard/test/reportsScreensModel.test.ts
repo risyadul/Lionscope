@@ -177,7 +177,12 @@ describe('Reports Show details visit model', () => {
   it('builds TTID, TTFD, blocked and late frame tiles from the visit record', () => {
     expect(buildDetailTiles(ordersVisit)).toEqual([
       expect.objectContaining({ id: 'ttid', value: null }),
-      expect.objectContaining({ id: 'ttfd', value: '2.26', unit: 's' }),
+      expect.objectContaining({
+        id: 'ttfd',
+        value: '2.26',
+        unit: 's',
+        subtitle: 'full content shown · reported fully drawn',
+      }),
       expect.objectContaining({
         id: 'blocked',
         value: '320',
@@ -186,6 +191,34 @@ describe('Reports Show details visit model', () => {
       }),
       expect.objectContaining({ id: 'frames', value: '11', subtitle: 'of 96 frames · 1 frozen' }),
     ]);
+  });
+
+  it('never calls an estimated time to ready TTFD and shows the estimate separately', () => {
+    const estimated = buildDetailTiles({ ...ordersVisit, timeToReadyConfidence: 'approximate' });
+    expect(estimated.map((tile) => tile.id)).toEqual(['ttid', 'ttfd', 'estimate', 'blocked', 'frames']);
+    expect(estimated[1]).toMatchObject({
+      title: 'TTFD',
+      value: null,
+      subtitle: 'no fully drawn signal was reported for this visit',
+    });
+    expect(estimated[2]).toMatchObject({
+      title: 'Estimated time to ready',
+      value: '2.26',
+      unit: 's',
+      subtitle: 'from visit activity, not a fully drawn signal',
+    });
+
+    const missing = buildDetailTiles({
+      ...ordersVisit,
+      timeToReadyMs: null,
+      timeToReadyConfidence: undefined,
+    });
+    expect(missing.map((tile) => tile.id)).toEqual(['ttid', 'ttfd', 'blocked', 'frames']);
+    expect(missing[1]!.value).toBeNull();
+    expect(missing[0]).toMatchObject({
+      value: null,
+      subtitle: 'first frame shown · recorded for app start only',
+    });
   });
 
   it('labels spans with R2 evidence, orders them by start and picks the hot span by waiting time', () => {

@@ -19,6 +19,7 @@ import {
   buildDetailTiles,
   buildVisitDetailModel,
   formatSpanSeconds,
+  hasFullyDrawnMeasurement,
   type DetailSpanRow,
 } from '../lib/visitDetailModel.ts';
 import {
@@ -294,7 +295,8 @@ function VisitDetailBody({
           <h3 id="r-detail-flame-title" className="r-detail-h">
             Flame graph{' '}
             <span className="r-detail-h-meta r-mono">
-              visit time to ready {formatMsPlain(data.visit.timeToReadyMs)}
+              {hasFullyDrawnMeasurement(data.visit) ? 'time to ready' : 'estimated time to ready'}{' '}
+              {formatMsPlain(data.visit.timeToReadyMs)}
             </span>
           </h3>
           {threadOptions.length > 1 && (
