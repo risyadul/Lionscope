@@ -139,6 +139,30 @@ export function classifySpanEvidence(
 }
 
 /**
+ * Returns whether a recorded detail span sat (at least partly) on its visit's waiting path, using the
+ * same rule the recorder applies to the visit breakdown: `causal` and `main_thread` spans that start
+ * before the visit became ready. `during_visit` spans and visits without a ready time are parallel.
+ */
+export function isDetailSpanOnWaitingPath(
+  span: Pick<RecordedCompactSpan, 'attribution' | 'startOffsetMs'>,
+  timeToReadyMs: number | null,
+): boolean {
+  if (span.attribution === 'during_visit') return false;
+  if (timeToReadyMs === null || !Number.isFinite(timeToReadyMs) || !Number.isFinite(span.startOffsetMs)) {
+    return false;
+  }
+  return span.startOffsetMs < timeToReadyMs || (timeToReadyMs === 0 && span.startOffsetMs === 0);
+}
+
+/** Labels one Show details span `MEASURED` or `SUSPECTED` against its visit's time-to-ready. */
+export function classifyDetailSpanEvidence(
+  span: Pick<RecordedCompactSpan, 'attribution' | 'confidence' | 'startOffsetMs'>,
+  timeToReadyMs: number | null,
+): EvidenceLevel {
+  return classifySpanEvidence(span, isDetailSpanOnWaitingPath(span, timeToReadyMs));
+}
+
+/**
  * Labels a visit's waiting-path breakdown entry `MEASURED` only when it carries positive waiting-path
  * time with `confidence: 'measured'` and the visit's time-to-ready itself is not `'approximate'`.
  */
