@@ -11,7 +11,10 @@ import { redactFreeText } from '../insights/network.ts';
 import type { SpanKind } from '../wire.ts';
 import { MAX_SESSION_LABEL_CHARS, MAX_SESSION_URL_TEMPLATE_CHARS } from './bounds.ts';
 
-/** Mask inserted in place of `db` span labels when Storage read permission is disabled. */
+/**
+ * Mask inserted in place of `db` span labels (`labelHidden: true`) and any non-`db` span label
+ * matching `looksLikeRawSql` (without `labelHidden`) when Storage read permission is disabled.
+ */
 export const DB_LABEL_HIDDEN = '[hidden: storage read disabled]' as const;
 
 /** Placeholder replacing dynamic/identifying path segments (IDs, UUIDs, hashes, tokens, emails). */
@@ -319,6 +322,9 @@ export interface RedactSpanNameOptions {
  * - `api`: redacted via `redactApiSpanName` (host + path template, no query/fragment/userinfo).
  * - `image` and other spans: URL-like tokens (any scheme, scheme-less, or relative path) templated
  *   before `redactFreeText` and `safeTruncate`.
+ * - When `storageReadAllowed` is false, any non-`db` label matching `looksLikeRawSql` (before or
+ *   after truncation) is also masked to `[hidden: storage read disabled]` (without `labelHidden`) so
+ *   writer and validator SQL policies agree across every span kind.
  */
 export function redactSpanName(
   kind: SpanKind,
@@ -330,10 +336,15 @@ export function redactSpanName(
     const db = redactDbLabel(name, options.storageReadAllowed, maxChars);
     return db.hidden ? { name: db.label, labelHidden: true } : { name: db.label };
   }
-  if (kind === 'api') {
-    return { name: redactApiSpanName(name, maxChars) };
+  const fullRedacted =
+    kind === 'api'
+      ? redactApiSpanName(name, Number.MAX_SAFE_INTEGER)
+      : redactFreeText(
+          redactEmbeddedUrlTokens(name.replace(CONTROL_OR_FORMAT_GLOBAL, ' ').replace(/\s+/g, ' ').trim()),
+        );
+  const redacted = safeTruncate(fullRedacted, maxChars);
+  if (!options.storageReadAllowed && (looksLikeRawSql(fullRedacted) || looksLikeRawSql(redacted))) {
+    return { name: DB_LABEL_HIDDEN };
   }
-  const cleaned = name.replace(CONTROL_OR_FORMAT_GLOBAL, ' ').replace(/\s+/g, ' ').trim();
-  const withRedactedUrls = redactEmbeddedUrlTokens(cleaned);
-  return { name: safeTruncate(redactFreeText(withRedactedUrls), maxChars) };
+  return { name: redacted };
 }

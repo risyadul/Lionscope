@@ -904,6 +904,88 @@ describe('privacy redaction helpers', () => {
     );
   });
 
+  it('masks SQL-like non-db span names when storageReadAllowed is false so every redacted label passes validator', () => {
+    const sqlLikeNonDbNames = [
+      { kind: 'custom' as const, raw: 'Delete from cart' },
+      { kind: 'method' as const, raw: 'Update profile set' },
+      { kind: 'task' as const, raw: 'Select items from list' },
+      { kind: 'api' as const, raw: 'DELETE from/12345?email=a@b.com' },
+      { kind: 'custom' as const, raw: 'SELECT * FROM users' },
+    ];
+
+    for (const sample of sqlLikeNonDbNames) {
+      expect(redactSpanName(sample.kind, sample.raw, { storageReadAllowed: false })).toEqual({
+        name: DB_LABEL_HIDDEN,
+      });
+    }
+
+    // Benign UI/task wording remains visible when storageReadAllowed is true
+    expect(redactSpanName('custom', 'Delete from cart', { storageReadAllowed: true })).toEqual({
+      name: 'Delete from cart',
+    });
+    expect(redactSpanName('method', 'Update profile set', { storageReadAllowed: true })).toEqual({
+      name: 'Update profile set',
+    });
+    expect(redactSpanName('task', 'Select items from list', { storageReadAllowed: true })).toEqual({
+      name: 'Select items from list',
+    });
+
+    // Full round-trip: every label produced by shipped redaction across db and non-db kinds passes validator
+    const samples = [
+      { kind: 'db' as const, raw: 'CatalogDao.loadItems' },
+      { kind: 'db' as const, raw: 'SELECT * FROM users WHERE id = 42' },
+      { kind: 'api' as const, raw: 'GET https://user:pa?ss@api.example.com/v1/users/42?token=secret' },
+      { kind: 'api' as const, raw: 'DELETE from/12345?email=a@b.com' },
+      { kind: 'image' as const, raw: 'load content://com.example.provider/users/99/img?sig=s' },
+      { kind: 'inflate' as const, raw: 'fragment_catalog_list' },
+      { kind: 'lifecycle' as const, raw: 'CatalogActivity.onStart' },
+      { kind: 'message' as const, raw: 'Handler.dispatchMessage' },
+      { kind: 'task' as const, raw: 'Select items from list' },
+      { kind: 'compose' as const, raw: 'CatalogScreen' },
+      { kind: 'method' as const, raw: 'Update profile set' },
+      { kind: 'custom' as const, raw: 'Delete from cart' },
+      { kind: 'custom' as const, raw: 'INSERT INTO audit VALUES (1)' },
+    ];
+
+    const labels: string[] = [];
+    const spans = samples.map((sample, idx) => {
+      const redacted = redactSpanName(sample.kind, sample.raw, { storageReadAllowed: false });
+      let nameIdx = labels.indexOf(redacted.name);
+      if (nameIdx === -1) {
+        nameIdx = labels.length;
+        labels.push(redacted.name);
+      }
+      return {
+        id: idx + 1,
+        parent: null,
+        kind: sample.kind,
+        nameIdx,
+        ...(redacted.labelHidden ? { labelHidden: true as const } : {}),
+        libIdx: 0,
+        thread: 'main' as const,
+        startOffsetMs: idx * 5,
+        durationMs: 5,
+        selfMs: 5,
+        attribution: 'causal' as const,
+        confidence: 'measured' as const,
+      };
+    });
+
+    const roundTripSession = makeMinimalSession({
+      header: makeHeader({ privacy: { storageRead: false, networkBodies: false } }),
+      details: [
+        makeDetail(1, 'slowest', undefined, {
+          labels,
+          libraries: ['app'],
+          spans,
+        }),
+      ],
+    });
+
+    expect(parseRecordedSessionObject(roundTripSession).ok).toBe(true);
+    expect(parseRecordedSessionJsonl(serializeRecordedSessionJsonl(roundTripSession)).ok).toBe(true);
+  });
+
   it('truncates surrogate pairs safely and sanitizes single-line text', () => {
     const emojiText = 'ab😀cd'; // index 2..3 is surrogate pair for 😀
     const cut = safeTruncate(emojiText, 4);
