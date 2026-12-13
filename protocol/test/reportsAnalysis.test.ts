@@ -1130,4 +1130,67 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
     expect(report.overallStatusLabel).toBe(NOT_AVAILABLE_YET);
     expect(report.findings).toEqual([]);
   });
+
+  it('reports only measured dimensions in the session headline instead of guessing OK for missing data', () => {
+    const startupOnly = makeSession({
+      visits: [
+        makeVisit(1, 'activity:com.example.shop.Home:Home', {
+          timeToReadyMs: null,
+          exitMs: null,
+          ongoing: true,
+        }),
+      ],
+      startups: [makeStartup(0, { launchType: 'cold', ttidMs: 900 })],
+    });
+    const startupOnlyReport = analyzeRecordedSession(startupOnly);
+    expect(startupOnlyReport.headline).toContain('Screen time-to-ready data is not available yet');
+    expect(startupOnlyReport.headline).not.toContain('Recorded screens and startups stayed');
+
+    const screensOnly = makeSession({
+      visits: [makeVisit(1, 'activity:com.example.shop.Home:Home', { timeToReadyMs: 500 })],
+      startups: [],
+    });
+    const screensOnlyReport = analyzeRecordedSession(screensOnly);
+    expect(screensOnlyReport.headline).toContain('Recorded screens stayed within default thresholds');
+    expect(screensOnlyReport.headline).toContain('Startup timing data is not available yet');
+    expect(screensOnlyReport.headline).not.toContain('Recorded screens and startups stayed');
+  });
+
+  it('pairs the startup Overview tile status with the displayed launch type rather than mixing types', () => {
+    const mixedStartups = makeSession({
+      visits: [makeVisit(1, 'activity:com.example.shop.Home:Home', { timeToReadyMs: 420 })],
+      startups: [
+        makeStartup(0, { launchType: 'cold', ttidMs: 1_000 }), // OK
+        makeStartup(10_000, { launchType: 'hot', ttidMs: 2_000 }), // Slow (>= 1500)
+      ],
+    });
+    const report = analyzeRecordedSession(mixedStartups);
+    expect(report.tiles.startup).toEqual({
+      launchType: 'cold',
+      launchTypeLabel: 'Cold',
+      ttidMs: 1_000,
+      valueLabel: '1.00 s',
+      status: 'ok',
+      statusLabel: 'OK',
+    });
+    expect(report.startups.worstStatus).toBe('slow');
+    expect(report.overallStatus).toBe('slow');
+    expect(report.findings[0]?.id).toBe('slow_startup:hot');
+
+    const missingPrimaryTtid = makeSession({
+      startups: [
+        makeStartup(0, { launchType: 'cold', ttidMs: null, ttfdMs: 6_500 }),
+        makeStartup(10_000, { launchType: 'warm', ttidMs: 2_500 }),
+      ],
+    });
+    const missingPrimaryReport = analyzeRecordedSession(missingPrimaryTtid);
+    expect(missingPrimaryReport.tiles.startup).toEqual({
+      launchType: 'cold',
+      launchTypeLabel: 'Cold',
+      ttidMs: null,
+      valueLabel: NOT_AVAILABLE_YET,
+      status: 'unavailable',
+      statusLabel: NOT_AVAILABLE_YET,
+    });
+  });
 });

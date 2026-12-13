@@ -267,14 +267,22 @@ function buildSessionHeadline(
     return `${top.title}.${stabilitySuffix}`;
   }
 
-  const readyScreens = screens.filter((s) => s.readyVisitCount > 0);
-  if (readyScreens.length === 0 && startups.primary === null) {
-    return stabilitySuffix.length > 0
-      ? `Screen timing data is not available yet.${stabilitySuffix}`
-      : 'Screen and startup timing data are not available yet.';
+  const hasReadyScreens = screens.some((s) => s.readyVisitCount > 0);
+  const hasMeasuredStartups = startups.worstStatus !== 'unavailable';
+
+  if (hasReadyScreens && hasMeasuredStartups) {
+    return `Recorded screens and startups stayed within default thresholds.${stabilitySuffix}`;
+  }
+  if (hasReadyScreens) {
+    return `Recorded screens stayed within default thresholds. Startup timing data is not available yet.${stabilitySuffix}`;
+  }
+  if (hasMeasuredStartups) {
+    return `Recorded startups stayed within Android vitals limits. Screen time-to-ready data is not available yet.${stabilitySuffix}`;
   }
 
-  return `Recorded screens and startups stayed within default thresholds.${stabilitySuffix}`;
+  return stabilitySuffix.length > 0
+    ? `Screen and startup timing data are not available yet.${stabilitySuffix}`
+    : 'Screen and startup timing data are not available yet.';
 }
 
 /**
@@ -353,6 +361,7 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
   const stabilityStatus: ReportStatus = crashesCount > 0 || anrsCount > 0 ? 'slow' : 'ok';
 
   const primaryStartup = startups.primary;
+  const primaryStartupStatus: ReportStatus = primaryStartup?.status ?? 'unavailable';
   const tiles: SessionOverviewTiles = {
     slowestScreen: {
       screenKey: slowestScreen?.screenKey ?? null,
@@ -376,8 +385,8 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
       launchTypeLabel: primaryStartup?.label ?? NOT_AVAILABLE_YET,
       ttidMs: primaryStartup?.medianTtidMs ?? null,
       valueLabel: formatMsPlain(primaryStartup?.medianTtidMs ?? null),
-      status: startups.worstStatus,
-      statusLabel: startups.worstStatusLabel,
+      status: primaryStartupStatus,
+      statusLabel: statusLabelOf(primaryStartupStatus),
     },
     lateFrames: {
       totalFrames,
