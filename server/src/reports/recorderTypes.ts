@@ -79,6 +79,8 @@ export interface SessionRecorderOptions {
   maxBuckets?: number;
   maxScreens?: number;
   maxSessionBytes?: number;
+  maxDetailBytes?: number;
+  maxLineBytes?: number;
   maxStartups?: number;
   maxCrashes?: number;
   maxAnrs?: number;
@@ -125,12 +127,20 @@ export interface ActiveRecording extends DiskSessionTarget {
   pendingWorkDraining: boolean;
   readonly pendingWorkWaiters: (() => void)[];
   stopping: boolean;
+  detailBytesWritten: number;
+  detailBudgetCapped: boolean;
   visitsWritten: number;
   bucketsWritten: number;
   startupsWritten: number;
   crashesWritten: number;
   anrsWritten: number;
   truncationsWritten: number;
+  queueDroppedCount: number;
+  queueFirstDropAtMs: number | null;
+  queueOverflowNoticeSent: boolean;
+  overflowAwaitingHealthyDrain: boolean;
+  lineOversizeDroppedCount: number;
+  lineOversizeFirstDropAtMs: number | null;
   handle: FileHandle | null;
   queue: WriteTask[];
 }
@@ -174,6 +184,8 @@ export function createActiveRecordingState(params: {
     pendingWorkWaiters: [],
     stopping: false,
     bytesWritten: params.headerBytes,
+    detailBytesWritten: 0,
+    detailBudgetCapped: false,
     maxOffsetMs: 0,
     visitsWritten: 0,
     bucketsWritten: 0,
@@ -181,6 +193,12 @@ export function createActiveRecordingState(params: {
     crashesWritten: 0,
     anrsWritten: 0,
     truncationsWritten: 0,
+    queueDroppedCount: 0,
+    queueFirstDropAtMs: null,
+    queueOverflowNoticeSent: false,
+    overflowAwaitingHealthyDrain: false,
+    lineOversizeDroppedCount: 0,
+    lineOversizeFirstDropAtMs: null,
     bytesCapped: false,
     initialized: false,
     failed: false,

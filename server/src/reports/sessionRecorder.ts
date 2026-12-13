@@ -15,6 +15,8 @@ import {
   MAX_SESSION_BUCKETS,
   MAX_SESSION_BYTES,
   MAX_SESSION_CRASHES,
+  MAX_SESSION_DETAIL_BYTES,
+  MAX_SESSION_JSONL_LINE_BYTES,
   MAX_SESSION_SCREENS,
   MAX_SESSION_STARTUPS,
   MAX_SESSION_VISITS,
@@ -129,11 +131,15 @@ export class SessionRecorder {
     this.maxVisits = options.maxVisits ?? MAX_SESSION_VISITS;
 
     const maxSessionBytes = options.maxSessionBytes ?? MAX_SESSION_BYTES;
+    const maxDetailBytes =
+      options.maxDetailBytes ?? Math.min(MAX_SESSION_DETAIL_BYTES, Math.floor(maxSessionBytes * 0.5));
+    const maxLineBytes = options.maxLineBytes ?? MAX_SESSION_JSONL_LINE_BYTES;
     const maxQueueEntries = options.maxQueueEntries ?? MAX_RECORDER_QUEUE_ENTRIES;
     this.writer = new SessionWriter({
       dir: this.dir,
       now: this.now,
       maxSessionBytes,
+      maxLineBytes,
       maxStoredSessions: options.maxStoredSessions,
       maxStoreBytes: options.maxStoreBytes,
       maxQueueEntries,
@@ -147,6 +153,8 @@ export class SessionRecorder {
         maxBuckets: options.maxBuckets ?? MAX_SESSION_BUCKETS,
         maxScreens: options.maxScreens ?? MAX_SESSION_SCREENS,
         maxSessionBytes,
+        maxDetailBytes,
+        maxLineBytes,
         maxStartups: options.maxStartups ?? MAX_SESSION_STARTUPS,
         maxCrashes: options.maxCrashes ?? MAX_SESSION_CRASHES,
         maxAnrs: options.maxAnrs ?? MAX_SESSION_ANRS,

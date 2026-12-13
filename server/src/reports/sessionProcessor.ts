@@ -1,7 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import type { AppStartupRun, ScreenRef } from '@lionscope/protocol';
 import {
-  MAX_SESSION_JSONL_LINE_BYTES,
   MAX_SESSION_TRUNCATION_MARKERS,
   createTruncationMarker,
   type CreateTruncationMarkerOptions,
@@ -38,7 +37,7 @@ import {
 import type { ActiveRecording } from './recorderTypes.ts';
 import type { SessionWriter } from './sessionWriter.ts';
 
-const TRUNCATION_MARKER_RESERVE_BYTES = 256;
+const TRUNCATION_MARKER_RESERVE_BYTES = 512;
 const PROCESS_SLICE_BUDGET_MS = 4;
 
 export interface ProcessorLimits {
@@ -47,6 +46,8 @@ export interface ProcessorLimits {
   readonly maxBuckets: number;
   readonly maxScreens: number;
   readonly maxSessionBytes: number;
+  readonly maxDetailBytes: number;
+  readonly maxLineBytes: number;
   readonly maxStartups: number;
   readonly maxCrashes: number;
   readonly maxAnrs: number;
@@ -70,14 +71,29 @@ export class SessionProcessor {
       item.kind !== 'finalize' &&
       recording.pendingWork.length - recording.pendingWorkHead >= this.limits.maxQueueEntries
     ) {
-      this.writer.surfaceNotice(
-        'reports_write_error',
-        'Session recorder write queue full; dropping a record to avoid blocking profiling.',
-      );
+      this.writer.noteQueueOverflow(recording, this.offsetForWorkItem(recording, item));
       return;
     }
     recording.pendingWork.push(item);
     this.schedulePendingWork(recording);
+  }
+
+  private offsetForWorkItem(recording: ActiveRecording, item: PendingWorkItem): number {
+    switch (item.kind) {
+      case 'visit':
+        return this.relativeMs(recording, item.visit.end ?? item.visit.start);
+      case 'methodStats':
+        return this.relativeMs(recording, item.stats.ts);
+      case 'bucket':
+        return clampOffsetMs(item.bucket.index * this.limits.bucketIntervalMs);
+      case 'startup':
+        return Math.max(0, clampOffsetMs(item.run.ts - recording.header.startedAt));
+      case 'crash':
+      case 'anr':
+        return this.relativeMs(recording, item.ts);
+      case 'finalize':
+        return recording.maxOffsetMs;
+    }
   }
 
   schedulePendingWork(recording: ActiveRecording): void {
@@ -498,8 +514,22 @@ export class SessionProcessor {
     const line = `${JSON.stringify(record)}\n`;
     const bytes = Buffer.byteLength(line, 'utf8');
 
-    if (bytes - 1 > MAX_SESSION_JSONL_LINE_BYTES) {
+    if (bytes - 1 > this.limits.maxLineBytes) {
+      this.writer.noteOversizeLine(recording, offsetMs);
       return false;
+    }
+
+    if (record.type === 'detail') {
+      if (recording.detailBudgetCapped || recording.detailBytesWritten + bytes > this.limits.maxDetailBytes) {
+        recording.detailBudgetCapped = true;
+        this.emitTruncationOnce(recording, 'max_detail_bytes', clampOffsetMs(offsetMs), {
+          limit: this.limits.maxDetailBytes,
+          limitKind: 'bytes',
+          screenKey: record.screenKey,
+          visitId: record.visitId,
+        });
+        return false;
+      }
     }
 
     if (recording.bytesWritten + bytes + TRUNCATION_MARKER_RESERVE_BYTES > this.limits.maxSessionBytes) {
@@ -511,10 +541,12 @@ export class SessionProcessor {
       return false;
     }
 
-    if (!this.writer.enqueueTask(recording, { kind: 'line', line, bytes })) {
+    const clampedOffset = clampOffsetMs(offsetMs);
+    if (!this.writer.enqueueTask(recording, { kind: 'line', line, bytes, offsetMs: clampedOffset })) {
       return false;
     }
     recording.bytesWritten += bytes;
+    if (record.type === 'detail') recording.detailBytesWritten += bytes;
     this.noteOffset(recording, offsetMs);
     return true;
   }
@@ -535,7 +567,7 @@ export class SessionProcessor {
     const bytes = Buffer.byteLength(line, 'utf8');
     if (recording.bytesWritten + bytes > this.limits.maxSessionBytes) return;
 
-    if (this.writer.enqueueTask(recording, { kind: 'line', line, bytes })) {
+    if (this.writer.enqueueTask(recording, { kind: 'line', line, bytes, offsetMs: safeAtMs })) {
       recording.bytesWritten += bytes;
       recording.truncationsWritten += 1;
       this.noteOffset(recording, safeAtMs);

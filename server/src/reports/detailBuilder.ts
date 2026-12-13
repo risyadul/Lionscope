@@ -95,7 +95,11 @@ export function selectDetailSlotsForVisit(
     n % 2 === 1 ? tracker.scores[(n - 1) / 2]! : (tracker.scores[n / 2 - 1]! + tracker.scores[n / 2]!) / 2;
 
   const slotsToWrite: DetailVisitSlot[] = [];
-  if (tracker.slowest === null || scoreMs > tracker.slowest.scoreMs) {
+  if (
+    tracker.slowest === null ||
+    (scoreMs > tracker.slowest.scoreMs &&
+      scoreMs - tracker.slowest.scoreMs >= Math.max(5, tracker.slowest.scoreMs * 0.02))
+  ) {
     tracker.slowest = { visitId, scoreMs };
     slotsToWrite.push('slowest');
   }

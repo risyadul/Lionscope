@@ -2,13 +2,14 @@ import { stat, rm, mkdir, lstat } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  MAX_SESSION_TRUNCATION_MARKERS,
   MAX_STORED_SESSIONS,
   MAX_STORE_BYTES,
   createTruncationMarker,
   type RecordedSessionHeader,
 } from '@lionscope/protocol/reports';
 import { errorMessage, log } from '../log.ts';
-import { clampOffsetMs } from './recordBuilders.ts';
+import { MAX_SESSION_DURATION_MS, clampOffsetMs } from './recordBuilders.ts';
 import {
   openExclusiveJsonlFile,
   recoverInterruptedSessions,
@@ -26,7 +27,7 @@ export interface RecorderNotice {
 }
 
 export type WriteTask =
-  | { kind: 'line'; line: string; bytes: number }
+  | { kind: 'line'; line: string; bytes: number; offsetMs: number }
   | { kind: 'meta'; header: RecordedSessionHeader }
   | { kind: 'finish'; header: RecordedSessionHeader };
 
@@ -37,6 +38,13 @@ export interface DiskSessionTarget {
   header: RecordedSessionHeader;
   bytesWritten: number;
   maxOffsetMs: number;
+  truncationsWritten: number;
+  queueDroppedCount: number;
+  queueFirstDropAtMs: number | null;
+  queueOverflowNoticeSent: boolean;
+  overflowAwaitingHealthyDrain: boolean;
+  lineOversizeDroppedCount: number;
+  lineOversizeFirstDropAtMs: number | null;
   bytesCapped: boolean;
   initialized: boolean;
   failed: boolean;
@@ -54,11 +62,14 @@ export interface DiskSessionTarget {
 
 const STORE_FULL_NOTICE_MESSAGE =
   'Automatic session recording stopped: kept sessions fill the Reports store (30 sessions / 256 MiB limit). Unkeep or delete old sessions to resume recording.';
+const QUEUE_OVERFLOW_NOTICE_MESSAGE =
+  'Session recorder write queue full; dropping records to avoid blocking profiling.';
 
 export interface SessionWriterOptions {
   dir: string;
   now: () => number;
   maxSessionBytes: number;
+  maxLineBytes: number;
   maxStoredSessions?: number;
   maxStoreBytes?: number;
   maxQueueEntries: number;
@@ -68,7 +79,7 @@ export interface SessionWriterOptions {
 
 /**
  * Owns serialized store quota checks, oldest-unkept session eviction, atomic `.meta.json` writes,
- * bounded async JSONL line batching, and surfaced write/store-full notices.
+ * bounded async JSONL line batching, aggregated drop markers, and surfaced notices.
  */
 export class SessionWriter {
   readonly dir: string;
@@ -76,6 +87,7 @@ export class SessionWriter {
   readonly maxStoreBytes: number;
   private readonly now: () => number;
   private readonly maxSessionBytes: number;
+  private readonly maxLineBytes: number;
   private readonly maxQueueEntries: number;
   private readonly maxQueueBytes: number;
   private readonly onNoticeCallback: ((notice: RecorderNotice) => void) | undefined;
@@ -90,6 +102,7 @@ export class SessionWriter {
     this.dir = options.dir;
     this.now = options.now;
     this.maxSessionBytes = options.maxSessionBytes;
+    this.maxLineBytes = options.maxLineBytes;
     this.maxStoredSessions = options.maxStoredSessions ?? MAX_STORED_SESSIONS;
     this.maxStoreBytes = options.maxStoreBytes ?? MAX_STORE_BYTES;
     this.maxQueueEntries = options.maxQueueEntries;
@@ -113,8 +126,9 @@ export class SessionWriter {
   }
 
   startDiskSession(target: DiskSessionTarget, headerLine: string, headerBytes: number): void {
+    const priorNotice = this.currentNotice;
     this.storeOps = this.storeOps
-      .then(() => this.initializeRecording(target, headerLine, headerBytes))
+      .then(() => this.initializeRecording(target, headerLine, headerBytes, priorNotice))
       .catch((error: unknown) => {
         this.failTarget(target, error);
       });
@@ -155,6 +169,29 @@ export class SessionWriter {
     }
   }
 
+  noteQueueOverflow(target: DiskSessionTarget, offsetMs: number): void {
+    if (target.failed || target.abortedStoreFull) return;
+    target.queueDroppedCount += 1;
+    const clamped = clampOffsetMs(offsetMs);
+    if (target.queueFirstDropAtMs === null || clamped < target.queueFirstDropAtMs) {
+      target.queueFirstDropAtMs = clamped;
+    }
+    target.overflowAwaitingHealthyDrain = true;
+    if (!target.queueOverflowNoticeSent) {
+      target.queueOverflowNoticeSent = true;
+      this.surfaceNotice('reports_write_error', QUEUE_OVERFLOW_NOTICE_MESSAGE);
+    }
+  }
+
+  noteOversizeLine(target: DiskSessionTarget, offsetMs: number): void {
+    if (target.failed || target.abortedStoreFull) return;
+    target.lineOversizeDroppedCount += 1;
+    const clamped = clampOffsetMs(offsetMs);
+    if (target.lineOversizeFirstDropAtMs === null || clamped < target.lineOversizeFirstDropAtMs) {
+      target.lineOversizeFirstDropAtMs = clamped;
+    }
+  }
+
   enqueueTask(target: DiskSessionTarget, task: WriteTask): boolean {
     if (target.failed || target.abortedStoreFull) return false;
 
@@ -163,10 +200,7 @@ export class SessionWriter {
         target.queue.length >= this.maxQueueEntries ||
         target.queueBytes + task.bytes > this.maxQueueBytes
       ) {
-        this.surfaceNotice(
-          'reports_write_error',
-          'Session recorder write queue full; dropping a record to avoid blocking profiling.',
-        );
+        this.noteQueueOverflow(target, task.offsetMs);
         return false;
       }
       target.queue.push(task);
@@ -204,12 +238,67 @@ export class SessionWriter {
     void this.drainQueue(target);
   }
 
+  private async writePendingAggregatedMarkers(target: DiskSessionTarget): Promise<void> {
+    if (target.abortedStoreFull || target.failed || !target.handle) return;
+
+    const pending: { kind: 'queue' | 'line'; marker: ReturnType<typeof createTruncationMarker> }[] = [];
+    if (target.queueDroppedCount > 0) {
+      pending.push({
+        kind: 'queue',
+        marker: createTruncationMarker('write_queue_overflow', target.queueFirstDropAtMs ?? 0, {
+          limit: this.maxQueueEntries,
+          limitKind: 'count',
+          dropped: target.queueDroppedCount,
+        }),
+      });
+    }
+    if (target.lineOversizeDroppedCount > 0) {
+      pending.push({
+        kind: 'line',
+        marker: createTruncationMarker('max_line_bytes', target.lineOversizeFirstDropAtMs ?? 0, {
+          limit: this.maxLineBytes,
+          limitKind: 'bytes',
+          dropped: target.lineOversizeDroppedCount,
+        }),
+      });
+    }
+
+    for (const { kind, marker } of pending) {
+      if (target.truncationsWritten >= MAX_SESSION_TRUNCATION_MARKERS) break;
+      const line = `${JSON.stringify(marker)}\n`;
+      const bytes = Buffer.byteLength(line, 'utf8');
+      if (target.bytesWritten + bytes > this.maxSessionBytes) break;
+
+      if (this.estimatedStoreBytes + bytes > this.maxStoreBytes) {
+        const room = await this.ensureMidSessionStoreQuota(target, bytes);
+        if (!room) return;
+      }
+
+      await target.handle.write(line, null, 'utf8');
+      target.bytesWritten += bytes;
+      target.truncationsWritten += 1;
+      this.estimatedStoreBytes += bytes;
+      if (marker.atMs > target.maxOffsetMs) {
+        target.maxOffsetMs = Math.min(marker.atMs, MAX_SESSION_DURATION_MS);
+      }
+
+      if (kind === 'queue') {
+        target.queueDroppedCount = 0;
+        target.queueFirstDropAtMs = null;
+      } else {
+        target.lineOversizeDroppedCount = 0;
+        target.lineOversizeFirstDropAtMs = null;
+      }
+    }
+  }
+
   private drainQueue(target: DiskSessionTarget): Promise<void> {
     if (target.drainPromise) return target.drainPromise;
     if (!target.initialized || target.queue.length === 0) return Promise.resolve();
 
     target.draining = true;
     const promise = (async () => {
+      let wroteCleanBatch = false;
       while (target.queue.length > 0) {
         const head = target.queue[0]!;
         if (head.kind === 'line') {
@@ -231,6 +320,10 @@ export class SessionWriter {
 
           await target.handle.write(batch, null, 'utf8');
           this.estimatedStoreBytes += batchBytes;
+          wroteCleanBatch = true;
+          if (target.queue.length < this.maxQueueEntries) {
+            await this.writePendingAggregatedMarkers(target);
+          }
           continue;
         }
 
@@ -242,13 +335,42 @@ export class SessionWriter {
         }
 
         if (head.kind === 'finish') {
+          await this.writePendingAggregatedMarkers(target);
           await target.handle?.close().catch(() => undefined);
           target.handle = null;
           if (!target.abortedStoreFull && !target.failed) {
-            await writeAtomicJsonFile(target.metaPath, head.header);
+            const finalized: RecordedSessionHeader = {
+              ...head.header,
+              ...(head.header.status === 'complete'
+                ? {
+                    endedAt: Math.ceil(
+                      Math.max(
+                        head.header.startedAt + Math.ceil(target.maxOffsetMs),
+                        head.header.endedAt ?? head.header.startedAt,
+                      ),
+                    ),
+                  }
+                : {}),
+            };
+            target.header = finalized;
+            await writeAtomicJsonFile(target.metaPath, finalized);
           }
           target.resolveFinish?.();
         }
+      }
+
+      // Clear rate-limited queue-overflow notice once the session stays alive and writes cleanly after recovery.
+      if (
+        wroteCleanBatch &&
+        !target.finished &&
+        !target.failed &&
+        target.queueDroppedCount === 0 &&
+        target.overflowAwaitingHealthyDrain &&
+        this.currentNotice?.code === 'reports_write_error'
+      ) {
+        target.overflowAwaitingHealthyDrain = false;
+        target.queueOverflowNoticeSent = false;
+        this.currentNotice = null;
       }
     })()
       .catch((error: unknown) => {
@@ -298,6 +420,7 @@ export class SessionWriter {
     target: DiskSessionTarget,
     headerLine: string,
     headerBytes: number,
+    priorNotice: RecorderNotice | null,
   ): Promise<void> {
     if (target.failed || target.abortedStoreFull) return;
 
@@ -320,7 +443,11 @@ export class SessionWriter {
     await writeAtomicJsonFile(target.metaPath, target.header);
     const metaBytes = Buffer.byteLength(JSON.stringify(target.header), 'utf8') + 1;
     this.estimatedStoreBytes += headerBytes + metaBytes;
-    if (this.currentNotice?.code === 'reports_store_full') {
+    if (
+      priorNotice !== null &&
+      this.currentNotice === priorNotice &&
+      (priorNotice.code === 'reports_store_full' || priorNotice.code === 'reports_write_error')
+    ) {
       this.currentNotice = null;
     }
 

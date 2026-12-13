@@ -619,26 +619,38 @@ describe('SessionRecorder', () => {
     const { store, source } = createFakeSource(clock, now);
     const recorder = new SessionRecorder({ dir, now, useBucketTimer: false, startupSettleMs: 0 });
     const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
 
-    store.appendScreen(clock, SCREEN_HOME, { visit: 1 });
-    clock += 300;
-    store.closeScreen(clock);
+    for (let i = 1; i <= 3; i += 1) {
+      clock += 1000;
+      store.appendScreen(clock, SCREEN_HOME, { visit: i });
+      clock += 300;
+      store.closeScreen(clock);
+    }
     await recorder.stopRecording();
 
-    // Simulate crash mid-write by appending a partial, non-newline-terminated line.
+    // Simulate crash mid-write on disk: reset sidecar to 'recording' and append an unterminated trailing line.
+    const metaPath = path.join(dir, `${id}.meta.json`);
     const jsonlPath = path.join(dir, `${id}.jsonl`);
-    await appendFile(jsonlPath, '{"type":"visit","visitId":999,"screenKey":"trunc', 'utf8');
+    const savedMeta = JSON.parse(await readFile(metaPath, 'utf8')) as RecordedSessionHeader;
+    await writeFile(
+      metaPath,
+      `${JSON.stringify({ ...savedMeta, status: 'recording', endedAt: null })}\n`,
+      'utf8',
+    );
+    await appendFile(jsonlPath, '{"type":"visit","visitId":4,"screenKey":"trunc', 'utf8');
 
-    const raw = await readFile(jsonlPath, 'utf8');
-    const strict = parseRecordedSessionJsonl(raw);
+    const strict = parseRecordedSessionJsonl(await readFile(jsonlPath, 'utf8'));
     expect(strict.ok).toBe(false);
 
-    const recovered = parseRecordedSessionJsonl(raw, { allowTruncatedLastLine: true });
-    expect(recovered.ok).toBe(true);
-    if (recovered.ok) {
-      expect(recovered.droppedTrailingLine).toBe(true);
-      expect(recovered.value.visits).toHaveLength(1);
-    }
+    const recovery = await recoverInterruptedSessions(dir);
+    expect(recovery.recoveredIds).toEqual([id!]);
+
+    const recovered = await readAndValidateSession(dir, id!, { allowTruncatedLastLine: true });
+    expect(recovered.droppedTrailingLine).toBe(true);
+    expect(recovered.meta.status).toBe('interrupted');
+    expect(recovered.meta.endedAt).toBeNull();
+    expect(recovered.combined.visits).toHaveLength(3);
   });
 
   it('marks unfinished recording sessions as interrupted on startup and cleans leftover tmp files', async () => {
@@ -869,6 +881,48 @@ describe('SessionRecorder', () => {
     expect(await readAndValidateSession(dir, fourth)).toBeDefined();
   });
 
+  it('evicts the oldest unkept session strictly before newer unkept ones (kills M1b)', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_620_000_000;
+    const now = () => clock;
+
+    const recorder = new SessionRecorder({
+      dir,
+      now,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      maxStoredSessions: 4,
+    });
+
+    const recordAt = async (startedAt: number, kept: boolean): Promise<string> => {
+      clock = startedAt;
+      const { store, source } = createFakeSource(startedAt, now);
+      const id = recorder.startRecording(source, makeBaseMeta());
+      store.appendScreen(startedAt + 10, SCREEN_HOME, { visit: 1 });
+      clock = startedAt + 100;
+      store.closeScreen(clock);
+      await recorder.stopRecording();
+      if (kept) {
+        const metaPath = path.join(dir, `${id}.meta.json`);
+        const meta = JSON.parse(await readFile(metaPath, 'utf8')) as RecordedSessionHeader;
+        await writeFile(metaPath, `${JSON.stringify({ ...meta, kept: true })}\n`, 'utf8');
+      }
+      return id!;
+    };
+
+    const kept0 = await recordAt(1_765_620_001_000, true);
+    const unkeptOldest = await recordAt(1_765_620_002_000, false);
+    const unkeptMiddle = await recordAt(1_765_620_003_000, false);
+    const unkeptNewest = await recordAt(1_765_620_004_000, false);
+
+    const fifth = await recordAt(1_765_620_005_000, false);
+    await expect(stat(path.join(dir, `${unkeptOldest}.jsonl`))).rejects.toThrow();
+    expect(await readAndValidateSession(dir, kept0)).toBeDefined();
+    expect(await readAndValidateSession(dir, unkeptMiddle)).toBeDefined();
+    expect(await readAndValidateSession(dir, unkeptNewest)).toBeDefined();
+    expect(await readAndValidateSession(dir, fifth)).toBeDefined();
+  });
+
   it('evicts unkept sessions and stops mid-session with marker + notice when kept sessions fill maxStoreBytes', async () => {
     const dir = await makeTempDir();
     let clock = 1_765_620_000_000;
@@ -1009,24 +1063,177 @@ describe('SessionRecorder', () => {
     expect(combined.details[0]?.spansTruncated).toBe(true);
     expect(combined.truncations.some((t) => t.reason === 'max_detail_spans' && t.dropped === 100)).toBe(true);
 
-    // Bounded write queue drops excess lines without throwing when maxQueueEntries is small.
+    // Bounded write queue drops excess lines, rate-limits notices (1 per condition), and writes an aggregated marker.
     const notices: RecorderNotice[] = [];
+    const qDir = await makeTempDir();
     const qSrc = createFakeSource(clock + 5000, now);
     const smallQueueRecorder = new SessionRecorder({
-      dir: await makeTempDir(),
+      dir: qDir,
       now,
       useBucketTimer: false,
       startupSettleMs: 0,
       maxQueueEntries: 2,
       onNotice: (n) => notices.push(n),
     });
-    smallQueueRecorder.startRecording(qSrc.source, makeBaseMeta());
-    for (let i = 1; i <= 10; i += 1) {
+    const qId = smallQueueRecorder.startRecording(qSrc.source, makeBaseMeta());
+    for (let i = 1; i <= 15; i += 1) {
       qSrc.store.appendScreen(clock + 5000 + i * 10, SCREEN_HOME, { visit: i });
       qSrc.store.closeScreen(clock + 5000 + i * 10 + 5);
     }
     await smallQueueRecorder.stopRecording();
-    expect(notices.some((n) => n.code === 'reports_write_error')).toBe(true);
+
+    const writeNotices = notices.filter((n) => n.code === 'reports_write_error');
+    expect(writeNotices).toHaveLength(1);
+    expect(smallQueueRecorder.status().notice?.code).toBe('reports_write_error');
+
+    const qValidated = await readAndValidateSession(qDir, qId!);
+    const overflowMarker = qValidated.combined.truncations.find((t) => t.reason === 'write_queue_overflow');
+    expect(overflowMarker).toBeDefined();
+    expect(overflowMarker?.limit).toBe(2);
+    expect(overflowMarker?.limitKind).toBe('count');
+    expect(overflowMarker?.dropped).toBeGreaterThanOrEqual(1);
+
+    // Starting a new healthy session clears the prior sticky overflow notice.
+    const nextSrc = createFakeSource(clock + 20_000, now);
+    const nextId = smallQueueRecorder.startRecording(nextSrc.source, makeBaseMeta());
+    nextSrc.store.appendScreen(clock + 20_010, SCREEN_HOME, { visit: 1 });
+    nextSrc.store.closeScreen(clock + 20_050);
+    await smallQueueRecorder.stopRecording();
+    expect(smallQueueRecorder.status().notice).toBeNull();
+    expect(await readAndValidateSession(qDir, nextId!)).toBeDefined();
+  });
+
+  it('emits an aggregated max_line_bytes truncation marker when serialized records exceed maxLineBytes', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_620_000_000;
+    const now = () => clock;
+    const { store, source } = createFakeSource(clock, now);
+    const recorder = new SessionRecorder({
+      dir,
+      now,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      maxLineBytes: 120,
+    });
+    const id = recorder.startRecording(source, makeBaseMeta());
+
+    for (let i = 1; i <= 3; i += 1) {
+      clock += 200;
+      store.appendScreen(clock, SCREEN_HOME, { visit: i });
+      clock += 50;
+      store.closeScreen(clock);
+    }
+    await recorder.stopRecording();
+
+    const { combined } = await readAndValidateSession(dir, id!);
+    expect(combined.visits).toHaveLength(0);
+    const lineMarker = combined.truncations.find((t) => t.reason === 'max_line_bytes');
+    expect(lineMarker).toBeDefined();
+    expect(lineMarker?.limit).toBe(120);
+    expect(lineMarker?.limitKind).toBe('bytes');
+    expect(lineMarker?.dropped).toBe(3);
+  });
+
+  it('caps detail bytes via sub-budget so improving details do not starve visits or buckets', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_620_000_000;
+    const now = () => clock;
+    const { store, source, mapper, anchorAt } = createFakeSource(clock, now);
+
+    // 120 KB session budget -> automatic 60 KB detail sub-budget reserves room for all visits and buckets.
+    const recorder = new SessionRecorder({
+      dir,
+      now,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      maxSessionBytes: 120_000,
+    });
+    const id = recorder.startRecording(source, makeBaseMeta());
+
+    const screens = Array.from({ length: 5 }, (_, idx) => ({
+      kind: 'activity' as const,
+      className: `${PKG}.DetailScreen${idx}Activity`,
+      name: `DetailScreen${idx}`,
+    }));
+
+    let spanId = 1;
+    let seq = 1;
+    // 125 visits across 5 screens with steadily increasing durations so slowest keeps updating.
+    for (let v = 0; v < 125; v += 1) {
+      const enterTs = v === 0 ? clock : clock + 100;
+      const durMs = 100 + v * 30;
+      const exitTs = enterTs + durMs;
+      clock = enterTs;
+      const anchor = anchorAt(enterTs);
+      store.appendScreen(enterTs, screens[v % screens.length]!, {
+        visit: v + 1,
+        linkId: 1,
+        monoNs: anchor.monoNs,
+        approximate: false,
+      });
+
+      const spans: SdkSpan[] = Array.from({ length: 60 }, (_, s) => ({
+        id: spanId++,
+        visit: v + 1,
+        kind: 'custom' as const,
+        name: `long_operation_${v}_${s}_with_distinct_label`,
+        lib: PKG,
+        thread: 'main' as const,
+        startNs: (BigInt(anchor.monoNs) + BigInt(s * 500_000)).toString(),
+        durNs: '400000',
+      }));
+      store.spans.addBatch(1, { type: 'spans', seq: seq++, anchor, dropped: 0, spans }, mapper);
+
+      clock = exitTs;
+      store.closeScreen(exitTs, anchorAt(exitTs).monoNs);
+    }
+
+    await recorder.stopRecording();
+
+    const { combined } = await readAndValidateSession(dir, id!);
+    expect(combined.truncations.some((t) => t.reason === 'max_detail_bytes')).toBe(true);
+    expect(combined.truncations.some((t) => t.reason === 'max_session_bytes')).toBe(false);
+    expect(combined.visits).toHaveLength(125);
+    expect(combined.buckets.length).toBeGreaterThan(0);
+  });
+
+  it('stops active recording immediately when disabled live via setEnabled(false) (kills M6)', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_620_000_000;
+    const now = () => clock;
+    const { store, source } = createFakeSource(clock, now);
+    const recorder = new SessionRecorder({ dir, now, useBucketTimer: false, startupSettleMs: 0 });
+    const settings = new RecorderSettings(
+      { enabled: true },
+      { changed: (value) => recorder.setEnabled(value.enabled) },
+    );
+
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(recorder.status().recording).toBe(true);
+
+    clock += 1000;
+    store.appendScreen(clock, SCREEN_HOME, { visit: 1 });
+    clock += 100;
+    store.closeScreen(clock);
+
+    // Disable live via RecorderSettings -> stops active recording synchronously and ignores subsequent visits.
+    await settings.setEnabled(false);
+    expect(recorder.status()).toMatchObject({
+      enabled: false,
+      recording: false,
+      activeSessionId: null,
+    });
+
+    clock += 1000;
+    store.appendScreen(clock, SCREEN_CART, { visit: 2 });
+    clock += 100;
+    store.closeScreen(clock);
+    await recorder.flush();
+
+    const { meta, combined } = await readAndValidateSession(dir, id!);
+    expect(meta.status).toBe('complete');
+    expect(combined.visits).toHaveLength(1);
+    expect(combined.visits[0]?.visitId).toBe(1);
   });
 
   it('persists RecorderSettings per port and skips recording when disabled', async () => {
