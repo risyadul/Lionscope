@@ -1,0 +1,142 @@
+/**
+ * RecordedSessionV1 bounds, retention limits, schema version, and truncation reason codes (ADR 0006 §4).
+ *
+ * Strictly dependency-free so both the Node server and the browser dashboard (under strict CSP)
+ * can import `@lionscope/protocol/reports`.
+ */
+
+/** Current RecordedSessionV1 JSONL file and sidecar schema version. */
+export const RECORDED_SESSION_SCHEMA_VERSION = 1 as const;
+
+/** Maximum character length of a recorded session identifier. */
+export const MAX_RECORDED_SESSION_ID_CHARS = 64;
+
+/**
+ * Filename-safe recorded session id (lowercase ASCII letters, digits, hyphens, underscores).
+ * Avoids path separators, dots, and case-insensitive filesystem collisions.
+ */
+export const RECORDED_SESSION_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+export function isValidRecordedSessionId(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value.length <= MAX_RECORDED_SESSION_ID_CHARS &&
+    RECORDED_SESSION_ID_PATTERN.test(value)
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Primary ADR 0006 §4 per-session and store bounds
+// ---------------------------------------------------------------------------
+
+/** Maximum `visit` records persisted in one recorded session. */
+export const MAX_SESSION_VISITS = 10_000;
+/** Maximum 10-second `bucket` records persisted in one recorded session (2 hours). */
+export const MAX_SESSION_BUCKETS = 720;
+/** Duration of one recorded resource bucket in milliseconds (10 s). */
+export const SESSION_BUCKET_MS = 10_000;
+/** Maximum `detail` visit payloads retained per distinct screen (`slowest` + `median`). */
+export const MAX_DETAIL_VISITS_PER_SCREEN = 2;
+/** Maximum distinct screens (`screenKey`) tracked per recorded session. */
+export const MAX_SESSION_SCREENS = 100;
+/** Maximum serialized UTF-8 byte size of one recorded session JSONL file (8 MiB). */
+export const MAX_SESSION_BYTES = 8 * 1024 * 1024;
+
+/** Maximum recorded sessions retained on disk in the Reports store. */
+export const MAX_STORED_SESSIONS = 30;
+/** Maximum aggregate disk footprint of all recorded sessions in the Reports store (256 MiB). */
+export const MAX_STORE_BYTES = 256 * 1024 * 1024;
+
+// ---------------------------------------------------------------------------
+// Secondary per-record and untrusted-import bounds
+// ---------------------------------------------------------------------------
+
+/** Maximum `startup` records retained in one recorded session. */
+export const MAX_SESSION_STARTUPS = 50;
+/** Maximum `crash` records retained in one recorded session. */
+export const MAX_SESSION_CRASHES = 100;
+/** Maximum `anr` records retained in one recorded session. */
+export const MAX_SESSION_ANRS = 100;
+/** Maximum compact spans retained inside one `detail` record. */
+export const MAX_DETAIL_SPANS_PER_VISIT = 5_000;
+/** Maximum method aggregate rows retained inside one `detail` record. */
+export const MAX_DETAIL_METHOD_STATS_ROWS = 200;
+/** Maximum interned label strings inside one `detail` record. */
+export const MAX_DETAIL_LABELS = 16_384;
+/** Maximum interned library strings inside one `detail` record. */
+export const MAX_DETAIL_LIBRARIES = 4_096;
+/** Maximum UTF-16 length of a user-editable session title. */
+export const MAX_SESSION_TITLE_CHARS = 120;
+/** Maximum UTF-16 length of a span, method, library, or screen display label. */
+export const MAX_SESSION_LABEL_CHARS = 256;
+/** Maximum UTF-16 length of a canonical `screenKey` (`kind:className:name`). */
+export const MAX_SESSION_SCREEN_KEY_CHARS = 512;
+/** Maximum UTF-16 length of a redacted URL template (`host/path/{id}`). */
+export const MAX_SESSION_URL_TEMPLATE_CHARS = 256;
+/** Maximum UTF-8 byte size of a single JSONL line on import/parse (1 MiB). */
+export const MAX_SESSION_JSONL_LINE_BYTES = 1024 * 1024;
+/** Maximum `truncated` marker records in one recorded session. */
+export const MAX_SESSION_TRUNCATION_MARKERS = 32;
+
+/** Consolidated readonly view of RecordedSessionV1 bounds and retention limits. */
+export const RECORDED_SESSION_LIMITS = Object.freeze({
+  schemaVersion: RECORDED_SESSION_SCHEMA_VERSION,
+  maxSessionIdChars: MAX_RECORDED_SESSION_ID_CHARS,
+  maxVisits: MAX_SESSION_VISITS,
+  maxBuckets: MAX_SESSION_BUCKETS,
+  bucketIntervalMs: SESSION_BUCKET_MS,
+  maxDetailVisitsPerScreen: MAX_DETAIL_VISITS_PER_SCREEN,
+  maxScreens: MAX_SESSION_SCREENS,
+  maxSessionBytes: MAX_SESSION_BYTES,
+  maxStoredSessions: MAX_STORED_SESSIONS,
+  maxStoreBytes: MAX_STORE_BYTES,
+  maxStartups: MAX_SESSION_STARTUPS,
+  maxCrashes: MAX_SESSION_CRASHES,
+  maxAnrs: MAX_SESSION_ANRS,
+  maxDetailSpansPerVisit: MAX_DETAIL_SPANS_PER_VISIT,
+  maxDetailMethodStatsRows: MAX_DETAIL_METHOD_STATS_ROWS,
+  maxDetailLabels: MAX_DETAIL_LABELS,
+  maxDetailLibraries: MAX_DETAIL_LIBRARIES,
+  maxTitleChars: MAX_SESSION_TITLE_CHARS,
+  maxLabelChars: MAX_SESSION_LABEL_CHARS,
+  maxScreenKeyChars: MAX_SESSION_SCREEN_KEY_CHARS,
+  maxUrlTemplateChars: MAX_SESSION_URL_TEMPLATE_CHARS,
+  maxJsonlLineBytes: MAX_SESSION_JSONL_LINE_BYTES,
+  maxTruncationMarkers: MAX_SESSION_TRUNCATION_MARKERS,
+});
+
+// ---------------------------------------------------------------------------
+// Truncation marker codes
+// ---------------------------------------------------------------------------
+
+/** Explicit reason codes recorded when a recorder or store bound stops further persistence. */
+export const TRUNCATION_REASONS = [
+  'max_visits',
+  'max_buckets',
+  'max_detail_visits_per_screen',
+  'max_screens',
+  'max_session_bytes',
+  'max_startups',
+  'max_crashes',
+  'max_anrs',
+  'max_detail_spans',
+  'max_detail_method_stats',
+  'store_full_kept_sessions',
+] as const;
+
+export type TruncationReason = (typeof TRUNCATION_REASONS)[number];
+
+/** Canonical configured bound corresponding to each `TruncationReason`. */
+export const TRUNCATION_REASON_LIMITS: Readonly<Record<TruncationReason, number>> = Object.freeze({
+  max_visits: MAX_SESSION_VISITS,
+  max_buckets: MAX_SESSION_BUCKETS,
+  max_detail_visits_per_screen: MAX_DETAIL_VISITS_PER_SCREEN,
+  max_screens: MAX_SESSION_SCREENS,
+  max_session_bytes: MAX_SESSION_BYTES,
+  max_startups: MAX_SESSION_STARTUPS,
+  max_crashes: MAX_SESSION_CRASHES,
+  max_anrs: MAX_SESSION_ANRS,
+  max_detail_spans: MAX_DETAIL_SPANS_PER_VISIT,
+  max_detail_method_stats: MAX_DETAIL_METHOD_STATS_ROWS,
+  store_full_kept_sessions: MAX_STORED_SESSIONS,
+});

@@ -1,0 +1,968 @@
+// Test-only: the package itself stays free of Node types.
+/// <reference types="node" />
+import { readdirSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import {
+  BREAKDOWN_CATEGORIES,
+  BREAKDOWN_CONFIDENCES,
+  createTruncationMarker,
+  DB_LABEL_HIDDEN,
+  DETAIL_VISIT_SLOTS,
+  formatScreenKey,
+  isValidRecordedSessionId,
+  MAX_DETAIL_LABELS,
+  MAX_DETAIL_LIBRARIES,
+  MAX_DETAIL_METHOD_STATS_ROWS,
+  MAX_DETAIL_SPANS_PER_VISIT,
+  MAX_DETAIL_VISITS_PER_SCREEN,
+  MAX_RECORDED_SESSION_ID_CHARS,
+  MAX_SESSION_ANRS,
+  MAX_SESSION_BUCKETS,
+  MAX_SESSION_BYTES,
+  MAX_SESSION_CRASHES,
+  MAX_SESSION_JSONL_LINE_BYTES,
+  MAX_SESSION_LABEL_CHARS,
+  MAX_SESSION_SCREEN_KEY_CHARS,
+  MAX_SESSION_SCREENS,
+  MAX_SESSION_STARTUPS,
+  MAX_SESSION_TITLE_CHARS,
+  MAX_SESSION_TRUNCATION_MARKERS,
+  MAX_SESSION_URL_TEMPLATE_CHARS,
+  MAX_SESSION_VISITS,
+  MAX_STORE_BYTES,
+  MAX_STORED_SESSIONS,
+  parseRecordedSessionHeader,
+  parseRecordedSessionJson,
+  parseRecordedSessionJsonl,
+  parseRecordedSessionLine,
+  parseRecordedSessionMetaPatch,
+  parseRecordedSessionObject,
+  parseRecordedSessionRecordObject,
+  RECORDED_NETWORK_TYPES,
+  RECORDED_RECORD_TYPES,
+  RECORDED_SESSION_ID_PATTERN,
+  RECORDED_SESSION_LIMITS,
+  RECORDED_SESSION_SCHEMA_VERSION,
+  RECORDED_SESSION_STATUSES,
+  RECORDED_STARTUP_SOURCES,
+  RECORDED_STARTUP_TYPES,
+  redactApiSpanName,
+  redactDbLabel,
+  redactSpanName,
+  redactUrlToTemplate,
+  safeTruncate,
+  sanitizeSingleLine,
+  serializeRecordedSessionJsonl,
+  SESSION_BUCKET_MS,
+  TRUNCATION_REASON_LIMITS,
+  TRUNCATION_REASONS,
+  URL_TEMPLATE_PLACEHOLDER,
+  VISIT_ATTRIBUTIONS,
+  type RecordedAnrRecord,
+  type RecordedBucketRecord,
+  type RecordedCrashRecord,
+  type RecordedDetailRecord,
+  type RecordedSessionHeader,
+  type RecordedSessionV1,
+  type RecordedStartupRecord,
+  type RecordedTruncationRecord,
+  type RecordedVisitRecord,
+  type TruncationReason,
+} from '@lionscope/protocol/reports';
+import { DEFAULT_SDK_OPTIONS } from '../src/wire.ts';
+
+function makeHeader(overrides: Partial<RecordedSessionHeader> = {}): RecordedSessionHeader {
+  return {
+    type: 'header',
+    id: 'ses_20261213_test01',
+    schemaVersion: RECORDED_SESSION_SCHEMA_VERSION,
+    startedAt: 1_765_620_000_000,
+    endedAt: 1_765_620_045_000,
+    status: 'complete',
+    title: 'Catalog scroll check',
+    kept: false,
+    app: {
+      packageName: 'com.example.shop',
+      versionName: '2.4.0',
+      versionCode: 20_400,
+      debuggable: true,
+      sdkVersion: '0.14.0',
+      sdkOptions: { ...DEFAULT_SDK_OPTIONS },
+    },
+    device: {
+      model: 'Pixel 9a',
+      apiLevel: 35,
+      emulator: true,
+      renderer: 'host',
+      refreshRateHz: 60,
+      cores: 8,
+    },
+    network: {
+      type: 'wifi',
+      mocksActive: false,
+    },
+    privacy: {
+      storageRead: true,
+      networkBodies: false,
+    },
+    ...overrides,
+  };
+}
+
+function makeVisit(
+  visitId: number,
+  screenKey = 'activity:com.example.shop.CatalogActivity:Catalog',
+  overrides: Partial<RecordedVisitRecord> = {},
+): RecordedVisitRecord {
+  return {
+    type: 'visit',
+    visitId,
+    screenKey,
+    label: 'Catalog',
+    enterMs: visitId * 1_000,
+    exitMs: visitId * 1_000 + 500,
+    timeToReadyMs: 320,
+    timeToReadyConfidence: 'measured',
+    durationMs: 500,
+    ongoing: false,
+    frames: { total: 30, late: 1, frozen: 0 },
+    stalls: { count: 0, blockedMs: 0 },
+    breakdown: {
+      api: { waitingMs: 180, parallelMs: 0, confidence: 'measured', visitAttribution: 'causal' },
+    },
+    ...overrides,
+  };
+}
+
+function makeBucket(atMs: number, overrides: Partial<RecordedBucketRecord> = {}): RecordedBucketRecord {
+  return {
+    type: 'bucket',
+    atMs,
+    frames: { total: 600, late: 4, frozen: 0 },
+    cpuPercent: { mean: 18.5, max: 42.0 },
+    memoryPssKbMax: 160_000,
+    stallCount: 0,
+    screen: 'activity:com.example.shop.CatalogActivity:Catalog',
+    ...overrides,
+  };
+}
+
+function makeDetail(
+  visitId: number,
+  slot: 'slowest' | 'median',
+  screenKey = 'activity:com.example.shop.CatalogActivity:Catalog',
+  overrides: Partial<RecordedDetailRecord> = {},
+): RecordedDetailRecord {
+  return {
+    type: 'detail',
+    visitId,
+    screenKey,
+    slot,
+    labels: ['GET api.example.com/v1/items/{id}'],
+    libraries: ['com.squareup.okhttp3:okhttp'],
+    spans: [
+      {
+        id: visitId * 100 + 1,
+        parent: null,
+        kind: 'api',
+        nameIdx: 0,
+        libIdx: 0,
+        thread: 'main',
+        startOffsetMs: 10,
+        durationMs: 180,
+        selfMs: 180,
+        attribution: 'causal',
+        confidence: 'measured',
+      },
+    ],
+    spansTruncated: false,
+    methodStats: null,
+    ...overrides,
+  };
+}
+
+function makeStartup(atMs = 0, overrides: Partial<RecordedStartupRecord> = {}): RecordedStartupRecord {
+  return {
+    type: 'startup',
+    atMs,
+    launchType: 'cold',
+    ttidMs: 640,
+    ttfdMs: 1_180,
+    source: 'sdk',
+    phases: [{ kind: 'process_init', startMs: 0, durationMs: 110 }],
+    ...overrides,
+  };
+}
+
+function makeCrash(atMs = 5_000): RecordedCrashRecord {
+  return { type: 'crash', atMs, screen: 'activity:com.example.shop.CatalogActivity:Catalog' };
+}
+
+function makeAnr(atMs = 8_000): RecordedAnrRecord {
+  return { type: 'anr', atMs, screen: 'activity:com.example.shop.CatalogActivity:Catalog' };
+}
+
+function makeMinimalSession(overrides: Partial<RecordedSessionV1> = {}): RecordedSessionV1 {
+  return {
+    header: makeHeader(),
+    visits: [makeVisit(1)],
+    startups: [],
+    buckets: [],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+    ...overrides,
+  };
+}
+
+describe('@lionscope/protocol/reports CSP and package contract', () => {
+  it('stays strictly dependency-free (no zod or Node built-in imports)', () => {
+    const dir = new URL('../src/reports/', import.meta.url);
+    const files = readdirSync(dir);
+    expect(files.length).toBeGreaterThanOrEqual(5);
+    for (const file of files) {
+      expect(file).toMatch(/\.ts$/);
+      const source = readFileSync(new URL(file, dir), 'utf8');
+      expect(source).not.toMatch(/\brequire\s*\(/);
+      for (const [, specifier] of source.matchAll(/(?:from|import(?:\s*\()?)\s*['"]([^'"]+)['"]/g)) {
+        expect(specifier, `${file} imports ${specifier}`).toMatch(
+          /^(?:\.\/[a-zA-Z]+\.ts|\.\.\/wire\.ts|\.\.\/insights\/[a-zA-Z]+\.ts)$/,
+        );
+      }
+    }
+  });
+
+  it('wires ./reports in protocol/package.json exports', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      exports: Record<string, string>;
+    };
+    expect(pkg.exports['./reports']).toBe('./src/reports/index.ts');
+  });
+
+  it('exports aligned ADR 0006 §4 constants and enum tuples', () => {
+    expect(RECORDED_SESSION_SCHEMA_VERSION).toBe(1);
+    expect(MAX_SESSION_VISITS).toBe(10_000);
+    expect(MAX_SESSION_BUCKETS).toBe(720);
+    expect(SESSION_BUCKET_MS).toBe(10_000);
+    expect(MAX_DETAIL_VISITS_PER_SCREEN).toBe(2);
+    expect(MAX_SESSION_SCREENS).toBe(100);
+    expect(MAX_SESSION_BYTES).toBe(8 * 1024 * 1024);
+    expect(MAX_STORED_SESSIONS).toBe(30);
+    expect(MAX_STORE_BYTES).toBe(256 * 1024 * 1024);
+    expect(RECORDED_SESSION_LIMITS).toMatchObject({
+      schemaVersion: 1,
+      maxSessionIdChars: MAX_RECORDED_SESSION_ID_CHARS,
+      maxVisits: 10_000,
+      maxBuckets: 720,
+      bucketIntervalMs: 10_000,
+      maxDetailVisitsPerScreen: 2,
+      maxScreens: 100,
+      maxSessionBytes: 8 * 1024 * 1024,
+      maxStoredSessions: 30,
+      maxStoreBytes: 256 * 1024 * 1024,
+      maxStartups: MAX_SESSION_STARTUPS,
+      maxCrashes: MAX_SESSION_CRASHES,
+      maxAnrs: MAX_SESSION_ANRS,
+      maxDetailSpansPerVisit: MAX_DETAIL_SPANS_PER_VISIT,
+      maxDetailMethodStatsRows: MAX_DETAIL_METHOD_STATS_ROWS,
+      maxDetailLabels: MAX_DETAIL_LABELS,
+      maxDetailLibraries: MAX_DETAIL_LIBRARIES,
+      maxTitleChars: MAX_SESSION_TITLE_CHARS,
+      maxLabelChars: MAX_SESSION_LABEL_CHARS,
+      maxScreenKeyChars: MAX_SESSION_SCREEN_KEY_CHARS,
+      maxUrlTemplateChars: MAX_SESSION_URL_TEMPLATE_CHARS,
+      maxJsonlLineBytes: MAX_SESSION_JSONL_LINE_BYTES,
+      maxTruncationMarkers: MAX_SESSION_TRUNCATION_MARKERS,
+    });
+    expect(RECORDED_SESSION_STATUSES).toEqual(['recording', 'complete', 'interrupted']);
+    expect(RECORDED_NETWORK_TYPES).toEqual(['wifi', 'cellular', 'none']);
+    expect(BREAKDOWN_CATEGORIES).toEqual([
+      'api',
+      'db',
+      'inflate',
+      'main_thread',
+      'image',
+      'third_party_sdk',
+      'other',
+    ]);
+    expect(BREAKDOWN_CONFIDENCES).toEqual(['measured', 'approximate']);
+    expect(VISIT_ATTRIBUTIONS).toEqual(['causal', 'main_thread', 'during_visit']);
+    expect(RECORDED_STARTUP_TYPES).toEqual(['cold', 'warm', 'hot', 'unknown']);
+    expect(RECORDED_STARTUP_SOURCES).toEqual(['adb', 'sdk']);
+    expect(DETAIL_VISIT_SLOTS).toEqual(['slowest', 'median']);
+    expect(RECORDED_RECORD_TYPES).toEqual([
+      'visit',
+      'startup',
+      'bucket',
+      'detail',
+      'crash',
+      'anr',
+      'truncated',
+    ]);
+    expect(
+      formatScreenKey({
+        kind: 'activity',
+        className: 'com.example.shop.CatalogActivity',
+        name: 'Catalog',
+      }),
+    ).toBe('activity:com.example.shop.CatalogActivity:Catalog');
+  });
+});
+
+describe('golden fixture and round-trip serialization', () => {
+  it('parses protocol/fixtures/recorded-session-v1.jsonl and round-trips JSONL and JSON', () => {
+    const raw = readFileSync(new URL('../fixtures/recorded-session-v1.jsonl', import.meta.url), 'utf8');
+    const parsed = parseRecordedSessionJsonl(raw);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    expect(parsed.droppedTrailingLine).toBeUndefined();
+    expect(parsed.value.header.id).toBe('ses_20261213_shop01');
+    expect(parsed.value.header.app.packageName).toBe('com.example.shop');
+    expect(parsed.value.header.app.debuggable).toBe(true);
+    expect(parsed.value.header.network).toEqual({ type: 'wifi', mocksActive: false });
+    expect(parsed.value.header.privacy).toEqual({ storageRead: true, networkBodies: false });
+    expect(parsed.value.visits).toHaveLength(2);
+    expect(parsed.value.startups).toHaveLength(1);
+    expect(parsed.value.buckets).toHaveLength(2);
+    expect(parsed.value.details).toHaveLength(2);
+    expect(parsed.value.crashes).toHaveLength(1);
+    expect(parsed.value.anrs).toHaveLength(1);
+    expect(parsed.value.truncations).toHaveLength(1);
+
+    const serialized = serializeRecordedSessionJsonl(parsed.value);
+    const reparsedJsonl = parseRecordedSessionJsonl(serialized);
+    expect(reparsedJsonl).toEqual({ ok: true, value: parsed.value });
+
+    const reparsedJson = parseRecordedSessionJson(JSON.stringify(parsed.value));
+    expect(reparsedJson).toEqual({ ok: true, value: parsed.value });
+  });
+
+  it('validates standalone headers, sidecar patches, and individual lines/records', () => {
+    const header = makeHeader({ status: 'recording', endedAt: null, kept: true });
+    expect(parseRecordedSessionHeader(header)).toEqual({ ok: true, value: header });
+
+    const interrupted = makeHeader({ status: 'interrupted', endedAt: null });
+    expect(parseRecordedSessionHeader(interrupted)).toEqual({ ok: true, value: interrupted });
+
+    expect(parseRecordedSessionMetaPatch({ title: '  Updated title  ' })).toEqual({
+      ok: true,
+      value: { title: 'Updated title' },
+    });
+    expect(parseRecordedSessionMetaPatch({ kept: true })).toEqual({ ok: true, value: { kept: true } });
+    expect(parseRecordedSessionMetaPatch({ title: 'Pinned', kept: true })).toEqual({
+      ok: true,
+      value: { title: 'Pinned', kept: true },
+    });
+
+    const visit = makeVisit(1);
+    expect(parseRecordedSessionRecordObject(visit)).toEqual({ ok: true, value: visit });
+    expect(parseRecordedSessionLine(JSON.stringify(header), 1)).toEqual({ ok: true, value: header });
+    expect(parseRecordedSessionLine(JSON.stringify(visit), 2)).toEqual({ ok: true, value: visit });
+  });
+});
+
+describe('bounds enforcement and truncation markers', () => {
+  it('validates a truncation marker for every configured bound', () => {
+    const expectedLimits: Record<TruncationReason, number> = {
+      max_visits: MAX_SESSION_VISITS,
+      max_buckets: MAX_SESSION_BUCKETS,
+      max_detail_visits_per_screen: MAX_DETAIL_VISITS_PER_SCREEN,
+      max_screens: MAX_SESSION_SCREENS,
+      max_session_bytes: MAX_SESSION_BYTES,
+      max_startups: MAX_SESSION_STARTUPS,
+      max_crashes: MAX_SESSION_CRASHES,
+      max_anrs: MAX_SESSION_ANRS,
+      max_detail_spans: MAX_DETAIL_SPANS_PER_VISIT,
+      max_detail_method_stats: MAX_DETAIL_METHOD_STATS_ROWS,
+      store_full_kept_sessions: MAX_STORED_SESSIONS,
+    };
+
+    expect(TRUNCATION_REASON_LIMITS).toEqual(expectedLimits);
+    for (const reason of TRUNCATION_REASONS) {
+      const marker = createTruncationMarker(reason, 12_345, {
+        dropped: 3,
+        screenKey: 'activity:com.example.shop.CatalogActivity:Catalog',
+        visitId: 7,
+      });
+      expect(marker).toEqual({
+        type: 'truncated',
+        reason,
+        atMs: 12_345,
+        limit: expectedLimits[reason],
+        dropped: 3,
+        screenKey: 'activity:com.example.shop.CatalogActivity:Catalog',
+        visitId: 7,
+      });
+      const parsed = parseRecordedSessionRecordObject(marker);
+      expect(parsed).toEqual({ ok: true, value: marker });
+    }
+
+    // Store byte-cap variant (256 MiB) also validates under store_full_kept_sessions
+    const storeByteMarker = createTruncationMarker('store_full_kept_sessions', 60_000, {
+      limit: MAX_STORE_BYTES,
+    });
+    expect(parseRecordedSessionRecordObject(storeByteMarker)).toEqual({
+      ok: true,
+      value: storeByteMarker,
+    });
+  });
+
+  it('enforces MAX_SESSION_VISITS (10,000 pass / 10,001 fail)', () => {
+    const visits = Array.from({ length: MAX_SESSION_VISITS }, (_, i) => makeVisit(i + 1));
+    const session = makeMinimalSession({ visits });
+    expect(parseRecordedSessionObject(session).ok).toBe(true);
+
+    const overflow = makeMinimalSession({ visits: [...visits, makeVisit(MAX_SESSION_VISITS + 1)] });
+    const objRes = parseRecordedSessionObject(overflow);
+    expect(objRes.ok).toBe(false);
+    if (!objRes.ok) expect(objRes.error).toContain(String(MAX_SESSION_VISITS));
+
+    const jsonlRes = parseRecordedSessionJsonl(serializeRecordedSessionJsonl(overflow));
+    expect(jsonlRes.ok).toBe(false);
+    if (!jsonlRes.ok) expect(jsonlRes.error).toContain(String(MAX_SESSION_VISITS));
+  });
+
+  it('enforces MAX_SESSION_BUCKETS (720 pass / 721 fail)', () => {
+    const buckets = Array.from({ length: MAX_SESSION_BUCKETS }, (_, i) => makeBucket(i * SESSION_BUCKET_MS));
+    const atLimit = makeMinimalSession({ buckets });
+    expect(parseRecordedSessionObject(atLimit).ok).toBe(true);
+
+    const overLimit = makeMinimalSession({
+      buckets: [...buckets, makeBucket(MAX_SESSION_BUCKETS * SESSION_BUCKET_MS)],
+    });
+    expect(parseRecordedSessionObject(overLimit).ok).toBe(false);
+    expect(parseRecordedSessionJsonl(serializeRecordedSessionJsonl(overLimit)).ok).toBe(false);
+  });
+
+  it('enforces MAX_DETAIL_VISITS_PER_SCREEN (2 pass / 3 or duplicate slot fail)', () => {
+    const screenKey = 'activity:com.example.shop.CatalogActivity:Catalog';
+    const okSession = makeMinimalSession({
+      visits: [makeVisit(1, screenKey), makeVisit(2, screenKey), makeVisit(3, screenKey)],
+      details: [makeDetail(1, 'slowest', screenKey), makeDetail(2, 'median', screenKey)],
+    });
+    expect(parseRecordedSessionObject(okSession).ok).toBe(true);
+
+    // Duplicate slot for the same screen
+    const dupSlot = makeMinimalSession({
+      visits: [makeVisit(1, screenKey), makeVisit(2, screenKey)],
+      details: [makeDetail(1, 'slowest', screenKey), makeDetail(2, 'slowest', screenKey)],
+    });
+    const dupSlotRes = parseRecordedSessionObject(dupSlot);
+    expect(dupSlotRes.ok).toBe(false);
+    if (!dupSlotRes.ok) expect(dupSlotRes.error).toMatch(/duplicate detail slot/);
+
+    // More than 2 detail records per screen
+    const threeDetails = makeMinimalSession({
+      visits: [makeVisit(1, screenKey), makeVisit(2, screenKey), makeVisit(3, screenKey)],
+      details: [
+        makeDetail(1, 'slowest', screenKey),
+        makeDetail(2, 'median', screenKey),
+        { ...makeDetail(3, 'median', screenKey), slot: 'extra' as 'median' },
+      ],
+    });
+    expect(parseRecordedSessionObject(threeDetails).ok).toBe(false);
+  });
+
+  it('enforces MAX_SESSION_SCREENS (100 pass / 101 fail)', () => {
+    const visits = Array.from({ length: MAX_SESSION_SCREENS }, (_, i) =>
+      makeVisit(i + 1, `activity:com.example.shop.Screen${i}:Screen${i}`),
+    );
+    expect(parseRecordedSessionObject(makeMinimalSession({ visits })).ok).toBe(true);
+
+    const overScreens = makeMinimalSession({
+      visits: [...visits, makeVisit(MAX_SESSION_SCREENS + 1, 'activity:com.example.shop.Extra:Extra')],
+    });
+    const res = parseRecordedSessionObject(overScreens);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain(String(MAX_SESSION_SCREENS));
+    expect(parseRecordedSessionJsonl(serializeRecordedSessionJsonl(overScreens)).ok).toBe(false);
+  });
+
+  it('enforces MAX_SESSION_BYTES (8 MiB) before JSON parsing including multibyte UTF-8', () => {
+    const overAscii = 'x'.repeat(MAX_SESSION_BYTES + 1);
+    const jsonlRes = parseRecordedSessionJsonl(overAscii);
+    expect(jsonlRes.ok).toBe(false);
+    if (!jsonlRes.ok) expect(jsonlRes.error).toContain(String(MAX_SESSION_BYTES));
+
+    const jsonRes = parseRecordedSessionJson(overAscii);
+    expect(jsonRes.ok).toBe(false);
+    if (!jsonRes.ok) expect(jsonRes.error).toContain(String(MAX_SESSION_BYTES));
+
+    // String length < 8 MiB in UTF-16 code units, but > 8 MiB in UTF-8 bytes (3 bytes per char).
+    const multiByte = '€'.repeat(Math.ceil((MAX_SESSION_BYTES + 3) / 3));
+    expect(multiByte.length).toBeLessThan(MAX_SESSION_BYTES);
+    expect(parseRecordedSessionJsonl(multiByte).ok).toBe(false);
+    expect(parseRecordedSessionJson(multiByte).ok).toBe(false);
+  });
+
+  it('enforces secondary collection and per-record bounds', () => {
+    const startups = Array.from({ length: MAX_SESSION_STARTUPS }, (_, i) => makeStartup(i * 1_000));
+    expect(parseRecordedSessionObject(makeMinimalSession({ startups })).ok).toBe(true);
+    expect(
+      parseRecordedSessionObject(makeMinimalSession({ startups: [...startups, makeStartup(99_000)] })).ok,
+    ).toBe(false);
+
+    const crashes = Array.from({ length: MAX_SESSION_CRASHES }, (_, i) => makeCrash(i * 100));
+    expect(parseRecordedSessionObject(makeMinimalSession({ crashes })).ok).toBe(true);
+    expect(
+      parseRecordedSessionObject(makeMinimalSession({ crashes: [...crashes, makeCrash(99_000)] })).ok,
+    ).toBe(false);
+
+    const anrs = Array.from({ length: MAX_SESSION_ANRS }, (_, i) => makeAnr(i * 100));
+    expect(parseRecordedSessionObject(makeMinimalSession({ anrs })).ok).toBe(true);
+    expect(parseRecordedSessionObject(makeMinimalSession({ anrs: [...anrs, makeAnr(99_000)] })).ok).toBe(
+      false,
+    );
+
+    const truncations: RecordedTruncationRecord[] = Array.from(
+      { length: MAX_SESSION_TRUNCATION_MARKERS },
+      (_, i) => createTruncationMarker('max_visits', i * 100),
+    );
+    expect(parseRecordedSessionObject(makeMinimalSession({ truncations })).ok).toBe(true);
+    expect(
+      parseRecordedSessionObject(
+        makeMinimalSession({ truncations: [...truncations, createTruncationMarker('max_buckets', 99_000)] }),
+      ).ok,
+    ).toBe(false);
+
+    const maxSpans = Array.from({ length: MAX_DETAIL_SPANS_PER_VISIT }, (_, i) => ({
+      id: i + 1,
+      parent: null,
+      kind: 'method' as const,
+      nameIdx: 0,
+      libIdx: 0,
+      thread: 'main' as const,
+      startOffsetMs: i,
+      durationMs: 1,
+      selfMs: 1,
+      attribution: 'causal' as const,
+      confidence: 'measured' as const,
+    }));
+    const atSpanCap = makeDetail(1, 'slowest', undefined, { spans: maxSpans });
+    expect(parseRecordedSessionRecordObject(atSpanCap).ok).toBe(true);
+    const overSpanCap = makeDetail(1, 'slowest', undefined, {
+      spans: [...maxSpans, { ...maxSpans[0]!, id: MAX_DETAIL_SPANS_PER_VISIT + 1 }],
+    });
+    expect(parseRecordedSessionRecordObject(overSpanCap).ok).toBe(false);
+
+    const maxMethodRows = Array.from({ length: MAX_DETAIL_METHOD_STATS_ROWS }, (_, i) => ({
+      libIdx: 0,
+      methodIdx: 0,
+      count: i + 1,
+      totalMs: i + 2,
+      maxMs: 2,
+    }));
+    const atMethodCap = makeDetail(1, 'slowest', undefined, {
+      methodStats: { truncated: false, rows: maxMethodRows },
+    });
+    expect(parseRecordedSessionRecordObject(atMethodCap).ok).toBe(true);
+    const overMethodCap = makeDetail(1, 'slowest', undefined, {
+      methodStats: { truncated: false, rows: [...maxMethodRows, maxMethodRows[0]!] },
+    });
+    expect(parseRecordedSessionRecordObject(overMethodCap).ok).toBe(false);
+
+    const overLineBytes = 'a'.repeat(MAX_SESSION_JSONL_LINE_BYTES + 1);
+    const lineRes = parseRecordedSessionLine(overLineBytes, 2);
+    expect(lineRes.ok).toBe(false);
+    if (!lineRes.ok) expect(lineRes.error).toContain(String(MAX_SESSION_JSONL_LINE_BYTES));
+  });
+});
+
+describe('privacy redaction helpers', () => {
+  it('redacts URLs to host + templated path before truncation', () => {
+    expect(
+      redactUrlToTemplate(
+        'https://alice:hunter2@api.example.com:443/v1/users/987654/orders/550e8400-e29b-41d4-a716-446655440000/receipt?token=secret_value&next=/home#section/1',
+      ),
+    ).toBe(`api.example.com/v1/users/${URL_TEMPLATE_PLACEHOLDER}/orders/${URL_TEMPLATE_PLACEHOLDER}/receipt`);
+
+    // Query slash before path or bare origin must not leak query or userinfo
+    expect(redactUrlToTemplate('https://user:pw@api.example.com?redirect=https://evil.test/steal')).toBe(
+      'api.example.com/',
+    );
+
+    // Redaction MUST happen BEFORE truncation: a short maxChars cut must never leak userinfo/query/id
+    const sensitiveLongUrl = `https://admin:supersecret@api.example.com/v1/${'route/'.repeat(6)}users/123456789?access_token=topsecret`;
+    const truncated = redactUrlToTemplate(sensitiveLongUrl, 40);
+    expect(truncated.length).toBeLessThanOrEqual(40);
+    expect(truncated).not.toContain('admin');
+    expect(truncated).not.toContain('supersecret');
+    expect(truncated).not.toContain('topsecret');
+    expect(truncated).not.toContain('123456789');
+    expect(truncated.startsWith('api.example.com/v1/')).toBe(true);
+
+    // Templates hex IDs, JWTs, emails (raw and percent-encoded), and opaque tokens, while keeping normal routes
+    expect(redactUrlToTemplate('https://api.example.com/v1/docs/507f1f77bcf86cd799439011')).toBe(
+      'api.example.com/v1/docs/{id}',
+    );
+    expect(
+      redactUrlToTemplate(
+        'https://api.example.com/v1/sessions/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.sig_part_here',
+      ),
+    ).toBe('api.example.com/v1/sessions/{id}');
+    expect(redactUrlToTemplate('https://api.example.com/v1/accounts/alice%40example.com/profile')).toBe(
+      'api.example.com/v1/accounts/{id}/profile',
+    );
+    expect(redactUrlToTemplate('https://api.example.com/v1/tokens/tok_9a8b7c6d5e4f3g2h1i0j/verify')).toBe(
+      'api.example.com/v1/tokens/{id}/verify',
+    );
+    expect(redactUrlToTemplate('https://api.example.com/v1/how-to-build-an-android-app-2026/items')).toBe(
+      'api.example.com/v1/how-to-build-an-android-app-2026/items',
+    );
+
+    // Keeps non-default ports and IPv6 brackets, strips default :80/:443
+    expect(redactUrlToTemplate('http://[::1]:8080/api/items/42')).toBe('[::1]:8080/api/items/{id}');
+    expect(redactUrlToTemplate('http://api.example.com:80/v1/health')).toBe('api.example.com/v1/health');
+
+    // Relative paths & malformed percent encoding do not throw
+    expect(redactUrlToTemplate('/v1/orders/42/%E0%A4%A?secret=1')).toBe('/v1/orders/{id}/%E0%A4%A');
+  });
+
+  it('redacts API span names before truncation', () => {
+    expect(redactApiSpanName('GET https://user:pw@api.example.com/v1/users/42?token=secret')).toBe(
+      'GET api.example.com/v1/users/{id}',
+    );
+    expect(redactApiSpanName('POST /v1/orders/550e8400-e29b-41d4-a716-446655440000?key=1')).toBe(
+      'POST /v1/orders/{id}',
+    );
+    const short = redactApiSpanName(
+      'GET https://user:pw@api.example.com/v1/users/9988776655/details?auth=leak',
+      35,
+    );
+    expect(short.length).toBeLessThanOrEqual(35);
+    expect(short).not.toContain('pw');
+    expect(short).not.toContain('leak');
+    expect(short).not.toContain('9988776655');
+    expect(redactApiSpanName('GET custom-rpc-call token=abc123')).toBe(
+      'GET custom-rpc-call token=‹redacted›',
+    );
+  });
+
+  it('masks DB labels when Storage read is off and templates embedded image URLs', () => {
+    expect(redactDbLabel('SELECT * FROM orders', false)).toEqual({
+      label: DB_LABEL_HIDDEN,
+      hidden: true,
+    });
+    expect(redactSpanName('db', 'CatalogDao.loadItems', { storageReadAllowed: false })).toEqual({
+      name: DB_LABEL_HIDDEN,
+      labelHidden: true,
+    });
+
+    expect(redactSpanName('db', 'CatalogDao.loadItems', { storageReadAllowed: true })).toEqual({
+      name: 'CatalogDao.loadItems',
+    });
+
+    expect(
+      redactSpanName('image', 'load https://cdn.example.com/u/123456/avatar.jpg?sig=secret', {
+        storageReadAllowed: false,
+      }),
+    ).toEqual({
+      name: 'load cdn.example.com/u/{id}/avatar.jpg',
+    });
+  });
+
+  it('truncates surrogate pairs safely and sanitizes single-line text', () => {
+    const emojiText = 'ab😀cd'; // index 2..3 is surrogate pair for 😀
+    const cut = safeTruncate(emojiText, 4);
+    expect(cut).toBe('ab…');
+    expect(sanitizeSingleLine('  hello\n\t\u0007world  ', 20)).toBe('hello world');
+  });
+});
+
+describe('validator rejection of malformed lines and privacy violations', () => {
+  it('rejects malformed, empty, out-of-order, and duplicate-header JSONL inputs', () => {
+    expect(parseRecordedSessionJsonl('').ok).toBe(false);
+    expect(parseRecordedSessionJsonl('not-json').ok).toBe(false);
+
+    // Line 1 must be a header
+    expect(parseRecordedSessionJsonl(`${JSON.stringify(makeVisit(1))}\n`).ok).toBe(false);
+
+    // Trailing double newline (empty line) rejected strictly
+    const valid = serializeRecordedSessionJsonl(makeMinimalSession());
+    expect(parseRecordedSessionJsonl(`${valid}\n`).ok).toBe(false);
+
+    // Blank middle line rejected
+    const headerStr = JSON.stringify(makeHeader());
+    const visitStr = JSON.stringify(makeVisit(1));
+    expect(parseRecordedSessionJsonl(`${headerStr}\n\n${visitStr}\n`).ok).toBe(false);
+
+    // Duplicate header on line 2 rejected (even with allowTruncatedLastLine)
+    expect(parseRecordedSessionJsonl(`${headerStr}\n${headerStr}\n`).ok).toBe(false);
+    expect(parseRecordedSessionJsonl(`${headerStr}\n${headerStr}`, { allowTruncatedLastLine: true }).ok).toBe(
+      false,
+    );
+
+    // Corrupt last line rejected strictly by default, dropped only with allowTruncatedLastLine: true
+    const truncatedAtEnd = `${headerStr}\n${visitStr}\n{"type":"bucket","atMs":100`;
+    expect(parseRecordedSessionJsonl(truncatedAtEnd).ok).toBe(false);
+    const recovered = parseRecordedSessionJsonl(truncatedAtEnd, { allowTruncatedLastLine: true });
+    expect(recovered.ok).toBe(true);
+    if (recovered.ok) {
+      expect(recovered.droppedTrailingLine).toBe(true);
+      expect(recovered.value.visits).toHaveLength(1);
+    }
+
+    // Corrupt middle line STILL fails even with allowTruncatedLastLine: true
+    const corruptMiddle = `${headerStr}\n{"type":"visit","bad":true}\n${visitStr}`;
+    expect(parseRecordedSessionJsonl(corruptMiddle, { allowTruncatedLastLine: true }).ok).toBe(false);
+
+    // Corrupt line 1 STILL fails even with allowTruncatedLastLine: true
+    expect(parseRecordedSessionJsonl('{"type":"header"', { allowTruncatedLastLine: true }).ok).toBe(false);
+  });
+
+  it('rejects privacy violations (logcat/HTTP headers/bodies/crash stack text and unmasked DB spans)', () => {
+    const header = makeHeader();
+
+    // Crash / ANR must NEVER accept stack, message, or exception fields
+    const crashWithStack = { ...makeCrash(100), stack: ['at com.example.Foo.bar(Foo.kt:1)'] };
+    expect(parseRecordedSessionRecordObject(crashWithStack).ok).toBe(false);
+    const anrWithMessage = { ...makeAnr(200), message: 'Input dispatching timed out' };
+    expect(parseRecordedSessionRecordObject(anrWithMessage).ok).toBe(false);
+
+    // Unexpected logcat / HTTP headers / HTTP body fields rejected on records and sessions
+    expect(parseRecordedSessionRecordObject({ ...makeVisit(1), logs: ['secret'] }).ok).toBe(false);
+    expect(
+      parseRecordedSessionObject({ ...makeMinimalSession(), logcat: ['V/Tag: secret'] } as unknown).ok,
+    ).toBe(false);
+    expect(parseRecordedSessionRecordObject({ ...makeDetail(1, 'slowest'), headers: [] }).ok).toBe(false);
+
+    // Unmasked DB span when header.privacy.storageRead is false
+    const maskedSession = makeMinimalSession({
+      header: makeHeader({ privacy: { storageRead: false, networkBodies: false } }),
+      details: [
+        makeDetail(1, 'slowest', undefined, {
+          labels: [DB_LABEL_HIDDEN],
+          libraries: ['androidx.room:room-runtime'],
+          spans: [
+            {
+              id: 10,
+              parent: null,
+              kind: 'db',
+              nameIdx: 0,
+              labelHidden: true,
+              libIdx: 0,
+              thread: 12,
+              startOffsetMs: 5,
+              durationMs: 25,
+              selfMs: 25,
+              attribution: 'causal',
+              confidence: 'measured',
+            },
+          ],
+        }),
+      ],
+    });
+    expect(parseRecordedSessionObject(maskedSession).ok).toBe(true);
+
+    // Missing labelHidden: true when storageRead is false
+    const missingHiddenFlag = makeMinimalSession({
+      header: makeHeader({ privacy: { storageRead: false, networkBodies: false } }),
+      details: [
+        makeDetail(1, 'slowest', undefined, {
+          labels: [DB_LABEL_HIDDEN],
+          libraries: ['androidx.room:room-runtime'],
+          spans: [
+            {
+              id: 10,
+              parent: null,
+              kind: 'db',
+              nameIdx: 0,
+              libIdx: 0,
+              thread: 12,
+              startOffsetMs: 5,
+              durationMs: 25,
+              selfMs: 25,
+              attribution: 'causal',
+              confidence: 'measured',
+            },
+          ],
+        }),
+      ],
+    });
+    expect(parseRecordedSessionObject(missingHiddenFlag).ok).toBe(false);
+
+    // Unmasked label text when storageRead is false
+    const leakedDbLabel = makeMinimalSession({
+      header: makeHeader({ privacy: { storageRead: false, networkBodies: false } }),
+      details: [
+        makeDetail(1, 'slowest', undefined, {
+          labels: ['SELECT * FROM users'],
+          libraries: ['androidx.room:room-runtime'],
+          spans: [
+            {
+              id: 10,
+              parent: null,
+              kind: 'db',
+              nameIdx: 0,
+              labelHidden: true,
+              libIdx: 0,
+              thread: 12,
+              startOffsetMs: 5,
+              durationMs: 25,
+              selfMs: 25,
+              attribution: 'causal',
+              confidence: 'measured',
+            },
+          ],
+        }),
+      ],
+    });
+    expect(parseRecordedSessionObject(leakedDbLabel).ok).toBe(false);
+    expect(parseRecordedSessionHeader(header).ok).toBe(true);
+  });
+
+  it('rejects invalid header, visit, bucket, detail, and prototype-pollution payloads', () => {
+    // Session id pattern (path traversal, uppercase, empty)
+    expect(RECORDED_SESSION_ID_PATTERN.test('ses_01')).toBe(true);
+    expect(isValidRecordedSessionId('ses_01')).toBe(true);
+    expect(isValidRecordedSessionId('../escape')).toBe(false);
+    expect(isValidRecordedSessionId('SES_UPPER')).toBe(false);
+    expect(isValidRecordedSessionId('')).toBe(false);
+
+    expect(parseRecordedSessionHeader(makeHeader({ id: '../evil' })).ok).toBe(false);
+    expect(parseRecordedSessionHeader(makeHeader({ schemaVersion: 2 as 1 })).ok).toBe(false);
+    expect(parseRecordedSessionHeader(makeHeader({ status: 'complete', endedAt: null })).ok).toBe(false);
+    expect(
+      parseRecordedSessionHeader(makeHeader({ startedAt: 2_000, endedAt: 1_000, status: 'complete' })).ok,
+    ).toBe(false);
+    expect(parseRecordedSessionHeader(makeHeader({ title: 'bad\nline' })).ok).toBe(false);
+    expect(
+      parseRecordedSessionHeader(
+        makeHeader({
+          app: {
+            ...makeHeader().app,
+            packageName: 'invalid',
+          },
+        }),
+      ).ok,
+    ).toBe(false);
+
+    // __proto__ pollution key
+    const protoLine = JSON.stringify(makeVisit(1)).slice(0, -1) + ',"__proto__":{"polluted":true}}';
+    expect(parseRecordedSessionLine(protoLine, 2).ok).toBe(false);
+
+    // Patch validation
+    expect(parseRecordedSessionMetaPatch({}).ok).toBe(false);
+    expect(parseRecordedSessionMetaPatch({ title: '   ' }).ok).toBe(false);
+    expect(parseRecordedSessionMetaPatch({ title: 'ok', extra: 1 }).ok).toBe(false);
+
+    // Visit invariants
+    expect(parseRecordedSessionRecordObject(makeVisit(1, undefined, { ongoing: true, exitMs: 500 })).ok).toBe(
+      false,
+    );
+    expect(
+      parseRecordedSessionRecordObject(makeVisit(1, undefined, { ongoing: false, exitMs: null })).ok,
+    ).toBe(false);
+    expect(parseRecordedSessionRecordObject(makeVisit(1, undefined, { enterMs: 500, exitMs: 200 })).ok).toBe(
+      false,
+    );
+    expect(
+      parseRecordedSessionRecordObject(makeVisit(1, undefined, { frames: { total: 5, late: 6, frozen: 0 } }))
+        .ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionRecordObject(makeVisit(1, undefined, { frames: { total: 5, late: 2, frozen: 3 } }))
+        .ok,
+    ).toBe(false);
+    expect(
+      parseRecordedSessionRecordObject(
+        makeVisit(1, undefined, {
+          breakdown: { unknown_cat: {} } as unknown as RecordedVisitRecord['breakdown'],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    // Bucket invariants (mean <= max, NaN/Infinity rejected)
+    expect(parseRecordedSessionRecordObject(makeBucket(0, { cpuPercent: { mean: 50, max: 20 } })).ok).toBe(
+      false,
+    );
+    expect(parseRecordedSessionRecordObject(makeBucket(0, { memoryPssKbMax: Number.NaN })).ok).toBe(false);
+
+    // Detail invariants (bounds, duplicate span ids, self-parent, selfMs > durationMs, orphan detail)
+    expect(
+      parseRecordedSessionRecordObject(
+        makeDetail(1, 'slowest', undefined, {
+          spans: [
+            {
+              id: 1,
+              parent: null,
+              kind: 'api',
+              nameIdx: 99,
+              libIdx: 0,
+              thread: 'main',
+              startOffsetMs: 0,
+              durationMs: 10,
+              selfMs: 10,
+              attribution: 'causal',
+              confidence: 'measured',
+            },
+          ],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseRecordedSessionRecordObject(
+        makeDetail(1, 'slowest', undefined, {
+          spans: [
+            {
+              id: 1,
+              parent: 1,
+              kind: 'api',
+              nameIdx: 0,
+              libIdx: 0,
+              thread: 'main',
+              startOffsetMs: 0,
+              durationMs: 10,
+              selfMs: 10,
+              attribution: 'causal',
+              confidence: 'measured',
+            },
+          ],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseRecordedSessionRecordObject(
+        makeDetail(1, 'slowest', undefined, {
+          spans: [
+            {
+              id: 1,
+              parent: null,
+              kind: 'api',
+              nameIdx: 0,
+              libIdx: 0,
+              thread: 'main',
+              startOffsetMs: 0,
+              durationMs: 10,
+              selfMs: 12,
+              attribution: 'causal',
+              confidence: 'measured',
+            },
+          ],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseRecordedSessionObject(
+        makeMinimalSession({
+          visits: [makeVisit(1)],
+          details: [makeDetail(999, 'slowest')],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseRecordedSessionObject(
+        makeMinimalSession({
+          visits: [makeVisit(1, 'activity:com.example.shop.A:A')],
+          details: [makeDetail(1, 'slowest', 'activity:com.example.shop.B:B')],
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+});
