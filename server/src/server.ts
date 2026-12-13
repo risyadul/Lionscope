@@ -51,6 +51,7 @@ import { handlesSystemTracePath, handleSystemTrace } from './http/systemTrace.ts
 import { SystemTraceService } from './perfetto/systemTraceService.ts';
 import type { SystemTraceServiceOptions } from './perfetto/systemTraceService.ts';
 import { RecordedSessionStore } from './reports/sessionStore.ts';
+import { StoreMutationQueue } from './reports/storeLock.ts';
 
 export interface LionscopeServerOptions {
   savePermissions?: (permissions: Readonly<Permissions>) => Promise<void>;
@@ -204,12 +205,14 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
   const initialRecordSessions = options.recordSessions ?? options.reportsDir !== undefined;
   const runMetadataProbe = options.probeAppMetadata ?? probeAppMetadata;
 
+  const reportsStoreQueue = new StoreMutationQueue();
   const sessionRecorder = new SessionRecorder({
     ...(options.reportsDir !== undefined ? { dir: options.reportsDir } : {}),
     enabled: initialRecordSessions,
     permissions: () => permissions.value,
     ...(options.maxStoredSessions !== undefined ? { maxStoredSessions: options.maxStoredSessions } : {}),
     ...(options.maxStoreBytes !== undefined ? { maxStoreBytes: options.maxStoreBytes } : {}),
+    storeQueue: reportsStoreQueue,
     onNotice: (notice) => {
       gateway?.broadcast({ type: 'error', code: notice.code, message: notice.message });
     },
@@ -219,6 +222,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     activeSessionId: () => sessionRecorder.status().activeSessionId,
     ...(options.maxStoredSessions !== undefined ? { maxStoredSessions: options.maxStoredSessions } : {}),
     ...(options.maxStoreBytes !== undefined ? { maxStoreBytes: options.maxStoreBytes } : {}),
+    storeQueue: reportsStoreQueue,
   });
   const recorderSettings = new RecorderSettings(
     { enabled: initialRecordSessions },

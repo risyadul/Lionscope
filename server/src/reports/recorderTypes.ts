@@ -24,6 +24,7 @@ import {
   type VisitSpanState,
 } from './recorderBuffers.ts';
 import type { DiskSessionTarget, RecorderNotice, WriteTask } from './sessionWriter.ts';
+import type { StoreMutationQueue } from './storeLock.ts';
 
 export interface RecorderStatus {
   enabled: boolean;
@@ -89,8 +90,16 @@ export interface SessionRecorderOptions {
   maxStoreBytes?: number;
   maxQueueEntries?: number;
   maxQueueBytes?: number;
+  /** Shared mutation queue coordinating recorder disk ops with `RecordedSessionStore`. */
+  storeQueue?: StoreMutationQueue;
   /** Called whenever a visible store-full or write-error notice is raised. */
   onNotice?: (notice: RecorderNotice) => void;
+}
+
+export function markVisitSettled(recording: ActiveRecording, visitId: number, maxVisits: number): void {
+  if (recording.settledVisitIds.size < maxVisits * 2) {
+    recording.settledVisitIds.add(visitId);
+  }
 }
 
 export interface DelayedVisitEntry {

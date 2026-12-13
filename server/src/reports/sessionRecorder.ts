@@ -64,6 +64,7 @@ import {
 } from './recorderSettings.ts';
 import {
   createActiveRecordingState,
+  markVisitSettled,
   type ActiveRecording,
   type RecordedStreamName,
   type RecorderDiagnostics,
@@ -159,6 +160,7 @@ export class SessionRecorder {
       maxStoreBytes: options.maxStoreBytes,
       maxQueueEntries,
       maxQueueBytes: options.maxQueueBytes ?? DEFAULT_MAX_QUEUE_BYTES,
+      storeQueue: options.storeQueue,
       onNotice: options.onNotice,
     });
     this.processor = new SessionProcessor(
@@ -435,12 +437,6 @@ export class SessionRecorder {
     );
   }
 
-  private markVisitSettled(recording: ActiveRecording, visitId: number): void {
-    if (recording.settledVisitIds.size < this.maxVisits * 2) {
-      recording.settledVisitIds.add(visitId);
-    }
-  }
-
   private clearDelayedVisitTimer(recording: ActiveRecording): void {
     if (recording.delayedVisitTimer !== null) {
       clearTimeout(recording.delayedVisitTimer);
@@ -478,7 +474,7 @@ export class SessionRecorder {
     const lateGraceSpans = recording.spanState.openVisitSpans.get(visitId) ?? [];
     recording.spanState.openVisitSpans.delete(visitId);
     recording.spanState.closedVisitGrace.delete(visitId);
-    this.markVisitSettled(recording, visitId);
+    markVisitSettled(recording, visitId, this.maxVisits);
     if (lateGraceSpans.length > 0) {
       entry.item.spans = mergeSpansBySeqId(entry.item.spans, lateGraceSpans);
     }
@@ -617,7 +613,7 @@ export class SessionRecorder {
       if (totalPendingSpans > 0 && totalPendingSpans + spans.length > MAX_PENDING_WORK_SPANS) {
         recording.spanState.openVisitSpans.delete(visit.id);
         recording.spanState.closedVisitGrace.delete(visit.id);
-        this.markVisitSettled(recording, visit.id);
+        markVisitSettled(recording, visit.id, this.maxVisits);
         this.writer.noteQueueOverflow(recording, clampOffsetMs(visitEnd - recording.header.startedAt));
         return;
       }

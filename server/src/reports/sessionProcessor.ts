@@ -35,7 +35,7 @@ import {
   resetBucketAccumulator,
   type PendingWorkItem,
 } from './recorderBuffers.ts';
-import type { ActiveRecording } from './recorderTypes.ts';
+import { markVisitSettled, type ActiveRecording } from './recorderTypes.ts';
 import type { SessionWriter } from './sessionWriter.ts';
 
 const TRUNCATION_MARKER_RESERVE_BYTES = 512;
@@ -77,7 +77,7 @@ export class SessionProcessor {
           totalPendingSpans + item.spans.length > MAX_PENDING_WORK_SPANS))
     ) {
       if (item.kind === 'visit') {
-        this.markVisitSettled(recording, item.visit.id);
+        markVisitSettled(recording, item.visit.id, this.limits.maxVisits);
       }
       this.writer.noteQueueOverflow(recording, this.offsetForWorkItem(recording, item));
       return;
@@ -259,12 +259,6 @@ export class SessionProcessor {
     }
   }
 
-  private markVisitSettled(recording: ActiveRecording, visitId: number): void {
-    if (recording.settledVisitIds.size < this.limits.maxVisits * 2) {
-      recording.settledVisitIds.add(visitId);
-    }
-  }
-
   private processVisitClosed(
     recording: ActiveRecording,
     item: Extract<PendingWorkItem, { kind: 'visit' }>,
@@ -279,7 +273,7 @@ export class SessionProcessor {
     if (recording.visitsWritten >= this.limits.maxVisits) {
       recording.spanState.openVisitSpans.delete(visit.id);
       recording.spanState.closedVisitGrace.delete(visit.id);
-      this.markVisitSettled(recording, visit.id);
+      markVisitSettled(recording, visit.id, this.limits.maxVisits);
       this.emitTruncationOnce(recording, 'max_visits', this.relativeMs(recording, visit.end), {
         visitId: visit.id,
         screenKey,
@@ -293,7 +287,7 @@ export class SessionProcessor {
     ) {
       recording.spanState.openVisitSpans.delete(visit.id);
       recording.spanState.closedVisitGrace.delete(visit.id);
-      this.markVisitSettled(recording, visit.id);
+      markVisitSettled(recording, visit.id, this.limits.maxVisits);
       this.emitTruncationOnce(recording, 'max_screens', this.relativeMs(recording, visit.end), {
         visitId: visit.id,
         screenKey,
@@ -326,7 +320,7 @@ export class SessionProcessor {
       startups: item.startups,
     });
 
-    this.markVisitSettled(recording, visit.id);
+    markVisitSettled(recording, visit.id, this.limits.maxVisits);
     if (!this.appendRecord(recording, built.record, built.exitMs)) return;
 
     recording.visitsWritten += 1;

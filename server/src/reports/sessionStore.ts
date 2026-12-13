@@ -40,6 +40,7 @@ import { errorMessage, log } from '../log.ts';
 import { generateRecordedSessionId } from './headerMetadata.ts';
 import { redactRecordedSession } from './importRedaction.ts';
 import { defaultReportsSessionsDir } from './recorderSettings.ts';
+import { StoreMutationQueue } from './storeLock.ts';
 import {
   SessionStoreError,
   assertValidSessionId,
@@ -68,6 +69,7 @@ export interface RecordedSessionStoreOptions {
   maxStoredSessions?: number;
   maxStoreBytes?: number;
   maxSessionBytes?: number;
+  storeQueue?: StoreMutationQueue;
   now?: () => number;
 }
 
@@ -151,8 +153,8 @@ export class RecordedSessionStore {
   readonly maxSessionBytes: number;
   private readonly getActiveSessionId: () => string | null;
   private readonly now: () => number;
-  /** Serializes mutating operations (`updateMetadata`, `delete`, `importSession`). */
-  private queue: Promise<unknown> = Promise.resolve();
+  /** Shared queue serializing mutating operations (`updateMetadata`, `delete`, `importSession`) with recorder eviction. */
+  private readonly storeQueue: StoreMutationQueue;
 
   constructor(options: RecordedSessionStoreOptions = {}) {
     this.dir = path.resolve(options.dir ?? defaultReportsSessionsDir(options.env));
@@ -161,12 +163,11 @@ export class RecordedSessionStore {
     this.maxSessionBytes = options.maxSessionBytes ?? MAX_SESSION_BYTES;
     this.getActiveSessionId = options.activeSessionId ?? (() => null);
     this.now = options.now ?? Date.now;
+    this.storeQueue = options.storeQueue ?? new StoreMutationQueue();
   }
 
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
-    const task = this.queue.then(fn, fn);
-    this.queue = task.catch(() => undefined);
-    return task;
+    return this.storeQueue.run(fn);
   }
 
   private jsonlPath(id: string): string {
@@ -421,8 +422,10 @@ export class RecordedSessionStore {
         throw new SessionStoreError('active_recording', 'Cannot delete a session with status "recording"');
       }
 
-      if (metaInfo.exists) await unlink(metaFile);
+      // Unlink JSONL before sidecar so a partial delete never leaves a session orphaned with kept=false.
       if (jsonlInfo.exists) await unlink(jsonlFile);
+      if (metaInfo.exists) await unlink(metaFile);
+      this.storeQueue.markMutated();
     });
   }
 
@@ -565,6 +568,7 @@ export class RecordedSessionStore {
         throw error;
       }
 
+      this.storeQueue.markMutated();
       const item = listItemFromHeader(canonical.header, neededBytes, false);
       return { item, session: canonical, sizeBytes: neededBytes };
     });
