@@ -53,6 +53,16 @@ export const STARTUP_VITALS_LIMITS_MS: Readonly<Record<'cold' | 'warm' | 'hot', 
   hot: 1_500,
 });
 
+/** Overall session late-frame percentage strictly below this (`< 5%`) is classified as `OK`. */
+export const LATE_FRAMES_OK_MAX_PERCENT = 5;
+
+/**
+ * Overall session late-frame percentage from `LATE_FRAMES_OK_MAX_PERCENT` up to and including this
+ * (`5%–10%`) is classified as `A bit slow`; strictly above this (`> 10%`) is `Slow`.
+ * Clustering around screen opens drives only the `SUSPECTED` correlation note, never this status.
+ */
+export const LATE_FRAMES_SLOW_THRESHOLD_PERCENT = 10;
+
 /** Maximum number of findings surfaced on the Reports Overview page. */
 export const MAX_OVERVIEW_FINDINGS = 3;
 
@@ -88,6 +98,8 @@ export const REPORT_THRESHOLDS = Object.freeze({
   timeToReadyOkMaxMs: TIME_TO_READY_OK_MAX_MS,
   timeToReadySlowThresholdMs: TIME_TO_READY_SLOW_THRESHOLD_MS,
   startupVitalsLimitsMs: STARTUP_VITALS_LIMITS_MS,
+  lateFramesOkMaxPercent: LATE_FRAMES_OK_MAX_PERCENT,
+  lateFramesSlowThresholdPercent: LATE_FRAMES_SLOW_THRESHOLD_PERCENT,
   maxOverviewFindings: MAX_OVERVIEW_FINDINGS,
   comparisonMinVisitsPerSide: COMPARISON_MIN_VISITS_PER_SIDE,
   comparisonTimeToReadyAbsDeadbandMs: COMPARISON_TIME_TO_READY_ABS_DEADBAND_MS,

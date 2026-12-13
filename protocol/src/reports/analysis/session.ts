@@ -26,6 +26,7 @@ import {
 import { analyzeScreens, type ScreenAnalysis } from './screens.ts';
 import { analyzeStartups, type StartupAnalysis } from './startups.ts';
 import {
+  classifyLateFramesStatus,
   classifyTimeToReadyStatus,
   computeMedian,
   formatMsPlain,
@@ -347,9 +348,8 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
       frozenFrames += screen.frames.frozen;
     }
   }
-  const latePercent = totalFrames > 0 ? normalizeZero((lateFrames / totalFrames) * 100) : null;
-  const lateFramesStatus: ReportStatus =
-    totalFrames === 0 ? 'unavailable' : lateFrameClusters.length > 0 ? 'a_bit_slow' : 'ok';
+  const latePercent = totalFrames > 0 ? normalizeZero((lateFrames * 100) / totalFrames) : null;
+  const lateFramesStatus = classifyLateFramesStatus(latePercent);
 
   let totalStalls = 0;
   let totalStallBlockedMs = 0;

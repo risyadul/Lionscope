@@ -369,11 +369,13 @@ describe('Reports overview data mapping and empty states', () => {
       subtitle: '1 more a bit slow',
     });
 
+    expect(analysis.lateFrameClusters.length).toBeGreaterThan(0);
+    expect(analysis.tiles.lateFrames.status).toBe('ok');
     expect(tiles[3]).toMatchObject({
       id: 'lateFrames',
       value: analysis.tiles.lateFrames.valueLabel.replace('%', ''),
       unit: '%',
-      tone: 'a_bit_slow',
+      tone: 'ok',
     });
     expect(tiles[4]).toMatchObject({
       id: 'screensOpened',
@@ -593,5 +595,19 @@ describe('Reports overview data mapping and empty states', () => {
       null,
     );
     expect(forcedClusterTone[3]?.tone).toBe('a_bit_slow');
+
+    const forcedSlow = buildOverviewStatTiles(
+      {
+        ...baseAnalysis,
+        lateFrameClusters: [],
+        tiles: {
+          ...baseAnalysis.tiles,
+          lateFrames: { ...baseAnalysis.tiles.lateFrames, status: 'slow', statusLabel: 'Slow' },
+        },
+      },
+      null,
+      null,
+    );
+    expect(forcedSlow[3]?.tone).toBe('slow');
   });
 });

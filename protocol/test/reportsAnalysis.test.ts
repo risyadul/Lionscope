@@ -10,6 +10,7 @@ import {
   checkSessionComparability,
   checkSessionHeaderComparability,
   classifyBreakdownEntryEvidence,
+  classifyLateFramesStatus,
   classifySpanEvidence,
   classifyStartupStatus,
   classifyTimeToReadyStatus,
@@ -22,6 +23,8 @@ import {
   computeTimingDistribution,
   detectLateFrameClusters,
   isWithinTimeToReadyDeadband,
+  LATE_FRAMES_OK_MAX_PERCENT,
+  LATE_FRAMES_SLOW_THRESHOLD_PERCENT,
   MAX_OVERVIEW_FINDINGS,
   METRIC_DEADBANDS,
   NOT_AVAILABLE_YET,
@@ -170,6 +173,22 @@ describe('Reports R2 analysis constants and status thresholds', () => {
     expect(REPORT_THRESHOLDS.comparisonMinVisitsPerSide).toBe(3);
     expect(REPORT_THRESHOLDS.comparisonTimeToReadyAbsDeadbandMs).toBe(100);
     expect(REPORT_THRESHOLDS.comparisonTimeToReadyRelDeadbandPercent).toBe(10);
+    expect(LATE_FRAMES_OK_MAX_PERCENT).toBe(5);
+    expect(LATE_FRAMES_SLOW_THRESHOLD_PERCENT).toBe(10);
+    expect(REPORT_THRESHOLDS.lateFramesOkMaxPercent).toBe(5);
+    expect(REPORT_THRESHOLDS.lateFramesSlowThresholdPercent).toBe(10);
+  });
+
+  it('classifies overall late-frame percentage boundaries at 0% / 4.9% / 5% / 10% / 10.1% / 50%', () => {
+    expect(classifyLateFramesStatus(0)).toBe('ok');
+    expect(classifyLateFramesStatus(4.9)).toBe('ok');
+    expect(classifyLateFramesStatus(5)).toBe('a_bit_slow');
+    expect(classifyLateFramesStatus(10)).toBe('a_bit_slow');
+    expect(classifyLateFramesStatus(10.1)).toBe('slow');
+    expect(classifyLateFramesStatus(50)).toBe('slow');
+    expect(classifyLateFramesStatus(null)).toBe('unavailable');
+    expect(classifyLateFramesStatus(-1)).toBe('unavailable');
+    expect(classifyLateFramesStatus(Number.NaN)).toBe('unavailable');
   });
 
   it('classifies time-to-ready status boundaries at 0.99 / 1.0 / 1.5 / 1.51 s and missing values', () => {
@@ -1400,7 +1419,7 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
     expect(cmp.measuredDrivers.map((d) => d.screenKey)).toEqual([upperB, lowerA]);
   });
 
-  it('derives lateFrames tile status in R2 across unavailable, ok, and cluster-detected sessions', () => {
+  it('derives lateFrames tile status in R2 from overall percentage across 0%, 4.9%, 5%, 10%, 10.1%, 50% evenly spread, and clustered sessions', () => {
     const screenKey = 'activity:com.example.shop.Home:Home';
     const noFrames = analyzeRecordedSession(
       makeSession({
@@ -1410,20 +1429,64 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
     expect(noFrames.tiles.lateFrames.status).toBe('unavailable');
     expect(noFrames.tiles.lateFrames.statusLabel).toBe(NOT_AVAILABLE_YET);
 
-    const steadyFrames = analyzeRecordedSession(
-      makeSession({
-        visits: [makeVisit(1, screenKey, { enterMs: 5_000, timeToReadyMs: 500 })],
-        buckets: [
-          makeBucket(0, { frames: { total: 300, late: 3, frozen: 0 }, screen: screenKey }),
-          makeBucket(60_000, { frames: { total: 300, late: 3, frozen: 0 }, screen: 'activity:Other:Other' }),
-        ],
-      }),
-    );
-    expect(steadyFrames.lateFrameClusters).toEqual([]);
-    expect(steadyFrames.tiles.lateFrames.status).toBe('ok');
-    expect(steadyFrames.tiles.lateFrames.statusLabel).toBe('OK');
+    const analyzeUniformPercent = (latePerMinute: number, totalPerMinute: number) =>
+      analyzeRecordedSession(
+        makeSession({
+          visits: [makeVisit(1, screenKey, { enterMs: 5_000, timeToReadyMs: 500 })],
+          buckets: [
+            makeBucket(0, {
+              frames: { total: totalPerMinute, late: latePerMinute, frozen: 0 },
+              screen: screenKey,
+            }),
+            makeBucket(60_000, {
+              frames: { total: totalPerMinute, late: latePerMinute, frozen: 0 },
+              screen: 'activity:Other:Other',
+            }),
+          ],
+        }),
+      );
 
-    const clusteredFrames = analyzeRecordedSession(
+    // 0% (0 / 2000), 4.9% (98 / 2000) -> OK
+    const zeroPct = analyzeUniformPercent(0, 1_000);
+    expect(zeroPct.lateFrameClusters).toEqual([]);
+    expect(zeroPct.tiles.lateFrames.latePercent).toBe(0);
+    expect(zeroPct.tiles.lateFrames.status).toBe('ok');
+    expect(zeroPct.tiles.lateFrames.statusLabel).toBe('OK');
+
+    const fourPointNinePct = analyzeUniformPercent(49, 1_000);
+    expect(fourPointNinePct.lateFrameClusters).toEqual([]);
+    expect(fourPointNinePct.tiles.lateFrames.latePercent).toBe(4.9);
+    expect(fourPointNinePct.tiles.lateFrames.status).toBe('ok');
+    expect(fourPointNinePct.tiles.lateFrames.statusLabel).toBe('OK');
+
+    // 5% (100 / 2000), 10% (200 / 2000) -> A bit slow
+    const fivePct = analyzeUniformPercent(50, 1_000);
+    expect(fivePct.lateFrameClusters).toEqual([]);
+    expect(fivePct.tiles.lateFrames.latePercent).toBe(5);
+    expect(fivePct.tiles.lateFrames.status).toBe('a_bit_slow');
+    expect(fivePct.tiles.lateFrames.statusLabel).toBe('A bit slow');
+
+    const tenPct = analyzeUniformPercent(100, 1_000);
+    expect(tenPct.lateFrameClusters).toEqual([]);
+    expect(tenPct.tiles.lateFrames.latePercent).toBe(10);
+    expect(tenPct.tiles.lateFrames.status).toBe('a_bit_slow');
+    expect(tenPct.tiles.lateFrames.statusLabel).toBe('A bit slow');
+
+    // 10.1% (202 / 2000), 50% evenly spread (1000 / 2000) -> Slow even with zero clusters
+    const tenPointOnePct = analyzeUniformPercent(101, 1_000);
+    expect(tenPointOnePct.lateFrameClusters).toEqual([]);
+    expect(tenPointOnePct.tiles.lateFrames.latePercent).toBe(10.1);
+    expect(tenPointOnePct.tiles.lateFrames.status).toBe('slow');
+    expect(tenPointOnePct.tiles.lateFrames.statusLabel).toBe('Slow');
+
+    const fiftyPctEven = analyzeUniformPercent(500, 1_000);
+    expect(fiftyPctEven.lateFrameClusters).toEqual([]);
+    expect(fiftyPctEven.tiles.lateFrames.latePercent).toBe(50);
+    expect(fiftyPctEven.tiles.lateFrames.status).toBe('slow');
+    expect(fiftyPctEven.tiles.lateFrames.statusLabel).toBe('Slow');
+
+    // Clustered around screen opens (< 5% overall) -> SUSPECTED cluster emitted, status remains OK
+    const clusteredLowPct = analyzeRecordedSession(
       makeSession({
         visits: [makeVisit(1, screenKey, { enterMs: 5_000, timeToReadyMs: 500 })],
         buckets: [
@@ -1432,8 +1495,24 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
         ],
       }),
     );
-    expect(clusteredFrames.lateFrameClusters.length).toBeGreaterThan(0);
-    expect(clusteredFrames.tiles.lateFrames.status).toBe('a_bit_slow');
-    expect(clusteredFrames.tiles.lateFrames.statusLabel).toBe('A bit slow');
+    expect(clusteredLowPct.lateFrameClusters.length).toBeGreaterThan(0);
+    expect(clusteredLowPct.tiles.lateFrames.latePercent).toBeCloseTo((16 * 100) / 600, 5);
+    expect(clusteredLowPct.tiles.lateFrames.status).toBe('ok');
+    expect(clusteredLowPct.tiles.lateFrames.statusLabel).toBe('OK');
+
+    // Clustered around screen opens (6% overall) -> SUSPECTED cluster emitted, status is A bit slow
+    const clusteredMidPct = analyzeRecordedSession(
+      makeSession({
+        visits: [makeVisit(1, screenKey, { enterMs: 5_000, timeToReadyMs: 500 })],
+        buckets: [
+          makeBucket(0, { frames: { total: 300, late: 34, frozen: 0 }, screen: screenKey }),
+          makeBucket(60_000, { frames: { total: 300, late: 2, frozen: 0 }, screen: 'activity:Other:Other' }),
+        ],
+      }),
+    );
+    expect(clusteredMidPct.lateFrameClusters.length).toBeGreaterThan(0);
+    expect(clusteredMidPct.tiles.lateFrames.latePercent).toBe(6);
+    expect(clusteredMidPct.tiles.lateFrames.status).toBe('a_bit_slow');
+    expect(clusteredMidPct.tiles.lateFrames.statusLabel).toBe('A bit slow');
   });
 });
