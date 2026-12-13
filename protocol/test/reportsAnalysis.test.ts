@@ -981,6 +981,84 @@ describe('Reports R2 session comparison deadbands and 3-visit rule', () => {
     });
   });
 
+  it('downgrades comparison drivers to SUSPECTED when a side has mixed or omitted timeToReadyConfidence', () => {
+    const screen = 'activity:com.example.shop.CatalogActivity:Catalog';
+
+    // Mixed approximate + measured visits: db entry is MEASURED, but timeToReadyEvidence is SUSPECTED
+    const mixedBefore = makeSession({
+      visits: [
+        makeVisit(1, screen, {
+          enterMs: 2_000,
+          exitMs: 3_000,
+          timeToReadyMs: 600,
+          timeToReadyConfidence: 'measured',
+          breakdown: { db: { waitingMs: 300, parallelMs: 0, confidence: 'measured' } },
+        }),
+        makeVisit(2, screen, {
+          enterMs: 4_000,
+          exitMs: 5_000,
+          timeToReadyMs: 600,
+          timeToReadyConfidence: 'measured',
+          breakdown: { db: { waitingMs: 300, parallelMs: 0, confidence: 'measured' } },
+        }),
+        makeVisit(3, screen, {
+          enterMs: 6_000,
+          exitMs: 7_000,
+          timeToReadyMs: 600,
+          timeToReadyConfidence: 'approximate',
+          breakdown: {},
+        }),
+      ],
+    });
+    const measuredAfter = makeSession({
+      visits: makeVisitsForMedians(screen, [1_100, 1_100, 1_100], 10, {
+        timeToReadyConfidence: 'measured',
+        breakdown: {
+          db: { waitingMs: 200, parallelMs: 0, confidence: 'measured' },
+          api: { waitingMs: 400, parallelMs: 0, confidence: 'measured' },
+        },
+      }),
+    });
+
+    const cmpMixed = compareRecordedSessions(mixedBefore, measuredAfter);
+    expect(cmpMixed.screens[0]?.verdict).toBe('slower');
+    expect(cmpMixed.measuredDrivers).toEqual([]);
+    expect(cmpMixed.suspectedDrivers).toHaveLength(1);
+    expect(cmpMixed.suspectedDrivers[0]).toMatchObject({
+      category: 'api',
+      evidence: 'SUSPECTED',
+    });
+    expect(cmpMixed.suspectedDrivers[0]?.confirmNote).toBeTruthy();
+
+    // Omitted (undefined) timeToReadyConfidence: breakdown entry is MEASURED, timeToReadyEvidence is SUSPECTED
+    const omittedBefore = makeSession({
+      visits: makeVisitsForMedians(screen, [1_600, 1_600, 1_600], 1, {
+        timeToReadyConfidence: undefined,
+        breakdown: {
+          api: { waitingMs: 900, parallelMs: 0, confidence: 'measured' },
+        },
+      }),
+    });
+    const measuredFasterAfter = makeSession({
+      visits: makeVisitsForMedians(screen, [900, 900, 900], 10, {
+        timeToReadyConfidence: 'measured',
+        breakdown: {
+          api: { waitingMs: 300, parallelMs: 0, confidence: 'measured' },
+        },
+      }),
+    });
+
+    const cmpOmitted = compareRecordedSessions(omittedBefore, measuredFasterAfter);
+    expect(cmpOmitted.screens[0]?.verdict).toBe('faster');
+    expect(cmpOmitted.measuredDrivers).toEqual([]);
+    expect(cmpOmitted.suspectedDrivers).toHaveLength(1);
+    expect(cmpOmitted.suspectedDrivers[0]).toMatchObject({
+      category: 'api',
+      evidence: 'SUSPECTED',
+    });
+    expect(cmpOmitted.suspectedDrivers[0]?.confirmNote).toBeTruthy();
+  });
+
   it('promotes why-it-changed drivers only for screens with a real change (faster or slower)', () => {
     const noChangeKey = 'activity:com.example.shop.NoChange:NoChange';
     const tooFewKey = 'activity:com.example.shop.TooFew:TooFew';
