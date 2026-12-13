@@ -1,0 +1,975 @@
+// Test-only: the package itself stays free of Node types.
+/// <reference types="node" />
+import { readdirSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import {
+  aggregateLateFramesByMinute,
+  analyzeRecordedSession,
+  analyzeScreens,
+  analyzeStartups,
+  checkSessionComparability,
+  checkSessionHeaderComparability,
+  classifyBreakdownEntryEvidence,
+  classifySpanEvidence,
+  classifyStartupStatus,
+  classifyTimeToReadyStatus,
+  COMPARABLE_LABEL,
+  COMPARABILITY_REASON_CODES,
+  compareRecordedSessions,
+  computeMedian,
+  computeMetricDelta,
+  computePercentile,
+  computeTimingDistribution,
+  detectLateFrameClusters,
+  isWithinTimeToReadyDeadband,
+  MAX_OVERVIEW_FINDINGS,
+  METRIC_DEADBANDS,
+  NOT_AVAILABLE_YET,
+  NOT_COMPARABLE,
+  NOT_ENOUGH_DATA,
+  NO_REAL_CHANGE,
+  parseRecordedSessionJsonl,
+  RECORDED_SESSION_SCHEMA_VERSION,
+  REPORT_THRESHOLDS,
+  type RecordedBucketRecord,
+  type RecordedSessionHeader,
+  type RecordedSessionV1,
+  type RecordedStartupRecord,
+  type RecordedVisitRecord,
+} from '@lionscope/protocol/reports';
+import { DEFAULT_SDK_OPTIONS } from '../src/wire.ts';
+
+function makeHeader(overrides: Partial<RecordedSessionHeader> = {}): RecordedSessionHeader {
+  return {
+    type: 'header',
+    id: 'ses_20261213_analysis01',
+    schemaVersion: RECORDED_SESSION_SCHEMA_VERSION,
+    startedAt: 1_765_620_000_000,
+    endedAt: 1_765_620_120_000,
+    status: 'complete',
+    title: 'Baseline run',
+    kept: false,
+    app: {
+      packageName: 'com.example.shop',
+      versionName: '2.4.0',
+      versionCode: 20_400,
+      debuggable: true,
+      sdkVersion: '0.14.0',
+      sdkOptions: { ...DEFAULT_SDK_OPTIONS },
+    },
+    device: {
+      model: 'Pixel 9a',
+      apiLevel: 35,
+      emulator: true,
+      renderer: 'host',
+      refreshRateHz: 60,
+      cores: 8,
+    },
+    network: {
+      type: 'wifi',
+      mocksActive: false,
+    },
+    privacy: {
+      storageRead: true,
+      networkBodies: false,
+    },
+    ...overrides,
+  };
+}
+
+function makeVisit(
+  visitId: number,
+  screenKey = 'activity:com.example.shop.CatalogActivity:Catalog',
+  overrides: Partial<RecordedVisitRecord> = {},
+): RecordedVisitRecord {
+  const label = overrides.label ?? (screenKey.split(':')[2] || 'Screen');
+  return {
+    type: 'visit',
+    visitId,
+    screenKey,
+    label,
+    enterMs: visitId * 1_000,
+    exitMs: visitId * 1_000 + 800,
+    timeToReadyMs: 420,
+    timeToReadyConfidence: 'measured',
+    durationMs: 800,
+    ongoing: false,
+    frames: { total: 48, late: 1, frozen: 0 },
+    stalls: { count: 0, blockedMs: 0 },
+    breakdown: {},
+    ...overrides,
+  };
+}
+
+function makeStartup(atMs = 0, overrides: Partial<RecordedStartupRecord> = {}): RecordedStartupRecord {
+  return {
+    type: 'startup',
+    atMs,
+    launchType: 'cold',
+    ttidMs: 640,
+    ttfdMs: 1_180,
+    source: 'sdk',
+    phases: [{ kind: 'process_init', startMs: 0, durationMs: 110 }],
+    ...overrides,
+  };
+}
+
+function makeBucket(atMs: number, overrides: Partial<RecordedBucketRecord> = {}): RecordedBucketRecord {
+  return {
+    type: 'bucket',
+    atMs,
+    frames: { total: 600, late: 2, frozen: 0 },
+    cpuPercent: { mean: 16, max: 35 },
+    memoryPssKbMax: 150_000,
+    stallCount: 0,
+    screen: 'activity:com.example.shop.CatalogActivity:Catalog',
+    ...overrides,
+  };
+}
+
+function makeSession(overrides: Partial<RecordedSessionV1> = {}): RecordedSessionV1 {
+  return {
+    header: makeHeader(),
+    visits: [],
+    startups: [],
+    buckets: [],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+    ...overrides,
+  };
+}
+
+function makeVisitsForMedians(
+  screenKey: string,
+  durationsMs: readonly (number | null)[],
+  baseVisitId = 1,
+  overrides: Partial<RecordedVisitRecord> = {},
+): RecordedVisitRecord[] {
+  return durationsMs.map((ttr, index) =>
+    makeVisit(baseVisitId + index, screenKey, {
+      enterMs: (baseVisitId + index) * 2_000,
+      exitMs: (baseVisitId + index) * 2_000 + 1_800,
+      timeToReadyMs: ttr,
+      ...overrides,
+    }),
+  );
+}
+
+describe('Reports R2 analysis constants and status thresholds', () => {
+  it('exposes ADR 0006 §5 thresholds from a single constants module', () => {
+    expect(REPORT_THRESHOLDS.timeToReadyOkMaxMs).toBe(1_000);
+    expect(REPORT_THRESHOLDS.timeToReadySlowThresholdMs).toBe(1_500);
+    expect(REPORT_THRESHOLDS.startupVitalsLimitsMs).toEqual({
+      cold: 5_000,
+      warm: 2_000,
+      hot: 1_500,
+    });
+    expect(REPORT_THRESHOLDS.maxOverviewFindings).toBe(3);
+    expect(REPORT_THRESHOLDS.comparisonMinVisitsPerSide).toBe(3);
+    expect(REPORT_THRESHOLDS.comparisonTimeToReadyAbsDeadbandMs).toBe(100);
+    expect(REPORT_THRESHOLDS.comparisonTimeToReadyRelDeadbandPercent).toBe(10);
+  });
+
+  it('classifies time-to-ready status boundaries at 0.99 / 1.0 / 1.5 / 1.51 s and missing values', () => {
+    expect(classifyTimeToReadyStatus(0)).toBe('ok');
+    expect(classifyTimeToReadyStatus(990)).toBe('ok');
+    expect(classifyTimeToReadyStatus(999)).toBe('ok');
+    expect(classifyTimeToReadyStatus(1_000)).toBe('a_bit_slow');
+    expect(classifyTimeToReadyStatus(1_250)).toBe('a_bit_slow');
+    expect(classifyTimeToReadyStatus(1_500)).toBe('a_bit_slow');
+    expect(classifyTimeToReadyStatus(1_510)).toBe('slow');
+    expect(classifyTimeToReadyStatus(null)).toBe('unavailable');
+    expect(classifyTimeToReadyStatus(-5)).toBe('unavailable');
+    expect(classifyTimeToReadyStatus(Number.NaN)).toBe('unavailable');
+
+    const screens = analyzeScreens(
+      [
+        makeVisit(1, 'activity:com.example.shop.Ok:Ok', { timeToReadyMs: 990 }),
+        makeVisit(2, 'activity:com.example.shop.EdgeLow:EdgeLow', { timeToReadyMs: 1_000 }),
+        makeVisit(3, 'activity:com.example.shop.EdgeHigh:EdgeHigh', { timeToReadyMs: 1_500 }),
+        makeVisit(4, 'activity:com.example.shop.Slow:Slow', { timeToReadyMs: 1_510 }),
+        makeVisit(5, 'activity:com.example.shop.Missing:Missing', { timeToReadyMs: null }),
+      ],
+      [],
+    );
+
+    const byKey = new Map(screens.map((s) => [s.screenKey, s]));
+    expect(byKey.get('activity:com.example.shop.Ok:Ok')?.statusLabel).toBe('OK');
+    expect(byKey.get('activity:com.example.shop.EdgeLow:EdgeLow')?.statusLabel).toBe('A bit slow');
+    expect(byKey.get('activity:com.example.shop.EdgeHigh:EdgeHigh')?.statusLabel).toBe('A bit slow');
+    expect(byKey.get('activity:com.example.shop.Slow:Slow')?.statusLabel).toBe('Slow');
+    expect(byKey.get('activity:com.example.shop.Missing:Missing')?.statusLabel).toBe(NOT_AVAILABLE_YET);
+  });
+
+  it('classifies startup launches against Android vitals limits and never guesses unknown launches', () => {
+    expect(classifyStartupStatus('cold', 4_999)).toBe('ok');
+    expect(classifyStartupStatus('cold', 5_000)).toBe('slow');
+    expect(classifyStartupStatus('cold', 5_001)).toBe('slow');
+
+    expect(classifyStartupStatus('warm', 1_999)).toBe('ok');
+    expect(classifyStartupStatus('warm', 2_000)).toBe('slow');
+    expect(classifyStartupStatus('warm', 2_001)).toBe('slow');
+
+    expect(classifyStartupStatus('hot', 1_499)).toBe('ok');
+    expect(classifyStartupStatus('hot', 1_500)).toBe('slow');
+    expect(classifyStartupStatus('hot', 1_501)).toBe('slow');
+
+    // Unknown launch type must NEVER be evaluated against cold/warm/hot limits
+    expect(classifyStartupStatus('unknown', 100)).toBe('unavailable');
+    expect(classifyStartupStatus('unknown', 1_500)).toBe('unavailable');
+    expect(classifyStartupStatus('unknown', 5_000)).toBe('unavailable');
+    expect(classifyStartupStatus('unknown', 8_000)).toBe('unavailable');
+
+    // Missing TTID must NEVER fall back to TTFD
+    expect(classifyStartupStatus('cold', null)).toBe('unavailable');
+
+    const analysis = analyzeStartups([
+      makeStartup(0, { launchType: 'unknown', ttidMs: 8_000, ttfdMs: 9_000 }),
+      makeStartup(10_000, { launchType: 'cold', ttidMs: null, ttfdMs: 6_500 }),
+      makeStartup(20_000, { launchType: 'warm', ttidMs: 2_000, ttfdMs: 2_400 }),
+    ]);
+
+    expect(analysis.unknownCount).toBe(1);
+    expect(analysis.byType.unknown.status).toBe('unavailable');
+    expect(analysis.byType.unknown.statusLabel).toBe(NOT_AVAILABLE_YET);
+    expect(analysis.byType.unknown.vitalsLimitMs).toBeNull();
+    expect(analysis.byType.cold.status).toBe('unavailable');
+    expect(analysis.byType.cold.statusLabel).toBe(NOT_AVAILABLE_YET);
+    expect(analysis.byType.warm.status).toBe('slow');
+    expect(analysis.byType.warm.statusLabel).toBe('Slow');
+    expect(analysis.primary?.launchType).toBe('cold');
+    expect(analysis.worstStatus).toBe('slow');
+  });
+});
+
+describe('Reports R2 median and p90 statistics on odd and even counts', () => {
+  it('computes exact median and nearest-rank p90 without mutating inputs', () => {
+    expect(computeMedian([])).toBeNull();
+    expect(computePercentile([], 90)).toBeNull();
+    expect(computeTimingDistribution([])).toEqual({
+      count: 0,
+      medianMs: null,
+      p90Ms: null,
+      fastestMs: null,
+      slowestMs: null,
+    });
+
+    // n = 1
+    expect(computeTimingDistribution([420])).toEqual({
+      count: 1,
+      medianMs: 420,
+      p90Ms: 420,
+      fastestMs: 420,
+      slowestMs: 420,
+    });
+
+    // n = 2 (even)
+    expect(computeTimingDistribution([500, 200])).toEqual({
+      count: 2,
+      medianMs: 350,
+      p90Ms: 500,
+      fastestMs: 200,
+      slowestMs: 500,
+    });
+
+    // n = 3 (odd, unsorted) - verify immutability
+    const odd3 = [900, 100, 300];
+    expect(computeTimingDistribution(odd3)).toEqual({
+      count: 3,
+      medianMs: 300,
+      p90Ms: 900,
+      fastestMs: 100,
+      slowestMs: 900,
+    });
+    expect(odd3).toEqual([900, 100, 300]);
+
+    // n = 4 (even)
+    expect(computeTimingDistribution([400, 100, 900, 200])).toEqual({
+      count: 4,
+      medianMs: 300,
+      p90Ms: 900,
+      fastestMs: 100,
+      slowestMs: 900,
+    });
+
+    // n = 5 (odd)
+    expect(computeTimingDistribution([100, 200, 300, 400, 1_000])).toEqual({
+      count: 5,
+      medianMs: 300,
+      p90Ms: 1_000,
+      fastestMs: 100,
+      slowestMs: 1_000,
+    });
+
+    // n = 10 (even) -> ceil(0.9 * 10) = 9 -> 9th element = 900
+    expect(computeTimingDistribution([100, 200, 300, 400, 500, 600, 700, 800, 900, 2_000])).toEqual({
+      count: 10,
+      medianMs: 550,
+      p90Ms: 900,
+      fastestMs: 100,
+      slowestMs: 2_000,
+    });
+
+    // n = 11 (odd) -> ceil(0.9 * 11) = 10 -> 10th element = 1000
+    expect(computeTimingDistribution([100, 200, 300, 400, 500, 600, 700, 800, 900, 1_000, 2_000])).toEqual({
+      count: 11,
+      medianMs: 600,
+      p90Ms: 1_000,
+      fastestMs: 100,
+      slowestMs: 2_000,
+    });
+  });
+});
+
+describe('Reports R2 MEASURED vs SUSPECTED labelling and late-frame clustering', () => {
+  it('labels MEASURED only for measured + causal spans/entries on the waiting path', () => {
+    expect(classifySpanEvidence({ confidence: 'measured', attribution: 'causal' }, true)).toBe('MEASURED');
+    expect(classifySpanEvidence({ confidence: 'measured', attribution: 'causal' }, false)).toBe('SUSPECTED');
+    expect(classifySpanEvidence({ confidence: 'measured', attribution: 'main_thread' }, true)).toBe(
+      'SUSPECTED',
+    );
+    expect(classifySpanEvidence({ confidence: 'approximate', attribution: 'causal' }, true)).toBe(
+      'SUSPECTED',
+    );
+    expect(classifySpanEvidence({ confidence: 'measured', attribution: 'during_visit' }, true)).toBe(
+      'SUSPECTED',
+    );
+
+    expect(classifyBreakdownEntryEvidence({ waitingMs: 300, confidence: 'measured' }, 'measured')).toBe(
+      'MEASURED',
+    );
+    expect(classifyBreakdownEntryEvidence({ waitingMs: 300, confidence: 'measured' }, 'approximate')).toBe(
+      'SUSPECTED',
+    );
+    expect(classifyBreakdownEntryEvidence({ waitingMs: 300, confidence: 'approximate' }, 'measured')).toBe(
+      'SUSPECTED',
+    );
+    expect(classifyBreakdownEntryEvidence({ waitingMs: 0, confidence: 'measured' }, 'measured')).toBe(
+      'SUSPECTED',
+    );
+  });
+
+  it('picks biggest waiting-path cost, never promotes parallel-only work, and includes confirm notes on SUSPECTED', () => {
+    const [measuredScreen] = analyzeScreens(
+      [
+        makeVisit(1, 'activity:com.example.shop.A:ScreenA', {
+          timeToReadyMs: 1_650,
+          timeToReadyConfidence: 'measured',
+          breakdown: {
+            api: { waitingMs: 900, parallelMs: 100, confidence: 'measured' },
+            main_thread: { waitingMs: 350, parallelMs: 0, confidence: 'approximate' },
+            db: { waitingMs: 0, parallelMs: 1_400, confidence: 'measured' },
+          },
+        }),
+      ],
+      [],
+    );
+
+    expect(measuredScreen?.biggestTimeCost?.category).toBe('api');
+    expect(measuredScreen?.biggestTimeCost?.evidence).toBe('MEASURED');
+    expect(measuredScreen?.biggestTimeCost?.confirmNote).toBeNull();
+
+    const mtClaim = measuredScreen?.claims.find((c) => c.id === 'breakdown:main_thread');
+    expect(mtClaim?.evidence).toBe('SUSPECTED');
+    expect(mtClaim?.confirmNote).toBeTruthy();
+
+    const dbParallelClaim = measuredScreen?.claims.find((c) => c.id === 'parallel:db');
+    expect(dbParallelClaim?.evidence).toBe('SUSPECTED');
+    expect(dbParallelClaim?.confirmNote).toBeTruthy();
+
+    // Parallel-only screen has no waiting-path biggestTimeCost
+    const [parallelOnly] = analyzeScreens(
+      [
+        makeVisit(2, 'activity:com.example.shop.B:ScreenB', {
+          timeToReadyMs: 1_200,
+          timeToReadyConfidence: 'approximate',
+          breakdown: {
+            image: { waitingMs: 0, parallelMs: 950, confidence: 'measured' },
+          },
+        }),
+      ],
+      [],
+    );
+
+    expect(parallelOnly?.biggestTimeCost).toBeNull();
+    expect(parallelOnly?.biggestTimeCostLabel).toBe(NOT_AVAILABLE_YET);
+    expect(parallelOnly?.timeToReadyEvidence).toBe('SUSPECTED');
+    expect(parallelOnly?.timeToReadyConfirmNote).toBeTruthy();
+    expect(parallelOnly?.claims.every((c) => c.evidence === 'SUSPECTED' && Boolean(c.confirmNote))).toBe(
+      true,
+    );
+  });
+
+  it('detects late-frame clustering by minute around screen opens as SUSPECTED and ignores uniform jank', () => {
+    const screenKey = 'activity:com.example.shop.Checkout:Checkout';
+    const buckets: RecordedBucketRecord[] = [
+      // Minute 0: Checkout opens and 18 late frames happen
+      makeBucket(0, { frames: { total: 600, late: 10, frozen: 0 }, screen: screenKey }),
+      makeBucket(20_000, { frames: { total: 600, late: 8, frozen: 0 }, screen: screenKey }),
+      // Minute 1: no Checkout open, only 2 late frames
+      makeBucket(60_000, { frames: { total: 600, late: 2, frozen: 0 }, screen: 'activity:Other:Other' }),
+      // Minute 2: no Checkout open, only 2 late frames
+      makeBucket(120_000, { frames: { total: 600, late: 2, frozen: 0 }, screen: 'activity:Other:Other' }),
+    ];
+    const visits = [makeVisit(1, screenKey, { enterMs: 5_000, exitMs: 12_000 })];
+
+    const minuteBuckets = aggregateLateFramesByMinute(buckets, visits);
+    expect(minuteBuckets).toHaveLength(3);
+    expect(minuteBuckets[0]?.screenOpens).toEqual([{ screenKey, label: 'Checkout', openCount: 1 }]);
+
+    const clusters = detectLateFrameClusters(minuteBuckets);
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0]?.screenKey).toBe(screenKey);
+    expect(clusters[0]?.evidence).toBe('SUSPECTED');
+    expect(clusters[0]?.confirmNote).toContain('confirm');
+    expect(clusters[0]?.openLateFrames).toBe(18);
+
+    // Uniform late frames across minutes should NOT false-trigger
+    const uniformBuckets = aggregateLateFramesByMinute(
+      [
+        makeBucket(0, { frames: { total: 600, late: 12, frozen: 0 } }),
+        makeBucket(60_000, { frames: { total: 600, late: 12, frozen: 0 } }),
+      ],
+      visits,
+    );
+    expect(detectLateFrameClusters(uniformBuckets)).toEqual([]);
+  });
+});
+
+describe('Reports R2 findings ranking and 3-finding cap', () => {
+  it('ranks findings by user-visible time lost (visits x excess) and caps at 3', () => {
+    const session = makeSession({
+      visits: [
+        // Screen 1: 1 visit, 3000 ms -> excess 2000 ms -> lost = 2000 ms
+        ...makeVisitsForMedians('activity:com.example.shop.S1:Screen1', [3_000], 1, {
+          breakdown: { api: { waitingMs: 1_800, parallelMs: 0, confidence: 'measured' } },
+        }),
+        // Screen 2: 10 visits, 1400 ms -> excess 400 ms -> lost = 4000 ms (should beat Screen 1!)
+        ...makeVisitsForMedians('activity:com.example.shop.S2:Screen2', Array(10).fill(1_400), 10, {
+          breakdown: { db: { waitingMs: 500, parallelMs: 0, confidence: 'measured' } },
+        }),
+        // Screen 3: 4 visits, 2500 ms -> excess 1500 ms -> lost = 6000 ms (#1!)
+        ...makeVisitsForMedians('activity:com.example.shop.S3:Screen3', Array(4).fill(2_500), 30, {
+          breakdown: { inflate: { waitingMs: 900, parallelMs: 0, confidence: 'measured' } },
+        }),
+        // Screen 4: 2 visits, 1800 ms -> excess 800 ms -> lost = 1600 ms
+        ...makeVisitsForMedians('activity:com.example.shop.S4:Screen4', [1_800, 1_800], 40, {
+          breakdown: { api: { waitingMs: 700, parallelMs: 0, confidence: 'measured' } },
+        }),
+        // Screen 5: 3 visits, 1100 ms -> excess 100 ms -> lost = 300 ms
+        ...makeVisitsForMedians('activity:com.example.shop.S5:Screen5', [1_100, 1_100, 1_100], 50, {
+          breakdown: { main_thread: { waitingMs: 300, parallelMs: 0, confidence: 'approximate' } },
+        }),
+      ],
+      startups: [
+        // Cold startup 8000 ms -> excess over 5000 ms = 3000 ms (#3, beats Screen 1 at 2000 ms!)
+        makeStartup(0, { launchType: 'cold', ttidMs: 8_000 }),
+      ],
+    });
+
+    const report = analyzeRecordedSession(session);
+    expect(report.findings).toHaveLength(MAX_OVERVIEW_FINDINGS);
+    expect(report.findings.map((f) => f.rank)).toEqual([1, 2, 3]);
+    expect(report.findings.map((f) => f.id)).toEqual([
+      'slow_screen:activity:com.example.shop.S3:Screen3',
+      'slow_screen:activity:com.example.shop.S2:Screen2',
+      'slow_startup:cold',
+    ]);
+    expect(report.findings.map((f) => f.timeLostMs)).toEqual([6_000, 4_000, 3_000]);
+    expect(report.findings[0]?.evidence).toBe('MEASURED');
+    expect(report.findings[2]?.evidence).toBe('MEASURED');
+  });
+
+  it('returns zero findings when all screens and startups are within default thresholds', () => {
+    const session = makeSession({
+      visits: makeVisitsForMedians('activity:com.example.shop.Home:Home', [320, 480, 750], 1, {
+        breakdown: { api: { waitingMs: 200, parallelMs: 0, confidence: 'measured' } },
+      }),
+      startups: [makeStartup(0, { launchType: 'cold', ttidMs: 1_200 })],
+    });
+    const report = analyzeRecordedSession(session);
+    expect(report.findings).toEqual([]);
+    expect(report.overallStatus).toBe('ok');
+  });
+});
+
+describe('Reports R2 session comparability rules (ported from PR #142)', () => {
+  it('marks matching emulator, physical, and ADB-only sessions as Comparable', () => {
+    const a = makeHeader({ id: 'ses_a' });
+    const b = makeHeader({ id: 'ses_b' });
+    const res = checkSessionHeaderComparability(a, b);
+    expect(res.comparable).toBe(true);
+    expect(res.statusLabel).toBe(COMPARABLE_LABEL);
+    expect(res.reasons).toEqual([]);
+
+    const physA = makeHeader({
+      device: {
+        model: 'Pixel 8',
+        apiLevel: 34,
+        emulator: false,
+        renderer: null,
+        refreshRateHz: 120,
+        cores: 8,
+      },
+    });
+    const physB = makeHeader({
+      device: {
+        model: 'Pixel 8',
+        apiLevel: 34,
+        emulator: false,
+        renderer: null,
+        refreshRateHz: 120,
+        cores: 8,
+      },
+    });
+    expect(checkSessionHeaderComparability(physA, physB).comparable).toBe(true);
+
+    const adbA = makeHeader({
+      app: {
+        packageName: 'com.example.shop',
+        versionName: '2.4.0',
+        versionCode: 20_400,
+        debuggable: false,
+        sdkVersion: null,
+        sdkOptions: null,
+      },
+    });
+    const adbB = makeHeader({
+      app: {
+        packageName: 'com.example.shop',
+        versionName: '2.4.0',
+        versionCode: 20_400,
+        debuggable: false,
+        sdkVersion: null,
+        sdkOptions: null,
+      },
+    });
+    expect(checkSessionHeaderComparability(adbA, adbB).comparable).toBe(true);
+  });
+
+  it('surfaces every single Not comparable reason and collects all mismatches without short-circuiting', () => {
+    const base = makeHeader();
+
+    const cases: Array<{
+      expectedCode: (typeof COMPARABILITY_REASON_CODES)[number];
+      before: RecordedSessionHeader;
+      after: RecordedSessionHeader;
+    }> = [
+      {
+        expectedCode: 'different_package',
+        before: base,
+        after: makeHeader({ app: { ...base.app, packageName: 'com.example.other' } }),
+      },
+      {
+        expectedCode: 'emulator_vs_physical',
+        before: base,
+        after: makeHeader({ device: { ...base.device, emulator: false, renderer: null } }),
+      },
+      {
+        expectedCode: 'different_device_model',
+        before: base,
+        after: makeHeader({ device: { ...base.device, model: 'Pixel 8 Pro' } }),
+      },
+      {
+        expectedCode: 'different_api_level',
+        before: base,
+        after: makeHeader({ device: { ...base.device, apiLevel: 34 } }),
+      },
+      {
+        expectedCode: 'different_renderer',
+        before: base,
+        after: makeHeader({ device: { ...base.device, renderer: 'unknown' } }),
+      },
+      {
+        expectedCode: 'emulator_software_renderer',
+        before: makeHeader({ device: { ...base.device, renderer: 'software' } }),
+        after: makeHeader({ device: { ...base.device, renderer: 'software' } }),
+      },
+      {
+        expectedCode: 'different_sdk_version',
+        before: base,
+        after: makeHeader({ app: { ...base.app, sdkVersion: '0.13.0' } }),
+      },
+      {
+        expectedCode: 'different_sdk_options',
+        before: base,
+        after: makeHeader({
+          app: {
+            ...base.app,
+            sdkOptions: { ...DEFAULT_SDK_OPTIONS, stallThresholdMs: 250, strictMode: true },
+          },
+        }),
+      },
+      {
+        expectedCode: 'different_build_type',
+        before: base,
+        after: makeHeader({ app: { ...base.app, debuggable: false } }),
+      },
+      {
+        expectedCode: 'different_network_type',
+        before: base,
+        after: makeHeader({ network: { ...base.network, type: 'cellular' } }),
+      },
+      {
+        expectedCode: 'different_network_mocks',
+        before: base,
+        after: makeHeader({ network: { ...base.network, mocksActive: true } }),
+      },
+    ];
+
+    const seen = new Set<string>();
+    for (const c of cases) {
+      const res = checkSessionHeaderComparability(c.before, c.after);
+      expect(res.comparable).toBe(false);
+      expect(res.statusLabel).toBe(NOT_COMPARABLE);
+      expect(res.reasons.map((r) => r.code)).toContain(c.expectedCode);
+      seen.add(c.expectedCode);
+    }
+    expect([...seen].sort()).toEqual([...COMPARABILITY_REASON_CODES].sort());
+
+    // Null/unknown metadata fields must NEVER match as comparable
+    const nullNetA = makeHeader({ network: { type: null, mocksActive: false } });
+    const nullNetB = makeHeader({ network: { type: null, mocksActive: false } });
+    expect(checkSessionHeaderComparability(nullNetA, nullNetB).reasons.map((r) => r.code)).toContain(
+      'different_network_type',
+    );
+
+    const nullBuildA = makeHeader({ app: { ...base.app, debuggable: null } });
+    const nullBuildB = makeHeader({ app: { ...base.app, debuggable: null } });
+    expect(checkSessionHeaderComparability(nullBuildA, nullBuildB).reasons.map((r) => r.code)).toContain(
+      'different_build_type',
+    );
+
+    const nullModelA = makeHeader({ device: { ...base.device, model: null } });
+    const nullModelB = makeHeader({ device: { ...base.device, model: null } });
+    expect(checkSessionHeaderComparability(nullModelA, nullModelB).reasons.map((r) => r.code)).toContain(
+      'different_device_model',
+    );
+
+    const nullApiA = makeHeader({ device: { ...base.device, apiLevel: null } });
+    const nullApiB = makeHeader({ device: { ...base.device, apiLevel: null } });
+    expect(checkSessionHeaderComparability(nullApiA, nullApiB).reasons.map((r) => r.code)).toContain(
+      'different_api_level',
+    );
+
+    const adbOnly = makeHeader({
+      app: { ...base.app, sdkVersion: null, sdkOptions: null },
+    });
+    const sdkVsAdb = checkSessionHeaderComparability(base, adbOnly).reasons.map((r) => r.code);
+    expect(sdkVsAdb).toContain('different_sdk_version');
+    expect(sdkVsAdb).toContain('different_sdk_options');
+
+    // Multi-mismatch returns all failing reasons together
+    const multiBefore = makeHeader();
+    const multiAfter = makeHeader({
+      app: {
+        packageName: 'com.example.other',
+        versionName: '3.0.0',
+        versionCode: 30_000,
+        debuggable: false,
+        sdkVersion: '0.15.0',
+        sdkOptions: { ...DEFAULT_SDK_OPTIONS, inflateTracking: false },
+      },
+      device: {
+        model: 'Galaxy S25',
+        apiLevel: 36,
+        emulator: false,
+        renderer: null,
+        refreshRateHz: 120,
+        cores: 8,
+      },
+      network: {
+        type: 'none',
+        mocksActive: true,
+      },
+    });
+    const multiRes = checkSessionHeaderComparability(multiBefore, multiAfter);
+    expect(multiRes.comparable).toBe(false);
+    expect(multiRes.reasons.map((r) => r.code)).toEqual(
+      expect.arrayContaining([
+        'different_package',
+        'emulator_vs_physical',
+        'different_device_model',
+        'different_api_level',
+        'different_sdk_version',
+        'different_sdk_options',
+        'different_build_type',
+        'different_network_type',
+        'different_network_mocks',
+      ]),
+    );
+  });
+
+  it('keeps non-blocking notices informative without failing comparability', () => {
+    const before = makeSession({
+      header: makeHeader({
+        endedAt: 1_765_620_060_000,
+        status: 'complete',
+        app: { ...makeHeader().app, versionName: '2.4.0', versionCode: 20_400 },
+        device: { ...makeHeader().device, refreshRateHz: 60 },
+        privacy: { storageRead: true, networkBodies: false },
+      }),
+    });
+    const after = makeSession({
+      header: makeHeader({
+        endedAt: 1_765_620_180_000,
+        status: 'interrupted',
+        app: { ...makeHeader().app, versionName: '2.5.0', versionCode: 20_500 },
+        device: { ...makeHeader().device, refreshRateHz: 120 },
+        privacy: { storageRead: false, networkBodies: true },
+      }),
+      truncations: [
+        {
+          type: 'truncated',
+          reason: 'max_visits',
+          atMs: 50_000,
+          limit: 10_000,
+          limitKind: 'count',
+        },
+      ],
+    });
+
+    const res = checkSessionComparability(before, after);
+    expect(res.comparable).toBe(true);
+    expect(res.statusLabel).toBe(COMPARABLE_LABEL);
+    expect(res.notices.map((n) => n.code)).toEqual(
+      expect.arrayContaining([
+        'different_app_version',
+        'different_refresh_rate',
+        'duration_skew',
+        'permissions_mismatch',
+        'session_incomplete',
+        'data_truncated',
+      ]),
+    );
+  });
+});
+
+describe('Reports R2 session comparison deadbands and 3-visit rule', () => {
+  it('enforces the 3-visit minimum per side and missing-data rules', () => {
+    const screen = 'activity:com.example.shop.CatalogActivity:Catalog';
+
+    // 2 ready visits + 1 null ready visit = 2 ready visits -> Not enough data
+    const twoReady = makeSession({
+      visits: makeVisitsForMedians(screen, [500, 500, null]),
+    });
+    const threeReady = makeSession({
+      visits: makeVisitsForMedians(screen, [900, 900, 900]),
+    });
+
+    const cmp = compareRecordedSessions(twoReady, threeReady);
+    expect(cmp.comparability.comparable).toBe(true);
+    expect(cmp.screens[0]?.verdict).toBe('not_enough_data');
+    expect(cmp.screens[0]?.verdictLabel).toBe(NOT_ENOUGH_DATA);
+    expect(cmp.screens[0]?.deltaMedianMs).toBe(400);
+    expect(cmp.verdict.outcome).toBe('not_enough_data');
+    expect(cmp.verdict.label).toBe(NOT_ENOUGH_DATA);
+
+    // 0 ready visits on one side -> Not available yet
+    const zeroReady = makeSession({
+      visits: makeVisitsForMedians(screen, [null, null, null]),
+    });
+    const cmpMissing = compareRecordedSessions(zeroReady, threeReady);
+    expect(cmpMissing.screens[0]?.verdict).toBe('not_available');
+    expect(cmpMissing.screens[0]?.verdictLabel).toBe(NOT_AVAILABLE_YET);
+    expect(cmpMissing.screens[0]?.deltaMedianMs).toBeNull();
+  });
+
+  it('applies |delta| < max(100 ms, 10%) deadband cleanly for small, large, and zero baselines', () => {
+    const screenSmall = 'activity:com.example.shop.Small:Small';
+    const screenLarge = 'activity:com.example.shop.Large:Large';
+    const screenZero = 'activity:com.example.shop.Zero:Zero';
+
+    expect(isWithinTimeToReadyDeadband(500, 599)).toBe(true);
+    expect(isWithinTimeToReadyDeadband(500, 401)).toBe(true);
+    expect(isWithinTimeToReadyDeadband(500, 600)).toBe(false);
+    expect(isWithinTimeToReadyDeadband(500, 400)).toBe(false);
+
+    expect(isWithinTimeToReadyDeadband(2_000, 2_199)).toBe(true);
+    expect(isWithinTimeToReadyDeadband(2_000, 1_801)).toBe(true);
+    expect(isWithinTimeToReadyDeadband(2_000, 2_200)).toBe(false);
+    expect(isWithinTimeToReadyDeadband(2_000, 1_800)).toBe(false);
+
+    const before = makeSession({
+      visits: [
+        ...makeVisitsForMedians(screenSmall, [500, 500, 500], 1),
+        ...makeVisitsForMedians(screenLarge, [2_000, 2_000, 2_000], 10),
+        ...makeVisitsForMedians(screenZero, [0, 0, 0], 20),
+      ],
+    });
+    const afterWithin = makeSession({
+      visits: [
+        ...makeVisitsForMedians(screenSmall, [599, 599, 599], 1),
+        ...makeVisitsForMedians(screenLarge, [1_801, 1_801, 1_801], 10),
+        ...makeVisitsForMedians(screenZero, [99, 99, 99], 20),
+      ],
+    });
+
+    const unchangedCmp = compareRecordedSessions(before, afterWithin);
+    for (const row of unchangedCmp.screens) {
+      expect(row.verdict).toBe('no_real_change');
+      expect(row.verdictLabel).toBe(NO_REAL_CHANGE);
+    }
+    expect(unchangedCmp.verdict.outcome).toBe('no_real_change');
+    expect(unchangedCmp.verdict.label).toBe(NO_REAL_CHANGE);
+    expect(unchangedCmp.screens.find((s) => s.screenKey === screenZero)?.deltaPercent).toBeNull();
+
+    const afterOutside = makeSession({
+      visits: [
+        ...makeVisitsForMedians(screenSmall, [400, 400, 400], 1), // -100 ms -> faster
+        ...makeVisitsForMedians(screenLarge, [2_200, 2_200, 2_200], 10), // +200 ms -> slower
+        ...makeVisitsForMedians(screenZero, [100, 100, 100], 20), // +100 ms -> slower
+      ],
+    });
+
+    const outsideCmp = compareRecordedSessions(before, afterOutside);
+    const byKey = new Map(outsideCmp.screens.map((s) => [s.screenKey, s]));
+    expect(byKey.get(screenSmall)?.verdict).toBe('faster');
+    expect(byKey.get(screenSmall)?.verdictLabel).toBe('Faster');
+    expect(byKey.get(screenLarge)?.verdict).toBe('slower');
+    expect(byKey.get(screenLarge)?.verdictLabel).toBe('Slower');
+    expect(byKey.get(screenZero)?.verdict).toBe('slower');
+    expect(outsideCmp.verdict.outcome).toBe('mixed');
+  });
+
+  it('ports PR #142 metric deadbands and refuses silent verdicts for Not comparable sessions', () => {
+    // Failure counts have no relative-% deadband: 100 -> 101 is always regressed
+    const countDelta = computeMetricDelta(100, 101, 'lower_is_better', METRIC_DEADBANDS.failureCount);
+    expect(countDelta.direction).toBe('regressed');
+
+    // Latency deadband: 5 ms hard floor, 5% / 25 ms soft cap
+    expect(computeMetricDelta(1_000, 1_020, 'lower_is_better', METRIC_DEADBANDS.latencyMs).direction).toBe(
+      'unchanged',
+    );
+    expect(computeMetricDelta(1_000, 1_025, 'lower_is_better', METRIC_DEADBANDS.latencyMs).direction).toBe(
+      'regressed',
+    );
+
+    const screen = 'activity:com.example.shop.CatalogActivity:Catalog';
+    const before = makeSession({
+      header: makeHeader({ network: { type: 'wifi', mocksActive: false } }),
+      visits: makeVisitsForMedians(screen, [1_600, 1_600, 1_600], 1, {
+        breakdown: {
+          api: { waitingMs: 900, parallelMs: 0, confidence: 'measured' },
+          main_thread: { waitingMs: 400, parallelMs: 0, confidence: 'approximate' },
+        },
+      }),
+    });
+    const after = makeSession({
+      header: makeHeader({ network: { type: 'cellular', mocksActive: false } }),
+      visits: makeVisitsForMedians(screen, [900, 900, 900], 1, {
+        breakdown: {
+          api: { waitingMs: 300, parallelMs: 0, confidence: 'measured' },
+          main_thread: { waitingMs: 250, parallelMs: 0, confidence: 'approximate' },
+        },
+      }),
+    });
+
+    const cmp = compareRecordedSessions(before, after);
+    expect(cmp.comparability.comparable).toBe(false);
+    expect(cmp.verdict.outcome).toBe('not_comparable');
+    expect(cmp.verdict.label).toBe(NOT_COMPARABLE);
+    expect(cmp.measuredDrivers.map((d) => d.category)).toEqual(['api']);
+    expect(cmp.suspectedDrivers.map((d) => d.category)).toEqual(['main_thread']);
+    expect(cmp.suspectedDrivers[0]?.confirmNote).toBeTruthy();
+  });
+});
+
+describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', () => {
+  it('analyzes protocol/fixtures/recorded-session-v1.jsonl deterministically without mutating inputs', () => {
+    const raw = readFileSync(new URL('../fixtures/recorded-session-v1.jsonl', import.meta.url), 'utf8');
+    const parsed = parseRecordedSessionJsonl(raw);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const snapshotCopy = structuredClone(parsed.value);
+    const first = analyzeRecordedSession(parsed.value);
+    const second = analyzeRecordedSession(parsed.value);
+
+    expect(first).toEqual(second);
+    expect(parsed.value).toEqual(snapshotCopy);
+
+    expect(first.metadata.durationMs).toBe(45_000);
+    expect(first.metadata.networkTypeLabel).toBe('Wi-Fi');
+    expect(first.metadata.buildTypeLabel).toBe('Debuggable');
+    expect(first.screens).toHaveLength(1);
+
+    const catalog = first.screens[0]!;
+    expect(catalog.visitCount).toBe(2);
+    expect(catalog.medianTimeToReadyMs).toBe(1_230); // (1620 + 840) / 2
+    expect(catalog.status).toBe('a_bit_slow');
+    expect(catalog.statusLabel).toBe('A bit slow');
+    expect(catalog.biggestTimeCost?.category).toBe('api');
+    expect(catalog.biggestTimeCost?.evidence).toBe('MEASURED');
+    expect(catalog.biggestTimeCost?.confirmNote).toBeNull();
+    expect(catalog.breakdown.find((b) => b.category === 'main_thread')?.evidence).toBe('SUSPECTED');
+    expect(catalog.breakdown.find((b) => b.category === 'db')?.evidence).toBe('SUSPECTED');
+    expect(catalog.detailVisitIds).toEqual({ slowest: 1, median: 2 });
+
+    expect(first.startups.primary?.launchType).toBe('cold');
+    expect(first.startups.primary?.medianTtidMs).toBe(640);
+    expect(first.startups.primary?.status).toBe('ok');
+    expect(first.crashesCount).toBe(1);
+    expect(first.anrsCount).toBe(1);
+    expect(first.truncations).toHaveLength(1);
+    expect(first.findings).toHaveLength(1);
+    expect(first.findings[0]?.evidence).toBe('MEASURED');
+    expect(first.findings[0]?.confirmNote).toBeNull();
+  });
+
+  it('keeps protocol/src/reports/analysis free of Date.now(), Math.random(), and non-deterministic I/O', () => {
+    const dir = new URL('../src/reports/analysis/', import.meta.url);
+    for (const file of readdirSync(dir)) {
+      const rawSource = readFileSync(new URL(file, dir), 'utf8');
+      const codeOnly = rawSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      expect(codeOnly, file).not.toMatch(/\bDate\.now\s*\(/);
+      expect(codeOnly, file).not.toMatch(/\bMath\.random\s*\(/);
+      expect(codeOnly, file).not.toMatch(/\bperformance\.now\s*\(/);
+    }
+  });
+
+  it('surfaces Not available yet cleanly for empty or all-null session metadata and metrics', () => {
+    const empty = makeSession({
+      header: makeHeader({
+        endedAt: null,
+        status: 'recording',
+        app: {
+          packageName: 'com.example.shop',
+          versionName: null,
+          versionCode: null,
+          debuggable: null,
+          sdkVersion: null,
+          sdkOptions: null,
+        },
+        device: {
+          model: null,
+          apiLevel: null,
+          emulator: false,
+          renderer: null,
+          refreshRateHz: null,
+          cores: null,
+        },
+        network: {
+          type: null,
+          mocksActive: false,
+        },
+      }),
+    });
+
+    const report = analyzeRecordedSession(empty);
+    expect(report.metadata.versionLabel).toBe(NOT_AVAILABLE_YET);
+    expect(report.metadata.buildTypeLabel).toBe(NOT_AVAILABLE_YET);
+    expect(report.metadata.deviceModelLabel).toBe(NOT_AVAILABLE_YET);
+    expect(report.metadata.apiLevelLabel).toBe(NOT_AVAILABLE_YET);
+    expect(report.metadata.networkTypeLabel).toBe(NOT_AVAILABLE_YET);
+    expect(report.tiles.slowestScreen.label).toBe(NOT_AVAILABLE_YET);
+    expect(report.tiles.typicalTimeToReady.valueLabel).toBe(NOT_AVAILABLE_YET);
+    expect(report.tiles.startup.valueLabel).toBe(NOT_AVAILABLE_YET);
+    expect(report.tiles.lateFrames.valueLabel).toBe(NOT_AVAILABLE_YET);
+    expect(report.overallStatus).toBe('unavailable');
+    expect(report.overallStatusLabel).toBe(NOT_AVAILABLE_YET);
+    expect(report.findings).toEqual([]);
+  });
+});

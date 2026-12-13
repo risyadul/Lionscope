@@ -1,0 +1,465 @@
+/**
+ * Before vs After session comparison analysis for Lionscope Reports (ADR 0006 §5).
+ *
+ * Ports comparison deadbands and paired-screen rollups from closed PR #142
+ * (`origin/feat/report-diff-engine`, `protocol/src/reportDiff.ts`) adapted to
+ * `RecordedSessionV1` (per-screen Δmedian time-to-ready, `max(100 ms, 10%)` deadband,
+ * 3-visit minimum per side, and MEASURED/SUSPECTED why-it-changed breakdown drivers).
+ */
+import { BREAKDOWN_CATEGORIES, type BreakdownCategory, type RecordedSessionV1 } from '../types.ts';
+import {
+  BREAKDOWN_CATEGORY_LABELS,
+  COMPARISON_APPROXIMATE_DRIVER_CONFIRM_NOTE,
+  COMPARISON_MIN_VISITS_PER_SIDE,
+  METRIC_DEADBANDS,
+  NOT_AVAILABLE_YET,
+  NOT_COMPARABLE,
+  NOT_ENOUGH_DATA,
+  NO_REAL_CHANGE,
+  type EvidenceLevel,
+  type MetricDelta,
+  type ReportStatus,
+} from './constants.ts';
+import { checkSessionComparability, type SessionComparability } from './comparability.ts';
+import type { ScreenAnalysis } from './screens.ts';
+import { analyzeRecordedSession, type SessionReportAnalysis } from './session.ts';
+import {
+  computeMetricDelta,
+  computeTimeToReadyDeadbandMs,
+  formatMsPlain,
+  formatSignedDeltaPlain,
+  isWithinTimeToReadyDeadband,
+  normalizeZero,
+} from './stats.ts';
+
+export const SCREEN_COMPARISON_VERDICTS = [
+  'faster',
+  'slower',
+  'no_real_change',
+  'not_enough_data',
+  'not_available',
+  'before_only',
+  'after_only',
+] as const;
+export type ScreenComparisonVerdict = (typeof SCREEN_COMPARISON_VERDICTS)[number];
+
+export const SCREEN_COMPARISON_VERDICT_LABELS: Readonly<Record<ScreenComparisonVerdict, string>> =
+  Object.freeze({
+    faster: 'Faster',
+    slower: 'Slower',
+    no_real_change: NO_REAL_CHANGE,
+    not_enough_data: NOT_ENOUGH_DATA,
+    not_available: NOT_AVAILABLE_YET,
+    before_only: 'Only in before',
+    after_only: 'Only in after',
+  });
+
+export type ComparisonPresence = 'both' | 'before_only' | 'after_only';
+
+export interface ScreenComparisonSide {
+  visitCount: number;
+  readyVisitCount: number;
+  medianTimeToReadyMs: number | null;
+  p90TimeToReadyMs: number | null;
+  status: ReportStatus;
+  statusLabel: string;
+  timeToReadyEvidence: EvidenceLevel | null;
+  biggestTimeCostLabel: string;
+}
+
+export interface ComparisonDriver {
+  screenKey: string;
+  screenLabel: string;
+  category: BreakdownCategory;
+  label: string;
+  beforeWaitingMs: number;
+  afterWaitingMs: number;
+  deltaWaitingMs: number;
+  evidence: EvidenceLevel;
+  confirmNote: string | null;
+  summary: string;
+}
+
+export interface ScreenComparisonRow {
+  screenKey: string;
+  label: string;
+  presence: ComparisonPresence;
+  before: ScreenComparisonSide | null;
+  after: ScreenComparisonSide | null;
+  deltaMedianMs: number | null;
+  deltaPercent: number | null;
+  deadbandMs: number | null;
+  verdict: ScreenComparisonVerdict;
+  verdictLabel: string;
+  whyChanged: ComparisonDriver[];
+}
+
+export interface PairedComparisonSummary {
+  pairedCount: number;
+  beforeOnlyCount: number;
+  afterOnlyCount: number;
+  fasterCount: number;
+  slowerCount: number;
+  noRealChangeCount: number;
+  notEnoughDataCount: number;
+  notAvailableCount: number;
+}
+
+export type SessionComparisonOutcome =
+  'not_comparable' | 'faster' | 'slower' | 'mixed' | 'no_real_change' | 'not_enough_data' | 'not_available';
+
+export interface SessionComparisonVerdict {
+  outcome: SessionComparisonOutcome;
+  label: string;
+  headline: string;
+}
+
+export interface SessionComparisonAnalysis {
+  comparability: SessionComparability;
+  before: SessionReportAnalysis;
+  after: SessionReportAnalysis;
+  verdict: SessionComparisonVerdict;
+  screens: ScreenComparisonRow[];
+  pairedSummary: PairedComparisonSummary;
+  measuredDrivers: ComparisonDriver[];
+  suspectedDrivers: ComparisonDriver[];
+  startupDeltas: {
+    cold: MetricDelta;
+    warm: MetricDelta;
+    hot: MetricDelta;
+  };
+  lateFramePercentDelta: MetricDelta;
+  stallCountDelta: MetricDelta;
+  crashCountDelta: MetricDelta;
+  anrCountDelta: MetricDelta;
+}
+
+function summarizeSide(screen: ScreenAnalysis): ScreenComparisonSide {
+  return {
+    visitCount: screen.visitCount,
+    readyVisitCount: screen.readyVisitCount,
+    medianTimeToReadyMs: screen.medianTimeToReadyMs,
+    p90TimeToReadyMs: screen.p90TimeToReadyMs,
+    status: screen.status,
+    statusLabel: screen.statusLabel,
+    timeToReadyEvidence: screen.timeToReadyEvidence,
+    biggestTimeCostLabel: screen.biggestTimeCostLabel,
+  };
+}
+
+function buildScreenWhyChanged(
+  beforeScreen: ScreenAnalysis,
+  afterScreen: ScreenAnalysis,
+): ComparisonDriver[] {
+  const beforeMap = new Map(beforeScreen.breakdown.map((b) => [b.category, b]));
+  const afterMap = new Map(afterScreen.breakdown.map((b) => [b.category, b]));
+  const drivers: ComparisonDriver[] = [];
+
+  for (const category of BREAKDOWN_CATEGORIES) {
+    const bEntry = beforeMap.get(category);
+    const aEntry = afterMap.get(category);
+    const beforeWaitingMs = bEntry?.meanWaitingMs ?? 0;
+    const afterWaitingMs = aEntry?.meanWaitingMs ?? 0;
+
+    if (beforeWaitingMs <= 0 && afterWaitingMs <= 0) continue;
+    const deltaWaitingMs = normalizeZero(afterWaitingMs - beforeWaitingMs);
+    if (Math.abs(deltaWaitingMs) < METRIC_DEADBANDS.timeMs.absThreshold) continue;
+
+    const beforeSideMeasured =
+      beforeWaitingMs <= 0 ||
+      (bEntry?.evidence === 'MEASURED' && beforeScreen.timeToReadyEvidence === 'MEASURED');
+    const afterSideMeasured =
+      afterWaitingMs <= 0 ||
+      (aEntry?.evidence === 'MEASURED' && afterScreen.timeToReadyEvidence === 'MEASURED');
+    const evidence: EvidenceLevel = beforeSideMeasured && afterSideMeasured ? 'MEASURED' : 'SUSPECTED';
+    const confirmNote =
+      evidence === 'MEASURED'
+        ? null
+        : (aEntry?.confirmNote ?? bEntry?.confirmNote ?? COMPARISON_APPROXIMATE_DRIVER_CONFIRM_NOTE);
+    const label = BREAKDOWN_CATEGORY_LABELS[category];
+
+    drivers.push({
+      screenKey: afterScreen.screenKey,
+      screenLabel: afterScreen.label,
+      category,
+      label,
+      beforeWaitingMs: normalizeZero(beforeWaitingMs),
+      afterWaitingMs: normalizeZero(afterWaitingMs),
+      deltaWaitingMs,
+      evidence,
+      confirmNote,
+      summary: `${afterScreen.label}: ${label} shifted ${formatSignedDeltaPlain(deltaWaitingMs)} per visit (${formatMsPlain(beforeWaitingMs)} → ${formatMsPlain(afterWaitingMs)}).`,
+    });
+  }
+
+  drivers.sort((a, b) => {
+    const absDiff = Math.abs(b.deltaWaitingMs) - Math.abs(a.deltaWaitingMs);
+    if (absDiff !== 0) return absDiff;
+    if (a.evidence !== b.evidence) return a.evidence === 'MEASURED' ? -1 : 1;
+    return a.category.localeCompare(b.category);
+  });
+
+  return drivers;
+}
+
+const VERDICT_SORT_ORDER: Readonly<Record<ScreenComparisonVerdict, number>> = {
+  slower: 0,
+  faster: 1,
+  no_real_change: 2,
+  not_enough_data: 3,
+  not_available: 4,
+  after_only: 5,
+  before_only: 6,
+};
+
+function compareScreenRows(a: ScreenComparisonRow, b: ScreenComparisonRow): number {
+  const orderDiff = VERDICT_SORT_ORDER[a.verdict] - VERDICT_SORT_ORDER[b.verdict];
+  if (orderDiff !== 0) return orderDiff;
+
+  if (a.verdict === 'slower' && b.verdict === 'slower') {
+    const diff = (b.deltaMedianMs ?? 0) - (a.deltaMedianMs ?? 0);
+    if (diff !== 0) return diff;
+  } else if (a.verdict === 'faster' && b.verdict === 'faster') {
+    const diff = (a.deltaMedianMs ?? 0) - (b.deltaMedianMs ?? 0);
+    if (diff !== 0) return diff;
+  }
+
+  return a.label.localeCompare(b.label) || a.screenKey.localeCompare(b.screenKey);
+}
+
+function buildTopVerdict(
+  comparability: SessionComparability,
+  summary: PairedComparisonSummary,
+): SessionComparisonVerdict {
+  if (!comparability.comparable) {
+    const reasonText = comparability.reasons.map((r) => r.title).join('; ');
+    return {
+      outcome: 'not_comparable',
+      label: NOT_COMPARABLE,
+      headline: `${NOT_COMPARABLE}: ${reasonText}.`,
+    };
+  }
+
+  if (summary.fasterCount > 0 && summary.slowerCount > 0) {
+    return {
+      outcome: 'mixed',
+      label: 'Mixed',
+      headline: `Mixed: ${summary.fasterCount} screen${summary.fasterCount === 1 ? '' : 's'} got faster and ${summary.slowerCount} got slower.`,
+    };
+  }
+  if (summary.slowerCount > 0) {
+    return {
+      outcome: 'slower',
+      label: 'Slower',
+      headline: `${summary.slowerCount} screen${summary.slowerCount === 1 ? '' : 's'} got slower.`,
+    };
+  }
+  if (summary.fasterCount > 0) {
+    return {
+      outcome: 'faster',
+      label: 'Faster',
+      headline: `${summary.fasterCount} screen${summary.fasterCount === 1 ? '' : 's'} got faster.`,
+    };
+  }
+  if (summary.noRealChangeCount > 0) {
+    return {
+      outcome: 'no_real_change',
+      label: NO_REAL_CHANGE,
+      headline: `${NO_REAL_CHANGE} across ${summary.noRealChangeCount} comparable screen${summary.noRealChangeCount === 1 ? '' : 's'}.`,
+    };
+  }
+  if (summary.notEnoughDataCount > 0) {
+    return {
+      outcome: 'not_enough_data',
+      label: NOT_ENOUGH_DATA,
+      headline: `${NOT_ENOUGH_DATA}: comparable screens need at least ${COMPARISON_MIN_VISITS_PER_SIDE} ready visits on each side.`,
+    };
+  }
+  return {
+    outcome: 'not_available',
+    label: NOT_AVAILABLE_YET,
+    headline: 'Screen time-to-ready comparison data is not available yet.',
+  };
+}
+
+/**
+ * Compares two `RecordedSessionV1` recordings end-to-end: comparability check, per-screen Δmedian
+ * time-to-ready with deadbands and the 3-visit minimum rule, why-it-changed drivers, and session deltas.
+ */
+export function compareRecordedSessions(
+  beforeSession: RecordedSessionV1,
+  afterSession: RecordedSessionV1,
+): SessionComparisonAnalysis {
+  const comparability = checkSessionComparability(beforeSession, afterSession);
+  const before = analyzeRecordedSession(beforeSession);
+  const after = analyzeRecordedSession(afterSession);
+
+  const beforeMap = new Map(before.screens.map((s) => [s.screenKey, s]));
+  const afterMap = new Map(after.screens.map((s) => [s.screenKey, s]));
+  const allKeys = new Set<string>([...beforeMap.keys(), ...afterMap.keys()]);
+
+  const screens: ScreenComparisonRow[] = [];
+  const allDrivers: ComparisonDriver[] = [];
+
+  const pairedSummary: PairedComparisonSummary = {
+    pairedCount: 0,
+    beforeOnlyCount: 0,
+    afterOnlyCount: 0,
+    fasterCount: 0,
+    slowerCount: 0,
+    noRealChangeCount: 0,
+    notEnoughDataCount: 0,
+    notAvailableCount: 0,
+  };
+
+  for (const screenKey of allKeys) {
+    const bScreen = beforeMap.get(screenKey) ?? null;
+    const aScreen = afterMap.get(screenKey) ?? null;
+    const presence: ComparisonPresence =
+      bScreen !== null && aScreen !== null ? 'both' : bScreen !== null ? 'before_only' : 'after_only';
+    const ref = aScreen ?? bScreen!;
+
+    let deltaMedianMs: number | null = null;
+    let deltaPercent: number | null = null;
+    let deadbandMs: number | null = null;
+    let verdict: ScreenComparisonVerdict;
+    let whyChanged: ComparisonDriver[] = [];
+
+    if (presence === 'before_only') {
+      pairedSummary.beforeOnlyCount += 1;
+      verdict = 'before_only';
+    } else if (presence === 'after_only') {
+      pairedSummary.afterOnlyCount += 1;
+      verdict = 'after_only';
+    } else {
+      pairedSummary.pairedCount += 1;
+      const bMedian = bScreen!.medianTimeToReadyMs;
+      const aMedian = aScreen!.medianTimeToReadyMs;
+      whyChanged = buildScreenWhyChanged(bScreen!, aScreen!);
+      for (const driver of whyChanged) allDrivers.push(driver);
+
+      if (
+        bMedian === null ||
+        aMedian === null ||
+        bScreen!.readyVisitCount === 0 ||
+        aScreen!.readyVisitCount === 0
+      ) {
+        verdict = 'not_available';
+        pairedSummary.notAvailableCount += 1;
+      } else {
+        deltaMedianMs = normalizeZero(aMedian - bMedian);
+        deltaPercent =
+          deltaMedianMs === 0
+            ? 0
+            : bMedian === 0
+              ? null
+              : normalizeZero((deltaMedianMs / Math.abs(bMedian)) * 100);
+        deadbandMs = computeTimeToReadyDeadbandMs(bMedian);
+
+        if (
+          bScreen!.readyVisitCount < COMPARISON_MIN_VISITS_PER_SIDE ||
+          aScreen!.readyVisitCount < COMPARISON_MIN_VISITS_PER_SIDE
+        ) {
+          verdict = 'not_enough_data';
+          pairedSummary.notEnoughDataCount += 1;
+        } else if (isWithinTimeToReadyDeadband(bMedian, aMedian)) {
+          verdict = 'no_real_change';
+          pairedSummary.noRealChangeCount += 1;
+        } else if (deltaMedianMs < 0) {
+          verdict = 'faster';
+          pairedSummary.fasterCount += 1;
+        } else {
+          verdict = 'slower';
+          pairedSummary.slowerCount += 1;
+        }
+      }
+    }
+
+    screens.push({
+      screenKey,
+      label: ref.label,
+      presence,
+      before: bScreen ? summarizeSide(bScreen) : null,
+      after: aScreen ? summarizeSide(aScreen) : null,
+      deltaMedianMs,
+      deltaPercent,
+      deadbandMs,
+      verdict,
+      verdictLabel: SCREEN_COMPARISON_VERDICT_LABELS[verdict],
+      whyChanged,
+    });
+  }
+
+  screens.sort(compareScreenRows);
+
+  allDrivers.sort((a, b) => {
+    const absDiff = Math.abs(b.deltaWaitingMs) - Math.abs(a.deltaWaitingMs);
+    if (absDiff !== 0) return absDiff;
+    return a.screenKey.localeCompare(b.screenKey) || a.category.localeCompare(b.category);
+  });
+
+  const measuredDrivers = allDrivers.filter((d) => d.evidence === 'MEASURED');
+  const suspectedDrivers = allDrivers.filter((d) => d.evidence === 'SUSPECTED');
+
+  const startupDeltas = {
+    cold: computeMetricDelta(
+      before.startups.byType.cold.medianTtidMs,
+      after.startups.byType.cold.medianTtidMs,
+      'lower_is_better',
+      METRIC_DEADBANDS.latencyMs,
+    ),
+    warm: computeMetricDelta(
+      before.startups.byType.warm.medianTtidMs,
+      after.startups.byType.warm.medianTtidMs,
+      'lower_is_better',
+      METRIC_DEADBANDS.latencyMs,
+    ),
+    hot: computeMetricDelta(
+      before.startups.byType.hot.medianTtidMs,
+      after.startups.byType.hot.medianTtidMs,
+      'lower_is_better',
+      METRIC_DEADBANDS.latencyMs,
+    ),
+  };
+
+  const lateFramePercentDelta = computeMetricDelta(
+    before.tiles.lateFrames.latePercent,
+    after.tiles.lateFrames.latePercent,
+    'lower_is_better',
+    METRIC_DEADBANDS.percent,
+  );
+  const stallCountDelta = computeMetricDelta(
+    before.tiles.stability.totalStalls,
+    after.tiles.stability.totalStalls,
+    'lower_is_better',
+    METRIC_DEADBANDS.failureCount,
+  );
+  const crashCountDelta = computeMetricDelta(
+    before.crashesCount,
+    after.crashesCount,
+    'lower_is_better',
+    METRIC_DEADBANDS.failureCount,
+  );
+  const anrCountDelta = computeMetricDelta(
+    before.anrsCount,
+    after.anrsCount,
+    'lower_is_better',
+    METRIC_DEADBANDS.failureCount,
+  );
+
+  return {
+    comparability,
+    before,
+    after,
+    verdict: buildTopVerdict(comparability, pairedSummary),
+    screens,
+    pairedSummary,
+    measuredDrivers,
+    suspectedDrivers,
+    startupDeltas,
+    lateFramePercentDelta,
+    stallCountDelta,
+    crashCountDelta,
+    anrCountDelta,
+  };
+}
