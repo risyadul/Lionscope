@@ -1,0 +1,90 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ReportsApp } from '../src/reports/ReportsApp.tsx';
+import { fakeApi } from './reportsFakeApi.ts';
+import { AFTER_ID, BEFORE_ID, CUT_ID, PHONE_ID, buildAfterSession } from './reportsSessionsFixtures.ts';
+
+vi.mock('uplot', () => import('./uplotMock.ts'));
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('Reports Compare view', () => {
+  function openCompare(search: string) {
+    window.history.replaceState(null, '', `/reports?menu=compare${search}`);
+    render(<ReportsApp />);
+  }
+
+  it('defaults to the selected session and its previous comparable one and renders R2 results', async () => {
+    fakeApi();
+    openCompare(`&session=${AFTER_ID}`);
+    const table = await screen.findByRole('region', { name: 'Per-screen comparison' });
+    expect(screen.getByRole('heading', { level: 1, name: 'Compare build 2.3.0 → 2.4.0' })).toBeTruthy();
+    expect(screen.getByText('Same recording conditions')).toBeTruthy();
+    expect(screen.getByText('Mixed: 1 screen got faster and 1 got slower.')).toBeTruthy();
+    expect(
+      within(table)
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => within(r).getByRole('rowheader').textContent),
+    ).toEqual(['Search', 'Checkout', 'Home', 'Settings', 'Profile', 'Help']);
+    expect(screen.getByText(/Checkout got faster:/)).toBeTruthy();
+    expect(screen.getByText(/Search got slower:/)).toBeTruthy();
+    expect(screen.getByText(/Not offered as a fair before/).closest('p')!.textContent).toContain(
+      'Lantern on a field phone',
+    );
+    expect(screen.getByRole('combobox', { name: 'Before session' }).textContent).toContain(
+      'Lantern route check',
+    );
+  });
+
+  it('shows every reason and no per-screen verdicts for a not-comparable pair', async () => {
+    fakeApi();
+    openCompare(`&before=${AFTER_ID}&after=${PHONE_ID}`);
+    const banner = await screen.findByRole('alert');
+    expect(banner.textContent).toContain('Not comparable');
+    for (const reason of [
+      'Emulator vs physical device',
+      'Different or unknown device models',
+      'Different or unknown Android API levels',
+      'Different or unknown network types',
+    ]) {
+      expect(within(banner).getByText(`${reason}.`)).toBeTruthy();
+    }
+    expect(screen.queryByRole('region', { name: 'Per-screen comparison' })).toBeNull();
+    expect(screen.queryByText('Faster')).toBeNull();
+    expect(screen.queryByText(/Why it changed/)).toBeNull();
+  });
+
+  it('explains picking the same session twice and having fewer than two sessions', async () => {
+    fakeApi();
+    openCompare(`&before=${CUT_ID}&after=${CUT_ID}`);
+    expect(await screen.findByRole('heading', { name: 'Pick two different sessions' })).toBeTruthy();
+    cleanup();
+    vi.unstubAllGlobals();
+    fakeApi({ recordings: [buildAfterSession()] });
+    openCompare('');
+    expect(await screen.findByRole('heading', { name: 'Compare needs two recorded sessions' })).toBeTruthy();
+    expect(screen.getByText(/There is only one recorded session/)).toBeTruthy();
+  });
+
+  it('swaps before and after in the URL', async () => {
+    fakeApi();
+    openCompare(`&before=${BEFORE_ID}&after=${AFTER_ID}`);
+    await screen.findByRole('region', { name: 'Per-screen comparison' });
+    fireEvent.click(screen.getByRole('button', { name: 'Swap before and after' }));
+    await waitFor(() => {
+      const params = new URLSearchParams(window.location.search);
+      expect([params.get('before'), params.get('after'), params.get('session')]).toEqual([
+        AFTER_ID,
+        BEFORE_ID,
+        BEFORE_ID,
+      ]);
+    });
+    expect(await screen.findByText('Mixed: 1 screen got faster and 1 got slower.')).toBeTruthy();
+  });
+});

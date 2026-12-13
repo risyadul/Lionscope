@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
-import { NOT_AVAILABLE_YET, type SessionComparisonAnalysis } from '@lionscope/protocol/reports';
+import type { SessionComparisonAnalysis } from '@lionscope/protocol/reports';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -54,6 +54,9 @@ const ScreensPage = lazy(() =>
 const SessionsPage = lazy(() =>
   import('./SessionsPage.tsx').then((module) => ({ default: module.SessionsPage })),
 );
+const ComparePage = lazy(() =>
+  import('./ComparePage.tsx').then((module) => ({ default: module.ComparePage })),
+);
 
 export interface ReportsShellProps {
   route: ReportsRouteState;
@@ -88,6 +91,7 @@ export interface ReportsShellProps {
   onOpenCompare: (beforeId: string, afterId: string) => void;
   onSessionsChanged: () => void;
   onOpenOverview: (sessionId: string) => void;
+  onChangeComparePair: (beforeId: string | null, afterId: string | null) => void;
 }
 
 function MenuIcon({ menu }: { menu: ReportsMenu }) {
@@ -139,6 +143,7 @@ export function ReportsShell({
   onOpenCompare,
   onSessionsChanged,
   onOpenOverview,
+  onChangeComparePair,
 }: ReportsShellProps) {
   const sessionList = sessionsState.data?.sessions ?? [];
   const sessionOptions: ReportsSelectOption[] = sessionList.map((item) => ({
@@ -388,22 +393,14 @@ export function ReportsShell({
 
           {route.menu === 'compare' && (
             <section className="r-view" aria-labelledby="r-h-compare">
-              <div className="r-view-head">
-                <h1 id="r-h-compare" className="r-view-title">
-                  Compare
-                </h1>
-                {(route.before || route.after) && (
-                  <span className="r-mono r-view-sub">
-                    Before: {route.before ?? NOT_AVAILABLE_YET} · After: {route.after ?? NOT_AVAILABLE_YET}
-                  </span>
-                )}
-              </div>
-              <Panel title="Session comparison">
-                <p className="r-placeholder-copy">
-                  Comparability checks, delta tiles, and per-screen comparisons between recorded sessions will
-                  appear here.
-                </p>
-              </Panel>
+              <Suspense fallback={<PageLoading title="Loading the comparison" />}>
+                <ComparePage
+                  route={route}
+                  sessionsState={sessionsState}
+                  onChangePair={onChangeComparePair}
+                  onOpenSessions={() => onSelectMenu('sessions')}
+                />
+              </Suspense>
             </section>
           )}
         </main>

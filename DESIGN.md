@@ -149,6 +149,14 @@ because navigation, the emulator and a row editor are visible together.
   Keep/Rename/Delete `aria-disabled` with a visible reason. `r-ctl--danger` reuses the verified `--r-chip-slow-*`
   pair. Import is a visible button driving a hidden file input; every refusal is a `role="alert"` sentence. Action
   buttons are `44 px` below `640 px` or on coarse pointers.
+- **Reports Compare (`/reports?menu=compare`, R8):** renders R2 `compareRecordedSessions` output only. Before/After
+  pickers and a Swap button write `?before=&after=` (and select the after session so the header describes it); the
+  pair header shows both sessions and the comparability banner. "Not comparable" uses an `alert` banner listing every
+  R2 reason and notice and shows no tiles, per-screen verdicts or drivers. When comparable: delta tiles, a per-screen
+  `DataTable` (before bars hatched with `--r-hatch-*`, after bars `--r-series`, widths as SVG percentages so no inline
+  styles are needed, Change in `--r-delta-*` only for an R2 verdict, `—` otherwise), a `MEASURED` panel and a dashed
+  `SUSPECTED · NOT PROVEN` panel, a note on sessions not offered as a fair before, and a Show details technical table.
+  Tables scroll inside their panels; the page never scrolls sideways at 320 px.
 
 ## Themes and interaction
 
@@ -215,6 +223,10 @@ For changes to the components below, keep the matching browser checks meaningful
   output, internal table scroll, AA text contrast for status chips and the Delete button, `44 px` touch actions,
   keyboard row selection and the delete confirm's focus path, an interrupted session, and an export → import → rename →
   keep → delete round trip with invalid-import errors.
+- **Reports Compare (`/reports?menu=compare`):** the same server and widths in both themes: a comparable pair (rows,
+  tiles, drivers and the technical table equal R2, AA contrast for deltas and verdict chips, internal table scroll), a
+  not-comparable pair (every reason, no verdicts), the same session twice, fewer than two sessions, and the Sessions
+  selection becoming the after session.
 
 Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
 screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.

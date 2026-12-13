@@ -86,9 +86,14 @@ export function ReportsApp() {
 
   useEffect(() => {
     if (sessionsState.status === 'ready' && route.session === null && sessions.length > 0) {
-      updateRoute({ session: sessions[0]!.id }, { replace: true });
+      // On Compare the header describes the "after" session, so a shared compare link selects it.
+      const compareAfter =
+        route.menu === 'compare' && route.after !== null && sessions.some((item) => item.id === route.after)
+          ? route.after
+          : null;
+      updateRoute({ session: compareAfter ?? sessions[0]!.id }, { replace: true });
     }
-  }, [sessionsState.status, route.session, sessions, updateRoute]);
+  }, [sessionsState.status, route.session, route.menu, route.after, sessions, updateRoute]);
 
   const activeSessionId = activeSession?.id ?? null;
   const detailKey = activeSessionId ? `${activeSessionId}:${detailReloadCount}` : null;
@@ -235,6 +240,18 @@ export function ReportsApp() {
     [updateRoute],
   );
 
+  const handleChangeComparePair = useCallback(
+    (beforeId: string | null, afterId: string | null) => {
+      updateRoute((prev) => ({
+        ...prev,
+        before: beforeId,
+        after: afterId,
+        session: afterId ?? prev.session,
+      }));
+    },
+    [updateRoute],
+  );
+
   const handleRetryLoad = useCallback(() => {
     setSessionsState((prev) => ({ ...prev, status: 'loading', error: null }));
     setReloadCount((count) => count + 1);
@@ -276,6 +293,7 @@ export function ReportsApp() {
           onOpenCompare={handleOpenCompare}
           onSessionsChanged={handleRefreshOverview}
           onOpenOverview={handleOpenOverview}
+          onChangeComparePair={handleChangeComparePair}
         />
       </ReportsTooltipProvider>
     </ReportsCspProvider>
