@@ -209,8 +209,10 @@ describe('Reports Screens view', () => {
       name: /Time range: Whole session · 10 min/,
     }) as HTMLButtonElement;
     expect(locked.disabled).toBe(true);
-    expect(locked.getAttribute('aria-label')).toContain('Screens always covers the whole session.');
-    expect(locked.title).toBe('Screens always covers the whole session.');
+    expect(locked.getAttribute('aria-label')).toContain('This view always covers the whole session.');
+    expect(locked.title).toBe('This view always covers the whole session.');
+    // The lock reason must not make the locked picker another button named like the Screens menu item.
+    expect(screen.getAllByRole('button', { name: /Screens/ })).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
     const restored = screen.getByRole('button', { name: /Time range: Last 5 min/ }) as HTMLButtonElement;

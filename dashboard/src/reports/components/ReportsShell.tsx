@@ -220,7 +220,7 @@ export function ReportsShell({
             onChange={onTimeRangeChange}
             durationMs={activeSession?.durationMs ?? null}
             disabled={activeSession === null || timeRangeLocked}
-            disabledReason={timeRangeLocked ? 'Screens always covers the whole session.' : undefined}
+            disabledReason={timeRangeLocked ? 'This view always covers the whole session.' : undefined}
           />
 
           <button
