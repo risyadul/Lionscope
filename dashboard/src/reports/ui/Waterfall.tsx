@@ -19,12 +19,27 @@ export interface WaterfallProps {
   summaryNote?: string;
   ariaLabel: string;
   showLegend?: boolean;
+  /**
+   * `timeline` (default) positions are real start times. `aggregate` positions are only a layout of totals,
+   * so assistive text omits start times and hatched work is described as off the waiting path.
+   */
+  timing?: 'timeline' | 'aggregate';
   emptyMessage?: string;
   className?: string;
 }
 
+/** Rounds to the nearest 10 ms, the precision every waterfall number is shown at. */
+export function roundWaterfallMs(ms: number): number {
+  return Math.round(ms / 10) * 10;
+}
+
+/** Seconds with two decimals after 10 ms rounding (`565` → `0.57`), shared by rows, ruler and path sums. */
+export function formatWaterfallSecondsValue(ms: number): string {
+  return (roundWaterfallMs(ms) / 1000).toFixed(2);
+}
+
 function formatSeconds(ms: number): string {
-  return `${(ms / 1000).toFixed(2)} s`;
+  return `${formatWaterfallSecondsValue(ms)} s`;
 }
 
 /**
@@ -38,6 +53,7 @@ export function Waterfall({
   summaryNote,
   ariaLabel,
   showLegend = true,
+  timing = 'timeline',
   emptyMessage = NOT_AVAILABLE_YET,
   className,
 }: WaterfallProps) {
@@ -63,7 +79,7 @@ export function Waterfall({
           </span>
           <span className="r-wf-legend-item">
             <span className="r-wf-swatch r-hatch" aria-hidden="true" />
-            <span>runs at the same time</span>
+            <span>{timing === 'aggregate' ? 'off the waiting path' : 'runs at the same time'}</span>
           </span>
         </div>
       )}
@@ -91,11 +107,18 @@ export function Waterfall({
               : seg.parallel
                 ? 'r-mono r-wf-dur r-wf-dur--parallel'
                 : 'r-mono r-wf-dur';
-            const roleText = seg.parallel
-              ? `runs at the same time, starts at ${formatSeconds(seg.startMs)}`
-              : seg.hot
-                ? `longest step on the waiting path, starts at ${formatSeconds(seg.startMs)}`
-                : `waiting path, starts at ${formatSeconds(seg.startMs)}`;
+            const roleText =
+              timing === 'aggregate'
+                ? seg.parallel
+                  ? 'off the waiting path, not added to the waiting path'
+                  : seg.hot
+                    ? 'longest step on the waiting path'
+                    : 'waiting path'
+                : seg.parallel
+                  ? `runs at the same time, starts at ${formatSeconds(seg.startMs)}`
+                  : seg.hot
+                    ? `longest step on the waiting path, starts at ${formatSeconds(seg.startMs)}`
+                    : `waiting path, starts at ${formatSeconds(seg.startMs)}`;
             const patternId = `${hatchPatternId}-${idx}`;
 
             return (

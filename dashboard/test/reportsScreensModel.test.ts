@@ -142,9 +142,21 @@ describe('Reports selected-screen tiles, waterfall and panels', () => {
     expect(api.meanWaitingMs).toBeCloseTo(1_353.33, 1);
     expect(model.summary).toBe(`Waiting path: 1.35 + 0.40 = 1.75 s`);
     expect(inflate.meanWaitingMs).toBeCloseTo(400);
-    expect(model.summaryNote).toBe('· 0.48 s running at the same time not added');
+    expect(model.summaryNote).toBe('· 0.48 s off the waiting path, not added');
     expect(model.title).toBe('Where the time went · average of 3 visits');
     expect(model.totalMs).toBeCloseTo(api.meanWaitingMs + inflate.meanWaitingMs);
+  });
+
+  it('uses one rounding rule for the Catalog row and its path sum', () => {
+    const catalog = screenOf(CATALOG_KEY);
+    const model = buildScreenWaterfall(catalog)!;
+    expect(catalog.breakdown[0]!.meanWaitingMs).toBe(565);
+    expect(model.segments).toHaveLength(1);
+    expect(model.summary).toBe('Waiting path: 0.57 s');
+    expect(model.totalMs).toBe(565);
+    expect(buildScreensTableRows(analysis).find((row) => row.screenKey === CATALOG_KEY)!.biggestText).toBe(
+      'Database queries, 565 ms per visit',
+    );
   });
 
   it('marks estimated waiting steps and splits R2 claims into MEASURED and SUSPECTED panels', () => {

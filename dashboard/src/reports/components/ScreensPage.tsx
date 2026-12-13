@@ -280,6 +280,7 @@ function SelectedScreen({
               summary={waterfall.summary}
               summaryNote={waterfall.summaryNote}
               ariaLabel={waterfall.ariaLabel}
+              timing="aggregate"
             />
             <p className="r-screen-wf-note">
               Steps are ordered by size. The recording keeps the total time per kind of work, not the order in

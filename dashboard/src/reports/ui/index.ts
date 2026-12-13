@@ -22,7 +22,13 @@ export {
 export { Sparkline, type SparklineBar, type SparklineProps, type SparklineTone } from './Sparkline.tsx';
 export { StatTile, type StatTileProps, type StatTileTone } from './StatTile.tsx';
 export { BarGauge, type BarGaugeItem, type BarGaugeProps } from './BarGauge.tsx';
-export { Waterfall, type WaterfallProps, type WaterfallSegment } from './Waterfall.tsx';
+export {
+  Waterfall,
+  formatWaterfallSecondsValue,
+  roundWaterfallMs,
+  type WaterfallProps,
+  type WaterfallSegment,
+} from './Waterfall.tsx';
 export {
   DataTable,
   REPORTS_TABLE_FEATURES,

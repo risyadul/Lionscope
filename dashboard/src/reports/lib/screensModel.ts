@@ -13,7 +13,14 @@ import {
   type SessionReportAnalysis,
   type VisitTimelinePoint,
 } from '@lionscope/protocol/reports';
-import type { SparklineBar, SparklineTone, StatTileTone, WaterfallSegment } from '../ui/index.ts';
+import {
+  formatWaterfallSecondsValue,
+  roundWaterfallMs,
+  type SparklineBar,
+  type SparklineTone,
+  type StatTileTone,
+  type WaterfallSegment,
+} from '../ui/index.ts';
 import { capSparklineBars, splitFormattedMetric } from './overviewModel.ts';
 
 const MAX_TABLE_SPARKLINE_BARS = 24;
@@ -210,14 +217,6 @@ export interface ScreenWaterfallModel {
   ariaLabel: string;
 }
 
-function roundToCentiseconds(ms: number): number {
-  return Math.round(ms / 10) * 10;
-}
-
-function formatSecondsFixed(ms: number): string {
-  return (ms / 1000).toFixed(2);
-}
-
 /**
  * Lays out R2's average-per-visit breakdown as a waterfall: waiting-path categories back to back in R2 order
  * (largest first), parallel work hatched from 0. The path sum adds the values as shown.
@@ -246,7 +245,7 @@ export function buildScreenWaterfall(screen: ScreenAnalysis): ScreenWaterfallMod
     segments.push({
       id: `parallel:${item.category}`,
       label: item.label,
-      note: 'at the same time, off the waiting path',
+      note: 'off the waiting path',
       startMs: 0,
       durationMs: item.meanParallelMs,
       parallel: true,
@@ -254,18 +253,18 @@ export function buildScreenWaterfall(screen: ScreenAnalysis): ScreenWaterfallMod
     parallelMax = Math.max(parallelMax, item.meanParallelMs);
   }
 
-  const shownWaiting = waiting.map((item) => roundToCentiseconds(item.meanWaitingMs));
+  const shownWaiting = waiting.map((item) => roundWaterfallMs(item.meanWaitingMs));
   const shownSum = shownWaiting.reduce((sum, ms) => sum + ms, 0);
-  const shownParallel = parallel.reduce((sum, item) => sum + roundToCentiseconds(item.meanParallelMs), 0);
+  const shownParallel = parallel.reduce((sum, item) => sum + roundWaterfallMs(item.meanParallelMs), 0);
   const summary =
     waiting.length === 0
       ? 'Waiting path: nothing recorded'
       : waiting.length === 1
-        ? `Waiting path: ${formatSecondsFixed(shownSum)} s`
-        : `Waiting path: ${shownWaiting.map(formatSecondsFixed).join(' + ')} = ${formatSecondsFixed(shownSum)} s`;
+        ? `Waiting path: ${formatWaterfallSecondsValue(shownSum)} s`
+        : `Waiting path: ${shownWaiting.map(formatWaterfallSecondsValue).join(' + ')} = ${formatWaterfallSecondsValue(shownSum)} s`;
   const summaryNote =
     parallel.length > 0
-      ? `· ${formatSecondsFixed(shownParallel)} s running at the same time not added`
+      ? `· ${formatWaterfallSecondsValue(shownParallel)} s off the waiting path, not added`
       : undefined;
 
   const visits = screen.visitCount;

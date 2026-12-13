@@ -323,6 +323,12 @@ test('Screens keeps the selected row in ?screen= across reload and supports the 
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`screen=${encodeURIComponent(CATALOG_KEY)}`));
   await expect(page.getByRole('heading', { level: 2, name: 'Catalog' })).toBeVisible();
+  // Row, ruler and path sum share one rounding rule (565 ms -> 0.57 s).
+  const catalogWaterfall = page.locator('.r-screen-wf');
+  await expect(catalogWaterfall.locator('.r-wf-dur')).toHaveText(['0.57 s']);
+  await expect(catalogWaterfall.locator('.r-wf-ticks span').last()).toHaveText('0.57 s');
+  await expect(catalogWaterfall.getByText('Waiting path: 0.57 s')).toBeVisible();
+  await expect(catalogWaterfall.getByText(/starts at/)).toHaveCount(0);
 
   await page.reload();
   await expect(page.getByRole('heading', { level: 2, name: 'Catalog' })).toBeVisible();
