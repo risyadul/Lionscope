@@ -45,10 +45,12 @@ import type { CollectorIntervals } from './session/profilingSession.ts';
 import type { Permissions } from '@lionscope/protocol';
 import { PermissionSettings } from './permissions.ts';
 import { handlePermissions, PERMISSIONS_PATH } from './http/permissions.ts';
+import { handleReportsHttp, handlesReportsPath } from './http/reports.ts';
 import { handleScreenVisitsHttp, SCREENS_API_PREFIX } from './http/screenVisits.ts';
 import { handlesSystemTracePath, handleSystemTrace } from './http/systemTrace.ts';
 import { SystemTraceService } from './perfetto/systemTraceService.ts';
 import type { SystemTraceServiceOptions } from './perfetto/systemTraceService.ts';
+import { RecordedSessionStore } from './reports/sessionStore.ts';
 
 export interface LionscopeServerOptions {
   savePermissions?: (permissions: Readonly<Permissions>) => Promise<void>;
@@ -64,6 +66,8 @@ export interface LionscopeServerOptions {
   maxStoredSessions?: number;
   /** Override store byte limit for automatic recording (tests). */
   maxStoreBytes?: number;
+  /** Override request body read timeout for `/api/reports` routes (tests). */
+  reportsBodyTimeoutMs?: number;
   /** Private CLI lifecycle control; absent on foreground and MCP-owned servers. */
   daemon?: DaemonControl;
   /** 0 picks a free port (tests). */
@@ -103,6 +107,7 @@ export interface LionscopeServer {
   readonly permissions: PermissionSettings;
   readonly recorderSettings: RecorderSettings;
   readonly sessionRecorder: SessionRecorder;
+  readonly sessionStore: RecordedSessionStore;
   listen(): Promise<AddressInfo>;
   close(): Promise<void>;
   readonly address: AddressInfo | null;
@@ -208,6 +213,12 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     onNotice: (notice) => {
       gateway?.broadcast({ type: 'error', code: notice.code, message: notice.message });
     },
+  });
+  const sessionStore = new RecordedSessionStore({
+    dir: sessionRecorder.dir,
+    activeSessionId: () => sessionRecorder.status().activeSessionId,
+    ...(options.maxStoredSessions !== undefined ? { maxStoredSessions: options.maxStoredSessions } : {}),
+    ...(options.maxStoreBytes !== undefined ? { maxStoreBytes: options.maxStoreBytes } : {}),
   });
   const recorderSettings = new RecorderSettings(
     { enabled: initialRecordSessions },
@@ -508,6 +519,18 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       await agentHttp.handle(req, res, pathname);
       return;
     }
+    if (handlesReportsPath(pathname)) {
+      await handleReportsHttp(req, res, pathname, {
+        port: address?.port ?? 0,
+        allowedOrigins: () => allowedOrigins,
+        store: sessionStore,
+        recorderStatus: () => sessionRecorder.status(),
+        ...(options.reportsBodyTimeoutMs !== undefined
+          ? { bodyTimeoutMs: options.reportsBodyTimeoutMs }
+          : {}),
+      });
+      return;
+    }
     if (pathname.startsWith(SCREENS_API_PREFIX)) {
       handleScreenVisitsHttp(req, res, pathname, {
         port: address?.port ?? 0,
@@ -582,6 +605,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     permissions,
     recorderSettings,
     sessionRecorder,
+    sessionStore,
     manager,
     emulators,
     systemTrace,
