@@ -2,7 +2,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
 import { fakeApi, mutations } from './reportsFakeApi.ts';
-import { AFTER_ID, BEFORE_ID, CUT_ID, PHONE_ID, buildAfterSession } from './reportsSessionsFixtures.ts';
+import {
+  AFTER_ID,
+  BEFORE_ID,
+  CUT_ID,
+  PHONE_ID,
+  buildAfterSession,
+  buildComparableTrio,
+} from './reportsSessionsFixtures.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
 
@@ -136,5 +143,29 @@ describe('Reports Compare view', () => {
     expect(screen.getByRole('combobox', { name: 'Recorded session' }).textContent).toContain(
       'Lantern stopped early',
     );
+  });
+
+  it('deleting the compared after session never leaves one session on both sides (fix round 2, finding 1)', async () => {
+    fakeApi({ recordings: buildComparableTrio() });
+    openCompare(`&before=${BEFORE_ID}&after=${AFTER_ID}`);
+    await screen.findByRole('region', { name: 'Per-screen comparison' });
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
+    await screen.findByRole('heading', { level: 2, name: 'Lantern route check again' });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete session' }));
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('session')).toBe(BEFORE_ID));
+    const params = new URLSearchParams(window.location.search);
+    expect([params.get('before'), params.get('after')]).toEqual([null, null]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    await screen.findByRole('region', { name: 'Per-screen comparison' });
+    expect(screen.queryByRole('heading', { name: 'Pick two different sessions' })).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'After session' }).textContent).toContain(
+      'Lantern route check',
+    );
+    expect(screen.getByRole('combobox', { name: 'Before session' }).textContent).toContain(
+      'Lantern first run',
+    );
+    expect(new URLSearchParams(window.location.search).get('before')).not.toBe(BEFORE_ID);
   });
 });

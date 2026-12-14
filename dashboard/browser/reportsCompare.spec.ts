@@ -7,6 +7,7 @@ import {
   buildAfterSession,
   buildAllSessions,
   buildBeforeSession,
+  buildComparableTrio,
   buildPhoneSession,
 } from '../test/reportsSessionsFixtures.ts';
 import {
@@ -218,4 +219,34 @@ test('the header, Export and the pair follow one after session, also across relo
   );
   expect(await exportedSessionId(page)).toBe(AFTER_ID);
   await assertNoHorizontalOverflow(page);
+});
+
+test('deleting the compared after session falls back to a real pair, also after reload (fix round 2, finding 1)', async ({
+  page,
+}) => {
+  const server = await startReportsServer(distDir, buildComparableTrio());
+  try {
+    await page.goto(url(server, `menu=compare&before=${BEFORE_ID}&after=${AFTER_ID}`));
+    await expect(page.getByText('Same recording conditions')).toBeVisible();
+    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 2, name: 'Lantern route check again' })).toBeVisible();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await page.getByRole('button', { name: 'Delete session' }).click();
+    await expect(page.getByText('Deleted "Lantern route check again".')).toBeFocused();
+    await expect(page).toHaveURL(new RegExp(`session=${BEFORE_ID}`));
+    expect(new URL(page.url()).searchParams.get('before')).toBeNull();
+
+    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Per-screen comparison' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Pick two different sessions' })).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'After session' })).toContainText('Lantern route check');
+    await expect(page.getByRole('combobox', { name: 'Before session' })).toContainText('Lantern first run');
+
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'Per-screen comparison' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Pick two different sessions' })).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'Before session' })).toContainText('Lantern first run');
+  } finally {
+    await server.close();
+  }
 });

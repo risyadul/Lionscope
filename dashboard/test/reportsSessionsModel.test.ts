@@ -171,3 +171,31 @@ describe('Deleting a session (review finding 2)', () => {
     expect(routeAfterDelete(route, BEFORE_ID, PHONE_ID)).toMatchObject({ session: PHONE_ID, before: null });
   });
 });
+
+describe('Deleting the compared after session (fix round 2, finding 1)', () => {
+  it('drops a before that would equal the fallback after, so one session never sits on both sides', () => {
+    const route = { menu: 'sessions', session: AFTER_ID, before: BEFORE_ID, after: AFTER_ID };
+    expect(routeAfterDelete(route, AFTER_ID, BEFORE_ID)).toEqual({
+      menu: 'sessions',
+      session: BEFORE_ID,
+      before: null,
+      after: null,
+    });
+    // Without a stored after, Compare falls back to the selected session the same way.
+    const implicit = { menu: 'compare', session: AFTER_ID, before: BEFORE_ID, after: null };
+    expect(routeAfterDelete(implicit, AFTER_ID, BEFORE_ID)).toMatchObject({
+      session: BEFORE_ID,
+      before: null,
+    });
+  });
+
+  it('keeps a before that differs from the fallback and an explicit same pair the user chose', () => {
+    const route = { menu: 'compare', session: AFTER_ID, before: CUT_ID, after: AFTER_ID };
+    expect(routeAfterDelete(route, AFTER_ID, BEFORE_ID)).toMatchObject({
+      session: BEFORE_ID,
+      before: CUT_ID,
+    });
+    const same = { menu: 'compare', session: CUT_ID, before: CUT_ID, after: CUT_ID };
+    expect(routeAfterDelete(same, PHONE_ID, PHONE_ID)).toMatchObject({ before: CUT_ID, after: CUT_ID });
+  });
+});

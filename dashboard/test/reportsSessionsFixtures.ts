@@ -31,6 +31,7 @@ export const BEFORE_ID = 'ses_lantern_before';
 export const AFTER_ID = 'ses_lantern_after';
 export const PHONE_ID = 'ses_lantern_phone';
 export const CUT_ID = 'ses_lantern_cut';
+export const EARLY_ID = 'ses_lantern_early';
 
 const DAY_MS = 86_400_000;
 const BASE_STARTED_AT = 1_765_400_000_000;
@@ -250,6 +251,26 @@ export function buildCutSession(): RecordedSessionV1 {
     }),
     [...series(HOME_KEY, 'Home', 10_000, [610, 630], () => inflateOnly(200))],
   );
+}
+
+/** A third complete recording on the same emulator, comparable with BEFORE and AFTER and older than both. */
+export function buildEarlySession(): RecordedSessionV1 {
+  const source = buildBeforeSession();
+  return {
+    ...source,
+    header: {
+      ...source.header,
+      id: EARLY_ID,
+      title: 'Lantern first run',
+      startedAt: BASE_STARTED_AT - 2 * DAY_MS,
+      endedAt: BASE_STARTED_AT - 2 * DAY_MS + 600_000,
+    },
+  };
+}
+
+/** Three complete, mutually comparable recordings, newest first: AFTER, BEFORE, EARLY. */
+export function buildComparableTrio(): RecordedSessionV1[] {
+  return [buildAfterSession(), buildBeforeSession(), buildEarlySession()];
 }
 
 /** All four fixture sessions, newest first as the server lists them. */

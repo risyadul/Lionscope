@@ -146,7 +146,9 @@ because navigation, the emulator and a row editor are visible together.
   Keep/Unkeep with `aria-pressed`, Rename, Export, Delete). Delete opens an in-page `alertdialog` with focus on
   Cancel; Escape or Cancel closes it and returns focus to Delete, and after a delete focus moves to the outcome notice.
   A confirmed delete leaves the listing at once and selects the next session, or clears `?session=` (and a matching
-  `before`/`after`) and shows the no-sessions state when it was the last one.
+  `before`/`after`) and shows the no-sessions state when it was the last one. When the delete makes Compare fall back
+  to another after session, a `before` equal to it is dropped so the default before applies instead of one session on
+  both sides; a same-session pair the user picked still shows "Pick two different sessions".
   Rename is an inline labelled field; Escape returns focus to Rename. The session still recording keeps
   Keep/Rename/Delete `aria-disabled` with a visible reason. `r-ctl--danger` reuses the verified `--r-chip-slow-*`
   pair. Import is a visible button driving a hidden file input; every refusal is a `role="alert"` sentence. Action
