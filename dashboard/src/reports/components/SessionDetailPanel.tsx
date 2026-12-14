@@ -38,10 +38,9 @@ export interface SessionDetailPanelProps {
     data: ReportsSessionDetailResponse | null;
     error: string | null;
   };
-  onSelectSession: (sessionId: string) => void;
-  onClearSession: () => void;
   onSessionsChanged: () => void;
-  onDeleted: (title: string) => void;
+  /** Called after the server confirmed the delete; the page updates the listing and the selection. */
+  onDeleted: (sessionId: string, title: string) => void;
   onRetryDetail: () => void;
   onOpenOverview: (sessionId: string) => void;
   onOpenScreen: (screenKey: string) => void;
@@ -55,20 +54,11 @@ const PENDING_LABELS: Readonly<Record<SessionActionKind, string>> = {
   export: 'Exporting…',
 };
 
-/** The session to select after deleting `id`: the next one in list order, else the previous, else none. */
-function neighbourAfterDelete(sessions: readonly ReportsSessionListItem[], id: string): string | null {
-  const index = sessions.findIndex((item) => item.id === id);
-  const next = sessions[index + 1] ?? sessions[index - 1] ?? null;
-  return next && next.id !== id ? next.id : null;
-}
-
 /** Selected-session panel: headline, tiles, slowest screens, actions (keep, rename, export, delete) and details. */
 export function SessionDetailPanel({
   session,
   sessions,
   detailState,
-  onSelectSession,
-  onClearSession,
   onSessionsChanged,
   onDeleted,
   onRetryDetail,
@@ -160,11 +150,7 @@ export function SessionDetailPanel({
     dispatch({ type: 'start', sessionId: session.id, action: 'delete' });
     try {
       await deleteReportsSession(session.id);
-      onDeleted(session.title);
-      const next = neighbourAfterDelete(sessions, session.id);
-      if (next) onSelectSession(next);
-      else onClearSession();
-      onSessionsChanged();
+      onDeleted(session.id, session.title);
     } catch (error) {
       dispatch({ type: 'failed', sessionId: session.id, text: describeActionError('delete', error) });
       if (error instanceof ReportsMutationError && (error.status === 404 || error.status === 409)) {

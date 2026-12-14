@@ -92,6 +92,7 @@ export interface ReportsShellProps {
   onSelectScreen: (screenKey: string) => void;
   onOpenCompare: (beforeId: string, afterId: string) => void;
   onSessionsChanged: () => void;
+  onSessionDeleted: (sessionId: string) => void;
   onOpenOverview: (sessionId: string) => void;
   onChangeComparePair: (beforeId: string | null, afterId: string | null) => void;
 }
@@ -145,6 +146,7 @@ export function ReportsShell({
   onSelectScreen,
   onOpenCompare,
   onSessionsChanged,
+  onSessionDeleted,
   onOpenOverview,
   onChangeComparePair,
 }: ReportsShellProps) {
@@ -384,8 +386,8 @@ export function ReportsShell({
                   activeSession={activeSession}
                   detailState={sessionDetailState}
                   onSelectSession={onSelectSession}
-                  onClearSession={onClearSession ?? (() => undefined)}
                   onSessionsChanged={onSessionsChanged}
+                  onSessionDeleted={onSessionDeleted}
                   onRetryDetail={onRetryDetail}
                   onOpenOverview={onOpenOverview}
                   onOpenScreen={(screenKey) => onOpenScreen(screenKey)}

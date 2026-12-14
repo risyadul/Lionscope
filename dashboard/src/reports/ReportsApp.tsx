@@ -15,6 +15,7 @@ import {
   routeForSelectedSession,
 } from './lib/compareModel.ts';
 import { findPreviousComparableSession } from './lib/overviewModel.ts';
+import { listingWithoutSession, neighbourAfterDelete, routeAfterDelete } from './lib/sessionsModel.ts';
 import { useReportsTheme } from './lib/theme.ts';
 import { useReportsUrlState, type ReportsMenu } from './lib/urlState.ts';
 import { ReportsCspProvider, ReportsTooltipProvider, type TimeRangePreset } from './ui/index.ts';
@@ -264,6 +265,19 @@ export function ReportsApp() {
     [updateRoute],
   );
 
+  const handleSessionDeleted = useCallback(
+    (sessionId: string) => {
+      const nextId = neighbourAfterDelete(sessions, sessionId);
+      setSessionsState((prev) =>
+        prev.data ? { ...prev, data: listingWithoutSession(prev.data, sessionId) } : prev,
+      );
+      updateRoute((prev) => routeAfterDelete(prev, sessionId, nextId));
+      setReloadCount((count) => count + 1);
+      setDetailReloadCount((count) => count + 1);
+    },
+    [sessions, updateRoute],
+  );
+
   const handleRetryLoad = useCallback(() => {
     setSessionsState((prev) => ({ ...prev, status: 'loading', error: null }));
     setReloadCount((count) => count + 1);
@@ -305,6 +319,7 @@ export function ReportsApp() {
           onSelectScreen={handleSelectScreen}
           onOpenCompare={handleOpenCompare}
           onSessionsChanged={handleRefreshOverview}
+          onSessionDeleted={handleSessionDeleted}
           onOpenOverview={handleOpenOverview}
           onChangeComparePair={handleChangeComparePair}
         />

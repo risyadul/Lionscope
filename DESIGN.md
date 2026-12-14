@@ -145,6 +145,8 @@ because navigation, the emulator and a row editor are visible together.
   a `BarGauge` linking to Screens, and an action row (Open its overview, Compare with the previous comparable session,
   Keep/Unkeep with `aria-pressed`, Rename, Export, Delete). Delete opens an in-page `alertdialog` with focus on
   Cancel; Escape or Cancel closes it and returns focus to Delete, and after a delete focus moves to the outcome notice.
+  A confirmed delete leaves the listing at once and selects the next session, or clears `?session=` (and a matching
+  `before`/`after`) and shows the no-sessions state when it was the last one.
   Rename is an inline labelled field; Escape returns focus to Rename. The session still recording keeps
   Keep/Rename/Delete `aria-disabled` with a visible reason. `r-ctl--danger` reuses the verified `--r-chip-slow-*`
   pair. Import is a visible button driving a hidden file input; every refusal is a `role="alert"` sentence. Action
@@ -225,7 +227,8 @@ For changes to the components below, keep the matching browser checks meaningful
   `CONTENT_SECURITY_POLICY` at 320, 430, 768, and 1440 px in light and dark themes: table values and headline equal R2
   output, internal table scroll, AA text contrast for status chips and the Delete button, `44 px` touch actions,
   keyboard row selection and the delete confirm's focus path, an interrupted session, and an export → import → rename →
-  keep → delete round trip with invalid-import errors.
+  keep → delete round trip with invalid-import errors, and deleting the last session (empty state, no `?session=`,
+  also after reload).
 - **Reports Compare (`/reports?menu=compare`):** the same server and widths in both themes: a comparable pair (rows,
   tiles, drivers and the technical table equal R2, AA contrast for deltas and verdict chips, internal table scroll), a
   not-comparable pair (every reason, no verdicts), the same session twice, fewer than two sessions, the Sessions

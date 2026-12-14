@@ -200,3 +200,27 @@ test('export, import, rename, keep and delete round-trip through the real store'
     await server.close();
   }
 });
+
+test('deleting the last session clears the selection and shows the empty state (review finding 2)', async ({
+  page,
+}) => {
+  const server = await startReportsServer(distDir, [buildAfterSession()]);
+  try {
+    await page.goto(url(server, `menu=sessions&session=${AFTER_ID}`));
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await page.getByRole('button', { name: 'Delete session' }).click();
+    await expect(page.getByText('Deleted "Lantern route check again".')).toBeFocused();
+    await expect(page.getByText(/^No recorded sessions yet\./)).toBeVisible();
+    await expect(page.getByText('Session not found')).toHaveCount(0);
+    await expect(page.getByText(/^0 recordings/)).toBeVisible();
+    expect(new URL(page.url()).searchParams.get('session')).toBeNull();
+    await assertNoHorizontalOverflow(page);
+
+    await page.reload();
+    await expect(page.getByText(/^No recorded sessions yet\./)).toBeVisible();
+    await expect(page.getByText('Session not found')).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.get('session')).toBeNull();
+  } finally {
+    await server.close();
+  }
+});

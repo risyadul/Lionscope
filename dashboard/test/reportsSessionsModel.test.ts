@@ -8,6 +8,9 @@ import {
   buildStoreUsage,
   buildTopSlowest,
   formatSessionDuration,
+  listingWithoutSession,
+  neighbourAfterDelete,
+  routeAfterDelete,
   validateSessionTitle,
 } from '../src/reports/lib/sessionsModel.ts';
 import {
@@ -142,5 +145,29 @@ describe('Formatting and validation', () => {
       error: 'Use at most 120 characters.',
     });
     expect(validateSessionTitle('x'.repeat(120)).ok).toBe(true);
+  });
+});
+
+describe('Deleting a session (review finding 2)', () => {
+  it('removes it from the listing at once and picks its neighbour, or nothing for the last one', () => {
+    const listing = toListing(items);
+    const without = listingWithoutSession(listing, AFTER_ID);
+    expect(without.sessions.map((item) => item.id)).toEqual([PHONE_ID, BEFORE_ID, CUT_ID]);
+    expect(without.totalBytes).toBe(listing.totalBytes - after.sizeBytes);
+    expect(listingWithoutSession(listing, 'ses_gone')).toBe(listing);
+    expect(neighbourAfterDelete(items, AFTER_ID)).toBe(BEFORE_ID);
+    expect(neighbourAfterDelete(items, CUT_ID)).toBe(BEFORE_ID);
+    expect(neighbourAfterDelete([after], AFTER_ID)).toBeNull();
+  });
+
+  it('forgets the deleted id in session, before and after', () => {
+    const route = { menu: 'compare', session: AFTER_ID, before: BEFORE_ID, after: AFTER_ID };
+    expect(routeAfterDelete(route, AFTER_ID, null)).toEqual({
+      menu: 'compare',
+      session: null,
+      before: BEFORE_ID,
+      after: null,
+    });
+    expect(routeAfterDelete(route, BEFORE_ID, PHONE_ID)).toMatchObject({ session: PHONE_ID, before: null });
   });
 });

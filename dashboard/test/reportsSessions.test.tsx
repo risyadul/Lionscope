@@ -3,7 +3,7 @@ import { analyzeRecordedSession } from '@lionscope/protocol/reports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
 import { fakeApi, mutations } from './reportsFakeApi.ts';
-import { AFTER_ID, BEFORE_ID, buildAllSessions } from './reportsSessionsFixtures.ts';
+import { AFTER_ID, BEFORE_ID, buildAfterSession, buildAllSessions } from './reportsSessionsFixtures.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
 
@@ -161,5 +161,23 @@ describe('Reports Sessions view', () => {
     });
     expect(await screen.findByText('Imported "Shared run" as a new session.')).toBeTruthy();
     await waitFor(() => expect(window.location.search).toContain('session=ses_imported'));
+  });
+
+  it('deleting the last session clears ?session= and shows the empty state (review finding 2)', async () => {
+    fakeApi({ recordings: [buildAfterSession()] });
+    await openSessions();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete session' }));
+    expect(await screen.findByText(/^No recorded sessions yet\./)).toBeTruthy();
+    await screen.findByText('Deleted "Lantern route check again".');
+    expect(new URLSearchParams(window.location.search).get('session')).toBeNull();
+    expect(screen.queryByText('Session not found')).toBeNull();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Lantern route check again' })).toBeNull();
+
+    cleanup();
+    render(<ReportsApp />);
+    expect(await screen.findByText(/^No recorded sessions yet\./)).toBeTruthy();
+    expect(new URLSearchParams(window.location.search).get('session')).toBeNull();
+    expect(screen.queryByText('Session not found')).toBeNull();
   });
 });

@@ -88,8 +88,9 @@ export interface SessionsPageProps {
     error: string | null;
   };
   onSelectSession: (sessionId: string) => void;
-  onClearSession: () => void;
   onSessionsChanged: () => void;
+  /** Removes a confirmed-deleted session from the listing and moves the selection to its neighbour. */
+  onSessionDeleted: (sessionId: string) => void;
   onRetryDetail: () => void;
   onOpenOverview: (sessionId: string) => void;
   onOpenScreen: (screenKey: string) => void;
@@ -102,8 +103,8 @@ export function SessionsPage({
   activeSession,
   detailState,
   onSelectSession,
-  onClearSession,
   onSessionsChanged,
+  onSessionDeleted,
   onRetryDetail,
   onOpenOverview,
   onOpenScreen,
@@ -190,10 +191,11 @@ export function SessionsPage({
           session={activeSession}
           sessions={sessions}
           detailState={detailState}
-          onSelectSession={onSelectSession}
-          onClearSession={onClearSession}
           onSessionsChanged={onSessionsChanged}
-          onDeleted={(title) => setDeletedNotice(`Deleted "${title}".`)}
+          onDeleted={(sessionId, title) => {
+            setDeletedNotice(`Deleted "${title}".`);
+            onSessionDeleted(sessionId);
+          }}
           onRetryDetail={onRetryDetail}
           onOpenOverview={onOpenOverview}
           onOpenScreen={onOpenScreen}

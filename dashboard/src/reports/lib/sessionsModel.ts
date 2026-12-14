@@ -387,3 +387,39 @@ export function validateSessionTitle(raw: string): TitleValidation {
   }
   return { ok: true, title };
 }
+
+/** The session to select after deleting `id`: the next one in list order, else the previous, else none. */
+export function neighbourAfterDelete(sessions: readonly ReportsSessionListItem[], id: string): string | null {
+  const index = sessions.findIndex((item) => item.id === id);
+  if (index < 0) return sessions[0]?.id ?? null;
+  return (sessions[index + 1] ?? sessions[index - 1] ?? null)?.id ?? null;
+}
+
+/**
+ * The listing as it is after a confirmed delete, applied at once so nothing can auto-select the deleted
+ * session while the refreshed listing is on its way.
+ */
+export function listingWithoutSession(
+  listing: ReportsSessionListResponse,
+  id: string,
+): ReportsSessionListResponse {
+  const removed = listing.sessions.find((item) => item.id === id);
+  if (!removed) return listing;
+  return {
+    ...listing,
+    sessions: listing.sessions.filter((item) => item.id !== id),
+    totalBytes: Math.max(0, listing.totalBytes - removed.sizeBytes),
+  };
+}
+
+/** Route after a confirmed delete: select the neighbour (or nothing) and forget the deleted id everywhere. */
+export function routeAfterDelete<
+  T extends { session: string | null; before: string | null; after: string | null },
+>(prev: T, deletedId: string, nextId: string | null): T {
+  return {
+    ...prev,
+    session: nextId,
+    before: prev.before === deletedId ? null : prev.before,
+    after: prev.after === deletedId ? null : prev.after,
+  };
+}
