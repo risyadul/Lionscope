@@ -944,6 +944,24 @@ describe('privacy redaction helpers', () => {
       redactDbLabel("SELECT * FROM items WHERE link = 'https://example.test/users/424242?name=q#frag'", true),
     ).toEqual({ label: "SELECT * FROM items WHERE link = 'example.test/users/{id}'", hidden: false });
 
+    // Only URLs with a scheme count in SQL: placeholders, assignments and division stay as written, and a quoted URL
+    // right after an operator is cut out of the SQL around it before it is templated.
+    for (const sql of [
+      'SELECT * FROM items WHERE id=?1',
+      'UPDATE t SET a=?,b=? WHERE id=?',
+      'SELECT price/100 FROM items',
+      'SELECT * FROM items WHERE name=:name AND total=a/b',
+    ]) {
+      expect(redactDbLabel(sql, true)).toEqual({ label: sql, hidden: false });
+    }
+    expect(
+      redactDbLabel("SELECT * FROM items WHERE link='https://user:pw@example.com/a/123?x=1#f'", true),
+    ).toEqual({ label: "SELECT * FROM items WHERE link='example.com/a/{id}'", hidden: false });
+    // Credential masking still applies to the rest of the SQL.
+    expect(redactDbLabel('SELECT * FROM t WHERE api_key=abc123', true).label).toBe(
+      'SELECT * FROM t WHERE api_key=‹redacted›',
+    );
+
     expect(
       redactSpanName('image', 'load https://cdn.example.com/u/123456/avatar.jpg?sig=secret', {
         storageReadAllowed: false,

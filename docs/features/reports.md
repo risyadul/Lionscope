@@ -96,7 +96,9 @@ it is written, and again on import:
   `Basic …` or `Token …` credentials become `‹redacted›`.
 - With the Storage read permission off, database span labels and anything shaped like SQL read
   `[hidden: storage read disabled]`. With it on, database labels are kept, with the URL and credential filters
-  above applied to them like to any other label.
+  above applied to them like to any other label. In SQL only an address with a scheme (`https://…`) counts as a
+  URL, and it ends at a quote or a space, so placeholders (`?`, `?1`, `:name`), assignments, commas and division
+  stay as written.
 
 The session's own text gets a lighter filter. The title, app version name, SDK version and device model only have
 sensitive `name=value` values and credentials masked: a URL in them keeps its path, its other query values and its

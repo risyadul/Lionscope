@@ -293,8 +293,21 @@ export function redactApiSpanName(name: string, maxChars: number = MAX_SESSION_L
 }
 
 /**
- * Masks a `db` span label when `storageReadAllowed` is false; otherwise templates URL-like tokens (as in every other
- * label: Storage read only decides SQL masking) and redacts free-text credentials before truncating safely.
+ * A URL inside SQL text: a real `scheme://` and everything after it up to whitespace or a quote. SQL has no bare URLs,
+ * so one sits in a string literal (or a comment) and ends at its quote or a space, while `?` / `?1` placeholders,
+ * `:name` parameters, assignments, commas and division never count as URLs (the generic label detector would read
+ * them as queries and paths).
+ */
+const SQL_URL = /[a-z][a-z0-9+.-]*:\/\/[^\s'"`]+/gi;
+
+function redactSqlUrls(sql: string): string {
+  return sql.replace(SQL_URL, (url) => redactUrlToTemplate(url, Number.MAX_SAFE_INTEGER));
+}
+
+/**
+ * Masks a `db` span label when `storageReadAllowed` is false; otherwise templates the URLs in it (as in every other
+ * label: Storage read only decides SQL masking, and SQL-aware boundaries keep the query itself intact) and redacts
+ * free-text credentials before truncating safely.
  */
 export function redactDbLabel(
   label: string,
@@ -306,7 +319,7 @@ export function redactDbLabel(
   }
   const cleaned = label.replace(CONTROL_OR_FORMAT_GLOBAL, ' ').replace(/\s+/g, ' ').trim();
   return {
-    label: safeTruncate(redactFreeText(redactEmbeddedUrlTokens(cleaned)), maxChars),
+    label: safeTruncate(redactFreeText(redactSqlUrls(cleaned)), maxChars),
     hidden: false,
   };
 }
