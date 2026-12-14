@@ -38,7 +38,10 @@ All notable changes to Lionscope are documented here. The format is based on
     user time lost; every claim labelled `MEASURED` (from a measurement: measured causal spans on the waiting path,
     or a slow start's TTID) or `SUSPECTED` with what would confirm it; comparability with every "Not comparable" reason; and per-screen comparison with "No real
     change" below `max(100 ms, 10 %)` and "Not enough data" with 1 or 2 timed visits on a side (mismatch rules and deadbands
-    ported from closed PR `#142`).
+    ported from closed PR `#142`). One app launch is one startup: the recorder writes one row per launch (the SDK
+    row when the SDK reports it, else adb's, with `am start` folded into `Displayed`), analysis counts sessions
+    recorded with raw duplicates the same way, each launch type's medians come from one source, and Compare's app
+    start uses the same 3-launch and `max(100 ms, 10 %)` rules.
   - **Store and API** (`#152`): loopback `/api/reports/*` (list, read with analysis, visit detail, rename, keep,
     delete, export, import) behind the dashboard's Host/Origin checks, an `X-Lionscope-Report: 1` mutation header,
     streaming `8 MiB` / `64 KiB` body caps and `10 s` body timeouts (store, header and import validator ported from

@@ -5,6 +5,7 @@ import type {
   DetailVisitSlot,
   RecordedDetailRecord,
   RecordedSessionHeader,
+  StartupLaunchObservation,
   TruncationReason,
 } from '@lionscope/protocol/reports';
 import type { AppStartups } from '../store/appStartups.ts';
@@ -71,8 +72,13 @@ export interface SessionRecorderOptions {
   bucketIntervalMs?: number;
   /** Set to false in deterministic fast-forward unit/benchmark tests without timer overhead. */
   useBucketTimer?: boolean;
-  /** Coalescing delay (ms) before persisting an incomplete startup run (default 1500; 0 writes at once). */
+  /** Coalescing delay (ms) before persisting an incomplete SDK startup run (default 1500; 0 writes at once). */
   startupSettleMs?: number;
+  /**
+   * Delay (ms) before persisting an ADB startup run, so the SDK run of the same launch can replace it
+   * (default 5000; 0 writes at once). One app launch is written once either way.
+   */
+  adbStartupSettleMs?: number;
   /** Grace window (ms) after visit close during which visit record building waits so trailing spans from the SDK's next flush can attach before the visit record is written; flushed immediately on `flush()` or session stop (default 2000). */
   lateSpanGraceMs?: number;
   /** Maximum per-visit span buckets held in memory while open/in-grace (default 32). */
@@ -133,6 +139,8 @@ export interface ActiveRecording extends DiskSessionTarget {
   readonly settledVisitIds: Set<number>;
   readonly recordedStartupIds: Set<number>;
   readonly pendingStartups: Map<number, { run: AppStartupRun; timer: ReturnType<typeof setTimeout> | null }>;
+  /** App launches already written (one startup row per launch; see `selectStartupsToWrite`). */
+  readonly writtenStartupLaunches: StartupLaunchObservation[];
   readonly detailTrackers: Map<string, ScreenDetailTracker>;
   readonly latestDetailByVisitId: Map<number, TrackedDetailVisit>;
   readonly emittedTruncationReasons: Set<TruncationReason>;
@@ -198,6 +206,7 @@ export function createActiveRecordingState(params: {
     settledVisitIds: new Set(),
     recordedStartupIds: new Set(),
     pendingStartups: new Map(),
+    writtenStartupLaunches: [],
     detailTrackers: new Map(),
     latestDetailByVisitId: new Map(),
     emittedTruncationReasons: new Set(),

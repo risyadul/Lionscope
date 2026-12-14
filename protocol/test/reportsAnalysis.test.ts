@@ -22,6 +22,8 @@ import {
   computePercentile,
   computeTimingDistribution,
   detectLateFrameClusters,
+  groupStartupLaunches,
+  isSameLaunch,
   isWithinTimeToReadyDeadband,
   LATE_FRAMES_OK_MAX_PERCENT,
   LATE_FRAMES_SLOW_THRESHOLD_PERCENT,
@@ -34,6 +36,7 @@ import {
   parseRecordedSessionJsonl,
   RECORDED_SESSION_SCHEMA_VERSION,
   REPORT_THRESHOLDS,
+  SAME_LAUNCH_TOLERANCE_MS,
   type RecordedBucketRecord,
   type RecordedSessionHeader,
   type RecordedSessionV1,
@@ -1514,5 +1517,133 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
     expect(clusteredMidPct.tiles.lateFrames.latePercent).toBe(6);
     expect(clusteredMidPct.tiles.lateFrames.status).toBe('a_bit_slow');
     expect(clusteredMidPct.tiles.lateFrames.statusLabel).toBe('A bit slow');
+  });
+});
+
+describe('Reports one app launch = one startup', () => {
+  /** One device launch as the recorder stored it before the fix: AM + Displayed (ADB) rows plus the SDK row. */
+  function rawLaunch(
+    atMs: number,
+    adbTtidMs: number,
+    sdkTtidMs: number,
+    launchType: RecordedStartupRecord['launchType'] = 'cold',
+  ): RecordedStartupRecord[] {
+    return [
+      makeStartup(atMs, { launchType, source: 'adb', ttidMs: adbTtidMs, ttfdMs: null, phases: [] }),
+      makeStartup(atMs + 8, { launchType, source: 'adb', ttidMs: adbTtidMs, ttfdMs: null, phases: [] }),
+      makeStartup(atMs + 160, { launchType, source: 'sdk', ttidMs: sdkTtidMs, ttfdMs: null }),
+    ];
+  }
+
+  it('groups observations whose start-to-first-frame intervals overlap, within a small tolerance', () => {
+    const cold = makeStartup(1_000, { ttidMs: 1_000 }); // 1000..2000
+    const justAfter = makeStartup(2_000 + SAME_LAUNCH_TOLERANCE_MS, { launchType: 'hot', ttidMs: 100 });
+    const later = makeStartup(2_001 + SAME_LAUNCH_TOLERANCE_MS, { launchType: 'hot', ttidMs: 100 });
+    expect(isSameLaunch(cold, justAfter)).toBe(true);
+    expect(isSameLaunch(cold, later)).toBe(false);
+    expect(groupStartupLaunches([later, cold]).map((g) => g.length)).toEqual([1, 1]);
+  });
+
+  it('counts each launch once, preferring the SDK row, in sessions recorded with raw duplicates', () => {
+    const analysis = analyzeStartups([
+      ...rawLaunch(842, 1_310, 1_107),
+      ...rawLaunch(30_000, 1_290, 1_090),
+      ...rawLaunch(60_000, 1_330, 1_120),
+      // A warm launch seen by ADB and the SDK.
+      makeStartup(90_000, { launchType: 'warm', source: 'adb', ttidMs: 420, ttfdMs: null, phases: [] }),
+      makeStartup(90_050, { launchType: 'warm', source: 'sdk', ttidMs: 380, ttfdMs: null }),
+    ]);
+
+    expect(analysis.totalCount).toBe(4);
+    expect(analysis.runs.map((run) => run.source)).toEqual(['sdk', 'sdk', 'sdk', 'sdk']);
+    expect(analysis.byType.cold.count).toBe(3);
+    expect(analysis.byType.cold.measuredTtidCount).toBe(3);
+    expect(analysis.byType.cold.medianTtidMs).toBe(1_107);
+    expect(analysis.byType.warm.count).toBe(1);
+    expect(analysis.byType.warm.medianTtidMs).toBe(380);
+  });
+
+  it('keeps one ADB row per launch when there is no SDK row, and never merges separate launches', () => {
+    const analysis = analyzeStartups([
+      makeStartup(842, { source: 'adb', ttidMs: 1_310, ttfdMs: null, phases: [] }),
+      makeStartup(850, { source: 'adb', ttidMs: 1_310, ttfdMs: null, phases: [] }),
+      makeStartup(5_000, { launchType: 'hot', source: 'adb', ttidMs: 120, ttfdMs: null, phases: [] }),
+    ]);
+    expect(analysis.totalCount).toBe(2);
+    expect(analysis.byType.cold.count).toBe(1);
+    expect(analysis.byType.cold.medianTtidMs).toBe(1_310);
+    expect(analysis.byType.hot.count).toBe(1);
+  });
+
+  it('never mixes ADB and SDK clocks within one launch type median', () => {
+    const analysis = analyzeStartups([
+      makeStartup(0, { source: 'sdk', ttidMs: 1_000, ttfdMs: null }),
+      makeStartup(30_000, { source: 'sdk', ttidMs: 1_100, ttfdMs: null }),
+      // A launch the SDK missed: counted, but its ADB timing stays out of the SDK median.
+      makeStartup(60_000, { source: 'adb', ttidMs: 9_000, ttfdMs: null, phases: [] }),
+    ]);
+    expect(analysis.byType.cold.count).toBe(3);
+    expect(analysis.byType.cold.metricSource).toBe('sdk');
+    expect(analysis.byType.cold.measuredTtidCount).toBe(2);
+    expect(analysis.byType.cold.medianTtidMs).toBe(1_050);
+    expect(analysis.byType.cold.slowCount).toBe(0);
+  });
+
+  it('counts a slow launch once in Findings time lost', () => {
+    const report = analyzeRecordedSession(makeSession({ startups: rawLaunch(842, 6_300, 6_000) }));
+    expect(report.startups.byType.cold.count).toBe(1);
+    expect(report.startups.byType.cold.timeLostMs).toBe(1_000);
+    expect(report.tiles.startup.ttidMs).toBe(6_000);
+    const finding = report.findings.find((f) => f.id === 'slow_startup:cold');
+    expect(finding?.timeLostMs).toBe(1_000);
+  });
+
+  it('gives "No real change" instead of "Faster -150 ms" for the device E2E sessions', () => {
+    // Device E2E (PR #167): session 1 cold 1310/1310/1107 ms per launch vs session 2 1160/1160/1037 ms.
+    const before = makeSession({
+      startups: [
+        ...rawLaunch(842, 1_310, 1_107),
+        ...rawLaunch(30_000, 1_310, 1_107),
+        ...rawLaunch(60_000, 1_310, 1_107),
+      ],
+    });
+    const after = makeSession({
+      startups: [
+        ...rawLaunch(842, 1_160, 1_037),
+        ...rawLaunch(30_000, 1_160, 1_037),
+        ...rawLaunch(60_000, 1_160, 1_037),
+      ],
+    });
+    const cmp = compareRecordedSessions(before, after);
+    expect(cmp.comparability.comparable).toBe(true);
+    expect(cmp.startupDeltas.cold).toMatchObject({
+      before: 1_107,
+      after: 1_037,
+      delta: -70,
+      direction: 'unchanged',
+    });
+  });
+
+  it('gives "Not enough data" for one launch on each side', () => {
+    const before = makeSession({ startups: rawLaunch(842, 1_310, 1_107) });
+    const after = makeSession({ startups: rawLaunch(842, 1_700, 1_440) });
+    const cmp = compareRecordedSessions(before, after);
+    expect(cmp.comparability.comparable).toBe(true);
+    expect(cmp.startupDeltas.cold).toMatchObject({
+      before: 1_107,
+      after: 1_440,
+      delta: null,
+      direction: 'not_enough_data',
+    });
+  });
+
+  it('still reports Faster or Slower past the deadband with 3 launches per side', () => {
+    const launches = (ttidMs: number): RecordedStartupRecord[] =>
+      [0, 30_000, 60_000].map((atMs) => makeStartup(atMs, { ttidMs, ttfdMs: null }));
+    const cmp = compareRecordedSessions(
+      makeSession({ startups: launches(1_500) }),
+      makeSession({ startups: launches(1_200) }),
+    );
+    expect(cmp.startupDeltas.cold).toMatchObject({ delta: -300, direction: 'improved' });
   });
 });

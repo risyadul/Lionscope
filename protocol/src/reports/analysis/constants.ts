@@ -116,7 +116,14 @@ export const REPORT_THRESHOLDS = Object.freeze({
 // Ported PR #142 metric delta & deadband contracts
 // ---------------------------------------------------------------------------
 
-export const METRIC_DIRECTIONS = ['improved', 'regressed', 'unchanged', 'unavailable'] as const;
+/** `not_enough_data` is used only by app start deltas: fewer than 3 measured launches on a side. */
+export const METRIC_DIRECTIONS = [
+  'improved',
+  'regressed',
+  'unchanged',
+  'unavailable',
+  'not_enough_data',
+] as const;
 export type MetricDirection = (typeof METRIC_DIRECTIONS)[number];
 
 export const METRIC_POLARITIES = ['lower_is_better', 'higher_is_better', 'neutral'] as const;

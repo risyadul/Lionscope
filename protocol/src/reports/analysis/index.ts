@@ -7,6 +7,7 @@
 export * from './constants.ts';
 export * from './stats.ts';
 export * from './screens.ts';
+export * from './startupLaunches.ts';
 export * from './startups.ts';
 export * from './findings.ts';
 export * from './session.ts';

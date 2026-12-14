@@ -113,6 +113,24 @@ describe('Comparable details', () => {
     expect(tiles.map((t) => t.chipTone)).toEqual(['slow', 'good', 'ok', 'slow', 'slow']);
   });
 
+  it('shows Not enough data, with no change value, for one app launch on each side', () => {
+    const before = buildBeforeSession();
+    const after = buildAfterSession();
+    const oneLaunch = compareRecordedSessions(
+      { ...before, startups: before.startups.slice(0, 1) },
+      { ...after, startups: after.startups.slice(0, 1) },
+    );
+    const tile = buildDeltaTiles(oneLaunch).find((t) => t.key === 'startup')!;
+    expect(tile).toMatchObject({
+      deltaText: null,
+      fromToText: '1.40 s → 1.90 s',
+      verdictLabel: 'Not enough data',
+      chipTone: 'unavailable',
+    });
+    const row = buildTechnicalRows(oneLaunch).find((r) => r.key === 'startup:cold')!;
+    expect(row.delta).toBe('—');
+  });
+
   it('keeps R2 order and labels in the per-screen table, with no change shown without a verdict', () => {
     const rows = buildCompareRows(comparable);
     expect(rows.map((r) => [r.label, r.verdictLabel])).toEqual(

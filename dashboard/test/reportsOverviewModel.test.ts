@@ -237,17 +237,16 @@ describe('Reports overview data mapping and empty states', () => {
       makeVisit(10, homeKey, 5_000, 410),
     ];
 
-    const startups: RecordedStartupRecord[] = [
-      {
-        type: 'startup',
-        atMs: 0,
-        launchType: 'cold',
-        ttidMs: 5_200,
-        ttfdMs: 5_850,
-        source: 'sdk',
-        phases: [{ kind: 'process_init', startMs: 0, durationMs: 420 }],
-      },
-    ];
+    // Three separate cold launches: Compare needs 3 per side before it calls a change.
+    const startups: RecordedStartupRecord[] = [0, 20_000, 40_000].map((atMs) => ({
+      type: 'startup',
+      atMs,
+      launchType: 'cold',
+      ttidMs: 5_200,
+      ttfdMs: 5_850,
+      source: 'sdk',
+      phases: [{ kind: 'process_init', startMs: 0, durationMs: 420 }],
+    }));
 
     const buckets: RecordedBucketRecord[] = [
       {
@@ -321,17 +320,16 @@ describe('Reports overview data mapping and empty states', () => {
         makeVisit(5, inventoryKey, 140_000, 1_290),
         makeVisit(6, inventoryKey, 240_000, 1_300),
       ],
-      startups: [
-        {
-          type: 'startup',
-          atMs: 0,
-          launchType: 'cold',
-          ttidMs: 4_600,
-          ttfdMs: 5_100,
-          source: 'sdk',
-          phases: [],
-        },
-      ],
+      // Three separate cold launches: Compare needs 3 per side before it calls a change.
+      startups: [0, 20_000, 40_000].map((atMs) => ({
+        type: 'startup' as const,
+        atMs,
+        launchType: 'cold' as const,
+        ttidMs: 4_600,
+        ttfdMs: 5_100,
+        source: 'sdk' as const,
+        phases: [],
+      })),
     });
     const currSession = makeSession({ visits, startups, buckets });
 

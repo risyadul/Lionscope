@@ -24,6 +24,7 @@ import {
 import { checkSessionComparability, type SessionComparability } from './comparability.ts';
 import type { ScreenAnalysis, ScreenBreakdownCategoryAnalysis } from './screens.ts';
 import { analyzeRecordedSession, type SessionReportAnalysis } from './session.ts';
+import type { StartupTypeAnalysis } from './startups.ts';
 import {
   compareCodePoints,
   computeMetricDelta,
@@ -181,6 +182,33 @@ function nonComparableMetricDelta(
     direction: 'unavailable',
     polarity,
   };
+}
+
+/**
+ * App start change for one launch type, judged like a screen's time to ready: "Not enough data" with fewer than
+ * `COMPARISON_MIN_VISITS_PER_SIDE` measured launches on a side, "No real change" within `max(100 ms, 10 %)` of
+ * the before median, else Faster or Slower. Medians measured by different sources (ADB vs SDK) are not compared.
+ */
+function computeStartupDelta(
+  before: StartupTypeAnalysis,
+  after: StartupTypeAnalysis,
+  comparable: boolean,
+): MetricDelta {
+  const bMedian = before.medianTtidMs;
+  const aMedian = after.medianTtidMs;
+  if (!comparable || before.metricSource !== after.metricSource) {
+    return nonComparableMetricDelta(bMedian, aMedian, 'lower_is_better');
+  }
+  const delta = computeMetricDelta(bMedian, aMedian, 'lower_is_better');
+  if (delta.direction === 'unavailable' || bMedian === null || aMedian === null) return delta;
+  if (
+    before.measuredTtidCount < COMPARISON_MIN_VISITS_PER_SIDE ||
+    after.measuredTtidCount < COMPARISON_MIN_VISITS_PER_SIDE
+  ) {
+    return { ...delta, delta: null, deltaPercent: null, direction: 'not_enough_data' };
+  }
+  if (isWithinTimeToReadyDeadband(bMedian, aMedian)) return { ...delta, direction: 'unchanged' };
+  return delta;
 }
 
 function buildScreenWhyChanged(
@@ -456,21 +484,17 @@ export function compareRecordedSessions(
       : nonComparableMetricDelta(bVal, aVal, 'lower_is_better');
 
   const startupDeltas = {
-    cold: deltaFor(
-      before.startups.byType.cold.medianTtidMs,
-      after.startups.byType.cold.medianTtidMs,
-      METRIC_DEADBANDS.latencyMs,
+    cold: computeStartupDelta(
+      before.startups.byType.cold,
+      after.startups.byType.cold,
+      comparability.comparable,
     ),
-    warm: deltaFor(
-      before.startups.byType.warm.medianTtidMs,
-      after.startups.byType.warm.medianTtidMs,
-      METRIC_DEADBANDS.latencyMs,
+    warm: computeStartupDelta(
+      before.startups.byType.warm,
+      after.startups.byType.warm,
+      comparability.comparable,
     ),
-    hot: deltaFor(
-      before.startups.byType.hot.medianTtidMs,
-      after.startups.byType.hot.medianTtidMs,
-      METRIC_DEADBANDS.latencyMs,
-    ),
+    hot: computeStartupDelta(before.startups.byType.hot, after.startups.byType.hot, comparability.comparable),
   };
 
   const lateFramePercentDelta = deltaFor(

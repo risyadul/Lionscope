@@ -177,17 +177,16 @@ describe('Reports Overview view', () => {
         stalls: { count: 0, blockedMs: 0 },
         breakdown: { api: { waitingMs: 1_900, parallelMs: 0, confidence: 'measured' } },
       })),
-      startups: [
-        {
-          type: 'startup',
-          atMs: 0,
-          launchType: 'cold',
-          ttidMs: 1_200,
-          ttfdMs: 1_700,
-          source: 'sdk',
-          phases: [],
-        },
-      ],
+      // Three separate cold launches: Compare needs 3 per side before it calls a change.
+      startups: [0, 20_000, 40_000].map((atMs) => ({
+        type: 'startup' as const,
+        atMs,
+        launchType: 'cold' as const,
+        ttidMs: 1_200,
+        ttfdMs: 1_700,
+        source: 'sdk' as const,
+        phases: [],
+      })),
       buckets: [],
       details: [],
       crashes: [],
@@ -229,17 +228,16 @@ describe('Reports Overview view', () => {
           breakdown: { db: { waitingMs: 300, parallelMs: 0, confidence: 'measured' } },
         },
       ],
-      startups: [
-        {
-          type: 'startup',
-          atMs: 0,
-          launchType: 'cold',
-          ttidMs: 1_650,
-          ttfdMs: 2_100,
-          source: 'sdk',
-          phases: [],
-        },
-      ],
+      // Three separate cold launches: Compare needs 3 per side before it calls a change.
+      startups: [0, 20_000, 40_000].map((atMs) => ({
+        type: 'startup' as const,
+        atMs,
+        launchType: 'cold' as const,
+        ttidMs: 1_650,
+        ttfdMs: 2_100,
+        source: 'sdk' as const,
+        phases: [],
+      })),
       buckets: [
         {
           type: 'bucket',

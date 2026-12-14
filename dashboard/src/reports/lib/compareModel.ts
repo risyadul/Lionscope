@@ -7,6 +7,7 @@
 import {
   COMPARISON_MIN_VISITS_PER_SIDE,
   NOT_AVAILABLE_YET,
+  NOT_ENOUGH_DATA,
   NO_REAL_CHANGE,
   checkSessionHeaderComparability,
   formatMsPlain,
@@ -270,6 +271,7 @@ const DIRECTION_LABELS_TIME = {
   regressed: 'Slower',
   unchanged: NO_REAL_CHANGE,
   unavailable: NOT_AVAILABLE_YET,
+  not_enough_data: NOT_ENOUGH_DATA,
 } as const;
 
 const DIRECTION_LABELS_LATE = {
@@ -277,6 +279,7 @@ const DIRECTION_LABELS_LATE = {
   regressed: 'More late frames',
   unchanged: NO_REAL_CHANGE,
   unavailable: NOT_AVAILABLE_YET,
+  not_enough_data: NOT_ENOUGH_DATA,
 } as const;
 
 function directionChipTone(delta: MetricDelta): StatusChipTone {

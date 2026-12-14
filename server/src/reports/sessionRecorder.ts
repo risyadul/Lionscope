@@ -35,6 +35,7 @@ import {
   type SessionRecorderMetadataPatch,
 } from './headerMetadata.ts';
 import { buildVisitBreakdown, clampOffsetMs } from './recordBuilders.ts';
+import { selectStartupsToWrite } from './startupSelection.ts';
 import {
   DEFAULT_LATE_SPAN_GRACE_MS,
   DEFAULT_MAX_OPEN_VISIT_BUCKETS,
@@ -104,6 +105,11 @@ export {
 
 const DEFAULT_MAX_QUEUE_BYTES = MAX_SESSION_BYTES;
 const DEFAULT_STARTUP_SETTLE_MS = 1500;
+/**
+ * ADB startup rows wait longer than SDK rows so the SDK's report of the same launch (sent once the app's SDK link
+ * is up, which can trail logcat by seconds on a cold start) can win: one launch is written once (SDK first).
+ */
+const DEFAULT_ADB_STARTUP_SETTLE_MS = 5000;
 
 /**
  * Automatically records every Lionscope profiling session to append-only `RecordedSessionV1` JSONL
@@ -127,6 +133,7 @@ export class SessionRecorder {
   private readonly bucketIntervalMs: number;
   private readonly useBucketTimer: boolean;
   private readonly startupSettleMs: number;
+  private readonly adbStartupSettleMs: number;
   private readonly lateSpanGraceMs: number;
   private readonly maxOpenVisitBuckets: number;
   private readonly maxVisits: number;
@@ -146,6 +153,7 @@ export class SessionRecorder {
     this.bucketIntervalMs = options.bucketIntervalMs ?? SESSION_BUCKET_MS;
     this.useBucketTimer = options.useBucketTimer ?? true;
     this.startupSettleMs = options.startupSettleMs ?? DEFAULT_STARTUP_SETTLE_MS;
+    this.adbStartupSettleMs = options.adbStartupSettleMs ?? DEFAULT_ADB_STARTUP_SETTLE_MS;
     this.lateSpanGraceMs = options.lateSpanGraceMs ?? DEFAULT_LATE_SPAN_GRACE_MS;
     this.maxOpenVisitBuckets = options.maxOpenVisitBuckets ?? DEFAULT_MAX_OPEN_VISIT_BUCKETS;
     this.maxVisits = options.maxVisits ?? MAX_SESSION_VISITS;
@@ -665,19 +673,23 @@ export class SessionRecorder {
     if (recording.recordedStartupIds.has(run.id)) return;
     if (run.ttidMs === null && run.ttfdMs === null) return;
 
+    const settleMs = run.source === 'adb' ? this.adbStartupSettleMs : this.startupSettleMs;
+    // A complete SDK row needs no settling; ADB rows always wait so the SDK row of the same launch can win.
+    const complete = run.source === 'sdk' && run.ttfdMs !== null && run.type !== 'unknown';
+
     const existing = recording.pendingStartups.get(run.id);
     if (existing) {
       existing.run = run;
-      if (run.ttfdMs !== null && run.type !== 'unknown') {
+      if (complete) {
         if (existing.timer) clearTimeout(existing.timer);
         recording.pendingStartups.delete(run.id);
-        this.processor.enqueueWork(recording, { kind: 'startup', run });
+        this.releaseStartups(recording, [run]);
       }
       return;
     }
 
-    if (this.startupSettleMs <= 0 || (run.ttfdMs !== null && run.type !== 'unknown')) {
-      this.processor.enqueueWork(recording, { kind: 'startup', run });
+    if (settleMs <= 0 || complete) {
+      this.releaseStartups(recording, [run]);
       return;
     }
 
@@ -685,17 +697,29 @@ export class SessionRecorder {
       const pending = recording.pendingStartups.get(run.id);
       if (!pending || recording.stopping || recording.finished) return;
       recording.pendingStartups.delete(run.id);
-      this.processor.enqueueWork(recording, { kind: 'startup', run: pending.run });
-    }, this.startupSettleMs);
+      this.releaseStartups(recording, [pending.run]);
+    }, settleMs);
     timer.unref?.();
     recording.pendingStartups.set(run.id, { run, timer });
   }
 
+  /** Writes the released runs that represent an app launch not yet written (one row per launch). */
+  private releaseStartups(recording: ActiveRecording, released: readonly AppStartupRun[]): void {
+    const toWrite = selectStartupsToWrite(recording, released, recording.source.startups?.list() ?? released);
+    for (const run of toWrite) this.processor.enqueueWork(recording, { kind: 'startup', run });
+  }
+
   private enqueuePendingStartups(recording: ActiveRecording): void {
+    const released: AppStartupRun[] = [];
     for (const [id, entry] of recording.pendingStartups) {
       if (entry.timer) clearTimeout(entry.timer);
       recording.pendingStartups.delete(id);
-      recording.pendingWork.push({ kind: 'startup', run: entry.run });
+      released.push(entry.run);
+    }
+    if (released.length === 0) return;
+    const allRuns = recording.source.startups?.list() ?? released;
+    for (const run of selectStartupsToWrite(recording, released, allRuns)) {
+      recording.pendingWork.push({ kind: 'startup', run });
     }
   }
 
