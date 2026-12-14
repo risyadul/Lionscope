@@ -1704,6 +1704,27 @@ describe('Reports one app launch = one startup', () => {
     });
   });
 
+  it('gives Not enough data before comparing sources when each side has one launch from a different source', () => {
+    const sdkSide = makeSession({ startups: [makeStartup(100, { source: 'sdk', ttidMs: 1_000 })] });
+    const adbSide = makeSession({
+      startups: [makeStartup(100, { source: 'adb', ttidMs: 1_050, ttfdMs: null, phases: [] })],
+    });
+    expect(compareRecordedSessions(sdkSide, adbSide).startupDeltas.cold).toMatchObject({
+      before: 1_000,
+      after: 1_050,
+      delta: null,
+      direction: 'not_enough_data',
+    });
+
+    const launches = (source: 'sdk' | 'adb', ttidMs: number): RecordedStartupRecord[] =>
+      [0, 30_000, 60_000].map((atMs) => makeStartup(atMs, { source, ttidMs, ttfdMs: null }));
+    const enough = compareRecordedSessions(
+      makeSession({ startups: launches('sdk', 1_000) }),
+      makeSession({ startups: launches('adb', 1_400) }),
+    );
+    expect(enough.startupDeltas.cold).toMatchObject({ delta: null, direction: 'unavailable' });
+  });
+
   it('still reports Faster or Slower past the deadband with 3 launches per side', () => {
     const launches = (ttidMs: number): RecordedStartupRecord[] =>
       [0, 30_000, 60_000].map((atMs) => makeStartup(atMs, { ttidMs, ttfdMs: null }));

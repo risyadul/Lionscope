@@ -186,8 +186,10 @@ function nonComparableMetricDelta(
 
 /**
  * App start change for one launch type, judged like a screen's time to ready: "Not enough data" with fewer than
- * `COMPARISON_MIN_VISITS_PER_SIDE` measured launches on a side, "No real change" within `max(100 ms, 10 %)` of
- * the before median, else Faster or Slower. Medians measured by different sources (ADB vs SDK) are not compared.
+ * `COMPARISON_MIN_VISITS_PER_SIDE` measured launches on a side (launches of the source its median uses, see
+ * `StartupTypeAnalysis.metricSource`), "No real change" within `max(100 ms, 10 %)` of the before median, else
+ * Faster or Slower. The sample size is judged first; medians measured by different sources (ADB vs SDK) are then
+ * not compared.
  */
 function computeStartupDelta(
   before: StartupTypeAnalysis,
@@ -196,9 +198,7 @@ function computeStartupDelta(
 ): MetricDelta {
   const bMedian = before.medianTtidMs;
   const aMedian = after.medianTtidMs;
-  if (!comparable || before.metricSource !== after.metricSource) {
-    return nonComparableMetricDelta(bMedian, aMedian, 'lower_is_better');
-  }
+  if (!comparable) return nonComparableMetricDelta(bMedian, aMedian, 'lower_is_better');
   const delta = computeMetricDelta(bMedian, aMedian, 'lower_is_better');
   if (delta.direction === 'unavailable' || bMedian === null || aMedian === null) return delta;
   if (
@@ -206,6 +206,9 @@ function computeStartupDelta(
     after.measuredTtidCount < COMPARISON_MIN_VISITS_PER_SIDE
   ) {
     return { ...delta, delta: null, deltaPercent: null, direction: 'not_enough_data' };
+  }
+  if (before.metricSource !== after.metricSource) {
+    return nonComparableMetricDelta(bMedian, aMedian, 'lower_is_better');
   }
   if (isWithinTimeToReadyDeadband(bMedian, aMedian)) return { ...delta, direction: 'unchanged' };
   return delta;

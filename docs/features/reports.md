@@ -190,7 +190,8 @@ For each screen both sessions opened, Compare takes the change in median time to
 App start uses the same rules on the median TTID of each launch type: **Not enough data** with fewer than 3 launches
 of that type on a side, and **No real change** within 100 ms or 10 %. Each launch counts once, and a session's
 medians come from one source (the SDK when it measured that launch type, otherwise adb), so the two clocks are never
-mixed. Sessions recorded before this rule with an adb and an SDK row per launch are counted the same way.
+mixed: the 3 launches are those with a TTID from that source, and when both sides have enough but one measured with
+the SDK and the other only with adb, the change reads **Not available yet**. Sessions recorded before this rule with an adb and an SDK row per launch are counted the same way.
 
 A session file keeps no device ids for its startups, so for older or imported sessions Reports matches rows by
 timing alone. Every SDK row is a launch of its own, and two SDK rows are never merged. Adb rows of one launch (the
