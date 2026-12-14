@@ -200,9 +200,12 @@ default and can be disabled per port with `--disable-session-recording` or per r
 (`<sessionId>.meta.json`, `<sessionId>.jsonl`, `<port>.recorder.json`) use `0600`, and file operations
 enforce symlink-safe flags (`wx` / `O_EXCL` for exclusive creation and `O_NOFOLLOW` where supported by the OS).
 Recordings never write HTTP bodies or headers (even when network bodies are enabled), Storage values, Logcat
-text, or raw stack traces; URLs are redacted to sanitized `host/path/{id}` templates without query strings or
-credentials, and `db`/SQL span labels are masked (`[hidden: storage read disabled]`) whenever Storage read
-permission is disabled. See [Configuration](configuration.md#session-recording).
+text, or raw stack traces. URLs inside span, visit, screen, library and method labels are redacted to sanitized
+`host/path/{id}` templates without query strings, fragments or userinfo, credential-like `name=value` values and
+`Bearer`/`Basic`/`Token` credentials in labels are masked, and `db`/SQL span labels are masked
+(`[hidden: storage read disabled]`) whenever Storage read permission is disabled. Header free text (title, app version
+name, SDK version, device model) only gets the credential masking: URLs there keep their path, other query values and
+fragment, and a title set with Rename (`PATCH`) is stored verbatim. Exports contain exactly the stored data. See [Configuration](configuration.md#session-recording).
 
 The Reports HTTP API (`/api/reports/sessions`, `/api/reports/sessions/:id`,
 `/api/reports/sessions/:id/visits/:visitId/detail`, `/api/reports/sessions/:id/export`, and `/api/reports/import`)

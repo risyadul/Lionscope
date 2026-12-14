@@ -26,22 +26,26 @@ All notable changes to Lionscope are documented here. The format is based on
     screen and `8 MiB` (`4 MiB` for details), with truncation markers when a bound is hit; the store keeps `30`
     sessions / `256 MiB`, removes the oldest unkept sessions first, never removes kept ones, and stops recording
     with a visible notice when only kept sessions are left. No HTTP headers or bodies, logcat text, Storage values
-    or stack text are written; URLs become `host/path/{id}` templates, and DB/SQL labels are masked while Storage
-    read is off (redaction helpers ported from closed PR `#141`).
+    or stack text are written; URLs in labels become `host/path/{id}` templates, credential-like values are masked,
+    and DB/SQL labels are masked while Storage read is off (redaction helpers ported from closed PR `#141`). The
+    header's free text (title, version name, SDK version, device model) only gets the credential masking, and a
+    renamed title is kept as typed.
   - **Analysis** (`#150`): pure functions shared by the dashboard and future tools: per-screen median, p90, fastest
     and slowest time to ready; statuses (OK `< 1 s`, A bit slow `1–1.5 s`, Slow `> 1.5 s`; startup against the
     Android vitals limits; late frames `< 5 %` / `5–10 %` / `> 10 %` of the session); up to 3 findings ranked by
-    user time lost; every claim labelled `MEASURED` (measured causal spans on the waiting path) or `SUSPECTED` with
-    what would confirm it; comparability with every "Not comparable" reason; and per-screen comparison with "No real
-    change" below `max(100 ms, 10 %)` and "Not enough data" below 3 visits a side (mismatch rules and deadbands
+    user time lost; every claim labelled `MEASURED` (from a measurement: measured causal spans on the waiting path,
+    or a slow start's TTID) or `SUSPECTED` with what would confirm it; comparability with every "Not comparable" reason; and per-screen comparison with "No real
+    change" below `max(100 ms, 10 %)` and "Not enough data" with 1 or 2 timed visits on a side (mismatch rules and deadbands
     ported from closed PR `#142`).
   - **Store and API** (`#152`): loopback `/api/reports/*` (list, read with analysis, visit detail, rename, keep,
     delete, export, import) behind the dashboard's Host/Origin checks, an `X-Lionscope-Report: 1` mutation header,
     streaming `8 MiB` / `64 KiB` body caps and `10 s` body timeouts (store, header and import validator ported from
-    closed PR `#143`). The session still recording is read-only. Imports are validated, redacted again (labels,
-    URLs and the header's title, version name, SDK version and device model), given a fresh id and checked against
-    the store quota; parsing and validation run before the shared store queue, so a large import never holds up
-    recorder disk writes.
+    closed PR `#143`). The session still recording is read-only. Imports are validated, filtered again like a
+    recording (labels and URLs, plus credential masking of the header's title, version name, SDK version and device
+    model), given a fresh id and checked against the store quota, accepting every file whose stored JSONL fits
+    `8 MiB` under its server id. Parsing, validation and filtering run before the shared store queue, so the queue
+    that recorder disk writes share is held only for the quota check and the file writes (the parsing itself still
+    runs on the server's single thread).
   - **Dashboard** (`#153`–`#156`): its own Vite entry and bundle (the Profiler bundle only gains its top-bar
     **Reports** link; a build guard keeps Reports modules out of it), designed dark and light themes with a
     System/Light/Dark switch, and a kit on Base UI (inside its CSP provider), TanStack Table, `lucide-react` and

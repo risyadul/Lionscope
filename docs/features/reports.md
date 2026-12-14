@@ -24,10 +24,13 @@ The view, session, screen and compared pair live in the page address
 ## Sessions are recorded automatically
 
 Every profiling session is recorded while it runs, from **Start** to **Stop**, with nothing to press. Lionscope
-writes what happened as it happens, so a session longer than the Profiler's 10-minute window keeps its first
-minutes, and a crash of the server loses at most the line being written. The session is listed in Reports straight
-away with the status **Recording**; it becomes **Complete** when you stop it. A session the server could not finish
-(it was closed or crashed) is marked **Interrupted** the next time the server starts, and keeps what was written.
+appends records to the session's file shortly after things happen, so a session longer than the Profiler's 10-minute
+window keeps its first minutes. The session is listed in Reports straight away with the status **Recording**; it
+becomes **Complete** when you stop it. A session the server could not finish (it was closed or crashed) is marked
+**Interrupted** the next time the server starts and keeps every complete record already on disk; a last line cut
+off mid-write is ignored. What was still in memory is lost: a visit is written about 2 seconds after it closes (so
+late spans can join it), the current 10-second bucket when it ends, and records in batches, so a crash usually
+costs the last few seconds of the session.
 
 What a session holds:
 
@@ -65,8 +68,9 @@ answers only on the loopback address, like the rest of Lionscope ([Security mode
 
 ## Bounds, and which sessions are removed
 
-One session holds at most 10,000 visits, 2 hours of 10-second buckets, 100 screens, 2 detail visits per screen and
-8 MiB on disk. When a session reaches a bound it stops adding that kind of record and says so in the file: Compare
+One session holds at most 10,000 visits, 2 hours of 10-second buckets, 100 screens and 2 detail visits per screen,
+and its `.jsonl` file at most 8 MiB, of which detail visits may use 4 MiB (the small `.meta.json` sidecar is
+separate). When a session reaches a bound it stops adding that kind of record and says so in the file: Compare
 notes that the pair hit a bound, so a cut-short session is never compared silently.
 
 The store holds at most **30 sessions or 256 MiB**. When a new session needs room, the oldest sessions that are not
@@ -77,27 +81,42 @@ cannot be renamed, kept or deleted until it stops.
 
 ## Privacy and redaction
 
-Recorded files are redacted when they are written:
+Lionscope filters what it writes. It never writes:
 
-- No HTTP headers or bodies, even when the Network bodies permission is on.
-- URLs keep only their host and a path template: identifiers in the path become `{id}`, and query strings,
-  fragments and user names or passwords are dropped.
+- HTTP headers or bodies, even when the Network bodies permission is on;
+- logcat text, Storage values, or crash and ANR stack traces (crashes and ANRs keep only their time and screen).
+
+Labels (span and visit names, screen names, library and method names) are filtered as they are written:
+
+- A URL in a label keeps its host and a path template: path segments that look like identifiers (numbers, UUIDs,
+  long hex strings, emails, tokens) become `{id}`, while other segments, such as a user name, stay. Its query
+  string, fragment and user name or password are dropped.
+- Values of sensitive-looking `name=value` pairs (`password=`, `token=`, `api_key=` and similar) and `Bearer …`,
+  `Basic …` or `Token …` credentials become `‹redacted›`.
 - With the Storage read permission off, database span labels and anything shaped like SQL read
-  `[hidden: storage read disabled]`.
-- No logcat text, no Storage values, and no stack traces; crashes and ANRs keep only their time and screen.
-- Free text such as the session title or the app version name has URLs, `password=…`-style values and `Bearer …`
-  credentials replaced.
+  `[hidden: storage read disabled]`. With it on, database queries are kept as they ran, apart from the masked
+  values above.
 
-Each session records which permissions were on (Storage read, Network bodies), so a reader knows what was masked;
-the [permissions](../configuration.md#permissions) are explained in Configuration.
+The session's own text gets a lighter filter. The title, app version name, SDK version and device model only have
+sensitive `name=value` values and credentials masked: a URL in them keeps its path, its other query values and its
+fragment. A title you type with **Rename** is stored exactly as you typed it.
+
+What is kept on purpose: screen, Activity and Fragment class names, method and library names behind Show details,
+the hosts and path templates the app called, and the timings themselves. Before you share an export, open it and
+check that it holds nothing you would not show.
+
+Each session records which permissions were on when it started (Storage read, Network bodies). Turning Storage read
+off during a session masks database labels from then on, even though the header still shows the starting value; the
+[permissions](../configuration.md#permissions) are explained in Configuration.
 
 ## How to read MEASURED and SUSPECTED
 
 Every claim in Reports carries one of two labels:
 
-- **MEASURED**: the claim comes straight from spans the SDK measured on the screen's waiting path: work that ran
-  before the screen was ready and that the screen waited for. "Catalog waited 820 ms for API requests" is MEASURED
-  when those requests were measured spans on that path.
+- **MEASURED**: the claim comes straight from a measurement. For what a screen waited for, that means spans the
+  SDK measured on the screen's waiting path: work that ran before the screen was ready and that the screen waited
+  for. "Catalog waited 820 ms for API requests" is MEASURED when those requests were measured spans on that path. A
+  slow app start is MEASURED from its TTID, which needs no spans.
 - **SUSPECTED · NOT PROVEN**: the claim rests on approximate, sampled or interval-based data, or on a time
   correlation, such as late frames clustering in the minutes a screen opened, a time to ready estimated without a
   fully drawn report, or main-thread work sampled by the stall watchdog. These panels have a dashed border and say
@@ -139,27 +158,35 @@ they differ in any of:
 - the build type (debuggable or not);
 - the network type, or network mocks on in one session and off in the other.
 
+Missing information counts as a difference, even when it is missing from both sessions: an unknown device model,
+API level, network type or build type makes the pair Not comparable, and so does an emulator renderer Lionscope
+could not identify. The SDK version and options must be known on both sides too, except when neither session had
+the SDK (two adb-only sessions can be compared).
+
 A "Not comparable" pair lists every reason and shows no per-screen verdicts, because a difference there would say
 more about the setup than about the change. Other differences are shown as notes but do not block the comparison: a
-different app version (usually the change you are testing), refresh rate, session lengths that differ by 2 times or
-more, different permissions, a session that is not complete, mocks on in both sessions, or a session that reached a
-bound.
+different app version (usually the change you are testing), refresh rates more than 1 Hz apart (when both are
+known), session lengths that differ by 2 times or more, different permissions, a session that is not complete,
+mocks on in both sessions, or a session that reached a bound.
 
 For each screen both sessions opened, Compare takes the change in median time to ready:
 
-- **Not enough data** when either session has fewer than 3 visits of that screen with a time to ready;
+- **Not available yet** when either session has no visit of that screen with a time to ready;
+- **Not enough data** when either session has only 1 or 2 such visits;
 - **No real change** when the change is smaller than 100 ms or 10 % of the before median, whichever is larger;
 - otherwise **Faster** or **Slower**, with a MEASURED panel on why it changed (the waiting-path categories that
   moved) and a SUSPECTED panel for drivers based on approximate timings.
 
 ## Export and import
 
-**Export** (in Sessions, or in the header for the selected session) downloads one session as a single JSON file,
-redacted the same way as on disk. Use it to keep a baseline outside the store or to share a session.
+**Export** (in Sessions, or in the header for the selected session) downloads one session as a single JSON file
+holding exactly what is on disk, filtered as described in [Privacy and redaction](#privacy-and-redaction). Use it to
+keep a baseline outside the store or to share a session, after checking what it contains.
 
 **Import** (in Sessions) adds a session from such a file, up to 8 MiB. Lionscope checks it before storing anything:
 an empty file, a file that is not JSON, a file in the wrong shape or one over the size limit is refused with the
-reason in plain words. An accepted file is redacted again with today's rules (an edited file cannot bring back what
-redaction removed), gets a new id, and is marked Interrupted if it was still recording. It counts towards the store
+reason in plain words. An accepted file goes through the same filters as a recording again (so an edited file
+cannot bring back a query string in a label, for example, but text those filters keep stays as it is in the file),
+gets a new id, and is marked Interrupted if it was still recording. It counts towards the store
 limits like any other session: to make room, the import removes the oldest sessions that are not kept, and when only
 kept sessions are left it is refused until you unkeep or delete one.

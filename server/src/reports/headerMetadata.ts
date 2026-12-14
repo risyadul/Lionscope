@@ -88,7 +88,9 @@ function sanitizeTitle(title: string | undefined, packageName: string): string {
 /**
  * Re-applies the recorder's write-time free-text redaction to a header's text fields (`title`,
  * `app.versionName`, `app.sdkVersion`, `device.model`), for headers that did not come from this recorder
- * (imports): URLs, sensitive `name=value` pairs and `Bearer …` credentials are replaced.
+ * (imports). It masks credentials only: values of sensitive `name=value` pairs (also in URL queries and
+ * fragments), URL userinfo, and `Bearer` / `Basic` / `Token` credentials. Unlike label redaction it keeps URL paths,
+ * other query values and fragments.
  */
 export function redactHeaderFreeText(header: RecordedSessionHeader): RecordedSessionHeader {
   return {

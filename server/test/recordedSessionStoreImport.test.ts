@@ -93,6 +93,27 @@ describe('RecordedSessionStore import hardening', () => {
     expect(plain.session.header.device).toEqual(makeHeader().device);
   });
 
+  it('masks only credentials in header text and keeps a renamed title as typed (docs/features/reports.md)', async () => {
+    const dir = makeTempDir();
+    const store = new RecordedSessionStore({ dir });
+    const imported = await store.importSession(
+      JSON.stringify(
+        makeSession({
+          header: makeHeader({ title: 'Run https://example.test/users/alice?token=TITLE_SECRET&page=2#top' }),
+        }),
+      ),
+    );
+    // The lighter header filter: the credential value goes, the URL's path, other query values and fragment stay.
+    expect(imported.session.header.title).toBe(
+      'Run https://example.test/users/alice?token=‹redacted›&page=2#top',
+    );
+
+    await store.updateMetadata(imported.item.id, { title: 'Run password=TYPED_BY_USER' });
+    expect((await store.exportSession(imported.item.id)).rawJson).toContain(
+      '"title":"Run password=TYPED_BY_USER"',
+    );
+  });
+
   it('parses and validates an import before taking the shared store queue', async () => {
     const dir = makeTempDir();
     const storeQueue = new StoreMutationQueue();

@@ -85,8 +85,9 @@ because navigation, the emulator and a row editor are visible together.
   Storage read/write dependency; Escape closes and returns focus. Permission changes do not add workspace tabs.
 - A plain **Reports** link (`href="/reports"`, the `.btn` look of Permissions, just before it in the tab order) opens
   the separate Reports page; it is a link, not a workspace, and the Profiler imports nothing from Reports for it.
-  Touch-sized (`44 px`) below 640 px or with a coarse pointer. On phones it shares the brand row, so Permissions moves
-  to the server-link row (about 25 px more header height at 320 and 430 px).
+  Touch-sized (`44 px`) below 640 px or with a coarse pointer. On phones it joins the brand row, and what no longer
+  fits wraps by available width: at 320 px Permissions moves beside the connection status, at 430 px Permissions stays
+  beside Reports and only the connection status moves down (about 25 px more header height at both widths).
 - Profiler's **Screens** tab opens on **Visits** when protocol 16 visit data exists (with **By screen** one click
   away) and keeps the Visit Summary inside the side panel alongside live charts. Drilling into **Open Span
   Timeline** activates a reversible focus view (`data-focus="timeline"`) across Profiler's centre column so
