@@ -180,7 +180,11 @@ export const METRIC_DEADBANDS = Object.freeze({
     softAbsThreshold: 5.0,
     relPercentThreshold: 5,
   }),
-  /** User-facing latencies (startup TTID/TTFD, stalls): 5.0 ms floor, 25.0 ms soft cap. */
+  /**
+   * User-facing latencies, ported from #142: 5.0 ms floor, 25.0 ms soft cap. Not used by Compare today: app start
+   * TTID is judged like a screen's time to ready instead (`COMPARISON_MIN_VISITS_PER_SIDE` measured launches per
+   * side, "No real change" within `max(100 ms, 10 %)`), see `computeStartupDelta` in compare.ts and ADR 0006.
+   */
   latencyMs: Object.freeze<MetricDeadband>({
     absThreshold: 5.0,
     softAbsThreshold: 25.0,

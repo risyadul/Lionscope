@@ -152,6 +152,10 @@ one typed record, so a crash loses at most the last line.
   are shown as "Not comparable" with the reason, never silently compared.
 - **Comparison:** per screen, `Δmedian` time-to-ready. "No real change" when `|Δ| < max(100 ms, 10 %)`; "Not
   enough data" when either side has fewer than 3 visits. Deadbands ported from #142.
+  - App start (added after the PR #167 device E2E): the median TTID of each launch type is judged by the same two
+    rules, counting launches with a TTID from the source the median uses, instead of #142's latency deadband
+    (5 ms / 25 ms / 5 %). Startup timings vary between launches far more than that, so a single launch or a 6 %
+    change would otherwise read as Faster or Slower.
 
 ## Server
 
