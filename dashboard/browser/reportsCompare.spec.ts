@@ -72,7 +72,7 @@ test('Compare renders the R2 comparison of a comparable pair at every width and 
     await expect(cells.nth(3)).toContainText(r2.verdictLabel);
   }
 
-  const tiles = page.getByLabel('Biggest changes').locator('.r-cmp-tile');
+  const tiles = page.getByRole('group', { name: 'Comparison highlights' }).locator('.r-cmp-tile');
   await expect(tiles).toHaveCount(5);
   await expect(tiles.nth(0)).toContainText('Search');
   await expect(tiles.nth(0)).toContainText('+400 ms');
@@ -131,7 +131,7 @@ test('Compare names every reason and shows no per-screen verdicts for a not-comp
     await expect(banner).toContainText(reason.message);
   }
   await expect(page.getByRole('region', { name: 'Per-screen comparison' })).toHaveCount(0);
-  await expect(page.getByLabel('Biggest changes')).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Comparison highlights' })).toHaveCount(0);
   await expect(page.getByText('Why it changed')).toHaveCount(0);
   await assertNoHorizontalOverflow(page);
   const width = page.viewportSize()!.width;

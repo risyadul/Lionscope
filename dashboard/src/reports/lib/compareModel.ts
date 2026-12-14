@@ -315,8 +315,8 @@ function screenTile(row: ScreenComparisonRow): DeltaTileModel {
 }
 
 /**
- * Delta tiles for a comparable pair: up to three screens with an R2 verdict (R2 order: slower, faster, no real
- * change), then app start (the after session's primary launch type) and late frames.
+ * Delta tiles for a comparable pair: up to three screens with an R2 verdict, in R2 order (slower, then faster,
+ * then no real change; not ranked by size), then app start (the after session's primary launch type) and late frames.
  */
 export function buildDeltaTiles(comparison: SessionComparisonAnalysis): DeltaTileModel[] {
   if (!comparison.comparability.comparable) return [];

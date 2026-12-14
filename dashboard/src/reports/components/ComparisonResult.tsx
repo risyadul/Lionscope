@@ -211,7 +211,7 @@ function ComparableDetails({ comparison }: { comparison: SessionComparisonAnalys
       <p className="r-cmp-headline">{comparison.verdict.headline}</p>
 
       {tiles.length > 0 && (
-        <div className="r-cmp-tiles" aria-label="Biggest changes">
+        <div className="r-cmp-tiles" role="group" aria-label="Comparison highlights">
           {tiles.map((tile) => (
             <div key={tile.key} className="r-stat-tile r-cmp-tile">
               <p className="r-stat-title">{tile.title}</p>

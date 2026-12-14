@@ -157,7 +157,8 @@ because navigation, the emulator and a row editor are visible together.
   `session` disagrees with its `after` is normalized to the after session, and picking a session elsewhere drops an
   older `after` so Compare then compares the new selection. The pair header shows both sessions and the comparability
   banner. "Not comparable" uses an `alert` banner listing every
-  R2 reason and notice and shows no tiles, per-screen verdicts or drivers. When comparable: delta tiles, a per-screen
+  R2 reason and notice and shows no tiles, per-screen verdicts or drivers. When comparable: delta tiles in a group named
+  "Comparison highlights" (R2 order, not ranked by size), a per-screen
   `DataTable` (before bars hatched with `--r-hatch-*`, after bars `--r-series`, widths as SVG percentages so no inline
   styles are needed, Change in `--r-delta-*` only for an R2 verdict, `—` otherwise), a `MEASURED` panel and a dashed
   `SUSPECTED · NOT PROVEN` panel, a note on sessions not offered as a fair before, and a Show details technical table.

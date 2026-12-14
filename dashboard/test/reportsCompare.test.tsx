@@ -88,6 +88,16 @@ describe('Reports Compare view', () => {
     expect(await screen.findByText('Mixed: 1 screen got faster and 1 got slower.')).toBeTruthy();
   });
 
+  it('labels the tiles as highlights in R2 order, not as the biggest changes (review finding 3)', async () => {
+    fakeApi();
+    openCompare(`&before=${BEFORE_ID}&after=${AFTER_ID}`);
+    const group = await screen.findByRole('group', { name: 'Comparison highlights' });
+    expect(
+      within(group).getAllByText(/^(Search|Checkout|Home|App start \(cold\)|Late frames)$/),
+    ).toHaveLength(5);
+    expect(screen.queryByLabelText('Biggest changes')).toBeNull();
+  });
+
   it('normalizes a conflicting link so the header and Export follow the shown after session (review finding 1)', async () => {
     const api = fakeApi();
     vi.stubGlobal(
