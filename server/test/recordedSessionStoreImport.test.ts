@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { RecordedSessionStore } from '../src/reports/sessionStore.ts';
+import { RecordedSessionStore, SessionStoreError } from '../src/reports/sessionStore.ts';
+import { StoreMutationQueue } from '../src/reports/storeLock.ts';
 import { makeHeader, makeSession } from './helpers/reportsHttpHarness.ts';
 
 const dirs: string[] = [];
@@ -15,6 +16,40 @@ function makeTempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'lionscope-store-import-'));
   dirs.push(dir);
   return dir;
+}
+
+/** Holds the shared store queue until `release()`; resolves `started` once the holder runs. */
+function holdQueue(queue: StoreMutationQueue): { started: Promise<void>; release: () => void } {
+  let release!: () => void;
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => (markStarted = resolve));
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  void queue.run(async () => {
+    markStarted();
+    await gate;
+  });
+  return { started, release };
+}
+
+const STILL_WAITING = Symbol('still waiting');
+
+/** Settles with the import's error, or STILL_WAITING when it has not settled within `ms`. */
+async function settleWithin(promise: Promise<unknown>, ms: number): Promise<unknown> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<typeof STILL_WAITING>((resolve) => {
+    timer = setTimeout(() => resolve(STILL_WAITING), ms);
+  });
+  try {
+    return await Promise.race([
+      promise.then(
+        () => 'imported',
+        (error: unknown) => error,
+      ),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 describe('RecordedSessionStore import hardening', () => {
@@ -56,5 +91,30 @@ describe('RecordedSessionStore import hardening', () => {
     expect(plain.session.header.title).toBe(makeHeader().title);
     expect(plain.session.header.app).toEqual(makeHeader().app);
     expect(plain.session.header.device).toEqual(makeHeader().device);
+  });
+
+  it('parses and validates an import before taking the shared store queue', async () => {
+    const dir = makeTempDir();
+    const storeQueue = new StoreMutationQueue();
+    const store = new RecordedSessionStore({ dir, storeQueue, maxSessionBytes: 64 * 1024 });
+    const hold = holdQueue(storeQueue);
+    await hold.started;
+
+    // While a recorder drain holds the queue, refusals are decided without waiting behind it.
+    const invalidJson = await settleWithin(store.importSession('{"header":'), 1_000);
+    const invalidShape = await settleWithin(store.importSession(JSON.stringify({ header: {} })), 1_000);
+    const oversized = await settleWithin(store.importSession('x'.repeat(64 * 1024 + 1)), 1_000);
+    expect(invalidJson).toBeInstanceOf(SessionStoreError);
+    expect((invalidJson as SessionStoreError).code).toBe('invalid_json');
+    expect((invalidShape as SessionStoreError).code).toBe('invalid_session');
+    expect((oversized as SessionStoreError).code).toBe('payload_too_large');
+
+    // A valid import still waits for the queue before it touches the store.
+    const pending = store.importSession(JSON.stringify(makeSession()));
+    expect(await settleWithin(pending, 50)).toBe(STILL_WAITING);
+    expect(await store.list()).toEqual([]);
+    hold.release();
+    const imported = await pending;
+    expect((await store.list()).map((item) => item.id)).toEqual([imported.item.id]);
   });
 });
