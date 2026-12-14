@@ -307,8 +307,9 @@ describe('Reports Overview view', () => {
     fireEvent.click(screen.getByRole('button', { name: /Show visit data table/ }));
     expect(screen.getByRole('table')).toBeTruthy();
 
-    // Comparison strip shows delta and navigates to Compare
-    expect(screen.getByText(/Compared with build 3\.1\.0/)).toBeTruthy();
+    // Comparison strip shows delta and navigates to Compare. The previous session loads separately from the current
+    // one (ReportsApp), so the strip can appear after the headline.
+    expect(await screen.findByText(/Compared with build 3\.1\.0/)).toBeTruthy();
     expect(screen.getByText('-900 ms')).toBeTruthy();
     expect(screen.getByText('+450 ms')).toBeTruthy();
 
