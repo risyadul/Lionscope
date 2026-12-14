@@ -117,4 +117,32 @@ describe('RecordedSessionStore import hardening', () => {
     const imported = await pending;
     expect((await store.list()).map((item) => item.id)).toEqual([imported.item.id]);
   });
+
+  it('never gives an import the id of the session still recording, even before it reaches disk', async () => {
+    const dir = makeTempDir();
+    const activeId = 'ses_still_recording';
+    const generated = [activeId, activeId, 'ses_fresh_import'];
+    const store = new RecordedSessionStore({
+      dir,
+      activeSessionId: () => activeId,
+      generateId: () => generated.shift() ?? 'ses_unexpected',
+    });
+
+    const imported = await store.importSession(
+      JSON.stringify(makeSession({ header: makeHeader({ id: activeId }) })),
+    );
+    expect(imported.item.id).toBe('ses_fresh_import');
+    expect(generated).toEqual([]);
+  });
+
+  it('skips generated ids already used on disk and falls back to a random id', async () => {
+    const dir = makeTempDir();
+    const store = new RecordedSessionStore({ dir, generateId: () => 'ses_taken' });
+    const first = await store.importSession(JSON.stringify(makeSession()));
+    expect(first.item.id).toBe('ses_taken');
+
+    const second = await store.importSession(JSON.stringify(makeSession()));
+    expect(second.item.id).toMatch(/^ses_[0-9a-f]{16}$/);
+    expect((await store.list()).map((item) => item.id).sort()).toEqual([second.item.id, 'ses_taken'].sort());
+  });
 });

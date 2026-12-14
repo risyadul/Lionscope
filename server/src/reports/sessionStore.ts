@@ -60,6 +60,8 @@ import {
 export { SessionStoreError, type SessionStoreErrorCode };
 
 const MAX_META_BYTES = 64 * 1024;
+/** Generated ids tried for an import before random fallbacks (as many again). */
+const ID_ALLOCATION_ATTEMPTS = 8;
 
 /** An import already parsed, validated, re-redacted and serialized, apart from its header line. */
 interface PreparedImport {
@@ -80,6 +82,8 @@ export interface RecordedSessionStoreOptions {
   maxSessionBytes?: number;
   storeQueue?: StoreMutationQueue;
   now?: () => number;
+  /** Id generator for imports (tests); defaults to `generateRecordedSessionId`. */
+  generateId?: (nowMs: number) => string;
 }
 
 export interface RecordedSessionListItem {
@@ -162,6 +166,7 @@ export class RecordedSessionStore {
   readonly maxSessionBytes: number;
   private readonly getActiveSessionId: () => string | null;
   private readonly now: () => number;
+  private readonly generateId: (nowMs: number) => string;
   /** Shared queue serializing mutating operations (`updateMetadata`, `delete`, `importSession`) with recorder eviction. */
   private readonly storeQueue: StoreMutationQueue;
 
@@ -172,6 +177,7 @@ export class RecordedSessionStore {
     this.maxSessionBytes = options.maxSessionBytes ?? MAX_SESSION_BYTES;
     this.getActiveSessionId = options.activeSessionId ?? (() => null);
     this.now = options.now ?? Date.now;
+    this.generateId = options.generateId ?? generateRecordedSessionId;
     this.storeQueue = options.storeQueue ?? new StoreMutationQueue();
   }
 
@@ -452,28 +458,31 @@ export class RecordedSessionStore {
     return { session, rawJson, sizeBytes };
   }
 
+  private async sessionFilesExist(id: string): Promise<boolean> {
+    const exists = (file: string) =>
+      lstat(file).then(
+        () => true,
+        () => false,
+      );
+    const [hasJsonl, hasMeta] = await Promise.all([exists(this.jsonlPath(id)), exists(this.metaPath(id))]);
+    return hasJsonl || hasMeta;
+  }
+
+  /**
+   * A fresh id for an import: never the session still recording (its files may not be on disk yet) and never one
+   * with files in the store. Generated ids come first, then random fallbacks.
+   */
   private async allocateUniqueSessionId(): Promise<string> {
     const activeId = this.getActiveSessionId();
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const candidate = generateRecordedSessionId(this.now());
+    for (let attempt = 0; attempt < ID_ALLOCATION_ATTEMPTS * 2; attempt += 1) {
+      const candidate =
+        attempt < ID_ALLOCATION_ATTEMPTS
+          ? this.generateId(this.now())
+          : `ses_${randomBytes(8).toString('hex')}`;
       if (!isValidRecordedSessionId(candidate) || candidate === activeId) continue;
-      const [hasJsonl, hasMeta] = await Promise.all([
-        lstat(this.jsonlPath(candidate)).then(
-          () => true,
-          () => false,
-        ),
-        lstat(this.metaPath(candidate)).then(
-          () => true,
-          () => false,
-        ),
-      ]);
-      if (!hasJsonl && !hasMeta) return candidate;
+      if (!(await this.sessionFilesExist(candidate))) return candidate;
     }
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const fallback = `ses_${randomBytes(6).toString('hex')}`;
-      if (fallback !== activeId) return fallback;
-    }
-    return `ses_${randomBytes(8).toString('hex')}`;
+    throw new Error('Could not allocate a free session id for the import');
   }
 
   /**
