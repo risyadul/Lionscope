@@ -20,7 +20,14 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
 }
 
 /** In-memory R4 API: list, read, PATCH, DELETE, export and import with the mutation header check. */
-export function fakeApi(options: { recordings?: RecordedSessionV1[]; activeId?: string } = {}) {
+export function fakeApi(
+  options: {
+    recordings?: RecordedSessionV1[];
+    activeId?: string;
+    /** When set, DELETE commits and answers only after this promise resolves (a slow server). */
+    deleteGate?: Promise<void>;
+  } = {},
+) {
   const recorded = new Map<string, RecordedSessionV1>();
   const items = new Map<string, ReportsSessionListItem>();
   for (const session of options.recordings ?? buildAllSessions()) {
@@ -73,6 +80,7 @@ export function fakeApi(options: { recordings?: RecordedSessionV1[]; activeId?: 
       if (method === 'GET') return json(200, toDetailResponse(session));
       if (item.active) return json(409, { error: 'Cannot modify the session currently recording' });
       if (method === 'DELETE') {
+        if (options.deleteGate) await options.deleteGate;
         items.delete(id);
         recorded.delete(id);
         return json(200, { ok: true, id });

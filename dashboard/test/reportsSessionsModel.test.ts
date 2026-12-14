@@ -168,7 +168,7 @@ describe('Deleting a session (review finding 2)', () => {
       before: BEFORE_ID,
       after: null,
     });
-    expect(routeAfterDelete(route, BEFORE_ID, PHONE_ID)).toMatchObject({ session: PHONE_ID, before: null });
+    expect(routeAfterDelete(route, BEFORE_ID, PHONE_ID)).toMatchObject({ session: AFTER_ID, before: null });
   });
 });
 
@@ -197,5 +197,22 @@ describe('Deleting the compared after session (fix round 2, finding 1)', () => {
     });
     const same = { menu: 'compare', session: CUT_ID, before: CUT_ID, after: CUT_ID };
     expect(routeAfterDelete(same, PHONE_ID, PHONE_ID)).toMatchObject({ before: CUT_ID, after: CUT_ID });
+  });
+});
+
+describe('A delete that completes after a newer selection (fix round 2, finding 2)', () => {
+  it('keeps the newer selection and only forgets the deleted id', () => {
+    const moved = { menu: 'overview', session: PHONE_ID, before: AFTER_ID, after: null };
+    expect(routeAfterDelete(moved, AFTER_ID, BEFORE_ID)).toEqual({
+      menu: 'overview',
+      session: PHONE_ID,
+      before: null,
+      after: null,
+    });
+  });
+
+  it('still moves to the neighbour while the deleted session is selected', () => {
+    const route = { menu: 'sessions', session: AFTER_ID, before: null, after: null };
+    expect(routeAfterDelete(route, AFTER_ID, BEFORE_ID)).toMatchObject({ session: BEFORE_ID });
   });
 });

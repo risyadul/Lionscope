@@ -3,7 +3,13 @@ import { analyzeRecordedSession } from '@lionscope/protocol/reports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
 import { fakeApi, mutations } from './reportsFakeApi.ts';
-import { AFTER_ID, BEFORE_ID, buildAfterSession, buildAllSessions } from './reportsSessionsFixtures.ts';
+import {
+  AFTER_ID,
+  BEFORE_ID,
+  PHONE_ID,
+  buildAfterSession,
+  buildAllSessions,
+} from './reportsSessionsFixtures.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
 
@@ -179,5 +185,36 @@ describe('Reports Sessions view', () => {
     expect(await screen.findByText(/^No recorded sessions yet\./)).toBeTruthy();
     expect(new URLSearchParams(window.location.search).get('session')).toBeNull();
     expect(screen.queryByText('Session not found')).toBeNull();
+  });
+
+  it('a late DELETE response keeps the session picked meanwhile (fix round 2, finding 2)', async () => {
+    let release: () => void = () => undefined;
+    const deleteGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const api = fakeApi({ deleteGate });
+    await openSessions();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete session' }));
+    await screen.findByRole('button', { name: 'Deleting…' });
+
+    const table = screen.getByRole('region', { name: 'Recorded sessions' });
+    fireEvent.click(within(table).getByRole('button', { name: /Lantern on a field phone/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
+    await waitFor(() => expect(window.location.search).toBe(`?menu=overview&session=${PHONE_ID}`));
+
+    await act(async () => {
+      release();
+      await deleteGate;
+    });
+    await waitFor(() => expect(api.items.has(AFTER_ID)).toBe(false));
+    await waitFor(() =>
+      expect(api.calls.filter((c) => c.url === '/api/reports/sessions').length).toBeGreaterThan(1),
+    );
+    expect(new URLSearchParams(window.location.search).get('session')).toBe(PHONE_ID);
+    expect(new URLSearchParams(window.location.search).get('menu')).toBe('overview');
+    expect(screen.getByRole('combobox', { name: 'Recorded session' }).textContent).toContain(
+      'Lantern on a field phone',
+    );
   });
 });

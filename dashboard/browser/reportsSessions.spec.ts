@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { analyzeRecordedSession, formatMsPlain, type RecordedSessionV1 } from '@lionscope/protocol/reports';
 import { CONTENT_SECURITY_POLICY } from '../../server/src/http/securityHeaders.ts';
-import { AFTER_ID, CUT_ID } from '../test/reportsSessionsFixtures.ts';
+import { AFTER_ID, BEFORE_ID, CUT_ID, PHONE_ID } from '../test/reportsSessionsFixtures.ts';
 import { buildAfterSession, buildAllSessions, buildBeforeSession } from '../test/reportsSessionsFixtures.ts';
 import {
   assertNoHorizontalOverflow,
@@ -220,6 +220,55 @@ test('deleting the last session clears the selection and shows the empty state (
     await expect(page.getByText(/^No recorded sessions yet\./)).toBeVisible();
     await expect(page.getByText('Session not found')).toHaveCount(0);
     expect(new URL(page.url()).searchParams.get('session')).toBeNull();
+  } finally {
+    await server.close();
+  }
+});
+
+test('a delayed DELETE response keeps the session picked meanwhile (fix round 2, finding 2)', async ({
+  page,
+}) => {
+  const server = await startReportsServer(distDir, buildAllSessions());
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let deleteSeen = false;
+  await page.route(`**/api/reports/sessions/${AFTER_ID}`, async (route) => {
+    if (route.request().method() !== 'DELETE') return route.continue();
+    deleteSeen = true;
+    await held;
+    // The real store commits the delete only now, so the response arrives after the new selection.
+    return route.continue();
+  });
+  try {
+    await page.goto(url(server, `menu=sessions&session=${AFTER_ID}`));
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    const deleteResponse = page.waitForResponse(
+      (response) => response.request().method() === 'DELETE' && response.url().endsWith(AFTER_ID),
+    );
+    await page.getByRole('button', { name: 'Delete session' }).click();
+    await expect.poll(() => deleteSeen).toBe(true);
+
+    const table = page.getByRole('region', { name: 'Recorded sessions' });
+    await table.getByRole('button', { name: /Lantern on a field phone/ }).click();
+    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`menu=overview&session=${PHONE_ID}`));
+
+    // Nothing above refetches the listing, so the next listing response is the refresh after the late delete.
+    const refreshed = page.waitForResponse((response) => response.url().endsWith('/api/reports/sessions'));
+    release();
+    expect((await deleteResponse).status()).toBe(200);
+    await refreshed;
+    await expect(page).toHaveURL(new RegExp(`menu=overview&session=${PHONE_ID}`));
+    expect(new URL(page.url()).searchParams.get('session')).not.toBe(BEFORE_ID);
+    await expect(page.getByRole('combobox', { name: 'Recorded session' })).toContainText(
+      'Lantern on a field phone',
+    );
+
+    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Recorded sessions' }).locator('tbody tr')).toHaveCount(3);
+    await expect(page).toHaveURL(new RegExp(`session=${PHONE_ID}`));
   } finally {
     await server.close();
   }

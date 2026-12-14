@@ -413,17 +413,19 @@ export function listingWithoutSession(
 }
 
 /**
- * Route after a confirmed delete: select the neighbour (or nothing) and forget the deleted id everywhere. When the
- * delete makes Compare fall back to another after session, a `before` equal to it is dropped, so the fallback never
- * shows one session on both sides (the default before applies).
+ * Route after a confirmed delete. The deleted id leaves `before` and `after` at once. The neighbour is selected only
+ * when the deleted session is still the selected one: a response that arrives after the user picked another session
+ * never overrides that newer choice. When the delete makes Compare fall back to another after session, a `before`
+ * equal to it is dropped, so the fallback never shows one session on both sides (the default before applies).
  */
 export function routeAfterDelete<
   T extends { session: string | null; before: string | null; after: string | null },
 >(prev: T, deletedId: string, nextId: string | null): T {
-  const session = nextId;
+  const stillSelected = prev.session === deletedId || prev.session === null;
+  const session = stillSelected ? nextId : prev.session;
   const afterCleared = prev.after === deletedId;
   const after = afterCleared ? null : prev.after;
-  const fellBack = afterCleared || after === null;
+  const fellBack = afterCleared || (stillSelected && after === null);
   const keptBefore = prev.before === deletedId ? null : prev.before;
   const before = fellBack && keptBefore !== null && keptBefore === (after ?? session) ? null : keptBefore;
   return { ...prev, session, before, after };

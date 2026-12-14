@@ -148,7 +148,8 @@ because navigation, the emulator and a row editor are visible together.
   A confirmed delete leaves the listing at once and selects the next session, or clears `?session=` (and a matching
   `before`/`after`) and shows the no-sessions state when it was the last one. When the delete makes Compare fall back
   to another after session, a `before` equal to it is dropped so the default before applies instead of one session on
-  both sides; a same-session pair the user picked still shows "Pick two different sessions".
+  both sides; a same-session pair the user picked still shows "Pick two different sessions". A delete that completes
+  after the user picked another session only removes the deleted id; it never overrides the newer selection.
   Rename is an inline labelled field; Escape returns focus to Rename. The session still recording keeps
   Keep/Rename/Delete `aria-disabled` with a visible reason. `r-ctl--danger` reuses the verified `--r-chip-slow-*`
   pair. Import is a visible button driving a hidden file input; every refusal is a `role="alert"` sentence. Action
