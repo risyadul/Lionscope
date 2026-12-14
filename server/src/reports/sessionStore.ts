@@ -18,7 +18,6 @@ import { randomBytes } from 'node:crypto';
 import { lstat, readdir, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  MAX_RECORDED_SESSION_ID_CHARS,
   MAX_SESSION_BYTES,
   MAX_STORED_SESSIONS,
   MAX_STORE_BYTES,
@@ -532,10 +531,7 @@ export class RecordedSessionStore {
       throw new SessionStoreError('invalid_session', roundTripJsonl.error);
     }
     const recordsText = jsonlText.slice(jsonlText.indexOf('\n') + 1);
-    const prepared = { session, recordsText, recordsBytes: Buffer.byteLength(recordsText, 'utf8') };
-    // The longest server id must still fit, so oversized imports are refused before queueing too.
-    this.serializeWithId(prepared, 'x'.repeat(MAX_RECORDED_SESSION_ID_CHARS));
-    return prepared;
+    return { session, recordsText, recordsBytes: Buffer.byteLength(recordsText, 'utf8') };
   }
 
   private serializeWithId(
