@@ -200,13 +200,13 @@ default and can be disabled per port with `--disable-session-recording` or per r
 (`<sessionId>.meta.json`, `<sessionId>.jsonl`, `<port>.recorder.json`) use `0600`, and file operations
 enforce symlink-safe flags (`wx` / `O_EXCL` for exclusive creation and `O_NOFOLLOW` where supported by the OS).
 Recordings never write HTTP bodies or headers (even when network bodies are enabled), Storage values, Logcat
-text, or raw stack traces. URL-like tokens inside every recorded label (span and visit names, `db` span labels,
-screen, library and method names) are redacted to sanitized `host/path/{id}` templates without query strings,
-fragments or userinfo, and credential-like `name=value` values and `Bearer`/`Basic`/`Token` credentials in labels are
-masked, at record time and again on import; in `db` span labels a small SQL scanner recognizes only `scheme://` URLs, inside
-quoted text (doubled-quote escapes included), comments or bare SQL, each ending at whitespace, the end of its quoted
-text or comment, or the next `scheme://`, with surrounding punctuation kept outside the template, so SQL placeholders,
-assignments and division are kept and unterminated quotes or comments are filtered to the end of the label. Storage read permission only decides
+text, or raw stack traces. URL-like tokens inside recorded span, visit, screen, library and method labels are
+redacted to sanitized `host/path/{id}` templates without query strings, fragments or userinfo, and credential-like
+`name=value` values and `Bearer`/`Basic`/`Token` credentials in labels are masked, at record time and again on import.
+In `db` span labels every URL is instead replaced whole with `{url}`, in one linear pass: each replaced span runs
+from the scheme before a `://` (or the `://` itself when no scheme precedes it) to the next whitespace or line break,
+or the end of the label, and zero-width format characters do not end it, so no userinfo, host, path, query or
+fragment remains; text before the scheme is kept, and SQL without `://` is unchanged. Storage read permission only decides
 SQL masking: whenever it is
 disabled, `db`/SQL span labels are masked (`[hidden: storage read disabled]`). Header free text (title, app version
 name, SDK version, device model) only gets the credential masking: URLs there keep their path, other query values and
@@ -225,7 +225,8 @@ writes enforce `0700`/`0600` permissions, `O_NOFOLLOW`, and atomic exclusive `.t
 filenames are sanitized before setting `Content-Disposition`. Imported single-JSON `RecordedSessionV1` files are
 validated against the R1 schema, bounds, and SQL/DB storage-privacy rules (rejecting unmasked SQL or unhidden `db`
 labels when `privacy.storageRead` is `false`), re-redacted with R1 write-time URL/label redaction (templating URLs to
-`host/path/{id}` without queries, fragments, or userinfo, redacting credentials, masking `db`/SQL labels per
+`host/path/{id}` without queries, fragments, or userinfo, replacing URLs in `db` labels with `{url}`, redacting
+credentials, masking `db`/SQL labels per
 `header.privacy`, and dropping unreferenced label entries) and the recorder's free-text redaction of the header's
 title, app version name, SDK version, and device model before writing to disk, assigned a fresh server session ID
 (normalizing `status: "recording"` to `"interrupted"`), and checked against the `30`-session / `256 MiB` retention quota. The

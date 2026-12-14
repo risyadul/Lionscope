@@ -1,88 +1,44 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RecordedDetailRecord, RecordedSessionV1 } from '@lionscope/protocol/reports';
+import { DEFAULT_PERMISSIONS, DEFAULT_SDK_OPTIONS, type ClockAnchor } from '@lionscope/protocol';
+import {
+  DB_LABEL_URL_PLACEHOLDER,
+  type RecordedDetailRecord,
+  type RecordedSessionV1,
+} from '@lionscope/protocol/reports';
 import { buildDetailRecord } from '../src/reports/detailBuilder.ts';
-import { RecordedSessionStore } from '../src/reports/sessionStore.ts';
+import { SessionRecorder, type RecorderSessionSource } from '../src/reports/sessionRecorder.ts';
+import { RecordedSessionStore, SessionStoreError } from '../src/reports/sessionStore.ts';
+import { ClockAnchorMapper } from '../src/store/clockAnchor.ts';
 import type { ScreenVisitRecord } from '../src/store/screenVisits.ts';
+import { SessionStore } from '../src/store/sessionStore.ts';
 import type { StoredSpan } from '../src/store/spanStore.ts';
 import { makeHeader, makeSession } from './helpers/reportsHttpHarness.ts';
 
 /**
- * ADR 0006: URLs in every recorded label lose their query and fragment and get an id-templated path, before
- * truncation. That includes database span labels while Storage read is on (the permission only decides SQL masking)
- * and library labels, when recording, importing and exporting.
+ * ADR 0006: URLs in recorded labels are redacted before truncation. Library and other labels keep a host and
+ * id-templated path; database span labels (while Storage read is on: the permission only decides SQL masking) have
+ * every URL replaced whole with `{url}`, when recording, importing and exporting.
  */
 
-const URL = 'https://example.test/users/424242?name=SYNTHETIC_QUERY#SYNTHETIC_FRAGMENT';
-const DB_LABEL = `SELECT * FROM items WHERE link = '${URL}'`;
-const DB_LABEL_REDACTED = "SELECT * FROM items WHERE link = 'example.test/users/{id}'";
+const LINK_URL = 'https://example.test/users/424242?name=SYNTHETIC_QUERY#SYNTHETIC_FRAGMENT';
+const DB_LABEL = `SELECT * FROM items WHERE link = '${LINK_URL}'`;
+const DB_LABEL_REDACTED = "SELECT * FROM items WHERE link = '{url}";
 const LIB = 'https://sdk.example.test/lib/424242?key=SYNTHETIC_QUERY#SYNTHETIC_FRAGMENT';
 const LIB_REDACTED = 'sdk.example.test/lib/{id}';
 const LEAKS = ['SYNTHETIC_QUERY', 'SYNTHETIC_FRAGMENT', '424242'];
-/** SQL that must come through unchanged with Storage read on: placeholders, assignments and division. */
-const PLAIN_SQL = [
-  'SELECT * FROM items WHERE id=?1',
-  'UPDATE t SET a=?,b=? WHERE id=?',
-  'SELECT price/100 FROM items',
-];
-/** A quoted URL right after an operator, with userinfo, a numeric id, a query and a fragment. */
-const COMPACT_DB_LABEL =
-  "SELECT * FROM items WHERE link='https://user:SYNTHETIC_PW@example.com/a/424242?x=SYNTHETIC_QUERY#SYNTHETIC_FRAGMENT'";
-const COMPACT_DB_LABEL_REDACTED = "SELECT * FROM items WHERE link='example.com/a/{id}'";
 
-/**
- * Database labels whose URLs sit in escaped literals, next to comment punctuation or glued to another URL, with
- * their stored form (Storage read on) and text that must not survive (the review's five privacy assertions and more).
- */
-const SQL_URL_CASES: ReadonlyArray<{ sql: string; stored: string; forbidden: RegExp }> = [
-  {
-    sql: "SELECT * FROM t WHERE url='https://demo:prefix''suffix@example.test/a/123?name=SYNTHETIC#fragment'",
-    stored: "SELECT * FROM t WHERE url='example.test/a/{id}'",
-    forbidden: /demo:|prefix|suffix|123|SYNTHETIC|#fragment/,
-  },
-  {
-    sql: "SELECT * FROM t WHERE url='https://demo:pw@example.test/a/O''Neil/123?token=SYNTHETIC&name=VISIBLE#fragment'",
-    stored: "SELECT * FROM t WHERE url='example.test/a/O''Neil/{id}'",
-    forbidden: /demo:|pw@|123|SYNTHETIC|VISIBLE|#fragment/,
-  },
-  {
-    sql: 'SELECT * FROM "https://demo:pw@example.test/a/""q""/123?x=SYNTHETIC#f"',
-    stored: 'SELECT * FROM "example.test/a/""q""/{id}"',
-    forbidden: /demo:|pw@|123|SYNTHETIC|#f/,
-  },
-  {
-    sql: 'SELECT 1 -- https://example.test/a/123)',
-    stored: 'SELECT 1 -- example.test/a/{id})',
-    forbidden: /123/,
-  },
-  {
-    sql: 'SELECT 1 -- https://example.test/a/123,',
-    stored: 'SELECT 1 -- example.test/a/{id},',
-    forbidden: /123/,
-  },
-  {
-    sql: 'SELECT 1 -- https://example.test/a/123;',
-    stored: 'SELECT 1 -- example.test/a/{id};',
-    forbidden: /123/,
-  },
-  {
-    sql: 'SELECT 1 /* see https://user:pw@example.com/a/123*/',
-    stored: 'SELECT 1 /* see example.com/a/{id}*/',
-    forbidden: /user:|pw@|123/,
-  },
-  {
-    sql: 'SELECT 1 /*https://example.test/a/123?x=SYNTHETIC#f*/ WHERE id=?1',
-    stored: 'SELECT 1 /*example.test/a/{id}*/ WHERE id=?1',
-    forbidden: /123|SYNTHETIC|#f/,
-  },
-  {
-    sql: 'SELECT 1 -- https://example.test/a/123,ftp://user:pw@localhost/b/456?x=SYNTHETIC#f',
-    stored: 'SELECT 1 -- example.test/a/{id},localhost/b/{id}',
-    forbidden: /ftp:|user:|pw@|123|456|SYNTHETIC|#f/,
-  },
-];
+/** Every database-label URL probe from the Reports R9 reviews, with its stored form (Storage read on). */
+const DB_LABEL_URL_CASES = JSON.parse(
+  readFileSync(new URL('../../protocol/fixtures/db-label-urls.json', import.meta.url), 'utf8'),
+) as Array<{ sql: string; stored: string }>;
+/** Parts of the probe URLs (userinfo, hosts, path ids, query values, fragments) that must never be stored. */
+const DB_LABEL_URL_LEAKS =
+  /demo|pw@|user:|PASS|PA\u200bSS|prefix|suffix|example\.(?:test|com)|internal\.test|other\.test|localhost|2001:db8|a\.test|☃|424242|123|456|４２|%34|SYNTHETIC|QUERYVAL|FRAGVAL|PRIVATE_VALUE|VISIBLE|fragment|#f|\?x=|\?name=|\?next=/;
+/** Control and format characters (line breaks, U+200B…), which an import's validator refuses in labels. */
+const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
 
 const PKG = 'com.example.harbor';
 
@@ -92,8 +48,29 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
 function expectNoLeaks(text: string): void {
   for (const leak of LEAKS) expect(text).not.toContain(leak);
+}
+
+/** Checks the database labels of a stored detail record or export against the fixture. */
+function expectDbLabelsRedacted(labels: readonly string[], cases: ReadonlyArray<{ stored: string }>): void {
+  expect(labels).toEqual(expect.arrayContaining(cases.map((c) => c.stored)));
+  for (const label of labels) {
+    expect(label).not.toContain('://');
+    expect(label).not.toMatch(DB_LABEL_URL_LEAKS);
+  }
+}
+
+function detailOfJsonl(jsonl: string): RecordedDetailRecord {
+  const line = jsonl.split('\n').find((candidate) => candidate.includes('"type":"detail"'));
+  expect(line).toBeDefined();
+  return JSON.parse(line!) as RecordedDetailRecord;
 }
 
 const visit: ScreenVisitRecord = {
@@ -127,8 +104,85 @@ function storedSpan(partial: Partial<StoredSpan> & Pick<StoredSpan, 'seqId' | 'i
   };
 }
 
+/** Records one visit whose database spans carry `names` through the real SessionRecorder (Storage read on). */
+async function recordDbSpans(dir: string, names: readonly string[]): Promise<string> {
+  let clock = 1_765_620_000_000;
+  const now = () => clock;
+  const store = new SessionStore({ windowMs: 10 * 60 * 1000, emit: () => undefined, now, packageName: PKG });
+  const mapper = new ClockAnchorMapper(() => 0);
+  const startedAt = clock;
+  const anchorAt = (wallMs: number): ClockAnchor => {
+    const anchor = { monoNs: (1_000_000_000n + BigInt(wallMs - startedAt) * 1_000_000n).toString(), wallMs };
+    mapper.update(anchor);
+    return anchor;
+  };
+  anchorAt(startedAt);
+  const source: RecorderSessionSource = {
+    packageName: PKG,
+    startedAt,
+    visits: store.visits,
+    spans: store.spans,
+    methodStats: store.methodStats,
+    startups: store.startups,
+    subscribeStream: (stream, listener) => store.subscribeStream(stream, listener),
+    currentScreen: () => store.currentScreen(),
+  };
+  const recorder = new SessionRecorder({
+    dir,
+    now,
+    permissions: () => ({ ...DEFAULT_PERMISSIONS, storageRead: true }),
+    useBucketTimer: false,
+    startupSettleMs: 0,
+  });
+  const id = recorder.startRecording(source, {
+    app: {
+      packageName: PKG,
+      versionName: '1.0.0',
+      versionCode: 1,
+      debuggable: true,
+      sdkVersion: '0.14.0',
+      sdkOptions: { ...DEFAULT_SDK_OPTIONS },
+    },
+    device: {
+      model: 'Pixel_9a',
+      apiLevel: 35,
+      emulator: true,
+      renderer: 'host',
+      refreshRateHz: 60,
+      cores: 8,
+    },
+    network: { type: 'wifi', mocksActive: false },
+  });
+  expect(id).not.toBeNull();
+  const anchor = anchorAt(clock);
+  store.appendScreen(clock, visit.screen, { visit: 1, linkId: 1, monoNs: anchor.monoNs });
+  store.spans.addBatch(
+    1,
+    {
+      type: 'spans',
+      seq: 1,
+      anchor,
+      dropped: 0,
+      spans: names.map((name, index) => ({
+        kind: 'db' as const,
+        name,
+        id: index + 1,
+        visit: 1,
+        thread: 'main' as const,
+        startNs: anchor.monoNs,
+        durNs: '40000000',
+      })),
+    },
+    mapper,
+  );
+  clock += 200;
+  store.closeScreen(clock, anchorAt(clock).monoNs);
+  await recorder.stopRecording();
+  return id!;
+}
+
 describe('URL redaction in database and library labels', () => {
-  it.each([true, false])('templates them when recording (Storage read %s)', (storageRead) => {
+  it.each([true, false])('redacts them when recording (Storage read %s)', (storageRead) => {
     const spans = [
       storedSpan({ seqId: 1, id: 10, kind: 'db', name: DB_LABEL }),
       storedSpan({ seqId: 2, id: 11, kind: 'custom', name: 'sync', lib: LIB }),
@@ -148,9 +202,8 @@ describe('URL redaction in database and library labels', () => {
     expect(detail.labels).toContain(storageRead ? DB_LABEL_REDACTED : '[hidden: storage read disabled]');
   });
 
-  it('templates them on import, in the stored file and in the export (Storage read on)', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'lionscope-label-urls-'));
-    dirs.push(dir);
+  it('redacts them on import, in the stored file and in the export (Storage read on)', async () => {
+    const dir = makeTempDir('lionscope-label-urls-');
     const store = new RecordedSessionStore({ dir });
     const base = makeSession();
     const detail: RecordedDetailRecord = {
@@ -179,100 +232,65 @@ describe('URL redaction in database and library labels', () => {
     }
   });
 
-  it('keeps SQL placeholders, assignments and division and templates a compact quoted URL when recording', () => {
-    const spans = [...PLAIN_SQL, COMPACT_DB_LABEL].map((name, index) =>
-      storedSpan({ seqId: index + 1, id: 10 + index, kind: 'db', name }),
+  it('replaces every review probe URL with {url} through the recorder, its JSONL and its export', async () => {
+    const dir = makeTempDir('lionscope-label-db-record-');
+    const id = await recordDbSpans(
+      dir,
+      DB_LABEL_URL_CASES.map((c) => c.sql),
     );
-    const { detail } = buildDetailRecord(visit, 'activity:x:Orders', 'slowest', spans, null, true, PKG);
-
-    expectNoLeaks(JSON.stringify(detail));
-    expect(JSON.stringify(detail)).not.toContain('SYNTHETIC_PW');
-    expect(detail.labels).toEqual(expect.arrayContaining([...PLAIN_SQL, COMPACT_DB_LABEL_REDACTED]));
-  });
-
-  it('keeps that SQL and templates the compact URL on import, in the stored file and in the export', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'lionscope-label-sql-'));
-    dirs.push(dir);
     const store = new RecordedSessionStore({ dir });
-    const base = makeSession();
-    const labels = [...PLAIN_SQL, COMPACT_DB_LABEL];
-    const detail: RecordedDetailRecord = {
-      ...base.details[0]!,
-      labels,
-      libraries: ['com.squareup.okhttp3:okhttp'],
-      spans: labels.map((_, index) => ({
-        ...base.details[0]!.spans[0]!,
-        id: index + 1,
-        kind: 'db' as const,
-        nameIdx: index,
-        libIdx: 0,
-      })),
-    };
-    const session = makeSession({
-      header: makeHeader({ privacy: { storageRead: true, networkBodies: false } }),
-      details: [detail],
-    });
 
-    const imported = await store.importSession(JSON.stringify(session));
-    const stored = readFileSync(path.join(dir, `${imported.item.id}.jsonl`), 'utf8');
-    const exported = (await store.exportSession(imported.item.id)).rawJson;
+    const jsonlDetail = detailOfJsonl(readFileSync(path.join(dir, `${id}.jsonl`), 'utf8'));
+    const exported = JSON.parse((await store.exportSession(id)).rawJson) as RecordedSessionV1;
 
-    for (const text of [stored, exported]) {
-      expectNoLeaks(text);
-      expect(text).not.toContain('SYNTHETIC_PW');
-      for (const label of [...PLAIN_SQL, COMPACT_DB_LABEL_REDACTED])
-        expect(text).toContain(JSON.stringify(label));
-    }
-  });
-
-  it('templates escaped, punctuated and glued URLs in database labels when recording', () => {
-    const spans = SQL_URL_CASES.map(({ sql }, index) =>
-      storedSpan({ seqId: index + 1, id: 10 + index, kind: 'db', name: sql }),
+    expectDbLabelsRedacted(jsonlDetail.labels, DB_LABEL_URL_CASES);
+    expectDbLabelsRedacted(exported.details[0]!.labels, DB_LABEL_URL_CASES);
+    expect(jsonlDetail.labels.filter((label) => label.includes(DB_LABEL_URL_PLACEHOLDER)).length).toBe(
+      new Set(DB_LABEL_URL_CASES.filter((c) => c.sql.includes('://')).map((c) => c.stored)).size,
     );
-    const { detail } = buildDetailRecord(visit, 'activity:x:Orders', 'slowest', spans, null, true, PKG);
-
-    expect(detail.labels).toEqual(expect.arrayContaining(SQL_URL_CASES.map(({ stored }) => stored)));
-    for (const { forbidden } of SQL_URL_CASES) {
-      for (const label of detail.labels) expect(label).not.toMatch(forbidden);
-    }
   });
 
-  it('templates them on import, in the stored file and in the export', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'lionscope-label-sql-urls-'));
-    dirs.push(dir);
-    const store = new RecordedSessionStore({ dir });
+  it('replaces them on import, in the stored file and the export, and refuses labels with control characters', async () => {
+    const importable = DB_LABEL_URL_CASES.filter((c) => !CONTROL_OR_FORMAT.test(c.sql));
+    const refused = DB_LABEL_URL_CASES.filter((c) => CONTROL_OR_FORMAT.test(c.sql));
+    expect(refused.length).toBeGreaterThan(0);
     const base = makeSession();
-    const detail: RecordedDetailRecord = {
-      ...base.details[0]!,
-      labels: SQL_URL_CASES.map(({ sql }) => sql),
-      libraries: ['com.squareup.okhttp3:okhttp'],
-      spans: SQL_URL_CASES.map((_, index) => ({
-        ...base.details[0]!.spans[0]!,
-        id: index + 1,
-        kind: 'db' as const,
-        nameIdx: index,
-        libIdx: 0,
-      })),
-    };
-    const session = makeSession({
-      header: makeHeader({ privacy: { storageRead: true, networkBodies: false } }),
-      details: [detail],
-    });
+    const sessionWithDbLabels = (labels: readonly string[]): RecordedSessionV1 =>
+      makeSession({
+        header: makeHeader({ privacy: { storageRead: true, networkBodies: false } }),
+        details: [
+          {
+            ...base.details[0]!,
+            labels: [...labels],
+            libraries: ['com.squareup.okhttp3:okhttp'],
+            spans: labels.map((_, index) => ({
+              ...base.details[0]!.spans[0]!,
+              id: index + 1,
+              kind: 'db' as const,
+              nameIdx: index,
+              libIdx: 0,
+            })),
+          },
+        ],
+      });
 
-    const imported = await store.importSession(JSON.stringify(session));
-    const stored = readFileSync(path.join(dir, `${imported.item.id}.jsonl`), 'utf8');
-    const exported = (await store.exportSession(imported.item.id)).rawJson;
+    const dir = makeTempDir('lionscope-label-db-import-');
+    const store = new RecordedSessionStore({ dir });
+    const imported = await store.importSession(
+      JSON.stringify(sessionWithDbLabels(importable.map((c) => c.sql))),
+    );
+    const jsonlDetail = detailOfJsonl(readFileSync(path.join(dir, `${imported.item.id}.jsonl`), 'utf8'));
+    const exported = JSON.parse((await store.exportSession(imported.item.id)).rawJson) as RecordedSessionV1;
+    expectDbLabelsRedacted(jsonlDetail.labels, importable);
+    expectDbLabelsRedacted(exported.details[0]!.labels, importable);
 
-    const storedDetail = JSON.parse(
-      stored.split('\n').find((line) => line.includes('"type":"detail"')) ?? '{}',
-    ) as RecordedDetailRecord;
-    const exportedDetail = (JSON.parse(exported) as RecordedSessionV1).details[0]!;
-
-    for (const labels of [storedDetail.labels, exportedDetail.labels]) {
-      expect(labels).toEqual(expect.arrayContaining(SQL_URL_CASES.map((c) => c.stored)));
-      for (const { forbidden } of SQL_URL_CASES) {
-        for (const label of labels) expect(label).not.toMatch(forbidden);
-      }
+    // A raw line break or format character is not a valid stored label: the import is refused, nothing is written.
+    const before = readdirSync(dir).sort();
+    for (const { sql } of refused) {
+      await expect(store.importSession(JSON.stringify(sessionWithDbLabels([sql])))).rejects.toBeInstanceOf(
+        SessionStoreError,
+      );
     }
+    expect(readdirSync(dir).sort()).toEqual(before);
   });
 });

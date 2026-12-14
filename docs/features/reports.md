@@ -89,19 +89,17 @@ Lionscope filters what it writes. It never writes:
 Every label (span and visit names, database span labels, screen names, library and method names) is filtered as
 it is written, and again on import:
 
-- A URL in a label keeps its host and a path template: path segments that look like identifiers (numbers, UUIDs,
-  long hex strings, emails, tokens) become `{id}`, while other segments, such as a user name, stay. Its query
-  string, fragment and user name or password are dropped.
+- A URL in a label other than a database label keeps its host and a path template: path segments that look like
+  identifiers (numbers, UUIDs, long hex strings, emails, tokens) become `{id}`, while other segments, such as a user
+  name, stay. Its query string, fragment and user name or password are dropped.
 - Values of sensitive-looking `name=value` pairs (`password=`, `token=`, `api_key=` and similar) and `Bearer …`,
   `Basic …` or `Token …` credentials become `‹redacted›`.
 - With the Storage read permission off, database span labels and anything shaped like SQL read
-  `[hidden: storage read disabled]`. With it on, database labels are kept, with the URL and credential filters
-  above applied to them like to any other label. In SQL only an address with a scheme (`https://…`) counts as a
-  URL, so placeholders (`?`, `?1`, `:name`), assignments, commas and division stay as written. A URL is found inside
-  quoted text (a doubled quote such as `O''Neil` does not end it), in comments and in the SQL itself, and ends at a
-  space, the end of its quoted text or comment, or the next `scheme://`; punctuation around it, such as `)`, `,`,
-  `;` or `*/`, stays outside the template. Quoted text or a comment that is never closed is filtered to the end of
-  the label.
+  `[hidden: storage read disabled]`. With it on, database labels are kept, but every URL in them is replaced
+  whole with `{url}`: from the scheme before each `://` (`https`, `ftp`…) to the next space or line break, so no
+  user name, password, host, path, query or fragment remains. Quotes, brackets and punctuation written right after
+  a URL go with it, and so does any SQL that follows without a space. SQL without `://` is kept as written, and the
+  credential filter above still applies to it.
 
 The session's own text gets a lighter filter. The title, app version name, SDK version and device model only have
 sensitive `name=value` values and credentials masked: a URL in them keeps its path, its other query values and its

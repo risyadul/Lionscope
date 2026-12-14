@@ -26,8 +26,9 @@ All notable changes to Lionscope are documented here. The format is based on
     screen and `8 MiB` (`4 MiB` for details), with truncation markers when a bound is hit; the store keeps `30`
     sessions / `256 MiB`, removes the oldest unkept sessions first, never removes kept ones, and stops recording
     with a visible notice when only kept sessions are left. No HTTP headers or bodies, logcat text, Storage values
-    or stack text are written; URLs in every label (including database span labels and library names) become
-    `host/path/{id}` templates, credential-like values are masked, and DB/SQL labels are masked while Storage read
+    or stack text are written; URLs in labels (including library names) become `host/path/{id}` templates, while
+    every URL in a database span label is replaced whole with `{url}` (from its scheme to the next whitespace),
+    credential-like values are masked, and DB/SQL labels are masked while Storage read
     is off (redaction helpers ported from closed PR `#141`). The header's free text (title, version name, SDK
     version, device model) only gets the credential masking, and a renamed title is stored without it.
   - **Analysis** (`#150`): pure functions shared by the dashboard and future tools: per-screen median, p90, fastest

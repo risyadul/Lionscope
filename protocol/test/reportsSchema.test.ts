@@ -8,6 +8,7 @@ import {
   BREAKDOWN_CONFIDENCES,
   createTruncationMarker,
   DB_LABEL_HIDDEN,
+  DB_LABEL_URL_PLACEHOLDER,
   DETAIL_VISIT_SLOTS,
   detailRecordFitsBudget,
   formatScreenKey,
@@ -58,6 +59,7 @@ import {
   redactDbLabel,
   redactSpanName,
   redactUrlToTemplate,
+  replaceDbLabelUrls,
   resolveLatestDetails,
   safeTruncate,
   sanitizeSingleLine,
@@ -81,6 +83,14 @@ import {
   type TruncationReason,
 } from '@lionscope/protocol/reports';
 import { DEFAULT_SDK_OPTIONS } from '../src/wire.ts';
+
+/** Every database-label URL probe from the Reports R9 reviews, with its stored form (Storage read on). */
+const DB_LABEL_URL_CASES = JSON.parse(
+  readFileSync(new URL('../fixtures/db-label-urls.json', import.meta.url), 'utf8'),
+) as Array<{ sql: string; stored: string }>;
+/** Parts of the probe URLs (userinfo, hosts, path ids, query values, fragments) that must never be stored. */
+const DB_LABEL_URL_LEAKS =
+  /demo|pw@|user:|PASS|PA\u200bSS|prefix|suffix|example\.(?:test|com)|internal\.test|other\.test|localhost|2001:db8|a\.test|☃|424242|123|456|４２|%34|SYNTHETIC|QUERYVAL|FRAGVAL|PRIVATE_VALUE|VISIBLE|fragment|#f|\?x=|\?name=|\?next=/;
 
 function makeHeader(overrides: Partial<RecordedSessionHeader> = {}): RecordedSessionHeader {
   return {
@@ -939,13 +949,12 @@ describe('privacy redaction helpers', () => {
     expect(redactSpanName('db', 'CatalogDao.loadItems', { storageReadAllowed: true })).toEqual({
       name: 'CatalogDao.loadItems',
     });
-    // Storage read only decides SQL masking: a URL in an allowed database label is still templated.
+    // Storage read only decides SQL masking: a URL in an allowed database label is still replaced, whole.
     expect(
       redactDbLabel("SELECT * FROM items WHERE link = 'https://example.test/users/424242?name=q#frag'", true),
-    ).toEqual({ label: "SELECT * FROM items WHERE link = 'example.test/users/{id}'", hidden: false });
+    ).toEqual({ label: "SELECT * FROM items WHERE link = '{url}", hidden: false });
 
-    // Only URLs with a scheme count in SQL: placeholders, assignments and division stay as written, and a quoted URL
-    // right after an operator is cut out of the SQL around it before it is templated.
+    // SQL without `://` is never changed: placeholders, assignments and division stay as written.
     for (const sql of [
       'SELECT * FROM items WHERE id=?1',
       'UPDATE t SET a=?,b=? WHERE id=?',
@@ -956,7 +965,7 @@ describe('privacy redaction helpers', () => {
     }
     expect(
       redactDbLabel("SELECT * FROM items WHERE link='https://user:pw@example.com/a/123?x=1#f'", true),
-    ).toEqual({ label: "SELECT * FROM items WHERE link='example.com/a/{id}'", hidden: false });
+    ).toEqual({ label: "SELECT * FROM items WHERE link='{url}", hidden: false });
     // Credential masking still applies to the rest of the SQL.
     expect(redactDbLabel('SELECT * FROM t WHERE api_key=abc123', true).label).toBe(
       'SELECT * FROM t WHERE api_key=‹redacted›',
@@ -1017,68 +1026,48 @@ describe('privacy redaction helpers', () => {
     );
   });
 
+  it.each(DB_LABEL_URL_CASES)(
+    'replaces URLs in database labels whole with {url}: $sql',
+    ({ sql, stored }) => {
+      expect(redactDbLabel(sql, true)).toEqual({ label: stored, hidden: false });
+      if (sql.includes('://')) {
+        // No userinfo, host, path id, query value or fragment survives, whatever quoting or comments surround it.
+        expect(stored).toContain(DB_LABEL_URL_PLACEHOLDER);
+        expect(stored).not.toContain('://');
+        expect(stored).not.toMatch(DB_LABEL_URL_LEAKS);
+      } else {
+        expect(stored).not.toContain(DB_LABEL_URL_PLACEHOLDER);
+      }
+    },
+  );
+
+  it('keeps the text before a URL and splits URLs only at real whitespace', () => {
+    expect(replaceDbLabelUrls("SELECT [foo'bar],'https://a.test/1 x")).toBe("SELECT [foo'bar],'{url} x");
+    // The URL starts at the first letter of the scheme run; a run without a letter leaves only `://` as the start.
+    expect(replaceDbLabelUrls('x 1a2b+c://h/1 y')).toBe('x 1{url} y');
+    expect(replaceDbLabelUrls('x 12-.://h/1 y')).toBe('x 12-.{url} y');
+    expect(replaceDbLabelUrls('x ://h/1 y')).toBe('x {url} y');
+    // A line break or tab ends a URL; zero-width and other format characters do not.
+    expect(replaceDbLabelUrls('a https://h/1\nb https://h/2\tc')).toBe('a {url}\nb {url}\tc');
+    for (const invisible of ['\u200b', '\u200c', '\u200d', '\u2060', '\ufeff']) {
+      expect(replaceDbLabelUrls(`a https://u:p${invisible}w@h/1?q=V z`)).toBe('a {url} z');
+    }
+    expect(replaceDbLabelUrls('SELECT 1')).toBe('SELECT 1');
+  });
+
   it.each([
-    // Escaped quotes inside a literal do not end it: the whole URL is templated and the SQL quoting is kept.
-    [
-      "SELECT * FROM t WHERE url='https://demo:prefix''suffix@example.test/a/123?name=SYNTHETIC#fragment'",
-      "SELECT * FROM t WHERE url='example.test/a/{id}'",
-    ],
-    [
-      "SELECT * FROM t WHERE url='https://demo:pw@example.test/a/O''Neil/123?token=SYNTHETIC&name=VISIBLE#fragment'",
-      "SELECT * FROM t WHERE url='example.test/a/O''Neil/{id}'",
-    ],
-    [
-      "SELECT * FROM t WHERE url='https://example.test/O''Neil/123?name=SYNTHETIC#fragment'",
-      "SELECT * FROM t WHERE url='example.test/O''Neil/{id}'",
-    ],
-    [
-      "SELECT * FROM t WHERE url='https://example.test/a/123?name=O''Neil&b=SYNTHETIC#fragment'",
-      "SELECT * FROM t WHERE url='example.test/a/{id}'",
-    ],
-    [
-      'SELECT * FROM "https://demo:pw@example.test/a/""q""/123?x=SYNTHETIC#f"',
-      'SELECT * FROM "example.test/a/""q""/{id}"',
-    ],
-    // Punctuation around a URL in a comment stays outside the template, so the path id is still found.
-    ['SELECT 1 -- https://example.test/a/123)', 'SELECT 1 -- example.test/a/{id})'],
-    ['SELECT 1 -- https://example.test/a/123,', 'SELECT 1 -- example.test/a/{id},'],
-    ['SELECT 1 -- https://example.test/a/123;', 'SELECT 1 -- example.test/a/{id};'],
-    ['SELECT 1 -- (https://example.test/a/123)', 'SELECT 1 -- (example.test/a/{id})'],
-    ['SELECT 1 /* see https://user:pw@example.com/a/123) */', 'SELECT 1 /* see example.com/a/{id}) */'],
-    ['SELECT 1 /* see https://user:pw@example.com/a/123, */', 'SELECT 1 /* see example.com/a/{id}, */'],
-    ['SELECT 1 /* see https://user:pw@example.com/a/123; */', 'SELECT 1 /* see example.com/a/{id}; */'],
-    ['SELECT 1 /* see https://user:pw@example.com/a/123*/', 'SELECT 1 /* see example.com/a/{id}*/'],
-    ['SELECT 1 /*https://example.test/a/123*/', 'SELECT 1 /*example.test/a/{id}*/'],
-    // Removing a query never swallows the comment's end.
-    [
-      'SELECT 1 /*https://example.test/a/123?x=1#f*/ WHERE id=?1',
-      'SELECT 1 /*example.test/a/{id}*/ WHERE id=?1',
-    ],
-    ['SELECT 1 -- (https://user:pw@example.com/a/123?x=1#f)', 'SELECT 1 -- (example.com/a/{id})'],
-    ['SELECT 1 -- https://user:pw@example.com/a/123?x=1#f,', 'SELECT 1 -- example.com/a/{id},'],
-    ['SELECT 1 -- https://user:pw@example.com/a/123?x=1#f;', 'SELECT 1 -- example.com/a/{id};'],
-    // Two URLs written together are two URLs.
-    [
-      'SELECT 1 -- https://example.test/a/123,ftp://user:pw@localhost/b/456?x=1#f',
-      'SELECT 1 -- example.test/a/{id},localhost/b/{id}',
-    ],
-    [
-      'SELECT 1 -- https://example.com/a/123,https://user:pw@localhost/b/456?x=1#f',
-      'SELECT 1 -- example.com/a/{id},localhost/b/{id}',
-    ],
-    // An unterminated literal or comment is still filtered to the end of the label (fail closed).
-    [
-      "SELECT * FROM t WHERE url='https://demo:pw@example.test/a/123?x=SYNTHETIC",
-      "SELECT * FROM t WHERE url='example.test/a/{id}",
-    ],
-    ['SELECT 1 /* https://demo:pw@example.test/a/123?x=SYNTHETIC', 'SELECT 1 /* example.test/a/{id}'],
-    // SQL without URLs is kept as written, escaped quotes included.
-    ['SELECT * FROM items WHERE id=?1', 'SELECT * FROM items WHERE id=?1'],
-    ['UPDATE t SET a=?,b=? WHERE id=?', 'UPDATE t SET a=?,b=? WHERE id=?'],
-    ['SELECT price/100 FROM items', 'SELECT price/100 FROM items'],
-    ["SELECT * FROM t WHERE name='O''Neil' AND n=:name", "SELECT * FROM t WHERE name='O''Neil' AND n=:name"],
-  ])('templates URLs in database labels with SQL-aware boundaries: %s', (sql, expected) => {
-    expect(redactDbLabel(sql, true)).toEqual({ label: expected, hidden: false });
+    ['one long word', 'a'.repeat(64 * 1024)],
+    ['a long scheme run before every marker', ('a'.repeat(61) + '://').repeat(1024)],
+    ['scheme characters without letters', ('-'.repeat(1021) + '://').repeat(64)],
+    ['markers only', '://'.repeat(21_845)],
+    ['short URLs between spaces', 'a://b '.repeat(13_107)],
+    ['spaces only', ' '.repeat(64 * 1024)],
+  ])('replaces URLs in a 64 KiB label in linear steps (%s)', (_name, text) => {
+    const stats = { steps: 0 };
+    const out = replaceDbLabelUrls(text, stats);
+    expect(stats.steps).toBeLessThanOrEqual(3 * text.length);
+    expect(out.length).toBeLessThanOrEqual(2 * text.length);
+    expect(out).not.toContain('://');
   });
 
   it('masks SQL-like non-db span names when storageReadAllowed is false so every redacted label passes validator', () => {
