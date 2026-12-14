@@ -47,25 +47,44 @@ export interface StartupLineReplacement {
 }
 
 /**
- * Corrections for startup lines already written, applied when the session finishes: a row is written once it
- * settles, but a same-source update can still arrive afterwards (a late calibrated `am start` result or
- * `Fully drawn` line the Profiler associates with a written `Displayed` row, or an SDK revision such as its TTFD).
- * Each written row is rebuilt from the run's current effective state in the retained store (`resolveAdbAssociations`,
- * as the Profiler shows it); rows whose line changed are returned. Runs no longer retained are left as written.
+ * The current line for each written startup row, rebuilt from the observed runs (`resolveAdbAssociations`, as the
+ * Profiler shows them): a written `am start` or `Fully drawn` row follows its association to the `Displayed`
+ * launch it belongs to, so it gains that launch's merged classification and TTFD; an SDK row takes its latest
+ * revision. Rows whose launch is no longer among `runs` are left out. `relatedIds` lists every run that makes up
+ * a written row's launch (its `Displayed`, `am start` and `Fully drawn` rows), which the caller keeps.
  */
-export function reconcileWrittenStartups(
-  writtenLines: ReadonlyMap<number, string>,
-  retainedRuns: readonly AppStartupRun[],
+export function currentStartupLines(
+  writtenIds: Iterable<number>,
+  runs: readonly AppStartupRun[],
   startedAt: number,
+): { lines: Map<number, string>; relatedIds: Set<number> } {
+  const { associatedAmToDisplayed, associatedFullyDrawnToDisplayed, effectiveById } =
+    resolveAdbAssociations(runs);
+  const partnersOf = new Map<number, number[]>();
+  for (const [partnerId, displayedId] of [...associatedAmToDisplayed, ...associatedFullyDrawnToDisplayed]) {
+    partnersOf.set(displayedId, [...(partnersOf.get(displayedId) ?? []), partnerId]);
+  }
+  const lines = new Map<number, string>();
+  const relatedIds = new Set<number>();
+  for (const id of writtenIds) {
+    const effectiveId = associatedAmToDisplayed.get(id) ?? associatedFullyDrawnToDisplayed.get(id) ?? id;
+    const current = effectiveById.get(effectiveId);
+    if (!current) continue;
+    lines.set(id, `${JSON.stringify(buildStartupRecord(current, startedAt))}\n`);
+    for (const related of [effectiveId, ...(partnersOf.get(effectiveId) ?? [])]) relatedIds.add(related);
+  }
+  return { lines, relatedIds };
+}
+
+/** Replacements turning each written line into its latest known line (`latestLines`), where they differ. */
+export function startupLineReplacements(
+  writtenLines: ReadonlyMap<number, string>,
+  latestLines: ReadonlyMap<number, string>,
 ): StartupLineReplacement[] {
-  if (writtenLines.size === 0) return [];
-  const { effectiveById } = resolveAdbAssociations(retainedRuns);
   const replacements: StartupLineReplacement[] = [];
   for (const [id, from] of writtenLines) {
-    const current = effectiveById.get(id);
-    if (!current) continue;
-    const to = `${JSON.stringify(buildStartupRecord(current, startedAt))}\n`;
-    if (to !== from) replacements.push({ from, to });
+    const to = latestLines.get(id);
+    if (to !== undefined && to !== from) replacements.push({ from, to });
   }
   return replacements;
 }

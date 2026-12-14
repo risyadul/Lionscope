@@ -143,6 +143,15 @@ export interface ActiveRecording extends DiskSessionTarget {
   readonly queuedStartups: Map<number, StartupWorkItem>;
   /** The line written for each startup row, by raw run id, to reconcile late updates when the session ends. */
   readonly writtenStartupLines: Map<number, string>;
+  /**
+   * Every startup run this recording observed, at its latest revision (bounded; written rows are kept), so partner
+   * decisions and late updates do not depend on what the live store (50 runs) still retains.
+   */
+  readonly observedStartupRuns: Map<number, AppStartupRun>;
+  /** The latest known line of each written startup row, refreshed as observations arrive (see `currentStartupLines`). */
+  readonly latestStartupLines: Map<number, string>;
+  /** Observed runs that make up a written row's launch: kept in `observedStartupRuns` so its line never regresses. */
+  readonly writtenLaunchRunIds: Set<number>;
   /** The session has an SDK startup: it is measured by the SDK, so adb rows are no longer written. */
   sdkStartupSeen: boolean;
   readonly pendingStartups: Map<number, { run: AppStartupRun; timer: ReturnType<typeof setTimeout> | null }>;
@@ -213,6 +222,9 @@ export function createActiveRecordingState(params: {
     suppressedStartupIds: new Set(),
     queuedStartups: new Map(),
     writtenStartupLines: new Map(),
+    observedStartupRuns: new Map(),
+    latestStartupLines: new Map(),
+    writtenLaunchRunIds: new Set(),
     sdkStartupSeen: false,
     lineReplacements: [],
     pendingStartups: new Map(),

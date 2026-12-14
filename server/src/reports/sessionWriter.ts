@@ -39,7 +39,7 @@ export interface DiskSessionTarget {
   readonly jsonlPath: string;
   readonly metaPath: string;
   header: RecordedSessionHeader;
-  /** Startup lines to correct when the session finishes (see `reconcileWrittenStartups`). */
+  /** Startup lines to correct when the session finishes (see `startupLineReplacements`). */
   lineReplacements: { from: string; to: string }[];
   bytesWritten: number;
   maxOffsetMs: number;

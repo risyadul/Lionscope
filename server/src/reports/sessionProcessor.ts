@@ -36,7 +36,7 @@ import {
   type PendingWorkItem,
 } from './recorderBuffers.ts';
 import { markVisitSettled, type ActiveRecording } from './recorderTypes.ts';
-import { reconcileWrittenStartups } from './startupSelection.ts';
+import { currentStartupLines, startupLineReplacements } from './startupSelection.ts';
 import type { SessionWriter } from './sessionWriter.ts';
 
 const TRUNCATION_MARKER_RESERVE_BYTES = 512;
@@ -644,10 +644,16 @@ export class SessionProcessor {
       status,
       endedAt,
     };
-    recording.lineReplacements = reconcileWrittenStartups(
-      recording.writtenStartupLines,
-      recording.source.startups?.list() ?? [],
+    // Rows written after the last observation (queued before it) are refreshed once more from the observed runs.
+    const { lines } = currentStartupLines(
+      recording.writtenStartupLines.keys(),
+      [...recording.observedStartupRuns.values()],
       recording.header.startedAt,
+    );
+    for (const [id, line] of lines) recording.latestStartupLines.set(id, line);
+    recording.lineReplacements = startupLineReplacements(
+      recording.writtenStartupLines,
+      recording.latestStartupLines,
     );
     this.writer.finalizeTarget(recording, finalHeader);
   }

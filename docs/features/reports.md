@@ -46,8 +46,10 @@ What a session holds:
   launch adb saw, with an `am start` result and the `Displayed` line of the same launch written as one row when the
   Profiler pairs them. Rows are written about 1.5 seconds after the launch, like other records; an update of the
   same source that arrives later (a late `am start` result or `Fully drawn` line the Profiler pairs with a written
-  row, or the SDK's TTFD) is applied to the written row when the session stops. A launch that `am start -W`
-  confirmed without reporting a time counts as a launch with no times;
+  row, or the SDK's TTFD) is applied to the written row when the session stops normally, from the startup reports
+  the recorder observed (its latest 200, always keeping the rows of written launches); the rewrite is skipped if the
+  file would pass the session size limit. A launch that `am start -W` confirmed without reporting a time counts as a
+  launch with no times;
 - every 10 seconds: frames, CPU, memory and stalls, and the screen on top;
 - for each screen, the spans and method statistics of two visits (its slowest and one near its median), for Show
   details;
@@ -204,9 +206,10 @@ Known limits: in an SDK session, a launch the SDK did not report (for example on
 counted. In an adb session, when the device clock is not calibrated to milliseconds, or the `am start` and
 `Displayed` durations differ, the Profiler does not pair them, so such a launch counts twice (a launch with only an
 `am start` result still counts once). A session keeps at most 50 startup rows; adb rows written before the first SDK
-report use part of that budget. An interrupted session keeps rows as written, without the late updates applied at
-stop. Files written by development builds before this rule may hold an `am start` and a `Displayed` row for one
-launch of an adb session; Reports counts them as written.
+report use part of that budget. If the server stops before the session finishes, recovery keeps whichever complete
+version of the file was in place: the rows as first written, or the corrected file when the stop came after it was
+swapped in (the swap replaces the file in one step). Files written by development builds before this rule may hold
+an `am start` and a `Displayed` row for one launch of an adb session; Reports counts them as written.
 
 Compare judges the median TTID of each launch type with the screen rules above, rather than the 5 ms / 25 ms latency
 deadband ported from PR `#142` (see ADR 0006): **Not enough data** with fewer than 3 launches with a TTID on a side,

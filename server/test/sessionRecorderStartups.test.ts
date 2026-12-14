@@ -581,3 +581,61 @@ describe('SessionRecorder startup capacity', () => {
     expect(analyzeStartups(await readStartups()).totalCount).toBe(26);
   });
 });
+
+describe('SessionRecorder keeps startup partner decisions and late updates beyond the live store', () => {
+  it('pairs am start and Displayed once on the settle-timer path after the live store evicted them', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 20 });
+    for (let i = 0; i < 26; i += 1) addAdbColdLaunch(store, 1_000 + i * 20_000); // 52 rows: the store keeps 50
+    await settle(); // every settle timer fires before stop
+
+    expect(launchesOf(await readStartups())).toHaveLength(26);
+  });
+
+  it('gives a written am start row the TTFD of the Fully drawn line associated through its Displayed line', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 20 });
+    store.startups.addAmStart({
+      startedAt: T0 + 802,
+      ts: T0 + 2_160,
+      clockReliable: true,
+      activity: ACTIVITY,
+      launchState: 'cold',
+      thisTimeMs: 1_310,
+      totalTimeMs: 1_310,
+      waitTimeMs: 1_330,
+      forcedCold: true,
+    });
+    await settle();
+    logAt(store, 2_152, `Displayed ${PKG}/.HomeActivity: +1s310ms`);
+    logAt(store, 4_842, `Fully drawn ${PKG}/.HomeActivity: +4s`);
+
+    expect((await readStartups()).map((s) => [s.launchType, s.ttidMs, s.ttfdMs])).toEqual([
+      ['cold', 1_310, 4_000],
+    ]);
+  });
+
+  it('keeps a late SDK revision of a written row after the live store rolled over', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 20 });
+    addWarmSdk(store, 300, null, 1);
+    await settle();
+    addWarmSdk(store, 300, 900, 2);
+    for (let i = 0; i < 26; i += 1) {
+      addAdbColdLaunch(store, 10_000 + i * 20_000);
+      addSdkLaunch(store, i + 2, 10_160 + i * 20_000, 'cold', 1_107);
+      await settle(35);
+    }
+
+    const startups = await readStartups();
+    expect(startups).toHaveLength(27);
+    expect(startups[0]).toMatchObject({ source: 'sdk', ttidMs: 300, ttfdMs: 900 });
+  });
+
+  it('writes the pending revision of an untimed SDK row as it settles, before the session stops', async () => {
+    const { store, readStartups, dir, id } = await setup({ startupSettleMs: 20 });
+    addWarmSdk(store, null, null, 1);
+    addWarmSdk(store, 300, null, 2);
+    await settle();
+
+    expect((await recordedStartups(dir, id)).map((s) => s.ttidMs)).toEqual([300]);
+    await readStartups();
+  });
+});

@@ -43,9 +43,11 @@ All notable changes to Lionscope are documented here. The format is based on
     one, so a launch the SDK did not report is not counted); a session without one is measured by adb, with `am
 start` and `Displayed` written as one row where the Profiler's own association pairs them (calibrated clock,
     matching durations). Startup rows are written as they settle, like other records, and late same-source updates
-    (a late `am start` or `Fully drawn` line, an SDK revision) are applied when the session stops. A screen's time
-    to ready uses SDK startups only. Compare's app start uses the same 3-launch and `max(100 ms, 10 %)` rules, and
-    reads Not comparable when one session was measured by the SDK and the other by adb.
+    (a late `am start` or `Fully drawn` line, an SDK revision) are applied when the session stops normally (from the
+    last 200 observed startup runs, skipped past the session byte limit; an interrupted session keeps whichever
+    complete version of its file was in place). A screen's time to ready uses SDK startups only. Compare's app start
+    uses the same 3-launch and `max(100 ms, 10 %)` rules, and reads Not comparable when one session was measured by
+    the SDK and the other by adb.
   - **Store and API** (`#152`): loopback `/api/reports/*` (list, read with analysis, visit detail, rename, keep,
     delete, export, import) behind the dashboard's Host/Origin checks, an `X-Lionscope-Report: 1` mutation header,
     streaming `8 MiB` / `64 KiB` body caps and `10 s` body timeouts (store, header and import validator ported from

@@ -105,10 +105,14 @@ until the session's first SDK report, adb rows are written too, one per launch w
 association (`resolveAdbAssociations`) pairs `am start` with `Displayed`. Which source a session is measured by is
 decided at read time (see Comparison), so nothing is held back for a later SDK row and no side file is needed. A
 same-source update that arrives after its row was written (a late `am start` result or `Fully drawn` line the
-Profiler associates with it, or an SDK revision) is applied when the session finishes: the written lines are rebuilt
-from the retained startup store and the file is swapped in atomically. An interrupted session keeps its rows as
-written. A screen's startup-derived time to ready uses SDK startups only. The 50 startup rows a session keeps are
-shared by both sources until the first SDK report.
+Profiler associates with it, or an SDK revision) is applied when the session finishes normally. The recorder keeps
+the latest revision of the startup runs it observed (the last 200, never dropping the rows of a written launch),
+refreshes each written row's line as updates arrive (following an `am start` or `Fully drawn` row to its `Displayed`
+launch), and on finish rewrites the changed lines and swaps the file in atomically; a rewrite that would pass the
+session byte limit is skipped. A session interrupted before or during the finish keeps whichever complete version of
+the file was installed: the lines as first written before the rename, the corrected ones after it. A screen's
+startup-derived time to ready uses SDK startups only. The 50 startup rows a session keeps are shared by both sources
+until the first SDK report.
 
 - **Header** (written at start, rewritten on finish via atomic rename of a small sidecar `<id>.meta.json`):
   - `id`, `schemaVersion`, `startedAt`, `endedAt`, `status` (`recording` | `complete` | `interrupted`), `title`,
