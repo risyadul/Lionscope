@@ -23,7 +23,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-function setup(options: { startupSettleMs: number }) {
+function setup(options: { startupSettleMs: number; maxQueueEntries?: number }) {
   return (async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'lionscope-recorder-startups-'));
     dirs.push(dir);
@@ -587,5 +587,39 @@ describe('SessionRecorder keeps adb startups durable before stop', () => {
     await recoverInterruptedSessions(snapshot);
     expect((await recordedStartups(snapshot, id)).map((s) => [s.source, s.ttidMs])).toEqual([['adb', 1_310]]);
     await readStartups();
+  });
+});
+
+describe('SessionRecorder startup queue overflow', () => {
+  it('writes a later revision of an SDK row the full queue dropped', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 0, maxQueueEntries: 1 });
+    const sdkRun = (runId: number, ts: number, revision: number, ttfdMs: number | null) =>
+      store.startups.addSdkStartup({
+        pid: 1105,
+        runId,
+        revision,
+        ts: T0 + ts,
+        launchType: 'hot',
+        classificationSource: 'application_start_info',
+        activity: ACTIVITY,
+        ttidMs: 60,
+        ttfdMs,
+        phases: [],
+        milestones: [],
+      });
+    sdkRun(1, 1_000, 1, null);
+    sdkRun(2, 5_000, 1, null); // the queue holds one item: this row is dropped
+    const keepAlive = setInterval(() => undefined, 10);
+    try {
+      await delay(100); // let the processor drain the queue
+    } finally {
+      clearInterval(keepAlive);
+    }
+    sdkRun(2, 5_000, 2, 90);
+
+    expect((await readStartups()).map((s) => [s.atMs, s.ttfdMs])).toEqual([
+      [1_000, null],
+      [5_000, 90],
+    ]);
   });
 });

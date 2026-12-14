@@ -762,9 +762,9 @@ export class SessionRecorder {
   /** Queues one startup row for the processor (`direct` pushes without scheduling, while stopping). */
   private queueStartup(recording: ActiveRecording, run: AppStartupRun, direct: boolean): void {
     const item: StartupWorkItem = { kind: 'startup', run };
-    recording.queuedStartups.set(run.id, item);
     if (direct) recording.pendingWork.push(item);
-    else this.processor.enqueueWork(recording, item);
+    else if (!this.processor.enqueueWork(recording, item)) return;
+    recording.queuedStartups.set(run.id, item);
   }
 
   /**
