@@ -42,7 +42,10 @@ What a session holds:
   what the screen waited for (API requests, database queries, layout inflation, main-thread work, images,
   third-party SDKs, other work), split into time on the waiting path and work running beside it;
 - app startups (cold, warm and hot TTID and TTFD), one per app launch: when both adb and the SDK see a launch,
-  the SDK's timing is kept, and adb's `am start` and `Displayed` lines for the same launch count once;
+  the SDK's timing is kept, and adb's `am start` and `Displayed` lines for the same launch count once. A launch
+  only adb saw is written when the session stops, so the SDK's report can still replace it until then (a session
+  still recording shows those startups once it stops, and an interrupted session loses them). A launch that
+  `am start -W` confirmed without reporting a time counts as a launch with no times;
 - every 10 seconds: frames, CPU, memory and stalls, and the screen on top;
 - for each screen, the spans and method statistics of two visits (its slowest and one near its median), for Show
   details;
