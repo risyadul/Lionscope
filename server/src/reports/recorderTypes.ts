@@ -141,6 +141,10 @@ export interface ActiveRecording extends DiskSessionTarget {
   readonly suppressedStartupIds: Set<number>;
   /** Startup rows queued for the processor, by raw run id, so a revision updates the queued row. */
   readonly queuedStartups: Map<number, StartupWorkItem>;
+  /** The line written for each startup row, by raw run id, to reconcile late updates when the session ends. */
+  readonly writtenStartupLines: Map<number, string>;
+  /** The session has an SDK startup: it is measured by the SDK, so adb rows are no longer written. */
+  sdkStartupSeen: boolean;
   readonly pendingStartups: Map<number, { run: AppStartupRun; timer: ReturnType<typeof setTimeout> | null }>;
   readonly detailTrackers: Map<string, ScreenDetailTracker>;
   readonly latestDetailByVisitId: Map<number, TrackedDetailVisit>;
@@ -208,6 +212,9 @@ export function createActiveRecordingState(params: {
     recordedStartupIds: new Set(),
     suppressedStartupIds: new Set(),
     queuedStartups: new Map(),
+    writtenStartupLines: new Map(),
+    sdkStartupSeen: false,
+    lineReplacements: [],
     pendingStartups: new Map(),
     detailTrackers: new Map(),
     latestDetailByVisitId: new Map(),

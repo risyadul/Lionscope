@@ -285,11 +285,14 @@ export function computeVisitTimeToReady(
   frames: readonly FrameSample[],
   startups: readonly AppStartupRun[],
 ): { ms: number | null; confidence?: BreakdownConfidence } {
+  // Screens exist only with the SDK linked, so their startup-derived readiness uses SDK startups alone (one source,
+  // ADR 0006): an adb `Displayed` or `Fully drawn` line never sets a screen's time to ready.
+  const sdkStartups = startups.filter((run) => run.source === 'sdk');
   const visitEnd = visit.end ?? visit.start;
   const visitDurationMs = Math.max(0, visitEnd - visit.start);
 
   let bestFullyDrawnMs: number | null = null;
-  for (const run of startups) {
+  for (const run of sdkStartups) {
     if (run.fullyDrawnTs === null || !matchesStartupScreen(visit.screen, run.activity)) continue;
     if (run.fullyDrawnTs < visit.start || run.fullyDrawnTs > visitEnd) continue;
     const ms = Math.max(0, run.fullyDrawnTs - visit.start);
@@ -333,7 +336,7 @@ export function computeVisitTimeToReady(
 
   if (readyCursorMs === null) {
     let bestTtid: number | null = null;
-    for (const run of startups) {
+    for (const run of sdkStartups) {
       if (run.displayedTs === null || !matchesStartupScreen(visit.screen, run.activity)) continue;
       if (run.displayedTs < visit.start || run.displayedTs > visitEnd) continue;
       const ms = Math.max(0, run.displayedTs - visit.start);

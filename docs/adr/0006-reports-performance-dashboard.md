@@ -100,10 +100,15 @@ Three layers, each testable alone:
 one typed record, so a crash loses at most the last line.
 
 Startups are recorded as they settle (about 1.5 s after the launch, so the `am start` and `Displayed` rows of one
-launch can be paired first), like every other record. Both sources are written: every SDK startup row, and one adb
-row per launch, chosen with the live Profiler's own `am start` ↔ `Displayed` association (`resolveAdbAssociations`).
-Which source a session is measured by is decided at read time (see Comparison), so nothing is held back for a later
-SDK row and no side file is needed.
+launch can be paired first), like every other record. Every SDK startup report is written, with or without times;
+until the session's first SDK report, adb rows are written too, one per launch where the live Profiler's own
+association (`resolveAdbAssociations`) pairs `am start` with `Displayed`. Which source a session is measured by is
+decided at read time (see Comparison), so nothing is held back for a later SDK row and no side file is needed. A
+same-source update that arrives after its row was written (a late `am start` result or `Fully drawn` line the
+Profiler associates with it, or an SDK revision) is applied when the session finishes: the written lines are rebuilt
+from the retained startup store and the file is swapped in atomically. An interrupted session keeps its rows as
+written. A screen's startup-derived time to ready uses SDK startups only. The 50 startup rows a session keeps are
+shared by both sources until the first SDK report.
 
 - **Header** (written at start, rewritten on finish via atomic rename of a small sidecar `<id>.meta.json`):
   - `id`, `schemaVersion`, `startedAt`, `endedAt`, `status` (`recording` | `complete` | `interrupted`), `title`,

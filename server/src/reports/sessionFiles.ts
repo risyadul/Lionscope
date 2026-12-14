@@ -79,6 +79,39 @@ export async function writeAtomicJsonFile(filePath: string, payload: unknown): P
   }
 }
 
+/**
+ * Replaces whole record lines of a finished session's JSONL (each `from` once, first match after the header) and swaps the file in
+ * atomically, so a crash keeps either the old or the new file. Skips the rewrite when nothing matches or the
+ * result would pass `maxBytes`. Returns the new size in bytes, or null when nothing was written.
+ */
+export async function replaceJsonlLines(
+  jsonlPath: string,
+  replacements: readonly { from: string; to: string }[],
+  maxBytes: number,
+): Promise<number | null> {
+  const text = await readSmallRegularFile(jsonlPath, maxBytes);
+  if (text === null) return null;
+  let next = text;
+  let changed = false;
+  for (const { from, to } of replacements) {
+    // Line 1 is the header, so every record line follows a newline.
+    const at = next.indexOf(`\n${from}`);
+    if (at === -1) continue;
+    next = next.slice(0, at + 1) + to + next.slice(at + 1 + from.length);
+    changed = true;
+  }
+  const bytes = Buffer.byteLength(next, 'utf8');
+  if (!changed || bytes > maxBytes) return null;
+  const tempPath = `${jsonlPath}.${randomBytes(8).toString('hex')}.tmp`;
+  try {
+    await writeFile(tempPath, next, { flag: 'wx', mode: 0o600 });
+    await rename(tempPath, jsonlPath);
+  } finally {
+    await rm(tempPath, { force: true }).catch(() => undefined);
+  }
+  return bytes;
+}
+
 export async function loadSessionHeader(
   dir: string,
   id: string,

@@ -42,10 +42,12 @@ What a session holds:
   what the screen waited for (API requests, database queries, layout inflation, main-thread work, images,
   third-party SDKs, other work), split into time on the waiting path and work running beside it;
 - app startups (cold, warm and hot TTID and TTFD), measured by one source per session (see [App start](#app-start)):
-  each SDK startup report, and each launch adb saw, with the `am start` result and the `Displayed` line of one
-  launch written as one row (the same pairing the Profiler's Startup tab uses). Rows are written about 1.5 seconds
-  after the launch, like other records. A launch that `am start -W` confirmed without reporting a time counts as a
-  launch with no times;
+  each SDK startup report, including one without times (for example a process started in the background), and each
+  launch adb saw, with an `am start` result and the `Displayed` line of the same launch written as one row when the
+  Profiler pairs them. Rows are written about 1.5 seconds after the launch, like other records; an update of the
+  same source that arrives later (a late `am start` result or `Fully drawn` line the Profiler pairs with a written
+  row, or the SDK's TTFD) is applied to the written row when the session stops. A launch that `am start -W`
+  confirmed without reporting a time counts as a launch with no times;
 - every 10 seconds: frames, CPU, memory and stalls, and the screen on top;
 - for each screen, the spans and method statistics of two visits (its slowest and one near its median), for Show
   details;
@@ -189,18 +191,22 @@ For each screen both sessions opened, Compare takes the change in median time to
 
 ### App start
 
-Each session's startups are measured by one source. A session with any startup the Lionscope SDK reported is
-measured by the SDK alone: its adb rows are kept in the file but ignored by every Reports figure (the App start tile
-and its bars, Compare and the time lost in Findings). A session without one is measured by adb, one startup per
-launch: an `am start -W` result and the `Displayed` line of the same launch count once when the Profiler pairs them
-(same activity, matching durations, the `Displayed` line inside the command's time window on a calibrated clock).
-The two sources are never matched or mixed, because they time a launch on different clocks.
+Each session's startups are measured by one source. A session with any startup the Lionscope SDK reported, with or
+without times, is measured by the SDK alone: adb rows written before its first SDK report are kept in the file but
+ignored by every Reports figure (the App start tile and its bars, Compare and the time lost in Findings), and no
+further adb rows are written. A session without one is measured by adb: an `am start -W` result and the `Displayed`
+line of the same launch count once when the Profiler pairs them (same activity, the `Displayed` line inside the
+command's time window on a calibrated clock, durations within 2 ms); otherwise each counts on its own. The two
+sources are never matched or mixed, because they time a launch on different clocks. A screen's time to ready uses
+only SDK startups (screens come from the SDK).
 
 Known limits: in an SDK session, a launch the SDK did not report (for example one before the SDK started) is not
-counted. In an adb session, when the device clock is not calibrated to milliseconds the Profiler cannot pair the `am
-start` result with its `Displayed` line, so such a launch counts twice (a launch with only an `am start` result
-still counts once). Files written by development builds before this rule may hold an `am start` and a `Displayed`
-row for one launch of an adb session; Reports counts them as written.
+counted. In an adb session, when the device clock is not calibrated to milliseconds, or the `am start` and
+`Displayed` durations differ, the Profiler does not pair them, so such a launch counts twice (a launch with only an
+`am start` result still counts once). A session keeps at most 50 startup rows; adb rows written before the first SDK
+report use part of that budget. An interrupted session keeps rows as written, without the late updates applied at
+stop. Files written by development builds before this rule may hold an `am start` and a `Displayed` row for one
+launch of an adb session; Reports counts them as written.
 
 Compare judges the median TTID of each launch type with the screen rules above, rather than the 5 ms / 25 ms latency
 deadband ported from PR `#142` (see ADR 0006): **Not enough data** with fewer than 3 launches with a TTID on a side,

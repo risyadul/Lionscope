@@ -23,7 +23,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-function setup(options: { startupSettleMs: number; maxQueueEntries?: number }) {
+function setup(options: { startupSettleMs: number; maxQueueEntries?: number; lateSpanGraceMs?: number }) {
   return (async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'lionscope-recorder-startups-'));
     dirs.push(dir);
@@ -414,5 +414,170 @@ describe('SessionRecorder startup queue overflow', () => {
       [1_000, null],
       [5_000, 90],
     ]);
+  });
+});
+
+function addWarmSdk(
+  store: SessionStore,
+  ttidMs: number | null,
+  ttfdMs: number | null,
+  revision?: number,
+): void {
+  store.startups.addSdkStartup({
+    pid: 1105,
+    runId: 1,
+    ...(revision === undefined ? {} : { revision }),
+    ts: T0 + 1_000,
+    launchType: 'warm',
+    classificationSource: 'sdk_lifecycle',
+    activity: ACTIVITY,
+    ttidMs,
+    ttfdMs,
+    phases: [],
+    milestones: [],
+  });
+}
+
+function logAt(store: SessionStore, atMs: number, message: string): void {
+  store.startups.addLogs([
+    { ts: T0 + atMs, pid: 500, tid: 500, level: 'I', tag: 'ActivityTaskManager', message },
+  ]);
+}
+
+async function recordedVisits(dir: string, id: string) {
+  const parsed = parseRecordedSessionJsonl(await readFile(path.join(dir, `${id}.jsonl`), 'utf8'));
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.value.visits;
+}
+
+describe('SessionRecorder untimed SDK startups', () => {
+  it('records an SDK startup without TTID or TTFD and measures the session by the SDK', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 20 });
+    addWarmSdk(store, null, null); // e.g. a process started in the background
+    addHotAmStart(store, 20_000, true);
+
+    expect(launchesOf(await readStartups())).toEqual([['sdk', 'warm', null]]);
+  });
+
+  it('lets a revision fill in an untimed SDK startup while it is still settling', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 60_000 });
+    addWarmSdk(store, null, null, 1);
+    addWarmSdk(store, 420, null, 2);
+
+    expect(launchesOf(await readStartups())).toEqual([['sdk', 'warm', 420]]);
+  });
+});
+
+describe('SessionRecorder screen time to ready uses one startup source', () => {
+  it('stores a visit measured by the SDK fully drawn time, not an earlier adb Fully drawn line', async () => {
+    const { store, readStartups, dir, id } = await setup({ startupSettleMs: 20 });
+    store.appendScreen(
+      T0 + 1_000,
+      { kind: 'activity', name: 'HomeActivity', className: ACTIVITY },
+      { visit: 1 },
+    );
+    addWarmSdk(store, 300, 800);
+    logAt(store, 1_500, `Fully drawn ${PKG}/.HomeActivity: +500ms`);
+    store.closeScreen(T0 + 3_000);
+
+    expect(analyzeStartups(await readStartups()).source).toBe('sdk');
+    expect((await recordedVisits(dir, id)).map((visit) => visit.timeToReadyMs)).toEqual([800]);
+  });
+
+  it('never takes a visit time to ready from adb rows, even before the SDK reports the launch', async () => {
+    const { store, readStartups, dir, id } = await setup({ startupSettleMs: 20, lateSpanGraceMs: 0 });
+    store.appendScreen(
+      T0 + 1_000,
+      { kind: 'activity', name: 'HomeActivity', className: ACTIVITY },
+      { visit: 1 },
+    );
+    logAt(store, 1_500, `Fully drawn ${PKG}/.HomeActivity: +500ms`);
+    store.closeScreen(T0 + 3_000);
+    await settle(); // the visit is written before the SDK report arrives
+    addWarmSdk(store, 300, 800);
+
+    expect(analyzeStartups(await readStartups()).source).toBe('sdk');
+    const visits = await recordedVisits(dir, id);
+    expect(visits).toHaveLength(1);
+    expect(visits[0]!.timeToReadyMs).not.toBe(500);
+  });
+});
+
+describe('SessionRecorder reconciles late same-source partners when the session stops', () => {
+  it('applies a calibrated am start result that arrives after its Displayed row was written', async () => {
+    const { store, readStartups, dir, id } = await setup({ startupSettleMs: 20 });
+    logAt(store, 2_152, `Displayed ${PKG}/.HomeActivity: +1s310ms`);
+    await settle();
+    expect((await recordedStartups(dir, id)).map((s) => s.launchType)).toEqual(['unknown']);
+    store.startups.addAmStart({
+      startedAt: T0 + 802,
+      ts: T0 + 2_160,
+      clockReliable: true,
+      activity: ACTIVITY,
+      launchState: 'cold',
+      thisTimeMs: 1_310,
+      totalTimeMs: 1_310,
+      waitTimeMs: 1_330,
+      forcedCold: true,
+    });
+
+    expect(launchesOf(await readStartups())).toEqual([['adb', 'cold', 1_310]]);
+  });
+
+  it('applies a Fully drawn line that arrives after its launch was written', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 20 });
+    addAdbColdLaunch(store, 1_000);
+    await settle();
+    logAt(store, 5_000, `Fully drawn ${PKG}/.HomeActivity: +4s`);
+
+    expect((await readStartups()).map((s) => [s.ttidMs, s.ttfdMs])).toEqual([[1_310, 4_000]]);
+  });
+
+  it('applies an SDK revision (TTFD) that arrives after the row was written', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 20 });
+    addWarmSdk(store, 300, null, 1);
+    await settle();
+    addWarmSdk(store, 300, 900, 2);
+
+    expect((await readStartups()).map((s) => [s.source, s.ttidMs, s.ttfdMs])).toEqual([['sdk', 300, 900]]);
+  });
+
+  it('keeps one row when an am start result settles before its Displayed line arrives', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 20 });
+    store.startups.addAmStart({
+      startedAt: T0 + 802,
+      ts: T0 + 2_160,
+      clockReliable: true,
+      activity: ACTIVITY,
+      launchState: 'cold',
+      thisTimeMs: 1_310,
+      totalTimeMs: 1_310,
+      waitTimeMs: 1_330,
+      forcedCold: true,
+    });
+    await settle();
+    logAt(store, 2_152, `Displayed ${PKG}/.HomeActivity: +1s310ms`);
+
+    expect(launchesOf(await readStartups())).toEqual([['adb', 'cold', 1_310]]);
+  });
+});
+
+describe('SessionRecorder startup capacity', () => {
+  it('pairs am start and Displayed rows still settling even after the live store evicted them', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 60_000 });
+    for (let i = 0; i < 26; i += 1) addAdbColdLaunch(store, 1_000 + i * 20_000); // 52 rows: the store keeps 50
+
+    expect(launchesOf(await readStartups())).toHaveLength(26);
+  });
+
+  it('stops writing adb rows once the session has an SDK row, so SDK launches keep the 50-row budget', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 20 });
+    for (let i = 0; i < 26; i += 1) {
+      addAdbColdLaunch(store, 1_000 + i * 20_000);
+      addSdkLaunch(store, i + 1, 1_160 + i * 20_000, 'cold', 1_107);
+      await settle(45);
+    }
+
+    expect(analyzeStartups(await readStartups()).totalCount).toBe(26);
   });
 });

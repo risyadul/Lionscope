@@ -38,12 +38,14 @@ All notable changes to Lionscope are documented here. The format is based on
     user time lost; every claim labelled `MEASURED` (from a measurement: measured causal spans on the waiting path,
     or a slow start's TTID) or `SUSPECTED` with what would confirm it; comparability with every "Not comparable" reason; and per-screen comparison with "No real
     change" below `max(100 ms, 10 %)` and "Not enough data" with 1 or 2 timed visits on a side (mismatch rules and deadbands
-    ported from closed PR `#142`). App start uses one source per session: a session with any SDK startup row is
-    measured by the SDK alone (its adb rows are ignored, so a launch the SDK did not report is not counted); a
-    session without one is measured by adb, one row per launch, with `am start` and `Displayed` paired by the
-    Profiler's own association (not on an uncalibrated device clock). Startup rows are written as they settle, like
-    other records. Compare's app start uses the same 3-launch and `max(100 ms, 10 %)` rules, and reads Not
-    comparable when one session was measured by the SDK and the other by adb.
+    ported from closed PR `#142`). App start uses one source per session: a session with any SDK startup report
+    (with or without times) is measured by the SDK alone (adb rows are ignored and no longer written once it has
+    one, so a launch the SDK did not report is not counted); a session without one is measured by adb, with `am
+start` and `Displayed` written as one row where the Profiler's own association pairs them (calibrated clock,
+    matching durations). Startup rows are written as they settle, like other records, and late same-source updates
+    (a late `am start` or `Fully drawn` line, an SDK revision) are applied when the session stops. A screen's time
+    to ready uses SDK startups only. Compare's app start uses the same 3-launch and `max(100 ms, 10 %)` rules, and
+    reads Not comparable when one session was measured by the SDK and the other by adb.
   - **Store and API** (`#152`): loopback `/api/reports/*` (list, read with analysis, visit detail, rename, keep,
     delete, export, import) behind the dashboard's Host/Origin checks, an `X-Lionscope-Report: 1` mutation header,
     streaming `8 MiB` / `64 KiB` body caps and `10 s` body timeouts (store, header and import validator ported from

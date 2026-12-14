@@ -36,6 +36,7 @@ import {
   type PendingWorkItem,
 } from './recorderBuffers.ts';
 import { markVisitSettled, type ActiveRecording } from './recorderTypes.ts';
+import { reconcileWrittenStartups } from './startupSelection.ts';
 import type { SessionWriter } from './sessionWriter.ts';
 
 const TRUNCATION_MARKER_RESERVE_BYTES = 512;
@@ -479,6 +480,7 @@ export class SessionProcessor {
     if (this.appendRecord(recording, record, Math.max(0, record.atMs))) {
       recording.startupsWritten += 1;
       recording.recordedStartupIds.add(run.id);
+      recording.writtenStartupLines.set(run.id, `${JSON.stringify(record)}\n`);
     }
   }
 
@@ -642,6 +644,11 @@ export class SessionProcessor {
       status,
       endedAt,
     };
+    recording.lineReplacements = reconcileWrittenStartups(
+      recording.writtenStartupLines,
+      recording.source.startups?.list() ?? [],
+      recording.header.startedAt,
+    );
     this.writer.finalizeTarget(recording, finalHeader);
   }
 }

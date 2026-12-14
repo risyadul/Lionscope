@@ -672,6 +672,7 @@ export class SessionRecorder {
       return;
     }
     if (!isRecordableStartup(run)) return;
+    if (run.source === 'sdk') recording.sdkStartupSeen = true;
 
     // Adb rows always settle, so the `am start` and `Displayed` rows of one launch can be associated first.
     const complete = run.source === 'sdk' && run.ttfdMs !== null && run.type !== 'unknown';
@@ -695,18 +696,23 @@ export class SessionRecorder {
       const pending = recording.pendingStartups.get(run.id);
       if (!pending || recording.stopping || recording.finished) return;
       recording.pendingStartups.delete(run.id);
-      this.releaseStartup(recording, pending.run, false);
+      this.releaseStartup(recording, pending.run, false, this.pendingStartupRuns(recording));
     }, this.startupSettleMs);
     timer.unref?.();
     recording.pendingStartups.set(run.id, { run, timer });
   }
 
   private enqueuePendingStartups(recording: ActiveRecording): void {
+    const settling = this.pendingStartupRuns(recording);
     for (const [id, entry] of recording.pendingStartups) {
       if (entry.timer) clearTimeout(entry.timer);
       recording.pendingStartups.delete(id);
-      this.releaseStartup(recording, entry.run, true);
+      this.releaseStartup(recording, entry.run, true, settling);
     }
+  }
+
+  private pendingStartupRuns(recording: ActiveRecording): AppStartupRun[] {
+    return [...recording.pendingStartups.values()].map((entry) => entry.run);
   }
 
   /**
@@ -714,12 +720,23 @@ export class SessionRecorder {
    * Profiler's `am start` ↔ `Displayed` association (`resolveAdbStartupRow`). Which source a session is measured
    * by is decided in analysis (`sessionStartupSource`), so nothing waits for a later SDK row.
    */
-  private releaseStartup(recording: ActiveRecording, run: AppStartupRun, direct: boolean): void {
+  private releaseStartup(
+    recording: ActiveRecording,
+    run: AppStartupRun,
+    direct: boolean,
+    settling: readonly AppStartupRun[] = [],
+  ): void {
     let row: AppStartupRun | null = run;
-    if (run.source === 'adb') {
+    if (run.source === 'adb' && recording.sdkStartupSeen) {
+      // The session is measured by the SDK: adb rows would be ignored, so they do not use the startup budget.
+      row = null;
+    } else if (run.source === 'adb') {
+      // Rows still settling are associated too, even once the live store (50 runs) has evicted them.
+      const retained = recording.source.startups?.list() ?? [];
+      const retainedIds = new Set(retained.map((other) => other.id));
       row = resolveAdbStartupRow(
         run,
-        recording.source.startups?.list() ?? [run],
+        [...retained, ...settling.filter((other) => !retainedIds.has(other.id))],
         (id) => recording.recordedStartupIds.has(id) || recording.queuedStartups.has(id),
       );
     }

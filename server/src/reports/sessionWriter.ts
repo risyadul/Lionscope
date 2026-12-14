@@ -13,6 +13,7 @@ import { errorMessage, log } from '../log.ts';
 import { MAX_SESSION_DURATION_MS, clampOffsetMs } from './recordBuilders.ts';
 import {
   openExclusiveJsonlFile,
+  replaceJsonlLines,
   recoverInterruptedSessions,
   scanStoredSessions,
   writeAtomicJsonFile,
@@ -38,6 +39,8 @@ export interface DiskSessionTarget {
   readonly jsonlPath: string;
   readonly metaPath: string;
   header: RecordedSessionHeader;
+  /** Startup lines to correct when the session finishes (see `reconcileWrittenStartups`). */
+  lineReplacements: { from: string; to: string }[];
   bytesWritten: number;
   maxOffsetMs: number;
   truncationsWritten: number;
@@ -442,6 +445,14 @@ export class SessionWriter {
           await this.writePendingAggregatedMarkers(target);
           await target.handle?.close().catch(() => undefined);
           target.handle = null;
+          if (!target.abortedStoreFull && !target.failed && target.lineReplacements.length > 0) {
+            const bytes = await replaceJsonlLines(
+              target.jsonlPath,
+              target.lineReplacements,
+              this.maxSessionBytes,
+            );
+            if (bytes !== null) target.bytesWritten = bytes;
+          }
           if (!target.abortedStoreFull && !target.failed) {
             const finalized: RecordedSessionHeader = {
               ...head.header,

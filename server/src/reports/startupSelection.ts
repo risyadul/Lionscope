@@ -1,14 +1,16 @@
 import type { AppStartupRun } from '@lionscope/protocol';
 import { resolveAdbAssociations } from '@lionscope/protocol/insights';
+import { buildStartupRecord } from './recordBuilders.ts';
 
 /**
- * Whether a startup run is worth recording: it has a TTID or TTFD, or it is a confirmed `am start -W` launch
- * (known launch state) that reported no timing, which still counts as one launch with no times (`WaitTime` is
- * never used as a TTID).
+ * Whether a startup run is worth recording: every SDK report is (a launch the SDK reported without times, e.g.
+ * a process started in the background, still counts and still makes it an SDK session); an adb run when it has
+ * a TTID or TTFD, or is a confirmed `am start -W` launch (known launch state) that reported no timing (`WaitTime`
+ * is never used as a TTID).
  */
 export function isRecordableStartup(run: AppStartupRun): boolean {
-  if (run.ttidMs !== null || run.ttfdMs !== null) return true;
-  return run.source === 'adb' && run.amStart !== null && run.type !== 'unknown';
+  if (run.source === 'sdk' || run.ttidMs !== null || run.ttfdMs !== null) return true;
+  return run.amStart !== null && run.type !== 'unknown';
 }
 
 /**
@@ -37,4 +39,33 @@ export function resolveAdbStartupRow(
     .map(([partnerId]) => partnerId);
   if (partners.some(isRecorded)) return null;
   return effectiveById.get(run.id) ?? run;
+}
+
+export interface StartupLineReplacement {
+  from: string;
+  to: string;
+}
+
+/**
+ * Corrections for startup lines already written, applied when the session finishes: a row is written once it
+ * settles, but a same-source update can still arrive afterwards (a late calibrated `am start` result or
+ * `Fully drawn` line the Profiler associates with a written `Displayed` row, or an SDK revision such as its TTFD).
+ * Each written row is rebuilt from the run's current effective state in the retained store (`resolveAdbAssociations`,
+ * as the Profiler shows it); rows whose line changed are returned. Runs no longer retained are left as written.
+ */
+export function reconcileWrittenStartups(
+  writtenLines: ReadonlyMap<number, string>,
+  retainedRuns: readonly AppStartupRun[],
+  startedAt: number,
+): StartupLineReplacement[] {
+  if (writtenLines.size === 0) return [];
+  const { effectiveById } = resolveAdbAssociations(retainedRuns);
+  const replacements: StartupLineReplacement[] = [];
+  for (const [id, from] of writtenLines) {
+    const current = effectiveById.get(id);
+    if (!current) continue;
+    const to = `${JSON.stringify(buildStartupRecord(current, startedAt))}\n`;
+    if (to !== from) replacements.push({ from, to });
+  }
+  return replacements;
 }
