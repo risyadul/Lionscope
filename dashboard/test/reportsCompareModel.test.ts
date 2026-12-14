@@ -9,7 +9,10 @@ import {
   buildExcludedSessions,
   buildTechnicalRows,
   compareBarScaleMs,
+  reconcileCompareSession,
   resolveComparePair,
+  resolveHeaderSession,
+  routeForSelectedSession,
 } from '../src/reports/lib/compareModel.ts';
 import {
   AFTER_ID,
@@ -168,5 +171,57 @@ describe('Comparable details', () => {
     });
     expect(map['Late frames']).toMatchObject({ before: '3.0%', after: '5.0%', delta: '+2.0 pp' });
     expect(map['Crashes']).toMatchObject({ before: '0', after: '0', delta: '0' });
+  });
+});
+
+describe('One effective after session drives the header and Export (review finding 1)', () => {
+  const route = (
+    overrides: Partial<{
+      menu: 'compare' | 'sessions';
+      before: string | null;
+      after: string | null;
+      session: string | null;
+    }>,
+  ) => ({
+    menu: 'compare' as 'compare' | 'sessions',
+    before: BEFORE_ID as string | null,
+    after: AFTER_ID as string | null,
+    session: PHONE_ID as string | null,
+    ...overrides,
+  });
+
+  it('describes the resolved after session on Compare even when the link selects another one', () => {
+    expect(resolveHeaderSession(route({}), items, byId(PHONE_ID))?.id).toBe(AFTER_ID);
+    expect(resolveHeaderSession(route({ after: null, session: CUT_ID }), items, byId(CUT_ID))?.id).toBe(
+      CUT_ID,
+    );
+    expect(resolveHeaderSession(route({ menu: 'sessions' }), items, byId(PHONE_ID))?.id).toBe(PHONE_ID);
+    expect(resolveHeaderSession(route({}), null, null)).toBeNull();
+  });
+
+  it('normalizes a conflicting compare link to its known after session', () => {
+    expect(reconcileCompareSession(route({}), items)).toBe(AFTER_ID);
+    expect(reconcileCompareSession(route({ session: AFTER_ID }), items)).toBeNull();
+    expect(reconcileCompareSession(route({ after: 'ses_gone' }), items)).toBeNull();
+    expect(reconcileCompareSession(route({ menu: 'sessions' }), items)).toBeNull();
+    expect(reconcileCompareSession(route({}), null)).toBeNull();
+  });
+
+  it('turns a header pick on Compare into the after session and drops a stale after elsewhere', () => {
+    expect(routeForSelectedSession(route({}), PHONE_ID)).toMatchObject({
+      session: PHONE_ID,
+      after: PHONE_ID,
+      before: BEFORE_ID,
+    });
+    expect(routeForSelectedSession(route({}), BEFORE_ID)).toMatchObject({
+      session: BEFORE_ID,
+      after: BEFORE_ID,
+      before: null,
+    });
+    expect(routeForSelectedSession(route({ menu: 'sessions' }), CUT_ID)).toMatchObject({
+      session: CUT_ID,
+      after: null,
+      before: BEFORE_ID,
+    });
   });
 });

@@ -95,6 +95,48 @@ export function resolveComparePair(
   return { status: 'ready', before, after, defaulted: explicitAfter === null || explicitBefore === null };
 }
 
+/**
+ * The session the header (picker, variable bar, Export) describes. On Compare it is the resolved "after"
+ * session, so Export and the header always match the pair on the page; elsewhere it is the selected session.
+ */
+export function resolveHeaderSession(
+  route: Pick<ReportsRouteState, 'menu' | 'before' | 'after' | 'session'>,
+  sessions: readonly ReportsSessionListItem[] | null,
+  selected: ReportsSessionListItem | null,
+): ReportsSessionListItem | null {
+  if (route.menu !== 'compare') return selected;
+  const pair = resolveComparePair(route, sessions);
+  if (pair.status === 'ready') return pair.after;
+  if (pair.status === 'same') return pair.session;
+  return selected;
+}
+
+/**
+ * Route after picking a session in the header or the Sessions list. On Compare the pick becomes the "after"
+ * session. Elsewhere it drops an older `after`, so returning to Compare compares the newly selected session.
+ * A `before` equal to the pick is dropped so the default previous comparable session applies.
+ */
+export function routeForSelectedSession<
+  T extends Pick<ReportsRouteState, 'menu' | 'before' | 'after' | 'session'>,
+>(prev: T, sessionId: string): T {
+  const before = prev.before === sessionId ? null : prev.before;
+  if (prev.menu === 'compare') return { ...prev, session: sessionId, after: sessionId, before };
+  return { ...prev, session: sessionId, after: null, before };
+}
+
+/**
+ * A compare link whose `session` disagrees with a known `after` (shared or stale links) is normalized so the
+ * selected session is the "after" session; returns `null` when nothing needs to change.
+ */
+export function reconcileCompareSession(
+  route: Pick<ReportsRouteState, 'menu' | 'after' | 'session'>,
+  sessions: readonly ReportsSessionListItem[] | null,
+): string | null {
+  if (route.menu !== 'compare' || route.after === null || sessions === null) return null;
+  if (route.session === route.after) return null;
+  return sessions.some((item) => item.id === route.after) ? route.after : null;
+}
+
 function shortSessionLabel(item: ReportsSessionListItem): string {
   const version = item.header.app.versionName?.trim();
   return version ? `${item.title} · ${version}` : item.title;

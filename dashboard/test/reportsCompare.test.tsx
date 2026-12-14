@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
-import { fakeApi } from './reportsFakeApi.ts';
+import { fakeApi, mutations } from './reportsFakeApi.ts';
 import { AFTER_ID, BEFORE_ID, CUT_ID, PHONE_ID, buildAfterSession } from './reportsSessionsFixtures.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
@@ -86,5 +86,45 @@ describe('Reports Compare view', () => {
       ]);
     });
     expect(await screen.findByText('Mixed: 1 screen got faster and 1 got slower.')).toBeTruthy();
+  });
+
+  it('normalizes a conflicting link so the header and Export follow the shown after session (review finding 1)', async () => {
+    const api = fakeApi();
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }),
+    );
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    openCompare(`&before=${BEFORE_ID}&after=${AFTER_ID}&session=${PHONE_ID}`);
+    await screen.findByRole('region', { name: 'Per-screen comparison' });
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('session')).toBe(AFTER_ID));
+    expect(screen.getByRole('combobox', { name: 'Recorded session' }).textContent).toContain(
+      'Lantern route check again',
+    );
+    expect(screen.getByText('2.4.0 (debug)')).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Export Lantern route check again as a session file$/ }),
+    );
+    await waitFor(() => expect(mutations(api.calls)).toHaveLength(1));
+    expect(mutations(api.calls)[0]!.url).toBe(`/api/reports/sessions/${AFTER_ID}/export`);
+  });
+
+  it('compares the session picked on Sessions when Compare is opened again (review finding 1)', async () => {
+    fakeApi();
+    openCompare(`&before=${BEFORE_ID}&after=${AFTER_ID}`);
+    await screen.findByRole('region', { name: 'Per-screen comparison' });
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
+    const table = await screen.findByRole('region', { name: 'Recorded sessions' });
+    fireEvent.click(within(table).getByRole('button', { name: /Lantern stopped early/ }));
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('session')).toBe(CUT_ID));
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'After session' }).textContent).toContain(
+        'Lantern stopped early',
+      ),
+    );
+    expect(screen.getByRole('combobox', { name: 'Recorded session' }).textContent).toContain(
+      'Lantern stopped early',
+    );
   });
 });

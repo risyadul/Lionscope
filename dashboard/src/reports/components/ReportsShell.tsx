@@ -74,6 +74,8 @@ export interface ReportsShellProps {
     error: string | null;
   };
   activeSession: ReportsSessionListItem | null;
+  /** The session the header picker, variable bar and Export describe (the "after" session on Compare). */
+  headerSession?: ReportsSessionListItem | null;
   missingSessionId?: string | null;
   sessionDetailState: {
     status: 'idle' | 'loading' | 'ready' | 'error';
@@ -131,6 +133,7 @@ export function ReportsShell({
   onCycleTheme,
   sessionsState,
   activeSession,
+  headerSession: headerSessionProp,
   missingSessionId = null,
   sessionDetailState,
   previousComparable = null,
@@ -161,8 +164,9 @@ export function ReportsShell({
           ? 'Session not found — pick another'
           : 'No recordings yet';
 
-  const breadcrumbApp = activeSession
-    ? activeSession.header.app.packageName
+  const headerSession = headerSessionProp === undefined ? activeSession : headerSessionProp;
+  const breadcrumbApp = headerSession
+    ? headerSession.header.app.packageName
     : missingSessionId !== null
       ? 'Session not found'
       : sessionsState.status === 'loading'
@@ -175,7 +179,7 @@ export function ReportsShell({
       ? `Color theme: System (currently ${resolvedTheme}). Switch to ${REPORTS_THEME_LABELS[nextTheme]}`
       : `Color theme: ${REPORTS_THEME_LABELS[themeMode]}. Switch to ${REPORTS_THEME_LABELS[nextTheme]}`;
 
-  const variableItems = buildVariableBarItems(activeSession);
+  const variableItems = buildVariableBarItems(headerSession);
   // Screens shows whole-session R2 analysis, so its range is fixed; Overview keeps its own choice.
   const timeRangeLocked = route.menu === 'screens';
 
@@ -216,7 +220,7 @@ export function ReportsShell({
 
         <div className="r-header-controls">
           <ReportsSelect
-            value={activeSession ? activeSession.id : null}
+            value={headerSession ? headerSession.id : null}
             onValueChange={onSelectSession}
             options={sessionOptions}
             prefix="Session"
@@ -247,7 +251,7 @@ export function ReportsShell({
             <span>{REPORTS_THEME_LABELS[themeMode]}</span>
           </button>
 
-          <HeaderExportButton session={activeSession} />
+          <HeaderExportButton session={headerSession} />
         </div>
       </header>
 

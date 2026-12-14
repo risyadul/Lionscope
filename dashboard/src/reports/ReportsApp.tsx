@@ -9,6 +9,11 @@ import {
   type ReportsSessionListItem,
   type ReportsSessionListResponse,
 } from './lib/api.ts';
+import {
+  reconcileCompareSession,
+  resolveHeaderSession,
+  routeForSelectedSession,
+} from './lib/compareModel.ts';
 import { findPreviousComparableSession } from './lib/overviewModel.ts';
 import { useReportsTheme } from './lib/theme.ts';
 import { useReportsUrlState, type ReportsMenu } from './lib/urlState.ts';
@@ -94,6 +99,13 @@ export function ReportsApp() {
       updateRoute({ session: compareAfter ?? sessions[0]!.id }, { replace: true });
     }
   }, [sessionsState.status, route.session, route.menu, route.after, sessions, updateRoute]);
+
+  const readySessions = sessionsState.status === 'ready' ? sessions : null;
+  const compareSessionFix = reconcileCompareSession(route, readySessions);
+  useEffect(() => {
+    if (compareSessionFix !== null) updateRoute({ session: compareSessionFix }, { replace: true });
+  }, [compareSessionFix, updateRoute]);
+  const headerSession = resolveHeaderSession(route, readySessions, activeSession);
 
   const activeSessionId = activeSession?.id ?? null;
   const detailKey = activeSessionId ? `${activeSessionId}:${detailReloadCount}` : null;
@@ -203,7 +215,7 @@ export function ReportsApp() {
 
   const handleSelectSession = useCallback(
     (sessionId: string) => {
-      updateRoute({ session: sessionId });
+      updateRoute((prev) => routeForSelectedSession(prev, sessionId));
     },
     [updateRoute],
   );
@@ -281,6 +293,7 @@ export function ReportsApp() {
           onCycleTheme={cycleTheme}
           sessionsState={sessionsState}
           activeSession={activeSession}
+          headerSession={headerSession}
           missingSessionId={missingSessionId}
           sessionDetailState={sessionDetailState}
           previousComparable={previousComparable}
