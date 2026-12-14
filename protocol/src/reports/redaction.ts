@@ -292,16 +292,97 @@ export function redactApiSpanName(name: string, maxChars: number = MAX_SESSION_L
   return safeTruncate(redactFreeText(redactEmbeddedUrlTokens(cleaned)), maxChars);
 }
 
-/**
- * A URL inside SQL text: a real `scheme://` and everything after it up to whitespace or a quote. SQL has no bare URLs,
- * so one sits in a string literal (or a comment) and ends at its quote or a space, while `?` / `?1` placeholders,
- * `:name` parameters, assignments, commas and division never count as URLs (the generic label detector would read
- * them as queries and paths).
- */
-const SQL_URL = /[a-z][a-z0-9+.-]*:\/\/[^\s'"`]+/gi;
+/** A `scheme://` URL start (any scheme, any case). The sticky form tests one position. */
+const URL_SCHEME_ANYWHERE = /[a-z][a-z0-9+.-]*:\/\//gi;
+const URL_SCHEME_HERE = /[a-z][a-z0-9+.-]*:\/\//iy;
+/** Punctuation that closes the text around a URL rather than belonging to it (`(…)`, `,`, `;`, `*\/`…). */
+const URL_TRAILING_PUNCTUATION = /(?:[)\]},;.:!?'">]|\*\/)+$/;
+const WHITESPACE_CHAR = /\s/;
 
+function urlSchemeStartsAt(text: string, index: number): boolean {
+  URL_SCHEME_HERE.lastIndex = index;
+  return URL_SCHEME_HERE.test(text);
+}
+
+/**
+ * Templates every URL in plain text from SQL (a string literal's value, a comment's body, or bare text). Each URL
+ * starts at a `scheme://` and runs to whitespace or the next `scheme://` (two URLs written together stay two URLs);
+ * trailing punctuation is kept outside the template so path ids next to `)`, `,`, `;` or `*\/` are still found.
+ */
+function redactUrlsInSqlText(text: string): string {
+  let out = '';
+  let copied = 0;
+  URL_SCHEME_ANYWHERE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = URL_SCHEME_ANYWHERE.exec(text)) !== null) {
+    const start = match.index;
+    let end = start + match[0].length;
+    while (end < text.length && !WHITESPACE_CHAR.test(text[end]!) && !urlSchemeStartsAt(text, end)) end += 1;
+    const raw = text.slice(start, end);
+    const trailing = URL_TRAILING_PUNCTUATION.exec(raw)?.[0] ?? '';
+    const url = raw.slice(0, raw.length - trailing.length);
+    out += `${text.slice(copied, start)}${redactUrlToTemplate(url, Number.MAX_SAFE_INTEGER)}${trailing}`;
+    copied = end;
+    URL_SCHEME_ANYWHERE.lastIndex = end;
+  }
+  return out + text.slice(copied);
+}
+
+/**
+ * Templates the URLs in SQL without touching the SQL around them. A small scanner tracks single- and double-quoted
+ * text (a doubled quote is an escaped quote, not the end), `--` and `/* *\/` comments, and bare text. Literal values
+ * are unescaped, have their URLs templated and are escaped again, so a URL's userinfo, query, fragment and path ids go
+ * even when they contain `''`, and the SQL stays valid. Outside literals and comments only a real `scheme://` starts a
+ * URL, so `?`, `?1` and `:name` placeholders, assignments, commas and division are kept as written. An unterminated
+ * literal or comment runs to the end of the label and is still filtered (fail closed).
+ */
 function redactSqlUrls(sql: string): string {
-  return sql.replace(SQL_URL, (url) => redactUrlToTemplate(url, Number.MAX_SAFE_INTEGER));
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    if (ch === "'" || ch === '"') {
+      let value = '';
+      let j = i + 1;
+      let closed = false;
+      while (j < sql.length) {
+        if (sql[j] === ch) {
+          if (sql[j + 1] === ch) {
+            value += ch;
+            j += 2;
+            continue;
+          }
+          closed = true;
+          j += 1;
+          break;
+        }
+        value += sql[j];
+        j += 1;
+      }
+      out += `${ch}${redactUrlsInSqlText(value)
+        .split(ch)
+        .join(ch + ch)}${closed ? ch : ''}`;
+      i = j;
+    } else if (sql.startsWith('--', i)) {
+      out += `--${redactUrlsInSqlText(sql.slice(i + 2))}`;
+      i = sql.length;
+    } else if (sql.startsWith('/*', i)) {
+      const close = sql.indexOf('*/', i + 2);
+      const bodyEnd = close === -1 ? sql.length : close;
+      out += `/*${redactUrlsInSqlText(sql.slice(i + 2, bodyEnd))}${close === -1 ? '' : '*/'}`;
+      i = close === -1 ? sql.length : close + 2;
+    } else if (urlSchemeStartsAt(sql, i)) {
+      // A bare URL in the SQL itself runs to whitespace or a quote.
+      let j = i;
+      while (j < sql.length && !WHITESPACE_CHAR.test(sql[j]!) && sql[j] !== "'" && sql[j] !== '"') j += 1;
+      out += redactUrlsInSqlText(sql.slice(i, j));
+      i = j;
+    } else {
+      out += ch;
+      i += 1;
+    }
+  }
+  return out;
 }
 
 /**

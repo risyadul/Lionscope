@@ -97,8 +97,11 @@ it is written, and again on import:
 - With the Storage read permission off, database span labels and anything shaped like SQL read
   `[hidden: storage read disabled]`. With it on, database labels are kept, with the URL and credential filters
   above applied to them like to any other label. In SQL only an address with a scheme (`https://…`) counts as a
-  URL, and it ends at a quote or a space, so placeholders (`?`, `?1`, `:name`), assignments, commas and division
-  stay as written.
+  URL, so placeholders (`?`, `?1`, `:name`), assignments, commas and division stay as written. A URL is found inside
+  quoted text (a doubled quote such as `O''Neil` does not end it), in comments and in the SQL itself, and ends at a
+  space, the end of its quoted text or comment, or the next `scheme://`; punctuation around it, such as `)`, `,`,
+  `;` or `*/`, stays outside the template. Quoted text or a comment that is never closed is filtered to the end of
+  the label.
 
 The session's own text gets a lighter filter. The title, app version name, SDK version and device model only have
 sensitive `name=value` values and credentials masked: a URL in them keeps its path, its other query values and its

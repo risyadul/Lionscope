@@ -1017,6 +1017,70 @@ describe('privacy redaction helpers', () => {
     );
   });
 
+  it.each([
+    // Escaped quotes inside a literal do not end it: the whole URL is templated and the SQL quoting is kept.
+    [
+      "SELECT * FROM t WHERE url='https://demo:prefix''suffix@example.test/a/123?name=SYNTHETIC#fragment'",
+      "SELECT * FROM t WHERE url='example.test/a/{id}'",
+    ],
+    [
+      "SELECT * FROM t WHERE url='https://demo:pw@example.test/a/O''Neil/123?token=SYNTHETIC&name=VISIBLE#fragment'",
+      "SELECT * FROM t WHERE url='example.test/a/O''Neil/{id}'",
+    ],
+    [
+      "SELECT * FROM t WHERE url='https://example.test/O''Neil/123?name=SYNTHETIC#fragment'",
+      "SELECT * FROM t WHERE url='example.test/O''Neil/{id}'",
+    ],
+    [
+      "SELECT * FROM t WHERE url='https://example.test/a/123?name=O''Neil&b=SYNTHETIC#fragment'",
+      "SELECT * FROM t WHERE url='example.test/a/{id}'",
+    ],
+    [
+      'SELECT * FROM "https://demo:pw@example.test/a/""q""/123?x=SYNTHETIC#f"',
+      'SELECT * FROM "example.test/a/""q""/{id}"',
+    ],
+    // Punctuation around a URL in a comment stays outside the template, so the path id is still found.
+    ['SELECT 1 -- https://example.test/a/123)', 'SELECT 1 -- example.test/a/{id})'],
+    ['SELECT 1 -- https://example.test/a/123,', 'SELECT 1 -- example.test/a/{id},'],
+    ['SELECT 1 -- https://example.test/a/123;', 'SELECT 1 -- example.test/a/{id};'],
+    ['SELECT 1 -- (https://example.test/a/123)', 'SELECT 1 -- (example.test/a/{id})'],
+    ['SELECT 1 /* see https://user:pw@example.com/a/123) */', 'SELECT 1 /* see example.com/a/{id}) */'],
+    ['SELECT 1 /* see https://user:pw@example.com/a/123, */', 'SELECT 1 /* see example.com/a/{id}, */'],
+    ['SELECT 1 /* see https://user:pw@example.com/a/123; */', 'SELECT 1 /* see example.com/a/{id}; */'],
+    ['SELECT 1 /* see https://user:pw@example.com/a/123*/', 'SELECT 1 /* see example.com/a/{id}*/'],
+    ['SELECT 1 /*https://example.test/a/123*/', 'SELECT 1 /*example.test/a/{id}*/'],
+    // Removing a query never swallows the comment's end.
+    [
+      'SELECT 1 /*https://example.test/a/123?x=1#f*/ WHERE id=?1',
+      'SELECT 1 /*example.test/a/{id}*/ WHERE id=?1',
+    ],
+    ['SELECT 1 -- (https://user:pw@example.com/a/123?x=1#f)', 'SELECT 1 -- (example.com/a/{id})'],
+    ['SELECT 1 -- https://user:pw@example.com/a/123?x=1#f,', 'SELECT 1 -- example.com/a/{id},'],
+    ['SELECT 1 -- https://user:pw@example.com/a/123?x=1#f;', 'SELECT 1 -- example.com/a/{id};'],
+    // Two URLs written together are two URLs.
+    [
+      'SELECT 1 -- https://example.test/a/123,ftp://user:pw@localhost/b/456?x=1#f',
+      'SELECT 1 -- example.test/a/{id},localhost/b/{id}',
+    ],
+    [
+      'SELECT 1 -- https://example.com/a/123,https://user:pw@localhost/b/456?x=1#f',
+      'SELECT 1 -- example.com/a/{id},localhost/b/{id}',
+    ],
+    // An unterminated literal or comment is still filtered to the end of the label (fail closed).
+    [
+      "SELECT * FROM t WHERE url='https://demo:pw@example.test/a/123?x=SYNTHETIC",
+      "SELECT * FROM t WHERE url='example.test/a/{id}",
+    ],
+    ['SELECT 1 /* https://demo:pw@example.test/a/123?x=SYNTHETIC', 'SELECT 1 /* example.test/a/{id}'],
+    // SQL without URLs is kept as written, escaped quotes included.
+    ['SELECT * FROM items WHERE id=?1', 'SELECT * FROM items WHERE id=?1'],
+    ['UPDATE t SET a=?,b=? WHERE id=?', 'UPDATE t SET a=?,b=? WHERE id=?'],
+    ['SELECT price/100 FROM items', 'SELECT price/100 FROM items'],
+    ["SELECT * FROM t WHERE name='O''Neil' AND n=:name", "SELECT * FROM t WHERE name='O''Neil' AND n=:name"],
+  ])('templates URLs in database labels with SQL-aware boundaries: %s', (sql, expected) => {
+    expect(redactDbLabel(sql, true)).toEqual({ label: expected, hidden: false });
+  });
+
   it('masks SQL-like non-db span names when storageReadAllowed is false so every redacted label passes validator', () => {
     const sqlLikeNonDbNames = [
       { kind: 'custom' as const, raw: 'Delete from cart' },
