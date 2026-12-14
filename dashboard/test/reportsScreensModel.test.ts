@@ -275,6 +275,11 @@ describe('Reports Show details visit model', () => {
     ]);
   });
 
+  it('does not call a visit without stalls unresponsive', () => {
+    const calm = buildDetailTiles({ ...ordersVisit, stalls: { count: 0, blockedMs: 0 } });
+    expect(calm.find((tile) => tile.id === 'blocked')?.subtitle).toBe('0 stalls');
+  });
+
   it('never calls an estimated time to ready TTFD and shows the estimate separately', () => {
     const estimated = buildDetailTiles({ ...ordersVisit, timeToReadyConfidence: 'approximate' });
     expect(estimated.map((tile) => tile.id)).toEqual(['ttid', 'ttfd', 'estimate', 'blocked', 'frames']);
