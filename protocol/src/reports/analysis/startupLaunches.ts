@@ -185,11 +185,6 @@ function pairAdbGroupsWithSdk<T extends StartupLaunchObservation>(
   return paired;
 }
 
-/** True when two observations overlap in time (within `SAME_LAUNCH_TOLERANCE_MS`). */
-export function isSameLaunch(a: StartupLaunchObservation, b: StartupLaunchObservation): boolean {
-  return overlapMs(a.atMs, launchEndMs(a), b.atMs, launchEndMs(b)) >= -SAME_LAUNCH_TOLERANCE_MS;
-}
-
 /** Groups observations into launches (see the module comment), in launch start order; members keep input order. */
 export function groupStartupLaunches<T extends StartupLaunchObservation>(observations: readonly T[]): T[][] {
   const entries: Entry<T>[] = observations.map((observation, index) => ({
