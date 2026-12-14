@@ -131,6 +131,22 @@ describe('Comparable details', () => {
     expect(row.delta).toBe('—');
   });
 
+  it('shows Not comparable, with the reason, when one session measured app start by the SDK and the other by adb', () => {
+    const before = buildBeforeSession();
+    const after = buildAfterSession();
+    const mixed = compareRecordedSessions(before, {
+      ...after,
+      startups: after.startups.map((startup) => ({ ...startup, source: 'adb' as const })),
+    });
+    const tile = buildDeltaTiles(mixed).find((t) => t.key === 'startup')!;
+    expect(tile).toMatchObject({
+      deltaText: null,
+      verdictLabel: 'Not comparable',
+      note: 'Different measurement source: app start was measured by the Lionscope SDK in the before session and by adb in the after session.',
+    });
+    expect(buildTechnicalRows(mixed).find((r) => r.key === 'startup:cold')!.delta).toBe('—');
+  });
+
   it('keeps R2 order and labels in the per-screen table, with no change shown without a verdict', () => {
     const rows = buildCompareRows(comparable);
     expect(rows.map((r) => [r.label, r.verdictLabel])).toEqual(

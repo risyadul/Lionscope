@@ -38,16 +38,12 @@ All notable changes to Lionscope are documented here. The format is based on
     user time lost; every claim labelled `MEASURED` (from a measurement: measured causal spans on the waiting path,
     or a slow start's TTID) or `SUSPECTED` with what would confirm it; comparability with every "Not comparable" reason; and per-screen comparison with "No real
     change" below `max(100 ms, 10 %)` and "Not enough data" with 1 or 2 timed visits on a side (mismatch rules and deadbands
-    ported from closed PR `#142`). One app launch is one startup: the recorder writes one row per launch, the SDK
-    row whenever the SDK reports the launch before the session stops, else one adb row. Adb rows are held until the
-    session stops (written early past 200), kept meanwhile in a bounded `<id>.startup-evidence.json` sidecar that
-    recovery appends to an interrupted session, and resolved by capture-time identity only: `am start` rows join
-    their `Displayed` row, then a launch matches an SDK run by cold process token or by the SDK launch inside its
-    `am start -W` window (a window without one keeps the launch adb-only). A confirmed `am start` launch without
-    timings is kept with no times; analysis merges rows of files written by earlier development builds by timing
-    alone (SDK rows never merge, adb rows merge only with rows they overlap, so such files can still count a launch
-    twice or two overlapping adb-only launches once), each launch type's medians come from one source, and Compare's
-    app start uses the same 3-launch and `max(100 ms, 10 %)` rules.
+    ported from closed PR `#142`). App start uses one source per session: a session with any SDK startup row is
+    measured by the SDK alone (its adb rows are ignored, so a launch the SDK did not report is not counted); a
+    session without one is measured by adb, one row per launch, with `am start` and `Displayed` paired by the
+    Profiler's own association (not on an uncalibrated device clock). Startup rows are written as they settle, like
+    other records. Compare's app start uses the same 3-launch and `max(100 ms, 10 %)` rules, and reads Not
+    comparable when one session was measured by the SDK and the other by adb.
   - **Store and API** (`#152`): loopback `/api/reports/*` (list, read with analysis, visit detail, rename, keep,
     delete, export, import) behind the dashboard's Host/Origin checks, an `X-Lionscope-Report: 1` mutation header,
     streaming `8 MiB` / `64 KiB` body caps and `10 s` body timeouts (store, header and import validator ported from

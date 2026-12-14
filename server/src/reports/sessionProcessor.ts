@@ -35,7 +35,7 @@ import {
   resetBucketAccumulator,
   type PendingWorkItem,
 } from './recorderBuffers.ts';
-import { markVisitSettled, readStartupEvidence, type ActiveRecording } from './recorderTypes.ts';
+import { markVisitSettled, type ActiveRecording } from './recorderTypes.ts';
 import type { SessionWriter } from './sessionWriter.ts';
 
 const TRUNCATION_MARKER_RESERVE_BYTES = 512;
@@ -72,7 +72,6 @@ export class SessionProcessor {
     const totalPendingSpans = recording.pendingWorkSpans + recording.delayedVisitSpans;
     if (
       item.kind !== 'finalize' &&
-      item.kind !== 'startupEvidence' &&
       (recording.pendingWork.length - recording.pendingWorkHead >= this.limits.maxQueueEntries ||
         (item.kind === 'visit' &&
           totalPendingSpans > 0 &&
@@ -106,7 +105,6 @@ export class SessionProcessor {
       case 'crash':
       case 'anr':
         return this.relativeMs(recording, item.ts);
-      case 'startupEvidence':
       case 'finalize':
         return recording.maxOffsetMs;
     }
@@ -239,13 +237,6 @@ export class SessionProcessor {
       case 'startup':
         recording.queuedStartups.delete(item.run.id);
         this.processStartupRecord(recording, item.run);
-        return;
-      case 'startupEvidence':
-        recording.startupEvidenceQueued = false;
-        this.writer.enqueueTask(recording, {
-          kind: 'startupEvidence',
-          read: () => readStartupEvidence(recording),
-        });
         return;
       case 'crash':
         this.processCrashRecord(recording, item.ts, item.screen, item.storageReadAtEvent);

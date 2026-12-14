@@ -116,13 +116,17 @@ export const REPORT_THRESHOLDS = Object.freeze({
 // Ported PR #142 metric delta & deadband contracts
 // ---------------------------------------------------------------------------
 
-/** `not_enough_data` is used only by app start deltas: fewer than 3 measured launches on a side. */
+/**
+ * `not_enough_data` and `not_comparable` are used only by app start deltas: fewer than 3 launches with a TTID on a
+ * side, and sessions that measured app start with different sources (SDK vs adb).
+ */
 export const METRIC_DIRECTIONS = [
   'improved',
   'regressed',
   'unchanged',
   'unavailable',
   'not_enough_data',
+  'not_comparable',
 ] as const;
 export type MetricDirection = (typeof METRIC_DIRECTIONS)[number];
 

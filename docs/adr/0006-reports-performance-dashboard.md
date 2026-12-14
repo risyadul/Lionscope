@@ -99,13 +99,11 @@ Three layers, each testable alone:
 `RecordedSessionV1` uses one JSONL file per profiling session. The first line is a header; each later line is
 one typed record, so a crash loses at most the last line.
 
-Startups seen only over adb are the one record type held back: the recorder keeps their raw rows until the session
-stops, so the SDK's report of the same launch can still replace them (one startup per launch). While it holds any,
-it keeps them, with the SDK runs they are matched against, in a bounded sidecar `<id>.startup-evidence.json` beside
-the session (outside the `RecordedSessionV1` files, rewritten atomically through the same write queue). On stop the
-rows are resolved into the JSONL and the sidecar is removed; the recovery that marks a session `interrupted` on the
-next start resolves the sidecar and appends those startups first, skipping rows already written, so the guarantee
-above holds for them too. At most 200 adb rows are held; past that they are resolved and written at once.
+Startups are recorded as they settle (about 1.5 s after the launch, so the `am start` and `Displayed` rows of one
+launch can be paired first), like every other record. Both sources are written: every SDK startup row, and one adb
+row per launch, chosen with the live Profiler's own `am start` ↔ `Displayed` association (`resolveAdbAssociations`).
+Which source a session is measured by is decided at read time (see Comparison), so nothing is held back for a later
+SDK row and no side file is needed.
 
 - **Header** (written at start, rewritten on finish via atomic rename of a small sidecar `<id>.meta.json`):
   - `id`, `schemaVersion`, `startedAt`, `endedAt`, `status` (`recording` | `complete` | `interrupted`), `title`,
@@ -160,17 +158,24 @@ above holds for them too. At most 200 adb rows are held; past that they are reso
   are shown as "Not comparable" with the reason, never silently compared.
 - **Comparison:** per screen, `Δmedian` time-to-ready. "No real change" when `|Δ| < max(100 ms, 10 %)`; "Not
   enough data" when either side has fewer than 3 visits. Deadbands ported from #142.
-  - App start (added after the PR #167 device E2E): the median TTID of each launch type is judged by the same two
-    rules, counting launches with a TTID from the source the median uses, instead of #142's latency deadband
-    (5 ms / 25 ms / 5 %). Startup timings vary between launches far more than that, so a single launch or a 6 %
-    change would otherwise read as Faster or Slower.
+  - App start (decided after the PR #167 device E2E): **one source per session.** A session with any SDK startup row
+    is measured by the SDK alone; its adb rows are ignored. A session without one is measured by its adb rows (one
+    per launch, see Data model). The SDK and adb time a launch on different clocks, so Reports never matches an SDK
+    row with an adb row or mixes them in one figure; matching them per launch was tried and dropped, as every timing
+    rule either merged separate launches or split one. Limitations: in an SDK session, a launch the SDK did not
+    report (e.g. before the SDK started) is not counted; in an adb session on a device clock not calibrated to
+    milliseconds, the Profiler's association cannot pair an `am start` result with its `Displayed` line, so such a
+    launch counts twice (an `am start`-only launch still counts once). Compare judges the median TTID of each launch
+    type by the same two rules as screens, counting launches with a TTID, instead of #142's latency deadband (5 ms /
+    25 ms / 5 %), because startup timings vary between launches far more than that; when both sides have enough
+    launches but one session is measured by the SDK and the other by adb, app start is "Not comparable" (different
+    measurement source).
 
 ## Server
 
 - `server/src/reports/sessionRecorder.ts`: subscribes to the existing stores (`ScreenVisitStore`, `SpanStore`,
   `appStartups`, frame/CPU/memory streams) and appends records. Runs whenever a profiling session runs (on by
-  default; a setting can turn it off). Marks `interrupted` sessions on next server start, after appending the
-  startups their `<id>.startup-evidence.json` sidecar still held (`server/src/reports/startupEvidence.ts`).
+  default; a setting can turn it off). Marks `interrupted` sessions on next server start.
 - `server/src/session/appMetadata.ts`: `versionName`, `versionCode`, `debuggable` from `dumpsys package`;
   network type from `dumpsys connectivity`. No Android SDK change.
 - `server/src/reports/sessionStore.ts`: list, read, rename, keep/unkeep, delete, export (single JSON), import

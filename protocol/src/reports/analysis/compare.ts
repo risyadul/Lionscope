@@ -6,7 +6,12 @@
  * `RecordedSessionV1` (per-screen Δmedian time-to-ready, `max(100 ms, 10%)` deadband,
  * 3-visit minimum per side, and MEASURED/SUSPECTED why-it-changed breakdown drivers).
  */
-import { BREAKDOWN_CATEGORIES, type BreakdownCategory, type RecordedSessionV1 } from '../types.ts';
+import {
+  BREAKDOWN_CATEGORIES,
+  type BreakdownCategory,
+  type RecordedSessionV1,
+  type RecordedStartupSource,
+} from '../types.ts';
 import {
   BREAKDOWN_CATEGORY_LABELS,
   COMPARISON_APPROXIMATE_DRIVER_CONFIRM_NOTE,
@@ -134,6 +139,8 @@ export interface SessionComparisonAnalysis {
     warm: MetricDelta;
     hot: MetricDelta;
   };
+  /** Set when the sessions measured app start with different sources; app start deltas are then Not comparable. */
+  startupSourceReason: string | null;
   lateFramePercentDelta: MetricDelta;
   stallCountDelta: MetricDelta;
   crashCountDelta: MetricDelta;
@@ -184,17 +191,31 @@ function nonComparableMetricDelta(
   };
 }
 
+const STARTUP_SOURCE_NAMES: Readonly<Record<RecordedStartupSource, string>> = Object.freeze({
+  sdk: 'the Lionscope SDK',
+  adb: 'adb',
+});
+
+/** Why app start cannot be compared when the sessions measured it with different sources, else null. */
+function startupSourceMismatchReason(
+  before: RecordedStartupSource | null,
+  after: RecordedStartupSource | null,
+): string | null {
+  if (before === null || after === null || before === after) return null;
+  return `Different measurement source: app start was measured by ${STARTUP_SOURCE_NAMES[before]} in the before session and by ${STARTUP_SOURCE_NAMES[after]} in the after session.`;
+}
+
 /**
  * App start change for one launch type, judged like a screen's time to ready: "Not enough data" with fewer than
- * `COMPARISON_MIN_VISITS_PER_SIDE` measured launches on a side (launches of the source its median uses, see
- * `StartupTypeAnalysis.metricSource`), "No real change" within `max(100 ms, 10 %)` of the before median, else
- * Faster or Slower. The sample size is judged first; medians measured by different sources (ADB vs SDK) are then
- * not compared.
+ * `COMPARISON_MIN_VISITS_PER_SIDE` launches with a TTID on a side, then "Not comparable" when the sessions measured
+ * app start with different sources (SDK vs adb, see `sessionStartupSource`), then "No real change" within
+ * `max(100 ms, 10 %)` of the before median, else Faster or Slower.
  */
 function computeStartupDelta(
   before: StartupTypeAnalysis,
   after: StartupTypeAnalysis,
   comparable: boolean,
+  sourcesDiffer: boolean,
 ): MetricDelta {
   const bMedian = before.medianTtidMs;
   const aMedian = after.medianTtidMs;
@@ -207,9 +228,7 @@ function computeStartupDelta(
   ) {
     return { ...delta, delta: null, deltaPercent: null, direction: 'not_enough_data' };
   }
-  if (before.metricSource !== after.metricSource) {
-    return nonComparableMetricDelta(bMedian, aMedian, 'lower_is_better');
-  }
+  if (sourcesDiffer) return { ...delta, delta: null, deltaPercent: null, direction: 'not_comparable' };
   if (isWithinTimeToReadyDeadband(bMedian, aMedian)) return { ...delta, direction: 'unchanged' };
   return delta;
 }
@@ -486,18 +505,18 @@ export function compareRecordedSessions(
       ? computeMetricDelta(bVal, aVal, 'lower_is_better', deadband)
       : nonComparableMetricDelta(bVal, aVal, 'lower_is_better');
 
+  const startupSourceReason = startupSourceMismatchReason(before.startups.source, after.startups.source);
+  const startupDeltaFor = (type: 'cold' | 'warm' | 'hot'): MetricDelta =>
+    computeStartupDelta(
+      before.startups.byType[type],
+      after.startups.byType[type],
+      comparability.comparable,
+      startupSourceReason !== null,
+    );
   const startupDeltas = {
-    cold: computeStartupDelta(
-      before.startups.byType.cold,
-      after.startups.byType.cold,
-      comparability.comparable,
-    ),
-    warm: computeStartupDelta(
-      before.startups.byType.warm,
-      after.startups.byType.warm,
-      comparability.comparable,
-    ),
-    hot: computeStartupDelta(before.startups.byType.hot, after.startups.byType.hot, comparability.comparable),
+    cold: startupDeltaFor('cold'),
+    warm: startupDeltaFor('warm'),
+    hot: startupDeltaFor('hot'),
   };
 
   const lateFramePercentDelta = deltaFor(
@@ -523,6 +542,7 @@ export function compareRecordedSessions(
     measuredDrivers,
     suspectedDrivers,
     startupDeltas,
+    startupSourceReason,
     lateFramePercentDelta,
     stallCountDelta,
     crashCountDelta,

@@ -35,7 +35,7 @@ import {
   type SessionRecorderMetadataPatch,
 } from './headerMetadata.ts';
 import { buildVisitBreakdown, clampOffsetMs } from './recordBuilders.ts';
-import { isRecordableStartup, selectAdbStartupsToWrite } from './startupSelection.ts';
+import { isRecordableStartup, resolveAdbStartupRow } from './startupSelection.ts';
 import {
   DEFAULT_LATE_SPAN_GRACE_MS,
   DEFAULT_MAX_OPEN_VISIT_BUCKETS,
@@ -106,10 +106,6 @@ export {
 
 const DEFAULT_MAX_QUEUE_BYTES = MAX_SESSION_BYTES;
 const DEFAULT_STARTUP_SETTLE_MS = 1500;
-/** Bound on ADB startup rows held until stop; past it they are resolved and written early. */
-const MAX_PROVISIONAL_ADB_STARTUPS = 4 * MAX_SESSION_STARTUPS;
-/** Bound on SDK runs remembered for matching provisional ADB rows. */
-const MAX_TRACKED_SDK_STARTUPS = 4 * MAX_SESSION_STARTUPS;
 
 /**
  * Automatically records every Lionscope profiling session to append-only `RecordedSessionV1` JSONL
@@ -671,44 +667,27 @@ export class SessionRecorder {
     if (recording.recordedStartupIds.has(run.id) || recording.suppressedStartupIds.has(run.id)) return;
     const queued = recording.queuedStartups.get(run.id);
     if (queued) {
-      // A revision of a row the processor has not written yet (e.g. TTFD after TTID): write the newest.
-      queued.run = run;
-      if (run.source === 'sdk') {
-        recording.sdkStartupRuns.set(run.id, run);
-        this.scheduleStartupEvidence(recording, false);
-      }
+      // A revision of an SDK row the processor has not written yet (e.g. TTFD after TTID): write the newest.
+      if (run.source === 'sdk') queued.run = run;
       return;
     }
     if (!isRecordableStartup(run)) return;
 
-    if (run.source === 'adb') {
-      // Provisional until the session stops, so the SDK's report of the same launch (which can arrive much
-      // later, e.g. replayed once its link is up) replaces it. See `selectAdbStartupsToWrite`.
-      // While held, they are kept in the startup evidence sidecar so a crash does not lose them.
-      recording.provisionalAdbStartups.set(run.id, run);
-      if (recording.provisionalAdbStartups.size > MAX_PROVISIONAL_ADB_STARTUPS) {
-        this.writeProvisionalAdbStartups(recording, false);
-      } else {
-        this.scheduleStartupEvidence(recording, false);
-      }
-      return;
-    }
-
-    // An SDK row is a launch of its own: write it once settled (or at once when complete).
-    const complete = run.ttfdMs !== null && run.type !== 'unknown';
+    // Adb rows always settle, so the `am start` and `Displayed` rows of one launch can be associated first.
+    const complete = run.source === 'sdk' && run.ttfdMs !== null && run.type !== 'unknown';
     const existing = recording.pendingStartups.get(run.id);
     if (existing) {
       existing.run = run;
       if (complete) {
         if (existing.timer) clearTimeout(existing.timer);
         recording.pendingStartups.delete(run.id);
-        this.queueSdkStartup(recording, run, false);
+        this.releaseStartup(recording, run, false);
       }
       return;
     }
 
     if (this.startupSettleMs <= 0 || complete) {
-      this.queueSdkStartup(recording, run, false);
+      this.releaseStartup(recording, run, false);
       return;
     }
 
@@ -716,47 +695,39 @@ export class SessionRecorder {
       const pending = recording.pendingStartups.get(run.id);
       if (!pending || recording.stopping || recording.finished) return;
       recording.pendingStartups.delete(run.id);
-      this.queueSdkStartup(recording, pending.run, false);
+      this.releaseStartup(recording, pending.run, false);
     }, this.startupSettleMs);
     timer.unref?.();
     recording.pendingStartups.set(run.id, { run, timer });
-    this.scheduleStartupEvidence(recording, false);
   }
 
-  /** Releases settling SDK rows, then resolves every provisional ADB row against all SDK launches seen. */
   private enqueuePendingStartups(recording: ActiveRecording): void {
     for (const [id, entry] of recording.pendingStartups) {
       if (entry.timer) clearTimeout(entry.timer);
       recording.pendingStartups.delete(id);
-      this.queueSdkStartup(recording, entry.run, true);
+      this.releaseStartup(recording, entry.run, true);
     }
-    this.writeProvisionalAdbStartups(recording, true);
   }
 
-  private queueSdkStartup(recording: ActiveRecording, run: AppStartupRun, direct: boolean): void {
-    recording.sdkStartupRuns.set(run.id, run);
-    while (recording.sdkStartupRuns.size > MAX_TRACKED_SDK_STARTUPS) {
-      const oldest = recording.sdkStartupRuns.keys().next().value;
-      if (oldest === undefined) break;
-      recording.sdkStartupRuns.delete(oldest);
+  /**
+   * Writes a settled startup row. Every SDK row is written; an adb row is written once per launch with the live
+   * Profiler's `am start` ↔ `Displayed` association (`resolveAdbStartupRow`). Which source a session is measured
+   * by is decided in analysis (`sessionStartupSource`), so nothing waits for a later SDK row.
+   */
+  private releaseStartup(recording: ActiveRecording, run: AppStartupRun, direct: boolean): void {
+    let row: AppStartupRun | null = run;
+    if (run.source === 'adb') {
+      row = resolveAdbStartupRow(
+        run,
+        recording.source.startups?.list() ?? [run],
+        (id) => recording.recordedStartupIds.has(id) || recording.queuedStartups.has(id),
+      );
     }
-    this.queueStartup(recording, run, direct);
-    this.scheduleStartupEvidence(recording, direct);
-  }
-
-  /** Writes one ADB row per launch no SDK run reported, and drops the rest of the provisional ADB rows. */
-  private writeProvisionalAdbStartups(recording: ActiveRecording, direct: boolean): void {
-    if (recording.provisionalAdbStartups.size === 0) return;
-    const adbRuns = [...recording.provisionalAdbStartups.values()];
-    recording.provisionalAdbStartups.clear();
-    const { toWrite, suppressedIds } = selectAdbStartupsToWrite(adbRuns, [
-      ...recording.sdkStartupRuns.values(),
-      ...[...recording.pendingStartups.values()].map((entry) => entry.run),
-    ]);
-    for (const id of suppressedIds) recording.suppressedStartupIds.add(id);
-    for (const run of toWrite) this.queueStartup(recording, run, direct);
-    // Queued after those rows, so the sidecar is only removed once they are on their way to the JSONL.
-    this.scheduleStartupEvidence(recording, direct, true);
+    if (row === null) {
+      recording.suppressedStartupIds.add(run.id);
+      return;
+    }
+    this.queueStartup(recording, row, direct);
   }
 
   /** Queues one startup row for the processor (`direct` pushes without scheduling, while stopping). */
@@ -765,17 +736,6 @@ export class SessionRecorder {
     if (direct) recording.pendingWork.push(item);
     else if (!this.processor.enqueueWork(recording, item)) return;
     recording.queuedStartups.set(run.id, item);
-  }
-
-  /**
-   * Queues a rewrite of the startup evidence sidecar while ADB rows are held (`force` also queues a fresh one
-   * after rows just released, so their removal from the sidecar follows them in the writer queue).
-   */
-  private scheduleStartupEvidence(recording: ActiveRecording, direct: boolean, force = false): void {
-    if (!force && (recording.startupEvidenceQueued || recording.provisionalAdbStartups.size === 0)) return;
-    recording.startupEvidenceQueued = true;
-    if (direct) recording.pendingWork.push({ kind: 'startupEvidence' });
-    else this.processor.enqueueWork(recording, { kind: 'startupEvidence' });
   }
 
   private onCrash(recording: ActiveRecording, ts: number): void {

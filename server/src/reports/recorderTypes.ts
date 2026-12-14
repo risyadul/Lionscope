@@ -8,7 +8,6 @@ import type {
   TruncationReason,
 } from '@lionscope/protocol/reports';
 import type { AppStartups } from '../store/appStartups.ts';
-import { buildStartupEvidence, startupEvidencePath, type StartupEvidence } from './startupEvidence.ts';
 import type { AppCrash } from '../store/crashLog.ts';
 import type { MethodStatsStore } from '../store/methodStatsStore.ts';
 import type { ScreenVisitRecord, ScreenVisitStore } from '../store/screenVisits.ts';
@@ -74,8 +73,8 @@ export interface SessionRecorderOptions {
   /** Set to false in deterministic fast-forward unit/benchmark tests without timer overhead. */
   useBucketTimer?: boolean;
   /**
-   * Coalescing delay (ms) before persisting an incomplete SDK startup run (default 1500; 0 writes at once). ADB
-   * startup runs are held until the session stops so the SDK run of the same launch can replace them.
+   * Coalescing delay (ms) before persisting an incomplete startup run (default 1500; 0 writes at once). It also
+   * lets the `am start` and `Displayed` rows of one launch arrive before the adb row is chosen.
    */
   startupSettleMs?: number;
   /** Grace window (ms) after visit close during which visit record building waits so trailing spans from the SDK's next flush can attach before the visit record is written; flushed immediately on `flush()` or session stop (default 2000). */
@@ -99,17 +98,6 @@ export interface SessionRecorderOptions {
   storeQueue?: StoreMutationQueue;
   /** Called whenever a visible store-full or write-error notice is raised. */
   onNotice?: (notice: RecorderNotice) => void;
-}
-
-/** The startup evidence sidecar payload for this recording right now (null removes the sidecar). */
-export function readStartupEvidence(recording: ActiveRecording): StartupEvidence | null {
-  return buildStartupEvidence(
-    [...recording.provisionalAdbStartups.values()],
-    [
-      ...recording.sdkStartupRuns.values(),
-      ...[...recording.pendingStartups.values()].map((entry) => entry.run),
-    ],
-  );
 }
 
 export function markVisitSettled(recording: ActiveRecording, visitId: number, maxVisits: number): void {
@@ -149,17 +137,11 @@ export interface ActiveRecording extends DiskSessionTarget {
   readonly settledVisitIds: Set<number>;
   /** Raw startup run ids the processor has written or truncated (later updates of them are ignored). */
   readonly recordedStartupIds: Set<number>;
-  /** Raw startup run ids deliberately not written because another row stands for their launch. */
+  /** Raw adb startup run ids not written because another adb row of the same launch stands for them. */
   readonly suppressedStartupIds: Set<number>;
   /** Startup rows queued for the processor, by raw run id, so a revision updates the queued row. */
   readonly queuedStartups: Map<number, StartupWorkItem>;
   readonly pendingStartups: Map<number, { run: AppStartupRun; timer: ReturnType<typeof setTimeout> | null }>;
-  /** ADB startup runs held until stop (see `selectAdbStartupsToWrite`), by raw run id. */
-  readonly provisionalAdbStartups: Map<number, AppStartupRun>;
-  /** SDK startup runs written or queued in this recording (newest revision), for matching ADB runs. */
-  readonly sdkStartupRuns: Map<number, AppStartupRun>;
-  /** A startup evidence sidecar update is queued (coalesces bursts of startup rows into one write). */
-  startupEvidenceQueued: boolean;
   readonly detailTrackers: Map<string, ScreenDetailTracker>;
   readonly latestDetailByVisitId: Map<number, TrackedDetailVisit>;
   readonly emittedTruncationReasons: Set<TruncationReason>;
@@ -214,7 +196,6 @@ export function createActiveRecordingState(params: {
     id: params.id,
     jsonlPath: path.join(params.dir, `${params.id}.jsonl`),
     metaPath: path.join(params.dir, `${params.id}.meta.json`),
-    startupEvidencePath: startupEvidencePath(params.dir, params.id),
     header: params.header,
     source: params.source,
     unsubscribers: [],
@@ -228,9 +209,6 @@ export function createActiveRecordingState(params: {
     suppressedStartupIds: new Set(),
     queuedStartups: new Map(),
     pendingStartups: new Map(),
-    provisionalAdbStartups: new Map(),
-    sdkStartupRuns: new Map(),
-    startupEvidenceQueued: false,
     detailTrackers: new Map(),
     latestDetailByVisitId: new Map(),
     emittedTruncationReasons: new Set(),

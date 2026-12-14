@@ -41,12 +41,11 @@ What a session holds:
 - each screen visit: when it opened and closed, its time to ready, late and frozen frames, main-thread stalls, and
   what the screen waited for (API requests, database queries, layout inflation, main-thread work, images,
   third-party SDKs, other work), split into time on the waiting path and work running beside it;
-- app startups (cold, warm and hot TTID and TTFD), one per app launch: when both adb and the SDK see a launch, the
-  SDK's timing is kept, and adb's `am start` and `Displayed` lines for the same launch count once. A launch only adb
-  saw is written when the session stops, or earlier once more than 200 adb rows are waiting, so the SDK's report can
-  still replace it until then (a session still recording shows those startups once it stops). Until then they are
-  kept in a small file beside the session, so a session interrupted by a crash keeps them too. A launch that `am
-start -W` confirmed without reporting a time counts as a launch with no times;
+- app startups (cold, warm and hot TTID and TTFD), measured by one source per session (see [App start](#app-start)):
+  each SDK startup report, and each launch adb saw, with the `am start` result and the `Displayed` line of one
+  launch written as one row (the same pairing the Profiler's Startup tab uses). Rows are written about 1.5 seconds
+  after the launch, like other records. A launch that `am start -W` confirmed without reporting a time counts as a
+  launch with no times;
 - every 10 seconds: frames, CPU, memory and stalls, and the screen on top;
 - for each screen, the spans and method statistics of two visits (its slowest and one near its median), for Show
   details;
@@ -188,24 +187,25 @@ For each screen both sessions opened, Compare takes the change in median time to
 - otherwise **Faster** or **Slower**, with a MEASURED panel on why it changed (the waiting-path categories that
   moved) and a SUSPECTED panel for drivers based on approximate timings.
 
-App start uses the same rules on the median TTID of each launch type, rather than the 5 ms / 25 ms latency deadband
-ported from PR `#142` (see ADR 0006): **Not enough data** with fewer than 3 launches of that type on a side, and
-**No real change** within 100 ms or 10 %. Each launch counts once, and a session's medians come from one source (the
-SDK when it measured that launch type, otherwise adb), so the two clocks are never mixed: the 3 launches are those
-with a TTID from that source, and when both sides have enough but one measured with the SDK and the other only with
-adb, the change reads **Not available yet**. Sessions recorded before this rule with an adb and an SDK row per
-launch are counted the same way.
+### App start
 
-The recorder decides which rows belong to one launch while the session runs, from facts a session file does not keep
-(process ids, the time window of each `am start -W` command, which line a row came from). Files written by
-development builds before this fix may hold the `am start`, `Displayed` and SDK rows of a launch side by side, so
-analysis also merges a file's rows, by timing alone. Every SDK row stays a launch of its own. Adb rows merge when
-their start-to-first-frame intervals overlap and their launch types match (or one is unknown), and such a group
-joins at most one SDK launch it overlaps: one with a matching type first, then the larger overlap, then the earlier
-launch. Rows that do not overlap are never merged. This can go wrong both ways. Rows of one launch that do not
-overlap count twice; for example, an older file's `am start` row for a short launch was stamped when the shell
-replied, after the launch had drawn. Separate launches whose adb rows overlap count once. Files the current recorder
-writes hold one row per launch, and the rows of separate launches do not overlap, so they count as written.
+Each session's startups are measured by one source. A session with any startup the Lionscope SDK reported is
+measured by the SDK alone: its adb rows are kept in the file but ignored by every Reports figure (the App start tile
+and its bars, Compare and the time lost in Findings). A session without one is measured by adb, one startup per
+launch: an `am start -W` result and the `Displayed` line of the same launch count once when the Profiler pairs them
+(same activity, matching durations, the `Displayed` line inside the command's time window on a calibrated clock).
+The two sources are never matched or mixed, because they time a launch on different clocks.
+
+Known limits: in an SDK session, a launch the SDK did not report (for example one before the SDK started) is not
+counted. In an adb session, when the device clock is not calibrated to milliseconds the Profiler cannot pair the `am
+start` result with its `Displayed` line, so such a launch counts twice (a launch with only an `am start` result
+still counts once). Files written by development builds before this rule may hold an `am start` and a `Displayed`
+row for one launch of an adb session; Reports counts them as written.
+
+Compare judges the median TTID of each launch type with the screen rules above, rather than the 5 ms / 25 ms latency
+deadband ported from PR `#142` (see ADR 0006): **Not enough data** with fewer than 3 launches with a TTID on a side,
+then **Not comparable** when one session was measured by the SDK and the other by adb (with that reason shown), then
+**No real change** within 100 ms or 10 %, otherwise **Faster** or **Slower**.
 
 ## Export and import
 
