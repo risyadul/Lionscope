@@ -20,6 +20,9 @@ import {
 import { clamp, round2 } from './recordBuilders.ts';
 
 const STALL_THRESHOLD_SET = new Set<number>(STALL_THRESHOLDS_MS);
+const MAX_VERSION_NAME_CHARS = 128;
+const MAX_SDK_VERSION_CHARS = 64;
+const MAX_DEVICE_MODEL_CHARS = 128;
 
 export interface SessionRecorderMetadataInput {
   title?: string;
@@ -82,6 +85,24 @@ function sanitizeTitle(title: string | undefined, packageName: string): string {
   return sanitizeSingleLine(redactFreeText(candidate), MAX_SESSION_TITLE_CHARS, 'Profiling session');
 }
 
+/**
+ * Re-applies the recorder's write-time free-text redaction to a header's text fields (`title`,
+ * `app.versionName`, `app.sdkVersion`, `device.model`), for headers that did not come from this recorder
+ * (imports): URLs, sensitive `name=value` pairs and `Bearer …` credentials are replaced.
+ */
+export function redactHeaderFreeText(header: RecordedSessionHeader): RecordedSessionHeader {
+  return {
+    ...header,
+    title: sanitizeTitle(header.title, header.app.packageName),
+    app: {
+      ...header.app,
+      versionName: sanitizeNullableText(header.app.versionName, MAX_VERSION_NAME_CHARS),
+      sdkVersion: sanitizeNullableText(header.app.sdkVersion, MAX_SDK_VERSION_CHARS),
+    },
+    device: { ...header.device, model: sanitizeNullableText(header.device.model, MAX_DEVICE_MODEL_CHARS) },
+  };
+}
+
 export function buildInitialHeader(
   id: string,
   startedAt: number,
@@ -133,14 +154,14 @@ export function buildInitialHeader(
     kept: false,
     app: {
       packageName: pkg,
-      versionName: sanitizeNullableText(input.app.versionName, 128),
+      versionName: sanitizeNullableText(input.app.versionName, MAX_VERSION_NAME_CHARS),
       versionCode,
       debuggable: input.app.debuggable ?? null,
-      sdkVersion: sanitizeNullableText(input.app.sdkVersion, 64),
+      sdkVersion: sanitizeNullableText(input.app.sdkVersion, MAX_SDK_VERSION_CHARS),
       sdkOptions: normalizeSdkOptions(input.app.sdkOptions),
     },
     device: {
-      model: sanitizeNullableText(input.device?.model, 128),
+      model: sanitizeNullableText(input.device?.model, MAX_DEVICE_MODEL_CHARS),
       apiLevel,
       emulator: Boolean(input.device?.emulator),
       renderer: input.device?.renderer ?? null,
@@ -165,7 +186,7 @@ export function patchHeaderMetadata(
   const nextApp: RecordedAppInfo = {
     ...current.app,
     ...(patch.app?.versionName !== undefined
-      ? { versionName: sanitizeNullableText(patch.app.versionName, 128) }
+      ? { versionName: sanitizeNullableText(patch.app.versionName, MAX_VERSION_NAME_CHARS) }
       : {}),
     ...(patch.app?.versionCode !== undefined
       ? {
@@ -179,14 +200,16 @@ export function patchHeaderMetadata(
       : {}),
     ...(patch.app?.debuggable !== undefined ? { debuggable: patch.app.debuggable } : {}),
     ...(patch.app?.sdkVersion !== undefined
-      ? { sdkVersion: sanitizeNullableText(patch.app.sdkVersion, 64) }
+      ? { sdkVersion: sanitizeNullableText(patch.app.sdkVersion, MAX_SDK_VERSION_CHARS) }
       : {}),
     ...(patch.app?.sdkOptions !== undefined ? { sdkOptions: normalizeSdkOptions(patch.app.sdkOptions) } : {}),
   };
 
   const nextDevice: RecordedDeviceInfo = {
     ...current.device,
-    ...(patch.device?.model !== undefined ? { model: sanitizeNullableText(patch.device.model, 128) } : {}),
+    ...(patch.device?.model !== undefined
+      ? { model: sanitizeNullableText(patch.device.model, MAX_DEVICE_MODEL_CHARS) }
+      : {}),
     ...(patch.device?.apiLevel !== undefined
       ? {
           apiLevel:
