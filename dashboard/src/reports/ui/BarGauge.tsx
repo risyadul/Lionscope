@@ -52,18 +52,23 @@ export function BarGauge({
       {items.map((item) => {
         const pct = item.value > 0 ? Math.max(0.015, Math.min(1, item.value / safeMax)) : 0;
         const fillWidth = Math.round(pct * 1000);
+        // No measurement: no bar, and the longer "Not available yet" text takes the track's place.
+        const unmeasured = item.status === 'unavailable' && item.value <= 0;
+        const rowClass = unmeasured ? 'r-gauge-row r-gauge-row--unmeasured' : 'r-gauge-row';
         const content = (
           <>
             <span className="r-gauge-label" title={item.label}>
               {item.label}
             </span>
-            <span className="r-gauge-track" aria-hidden="true">
-              <svg className="r-gauge-svg" viewBox="0 0 1000 14" preserveAspectRatio="none">
-                {fillWidth > 0 && (
-                  <rect x={0} y={0} width={fillWidth} height={14} className={FILL_CLASS[item.status]} />
-                )}
-              </svg>
-            </span>
+            {!unmeasured && (
+              <span className="r-gauge-track" aria-hidden="true">
+                <svg className="r-gauge-svg" viewBox="0 0 1000 14" preserveAspectRatio="none">
+                  {fillWidth > 0 && (
+                    <rect x={0} y={0} width={fillWidth} height={14} className={FILL_CLASS[item.status]} />
+                  )}
+                </svg>
+              </span>
+            )}
             <span className={`r-mono r-gauge-val ${VAL_CLASS[item.status]}`}>{item.valueText}</span>
           </>
         );
@@ -74,7 +79,7 @@ export function BarGauge({
               <a
                 href={item.href}
                 aria-label={`${item.label} ${item.valueText}`}
-                className="r-gauge-row r-gauge-btn r-gauge-link"
+                className={`${rowClass} r-gauge-btn r-gauge-link`}
                 onClick={(event) => {
                   if (!item.onSelect) return;
                   if (
@@ -96,13 +101,13 @@ export function BarGauge({
               <button
                 type="button"
                 aria-label={`${item.label} ${item.valueText}`}
-                className="r-gauge-row r-gauge-btn"
+                className={`${rowClass} r-gauge-btn`}
                 onClick={item.onSelect}
               >
                 {content}
               </button>
             ) : (
-              <div className="r-gauge-row">{content}</div>
+              <div className={rowClass}>{content}</div>
             )}
           </li>
         );
