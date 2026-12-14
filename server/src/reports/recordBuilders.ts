@@ -16,7 +16,6 @@ import {
   isThirdPartyLibrary,
   nsToMs,
   parseMonoNs,
-  redactFreeText,
 } from '@lionscope/protocol/insights';
 import {
   MAX_SESSION_LABEL_CHARS,
@@ -90,9 +89,18 @@ export function redactScreenRef(
   return { screenKey, label };
 }
 
+/**
+ * A library label as recorded: URL-like tokens templated (host + id-templated path, no query, fragment or userinfo)
+ * and credentials masked like any other label, then SQL-shaped text replaced while Storage read is off.
+ */
 export function redactLibraryLabel(lib: string | undefined, storageReadAllowed: boolean): string {
   if (lib === undefined || lib === '') return APP_LIBRARY_LABEL;
-  const cleaned = sanitizeSingleLine(redactFreeText(lib), MAX_SESSION_LABEL_CHARS, APP_LIBRARY_LABEL);
+  // Storage read is applied below, so the label's own SQL check does not turn it into a database placeholder.
+  const urlRedacted = redactSpanName('custom', lib, {
+    storageReadAllowed: true,
+    maxChars: Number.MAX_SAFE_INTEGER,
+  }).name;
+  const cleaned = sanitizeSingleLine(urlRedacted, MAX_SESSION_LABEL_CHARS, APP_LIBRARY_LABEL);
   if (!storageReadAllowed && looksLikeRawSql(cleaned)) return LIBRARY_OVERFLOW_PLACEHOLDER;
   return cleaned;
 }

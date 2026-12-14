@@ -939,6 +939,10 @@ describe('privacy redaction helpers', () => {
     expect(redactSpanName('db', 'CatalogDao.loadItems', { storageReadAllowed: true })).toEqual({
       name: 'CatalogDao.loadItems',
     });
+    // Storage read only decides SQL masking: a URL in an allowed database label is still templated.
+    expect(
+      redactDbLabel("SELECT * FROM items WHERE link = 'https://example.test/users/424242?name=q#frag'", true),
+    ).toEqual({ label: "SELECT * FROM items WHERE link = 'example.test/users/{id}'", hidden: false });
 
     expect(
       redactSpanName('image', 'load https://cdn.example.com/u/123456/avatar.jpg?sig=secret', {

@@ -293,8 +293,8 @@ export function redactApiSpanName(name: string, maxChars: number = MAX_SESSION_L
 }
 
 /**
- * Masks a `db` span label when `storageReadAllowed` is false; otherwise redacts free-text
- * credentials and truncates safely.
+ * Masks a `db` span label when `storageReadAllowed` is false; otherwise templates URL-like tokens (as in every other
+ * label: Storage read only decides SQL masking) and redacts free-text credentials before truncating safely.
  */
 export function redactDbLabel(
   label: string,
@@ -306,7 +306,7 @@ export function redactDbLabel(
   }
   const cleaned = label.replace(CONTROL_OR_FORMAT_GLOBAL, ' ').replace(/\s+/g, ' ').trim();
   return {
-    label: safeTruncate(redactFreeText(cleaned), maxChars),
+    label: safeTruncate(redactFreeText(redactEmbeddedUrlTokens(cleaned)), maxChars),
     hidden: false,
   };
 }
