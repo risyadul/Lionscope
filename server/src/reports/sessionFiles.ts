@@ -10,6 +10,7 @@ import {
   type RecordedSessionHeader,
 } from '@lionscope/protocol/reports';
 import { errorMessage, log } from '../log.ts';
+import { STARTUP_EVIDENCE_SUFFIX, recoverStartupEvidence, startupEvidencePath } from './startupEvidence.ts';
 
 const NOFOLLOW_FLAG = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
 const MAX_SMALL_META_BYTES = 64 * 1024;
@@ -108,7 +109,8 @@ export async function loadSessionHeader(
 /**
  * Scans `dir` for leftover temp files and unfinished (`status: 'recording'`) sessions, rewriting
  * their `.meta.json` sidecars atomically to `status: 'interrupted'` so readers distinguish crashed
- * recordings from normal completions.
+ * recordings from normal completions. Before that, appends the startups an unfinished session still held as
+ * evidence (`recoverStartupEvidence`); evidence left by any other session is removed.
  */
 export async function recoverInterruptedSessions(dir: string): Promise<RecoverInterruptedResult> {
   const recoveredIds: string[] = [];
@@ -127,6 +129,7 @@ export async function recoverInterruptedSessions(dir: string): Promise<RecoverIn
 
   const entries = await readdir(dir, { withFileTypes: true });
   const sessionIds = new Set<string>();
+  const evidenceIds = new Set<string>();
 
   for (const entry of entries) {
     if (entry.name.endsWith('.tmp') && entry.isFile()) {
@@ -140,6 +143,9 @@ export async function recoverInterruptedSessions(dir: string): Promise<RecoverIn
     } else if (entry.name.endsWith('.jsonl')) {
       const id = entry.name.slice(0, -'.jsonl'.length);
       if (isValidRecordedSessionId(id)) sessionIds.add(id);
+    } else if (entry.name.endsWith(STARTUP_EVIDENCE_SUFFIX) && entry.isFile()) {
+      const id = entry.name.slice(0, -STARTUP_EVIDENCE_SUFFIX.length);
+      if (isValidRecordedSessionId(id)) evidenceIds.add(id);
     }
   }
 
@@ -147,6 +153,7 @@ export async function recoverInterruptedSessions(dir: string): Promise<RecoverIn
     try {
       const { header } = await loadSessionHeader(dir, id);
       if (!header || header.status !== 'recording') continue;
+      if (evidenceIds.delete(id)) await recoverStartupEvidence(dir, header);
       const interrupted: RecordedSessionHeader = {
         ...header,
         status: 'interrupted',
@@ -158,6 +165,10 @@ export async function recoverInterruptedSessions(dir: string): Promise<RecoverIn
     } catch (error) {
       log.warn(`Failed to recover interrupted session ${id}: ${errorMessage(error)}`);
     }
+  }
+
+  for (const id of evidenceIds) {
+    await unlink(startupEvidencePath(dir, id)).catch(() => undefined);
   }
 
   return { recoveredIds, removedTempFiles };

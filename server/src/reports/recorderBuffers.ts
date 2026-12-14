@@ -103,6 +103,7 @@ export type PendingWorkItem =
       storageReadAtEvent: boolean;
     }
   | StartupWorkItem
+  | { kind: 'startupEvidence' }
   | { kind: 'crash'; ts: number; screen: ScreenRef | null; storageReadAtEvent: boolean }
   | { kind: 'anr'; ts: number; screen: ScreenRef | null; storageReadAtEvent: boolean }
   | { kind: 'finalize'; status: 'complete' | 'interrupted' };

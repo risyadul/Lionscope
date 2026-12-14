@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -10,6 +10,7 @@ import {
   type RecordedStartupRecord,
 } from '@lionscope/protocol/reports';
 import { SessionRecorder, type RecorderSessionSource } from '../src/reports/sessionRecorder.ts';
+import { recoverInterruptedSessions } from '../src/reports/sessionFiles.ts';
 import { SessionStore } from '../src/store/sessionStore.ts';
 
 const PKG = 'com.example.shop';
@@ -72,7 +73,7 @@ function setup(options: { startupSettleMs: number }) {
       if (!parsed.ok) throw new Error(parsed.error);
       return parsed.value.startups;
     };
-    return { store, readStartups };
+    return { store, readStartups, dir, id: id! };
   })();
 }
 
@@ -484,5 +485,107 @@ describe('SessionRecorder resolves startups by capture-time identity', () => {
     addAmCommand(store, 842, 1_315, { launchState: 'cold', clockReliable: false });
 
     expect(launchesOf(await readStartups())).toEqual([['adb', 'cold', 1_310]]);
+  });
+});
+
+/** Copies the session folder as a crash would leave it, while the recorder keeps running. */
+async function snapshotOf(dir: string): Promise<string> {
+  const keepAlive = setInterval(() => undefined, 10);
+  try {
+    await delay(300); // let the writer flush what the recorder queued
+  } finally {
+    clearInterval(keepAlive);
+  }
+  const snapshot = await mkdtemp(path.join(tmpdir(), 'lionscope-recorder-snapshot-'));
+  dirs.push(snapshot);
+  await cp(dir, snapshot, { recursive: true });
+  return snapshot;
+}
+
+async function recordedStartups(dir: string, id: string): Promise<RecordedStartupRecord[]> {
+  const parsed = parseRecordedSessionJsonl(await readFile(path.join(dir, `${id}.jsonl`), 'utf8'));
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.value.startups;
+}
+
+const evidenceFilesIn = async (dir: string): Promise<string[]> =>
+  (await readdir(dir)).filter((name) => name.endsWith('.startup-evidence.json'));
+
+describe('SessionRecorder keeps adb startups durable before stop', () => {
+  it('recovers the adb-only startups seen so far from a mid-session snapshot', async () => {
+    const { store, readStartups, dir, id } = await setup({ startupSettleMs: 1_500 });
+    for (let i = 0; i < 4; i += 1) addAdbColdLaunch(store, 842 + i * 30_000);
+
+    const snapshot = await snapshotOf(dir);
+    expect(await recoverInterruptedSessions(snapshot)).toMatchObject({ recoveredIds: [id] });
+    expect((await recordedStartups(snapshot, id)).map((s) => [s.source, s.atMs, s.ttidMs])).toEqual([
+      ['adb', 842, 1_310],
+      ['adb', 30_842, 1_310],
+      ['adb', 60_842, 1_310],
+      ['adb', 90_842, 1_310],
+    ]);
+    expect(await evidenceFilesIn(snapshot)).toEqual([]);
+
+    expect(await readStartups()).toHaveLength(4);
+    expect(await evidenceFilesIn(dir)).toEqual([]);
+  });
+
+  it('recovers each launch once, as the SDK row when the SDK reported it before the snapshot', async () => {
+    const { store, readStartups, dir, id } = await setup({ startupSettleMs: 0 });
+    addAdbColdLaunch(store, 842);
+    addSdkColdLaunch(store, 842);
+    addAdbColdLaunch(store, 30_842);
+
+    const snapshot = await snapshotOf(dir);
+    await recoverInterruptedSessions(snapshot);
+    expect((await recordedStartups(snapshot, id)).map((s) => [s.source, s.ttidMs])).toEqual([
+      ['sdk', 1_107],
+      ['adb', 1_310],
+    ]);
+    expect((await readStartups()).map((s) => [s.source, s.ttidMs])).toEqual([
+      ['sdk', 1_107],
+      ['adb', 1_310],
+    ]);
+  });
+
+  it('does not append the same startups twice when recovery runs again after a crash mid-recovery', async () => {
+    const { store, readStartups, dir, id } = await setup({ startupSettleMs: 1_500 });
+    addAdbColdLaunch(store, 842);
+    addAdbColdLaunch(store, 30_842);
+
+    const snapshot = await snapshotOf(dir);
+    const evidenceName = (await evidenceFilesIn(snapshot))[0]!;
+    const evidence = await readFile(path.join(snapshot, evidenceName), 'utf8');
+    const meta = await readFile(path.join(snapshot, `${id}.meta.json`), 'utf8');
+    await recoverInterruptedSessions(snapshot);
+    // As if the process died after appending the rows but before removing the evidence and marking the session.
+    await writeFile(path.join(snapshot, evidenceName), evidence);
+    await writeFile(path.join(snapshot, `${id}.meta.json`), meta);
+    await recoverInterruptedSessions(snapshot);
+
+    expect(await recordedStartups(snapshot, id)).toHaveLength(2);
+    await readStartups();
+  });
+
+  it('removes startup evidence left beside a session that finished normally', async () => {
+    const { store, readStartups, dir, id } = await setup({ startupSettleMs: 1_500 });
+    addAdbColdLaunch(store, 842);
+    expect(await readStartups()).toHaveLength(1);
+    await writeFile(path.join(dir, `${id}.startup-evidence.json`), '{"version":1,"adb":[],"sdk":[]}');
+
+    expect(await recoverInterruptedSessions(dir)).toMatchObject({ recoveredIds: [] });
+    expect(await evidenceFilesIn(dir)).toEqual([]);
+    expect(await recordedStartups(dir, id)).toHaveLength(1);
+  });
+
+  it('drops a torn last line before appending recovered startups', async () => {
+    const { store, readStartups, dir, id } = await setup({ startupSettleMs: 1_500 });
+    addAdbColdLaunch(store, 842);
+
+    const snapshot = await snapshotOf(dir);
+    await appendFile(path.join(snapshot, `${id}.jsonl`), '{"type":"bucket","atMs":10');
+    await recoverInterruptedSessions(snapshot);
+    expect((await recordedStartups(snapshot, id)).map((s) => [s.source, s.ttidMs])).toEqual([['adb', 1_310]]);
+    await readStartups();
   });
 });

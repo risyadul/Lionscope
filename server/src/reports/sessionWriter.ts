@@ -18,6 +18,7 @@ import {
   writeAtomicJsonFile,
   type RecoverInterruptedResult,
 } from './sessionFiles.ts';
+import { startupEvidencePath, type StartupEvidence } from './startupEvidence.ts';
 import { StoreMutationQueue } from './storeLock.ts';
 
 export type RecorderNoticeCode = 'reports_store_full' | 'reports_write_error';
@@ -31,12 +32,16 @@ export interface RecorderNotice {
 export type WriteTask =
   | { kind: 'line'; line: string; bytes: number; offsetMs: number }
   | { kind: 'meta'; header: RecordedSessionHeader }
+  /** Rewrites (or, for null, removes) the startup evidence sidecar from the recorder's state at write time. */
+  | { kind: 'startupEvidence'; read: () => StartupEvidence | null }
   | { kind: 'finish'; header: RecordedSessionHeader };
 
 export interface DiskSessionTarget {
   readonly id: string;
   readonly jsonlPath: string;
   readonly metaPath: string;
+  /** `<id>.startup-evidence.json`, see `startupEvidence.ts`. */
+  readonly startupEvidencePath: string;
   header: RecordedSessionHeader;
   bytesWritten: number;
   maxOffsetMs: number;
@@ -438,10 +443,20 @@ export class SessionWriter {
           continue;
         }
 
+        if (head.kind === 'startupEvidence') {
+          if (target.abortedStoreFull || target.failed || target.finished) continue;
+          const evidence = head.read();
+          if (evidence) await writeAtomicJsonFile(target.startupEvidencePath, evidence);
+          else await rm(target.startupEvidencePath, { force: true });
+          continue;
+        }
+
         if (head.kind === 'finish') {
           await this.writePendingAggregatedMarkers(target);
           await target.handle?.close().catch(() => undefined);
           target.handle = null;
+          // Every held startup row was resolved and queued before the finish task.
+          await rm(target.startupEvidencePath, { force: true }).catch(() => undefined);
           if (!target.abortedStoreFull && !target.failed) {
             const finalized: RecordedSessionHeader = {
               ...head.header,
@@ -510,6 +525,7 @@ export class SessionWriter {
 
       await rm(path.join(this.dir, `${entry.id}.jsonl`), { force: true });
       await rm(path.join(this.dir, `${entry.id}.meta.json`), { force: true });
+      await rm(startupEvidencePath(this.dir, entry.id), { force: true });
       remainingCount -= 1;
       remainingBytes = Math.max(0, remainingBytes - entry.sizeBytes);
     }
@@ -581,6 +597,7 @@ export class SessionWriter {
         if (entry.kept) continue;
         await rm(path.join(this.dir, `${entry.id}.jsonl`), { force: true });
         await rm(path.join(this.dir, `${entry.id}.meta.json`), { force: true });
+        await rm(startupEvidencePath(this.dir, entry.id), { force: true });
         otherBytes = Math.max(0, otherBytes - entry.sizeBytes);
       }
 

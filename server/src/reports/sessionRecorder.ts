@@ -673,7 +673,10 @@ export class SessionRecorder {
     if (queued) {
       // A revision of a row the processor has not written yet (e.g. TTFD after TTID): write the newest.
       queued.run = run;
-      if (run.source === 'sdk') recording.sdkStartupRuns.set(run.id, run);
+      if (run.source === 'sdk') {
+        recording.sdkStartupRuns.set(run.id, run);
+        this.scheduleStartupEvidence(recording, false);
+      }
       return;
     }
     if (!isRecordableStartup(run)) return;
@@ -681,9 +684,12 @@ export class SessionRecorder {
     if (run.source === 'adb') {
       // Provisional until the session stops, so the SDK's report of the same launch (which can arrive much
       // later, e.g. replayed once its link is up) replaces it. See `selectAdbStartupsToWrite`.
+      // While held, they are kept in the startup evidence sidecar so a crash does not lose them.
       recording.provisionalAdbStartups.set(run.id, run);
       if (recording.provisionalAdbStartups.size > MAX_PROVISIONAL_ADB_STARTUPS) {
         this.writeProvisionalAdbStartups(recording, false);
+      } else {
+        this.scheduleStartupEvidence(recording, false);
       }
       return;
     }
@@ -714,6 +720,7 @@ export class SessionRecorder {
     }, this.startupSettleMs);
     timer.unref?.();
     recording.pendingStartups.set(run.id, { run, timer });
+    this.scheduleStartupEvidence(recording, false);
   }
 
   /** Releases settling SDK rows, then resolves every provisional ADB row against all SDK launches seen. */
@@ -734,6 +741,7 @@ export class SessionRecorder {
       recording.sdkStartupRuns.delete(oldest);
     }
     this.queueStartup(recording, run, direct);
+    this.scheduleStartupEvidence(recording, direct);
   }
 
   /** Writes one ADB row per launch no SDK run reported, and drops the rest of the provisional ADB rows. */
@@ -747,6 +755,8 @@ export class SessionRecorder {
     ]);
     for (const id of suppressedIds) recording.suppressedStartupIds.add(id);
     for (const run of toWrite) this.queueStartup(recording, run, direct);
+    // Queued after those rows, so the sidecar is only removed once they are on their way to the JSONL.
+    this.scheduleStartupEvidence(recording, direct, true);
   }
 
   /** Queues one startup row for the processor (`direct` pushes without scheduling, while stopping). */
@@ -755,6 +765,17 @@ export class SessionRecorder {
     recording.queuedStartups.set(run.id, item);
     if (direct) recording.pendingWork.push(item);
     else this.processor.enqueueWork(recording, item);
+  }
+
+  /**
+   * Queues a rewrite of the startup evidence sidecar while ADB rows are held (`force` also queues a fresh one
+   * after rows just released, so their removal from the sidecar follows them in the writer queue).
+   */
+  private scheduleStartupEvidence(recording: ActiveRecording, direct: boolean, force = false): void {
+    if (!force && (recording.startupEvidenceQueued || recording.provisionalAdbStartups.size === 0)) return;
+    recording.startupEvidenceQueued = true;
+    if (direct) recording.pendingWork.push({ kind: 'startupEvidence' });
+    else this.processor.enqueueWork(recording, { kind: 'startupEvidence' });
   }
 
   private onCrash(recording: ActiveRecording, ts: number): void {

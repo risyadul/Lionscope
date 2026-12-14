@@ -35,7 +35,7 @@ import {
   resetBucketAccumulator,
   type PendingWorkItem,
 } from './recorderBuffers.ts';
-import { markVisitSettled, type ActiveRecording } from './recorderTypes.ts';
+import { markVisitSettled, readStartupEvidence, type ActiveRecording } from './recorderTypes.ts';
 import type { SessionWriter } from './sessionWriter.ts';
 
 const TRUNCATION_MARKER_RESERVE_BYTES = 512;
@@ -67,10 +67,12 @@ export class SessionProcessor {
     private readonly writer: SessionWriter,
   ) {}
 
-  enqueueWork(recording: ActiveRecording, item: PendingWorkItem): void {
+  /** Queues work for the next processing slice; false when the queue is full and the item was dropped. */
+  enqueueWork(recording: ActiveRecording, item: PendingWorkItem): boolean {
     const totalPendingSpans = recording.pendingWorkSpans + recording.delayedVisitSpans;
     if (
       item.kind !== 'finalize' &&
+      item.kind !== 'startupEvidence' &&
       (recording.pendingWork.length - recording.pendingWorkHead >= this.limits.maxQueueEntries ||
         (item.kind === 'visit' &&
           totalPendingSpans > 0 &&
@@ -80,7 +82,7 @@ export class SessionProcessor {
         markVisitSettled(recording, item.visit.id, this.limits.maxVisits);
       }
       this.writer.noteQueueOverflow(recording, this.offsetForWorkItem(recording, item));
-      return;
+      return false;
     }
     if (item.kind === 'visit') {
       recording.pendingVisitById.set(item.visit.id, item);
@@ -88,6 +90,7 @@ export class SessionProcessor {
     }
     recording.pendingWork.push(item);
     this.schedulePendingWork(recording);
+    return true;
   }
 
   private offsetForWorkItem(recording: ActiveRecording, item: PendingWorkItem): number {
@@ -103,6 +106,7 @@ export class SessionProcessor {
       case 'crash':
       case 'anr':
         return this.relativeMs(recording, item.ts);
+      case 'startupEvidence':
       case 'finalize':
         return recording.maxOffsetMs;
     }
@@ -235,6 +239,13 @@ export class SessionProcessor {
       case 'startup':
         recording.queuedStartups.delete(item.run.id);
         this.processStartupRecord(recording, item.run);
+        return;
+      case 'startupEvidence':
+        recording.startupEvidenceQueued = false;
+        this.writer.enqueueTask(recording, {
+          kind: 'startupEvidence',
+          read: () => readStartupEvidence(recording),
+        });
         return;
       case 'crash':
         this.processCrashRecord(recording, item.ts, item.screen, item.storageReadAtEvent);

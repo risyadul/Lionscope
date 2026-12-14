@@ -8,6 +8,7 @@ import type {
   TruncationReason,
 } from '@lionscope/protocol/reports';
 import type { AppStartups } from '../store/appStartups.ts';
+import { buildStartupEvidence, startupEvidencePath, type StartupEvidence } from './startupEvidence.ts';
 import type { AppCrash } from '../store/crashLog.ts';
 import type { MethodStatsStore } from '../store/methodStatsStore.ts';
 import type { ScreenVisitRecord, ScreenVisitStore } from '../store/screenVisits.ts';
@@ -100,6 +101,17 @@ export interface SessionRecorderOptions {
   onNotice?: (notice: RecorderNotice) => void;
 }
 
+/** The startup evidence sidecar payload for this recording right now (null removes the sidecar). */
+export function readStartupEvidence(recording: ActiveRecording): StartupEvidence | null {
+  return buildStartupEvidence(
+    [...recording.provisionalAdbStartups.values()],
+    [
+      ...recording.sdkStartupRuns.values(),
+      ...[...recording.pendingStartups.values()].map((entry) => entry.run),
+    ],
+  );
+}
+
 export function markVisitSettled(recording: ActiveRecording, visitId: number, maxVisits: number): void {
   if (recording.settledVisitIds.size < maxVisits * 2) {
     recording.settledVisitIds.add(visitId);
@@ -146,6 +158,8 @@ export interface ActiveRecording extends DiskSessionTarget {
   readonly provisionalAdbStartups: Map<number, AppStartupRun>;
   /** SDK startup runs written or queued in this recording (newest revision), for matching ADB runs. */
   readonly sdkStartupRuns: Map<number, AppStartupRun>;
+  /** A startup evidence sidecar update is queued (coalesces bursts of startup rows into one write). */
+  startupEvidenceQueued: boolean;
   readonly detailTrackers: Map<string, ScreenDetailTracker>;
   readonly latestDetailByVisitId: Map<number, TrackedDetailVisit>;
   readonly emittedTruncationReasons: Set<TruncationReason>;
@@ -200,6 +214,7 @@ export function createActiveRecordingState(params: {
     id: params.id,
     jsonlPath: path.join(params.dir, `${params.id}.jsonl`),
     metaPath: path.join(params.dir, `${params.id}.meta.json`),
+    startupEvidencePath: startupEvidencePath(params.dir, params.id),
     header: params.header,
     source: params.source,
     unsubscribers: [],
@@ -215,6 +230,7 @@ export function createActiveRecordingState(params: {
     pendingStartups: new Map(),
     provisionalAdbStartups: new Map(),
     sdkStartupRuns: new Map(),
+    startupEvidenceQueued: false,
     detailTrackers: new Map(),
     latestDetailByVisitId: new Map(),
     emittedTruncationReasons: new Set(),

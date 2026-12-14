@@ -99,6 +99,14 @@ Three layers, each testable alone:
 `RecordedSessionV1` uses one JSONL file per profiling session. The first line is a header; each later line is
 one typed record, so a crash loses at most the last line.
 
+Startups seen only over adb are the one record type held back: the recorder keeps their raw rows until the session
+stops, so the SDK's report of the same launch can still replace them (one startup per launch). While it holds any,
+it keeps them, with the SDK runs they are matched against, in a bounded sidecar `<id>.startup-evidence.json` beside
+the session (outside the `RecordedSessionV1` files, rewritten atomically through the same write queue). On stop the
+rows are resolved into the JSONL and the sidecar is removed; the recovery that marks a session `interrupted` on the
+next start resolves the sidecar and appends those startups first, skipping rows already written, so the guarantee
+above holds for them too. At most 200 adb rows are held; past that they are resolved and written at once.
+
 - **Header** (written at start, rewritten on finish via atomic rename of a small sidecar `<id>.meta.json`):
   - `id`, `schemaVersion`, `startedAt`, `endedAt`, `status` (`recording` | `complete` | `interrupted`), `title`,
     `kept` (user pinned it)
@@ -161,7 +169,8 @@ one typed record, so a crash loses at most the last line.
 
 - `server/src/reports/sessionRecorder.ts`: subscribes to the existing stores (`ScreenVisitStore`, `SpanStore`,
   `appStartups`, frame/CPU/memory streams) and appends records. Runs whenever a profiling session runs (on by
-  default; a setting can turn it off). Marks `interrupted` sessions on next server start.
+  default; a setting can turn it off). Marks `interrupted` sessions on next server start, after appending the
+  startups their `<id>.startup-evidence.json` sidecar still held (`server/src/reports/startupEvidence.ts`).
 - `server/src/session/appMetadata.ts`: `versionName`, `versionCode`, `debuggable` from `dumpsys package`;
   network type from `dumpsys connectivity`. No Android SDK change.
 - `server/src/reports/sessionStore.ts`: list, read, rename, keep/unkeep, delete, export (single JSON), import

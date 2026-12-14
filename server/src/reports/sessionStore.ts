@@ -40,6 +40,7 @@ import { errorMessage, log } from '../log.ts';
 import { generateRecordedSessionId } from './headerMetadata.ts';
 import { redactRecordedSession } from './importRedaction.ts';
 import { defaultReportsSessionsDir } from './recorderSettings.ts';
+import { startupEvidencePath } from './startupEvidence.ts';
 import { StoreMutationQueue } from './storeLock.ts';
 import {
   SessionStoreError,
@@ -441,6 +442,7 @@ export class RecordedSessionStore {
       // Unlink JSONL before sidecar so a partial delete never leaves a session orphaned with kept=false.
       if (jsonlInfo.exists) await unlink(jsonlFile);
       if (metaInfo.exists) await unlink(metaFile);
+      await unlinkRegularFileIfPresent(startupEvidencePath(this.dir, id));
       this.storeQueue.markMutated();
     });
   }
@@ -612,6 +614,7 @@ export class RecordedSessionStore {
     for (const candidate of toEvict) {
       await unlinkRegularFileIfPresent(this.jsonlPath(candidate.id));
       await unlinkRegularFileIfPresent(this.metaPath(candidate.id));
+      await unlinkRegularFileIfPresent(startupEvidencePath(this.dir, candidate.id));
     }
 
     const newJsonlPath = this.jsonlPath(newId);
