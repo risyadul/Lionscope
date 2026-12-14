@@ -90,7 +90,7 @@ const DB_LABEL_URL_CASES = JSON.parse(
 ) as Array<{ sql: string; stored: string }>;
 /** Parts of the probe URLs (userinfo, hosts, path ids, query values, fragments) that must never be stored. */
 const DB_LABEL_URL_LEAKS =
-  /demo|pw@|user:|PASS|PA\u200bSS|prefix|suffix|example\.(?:test|com)|internal\.test|other\.test|localhost|2001:db8|a\.test|☃|424242|123|456|４２|%34|SYNTHETIC|QUERYVAL|FRAGVAL|PRIVATE_VALUE|VISIBLE|fragment|#f|\?x=|\?name=|\?next=/;
+  /demo|pw@|user:|PASS|PA\u200bSS|prefix|suffix|example\.(?:test|com)|internal\.test|other\.test|localhost|2001:db8|a\.test|☃|424242|123|456|４２|%34|SYNTHETIC|QUERYVAL|FRAGVAL|PRIVATE_VALUE|VISIBLE|fragment|#f|\?x=|\?name=|\?next=|York|customer/;
 
 function makeHeader(overrides: Partial<RecordedSessionHeader> = {}): RecordedSessionHeader {
   return {
@@ -1047,6 +1047,10 @@ describe('privacy redaction helpers', () => {
     expect(replaceDbLabelUrls('x 1a2b+c://h/1 y')).toBe('x 1{url} y');
     expect(replaceDbLabelUrls('x 12-.://h/1 y')).toBe('x 12-.{url} y');
     expect(replaceDbLabelUrls('x ://h/1 y')).toBe('x {url} y');
+    // Only ASCII whitespace ends a URL. A raw ASCII space (never valid inside a URL) ends it even mid-URL, so the text
+    // after it is kept; a non-ASCII space does not end it, so its suffix is replaced too.
+    expect(replaceDbLabelUrls("x 'https://demo:PA SS@h/1' y")).toBe("x '{url} SS@h/1' y");
+    expect(replaceDbLabelUrls("x 'https://demo:PA\u3000SS@h/1' y")).toBe("x '{url} y");
     // A line break or tab ends a URL; zero-width and other format characters do not.
     expect(replaceDbLabelUrls('a https://h/1\nb https://h/2\tc')).toBe('a {url}\nb {url}\tc');
     for (const invisible of ['\u200b', '\u200c', '\u200d', '\u2060', '\ufeff']) {
@@ -1062,6 +1066,8 @@ describe('privacy redaction helpers', () => {
     ['markers only', '://'.repeat(21_845)],
     ['short URLs between spaces', 'a://b '.repeat(13_107)],
     ['spaces only', ' '.repeat(64 * 1024)],
+    ['non-ASCII spaces after one marker', `a://${'\u3000'.repeat(64 * 1024 - 4)}`],
+    ['letter-less scheme runs before every marker', ('1'.repeat(61) + '://').repeat(1024)],
   ])('replaces URLs in a 64 KiB label in linear steps (%s)', (_name, text) => {
     const stats = { steps: 0 };
     const out = replaceDbLabelUrls(text, stats);

@@ -295,8 +295,14 @@ export function redactApiSpanName(name: string, maxChars: number = MAX_SESSION_L
 /** What a URL inside a database label is replaced with, whole. */
 export const DB_LABEL_URL_PLACEHOLDER = '{url}' as const;
 
-/** Real whitespace and line breaks end a URL; invisible format characters (U+200B, U+FEFF…) do not. */
-const URL_END_WHITESPACE = /\p{White_Space}/u;
+/**
+ * Only ASCII whitespace ends a URL in a database label: space, tab, LF, VT, FF and CR. Every other character,
+ * non-ASCII spaces (U+00A0, U+3000…) and invisible format characters (U+200B, U+FEFF…) included, stays inside the
+ * URL and is replaced with it (fail closed: a URL can carry them, and its suffix must not be kept).
+ */
+function isAsciiWhitespace(code: number): boolean {
+  return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+}
 
 function isAsciiLetter(code: number): boolean {
   return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
@@ -312,9 +318,10 @@ function isSchemeChar(code: number): boolean {
 /**
  * Replaces every URL in a database label, whole, with `{url}`, in one forward pass. A URL is found by its `://`: it
  * starts at the scheme right before it (the first ASCII letter of the `[A-Za-z0-9+.-]` run that ends there, or the
- * `://` itself when there is none) and ends at the next whitespace or line break, or the end of the label. Text before
- * the scheme stays; everything after it up to the whitespace goes, quotes and punctuation included, so no userinfo,
- * host, path, query or fragment survives however the SQL around it is quoted or commented. Text without `://` is
+ * `://` itself when there is none) and ends at the next ASCII whitespace (space, tab, LF, VT, FF, CR) or the end of
+ * the label; non-ASCII spaces and format characters stay inside. Text before the scheme stays; everything after it up
+ * to that whitespace goes, quotes and punctuation included, however the SQL around it is quoted or commented. A raw
+ * ASCII space (never valid inside a URL) still ends the replacement, so text after it is kept. Text without `://` is
  * returned unchanged. `stats.steps` (tests) counts the characters examined, which stays linear in the label's length.
  */
 export function replaceDbLabelUrls(text: string, stats?: { steps: number }): string {
@@ -324,12 +331,13 @@ export function replaceDbLabelUrls(text: string, stats?: { steps: number }): str
   let marker = text.indexOf('://');
   while (marker !== -1) {
     steps += marker - copied;
-    let schemeStart = marker;
-    while (schemeStart > copied && isSchemeChar(text.charCodeAt(schemeStart - 1))) schemeStart -= 1;
+    let runStart = marker;
+    while (runStart > copied && isSchemeChar(text.charCodeAt(runStart - 1))) runStart -= 1;
+    let schemeStart = runStart;
     while (schemeStart < marker && !isAsciiLetter(text.charCodeAt(schemeStart))) schemeStart += 1;
-    steps += 2 * (marker - schemeStart);
+    steps += marker - runStart + (schemeStart - runStart);
     let end = marker + 3;
-    while (end < text.length && !URL_END_WHITESPACE.test(text[end]!)) end += 1;
+    while (end < text.length && !isAsciiWhitespace(text.charCodeAt(end))) end += 1;
     steps += end - marker;
     out += `${text.slice(copied, schemeStart)}${DB_LABEL_URL_PLACEHOLDER}`;
     copied = end;
@@ -342,7 +350,8 @@ export function replaceDbLabelUrls(text: string, stats?: { steps: number }): str
 /**
  * Masks a `db` span label when `storageReadAllowed` is false. Otherwise (Storage read only decides SQL masking) it
  * replaces every URL in the label whole with `{url}` (see `replaceDbLabelUrls`; done before control and format
- * characters become spaces, so a line break ends a URL but a zero-width character does not), then flattens the label
+ * characters become spaces, so ASCII whitespace and line breaks end a URL but non-ASCII spaces and zero-width characters
+ * do not), then flattens the label
  * to one line, redacts free-text credentials and truncates safely.
  */
 export function redactDbLabel(

@@ -203,10 +203,12 @@ Recordings never write HTTP bodies or headers (even when network bodies are enab
 text, or raw stack traces. URL-like tokens inside recorded span, visit, screen, library and method labels are
 redacted to sanitized `host/path/{id}` templates without query strings, fragments or userinfo, and credential-like
 `name=value` values and `Bearer`/`Basic`/`Token` credentials in labels are masked, at record time and again on import.
-In `db` span labels every URL is instead replaced whole with `{url}`, in one linear pass: each replaced span runs
-from the scheme before a `://` (or the `://` itself when no scheme precedes it) to the next whitespace or line break,
-or the end of the label, and zero-width format characters do not end it, so no userinfo, host, path, query or
-fragment remains; text before the scheme is kept, and SQL without `://` is unchanged. Storage read permission only decides
+In `db` span labels each URL is instead replaced with `{url}`, in one linear pass: each replaced span runs from the
+scheme before a `://` (or the `://` itself when no scheme precedes it) to the next ASCII whitespace (space, tab, LF,
+VT, FF, CR) or the end of the label. Every other character, including non-ASCII Unicode spaces and zero-width format
+characters, stays inside the span and is replaced. Text before the scheme is kept, and SQL without `://` is
+unchanged. A raw unencoded ASCII space inside a URL (not valid in a URL) ends the span, so the text after it is
+kept. Storage read permission only decides
 SQL masking: whenever it is
 disabled, `db`/SQL span labels are masked (`[hidden: storage read disabled]`). Header free text (title, app version
 name, SDK version, device model) only gets the credential masking: URLs there keep their path, other query values and

@@ -95,11 +95,13 @@ it is written, and again on import:
 - Values of sensitive-looking `name=value` pairs (`password=`, `token=`, `api_key=` and similar) and `Bearer …`,
   `Basic …` or `Token …` credentials become `‹redacted›`.
 - With the Storage read permission off, database span labels and anything shaped like SQL read
-  `[hidden: storage read disabled]`. With it on, database labels are kept, but every URL in them is replaced
-  whole with `{url}`: from the scheme before each `://` (`https`, `ftp`…) to the next space or line break, so no
-  user name, password, host, path, query or fragment remains. Quotes, brackets and punctuation written right after
-  a URL go with it, and so does any SQL that follows without a space. SQL without `://` is kept as written, and the
-  credential filter above still applies to it.
+  `[hidden: storage read disabled]`. With it on, database labels are kept, but each URL in them is replaced with
+  `{url}`: from the scheme before its `://` (`https`, `ftp`…) up to the next ASCII space, tab or line break, or the
+  end of the label. Other characters, such as a non-breaking or ideographic space or an invisible zero-width
+  character, do not end it and are replaced too. Quotes, brackets and punctuation written right after a URL go with
+  it, and so does any SQL that follows without a space. A raw ASCII space inside a URL (not valid in a URL) does
+  end it, so the text after that space is kept. SQL without `://` is kept as written, and the credential filter
+  above still applies to it.
 
 The session's own text gets a lighter filter. The title, app version name, SDK version and device model only have
 sensitive `name=value` values and credentials masked: a URL in them keeps its path, its other query values and its
@@ -191,8 +193,8 @@ keep a baseline outside the store or to share a session, after checking what it 
 most 8 MiB, and so may the session's `.jsonl` as stored under its new id after filtering (filtering can make labels
 longer or shorter). Lionscope checks it before storing anything: an empty file, a file that is not JSON, a file in
 the wrong shape or one over either limit is refused, and Lionscope explains why it refused the file. An accepted
-file goes through the recording filters again (so an edited file cannot bring back a query string in a label, for
-example, but text those filters keep stays as it is in the file), gets a new id, and is marked Interrupted if it was
+file goes through the recording filters again (so what those filters remove from a label stays removed, while text
+they keep stays as it is in the file), gets a new id, and is marked Interrupted if it was
 still recording. It counts towards the store
 limits like any other session: to make room, the import removes the oldest sessions that are not kept, and when only
 kept sessions are left it is refused until you unkeep or delete one.

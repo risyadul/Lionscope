@@ -27,7 +27,8 @@ All notable changes to Lionscope are documented here. The format is based on
     sessions / `256 MiB`, removes the oldest unkept sessions first, never removes kept ones, and stops recording
     with a visible notice when only kept sessions are left. No HTTP headers or bodies, logcat text, Storage values
     or stack text are written; URLs in labels (including library names) become `host/path/{id}` templates, while
-    every URL in a database span label is replaced whole with `{url}` (from its scheme to the next whitespace),
+    each URL in a database span label is replaced with `{url}` from its scheme up to the next ASCII whitespace or
+    line break (non-ASCII spaces and zero-width characters do not end it; a raw ASCII space does),
     credential-like values are masked, and DB/SQL labels are masked while Storage read
     is off (redaction helpers ported from closed PR `#141`). The header's free text (title, version name, SDK
     version, device model) only gets the credential masking, and a renamed title is stored without it.

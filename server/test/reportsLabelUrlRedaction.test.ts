@@ -36,7 +36,7 @@ const DB_LABEL_URL_CASES = JSON.parse(
 ) as Array<{ sql: string; stored: string }>;
 /** Parts of the probe URLs (userinfo, hosts, path ids, query values, fragments) that must never be stored. */
 const DB_LABEL_URL_LEAKS =
-  /demo|pw@|user:|PASS|PA\u200bSS|prefix|suffix|example\.(?:test|com)|internal\.test|other\.test|localhost|2001:db8|a\.test|☃|424242|123|456|４２|%34|SYNTHETIC|QUERYVAL|FRAGVAL|PRIVATE_VALUE|VISIBLE|fragment|#f|\?x=|\?name=|\?next=/;
+  /demo|pw@|user:|PASS|PA\u200bSS|prefix|suffix|example\.(?:test|com)|internal\.test|other\.test|localhost|2001:db8|a\.test|☃|424242|123|456|４２|%34|SYNTHETIC|QUERYVAL|FRAGVAL|PRIVATE_VALUE|VISIBLE|fragment|#f|\?x=|\?name=|\?next=|York|customer/;
 /** Control and format characters (line breaks, U+200B…), which an import's validator refuses in labels. */
 const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
 

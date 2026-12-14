@@ -290,5 +290,89 @@
   {
     "sql": "SELECT [x--y], 'abc' FROM t -- c",
     "stored": "SELECT [x--y], 'abc' FROM t -- c"
+  },
+  {
+    "sql": "SELECT 'https://example.test/search?q=New\u00a0York&customer=424242#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u3000SS@example.test/a/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u0085SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u00a0SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u1680SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2000SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2001SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2002SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2003SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2004SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2005SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2006SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2007SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2008SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2009SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u200aSS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2028SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2029SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u202fSS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u205fSS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u3000SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
   }
 ]
