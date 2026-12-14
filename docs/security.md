@@ -218,7 +218,8 @@ filenames are sanitized before setting `Content-Disposition`. Imported single-JS
 validated against the R1 schema, bounds, and SQL/DB storage-privacy rules (rejecting unmasked SQL or unhidden `db`
 labels when `privacy.storageRead` is `false`), re-redacted with R1 write-time URL/label redaction (templating URLs to
 `host/path/{id}` without queries, fragments, or userinfo, redacting credentials, masking `db`/SQL labels per
-`header.privacy`, and dropping unreferenced label entries) before writing to disk, assigned a fresh server session ID
+`header.privacy`, and dropping unreferenced label entries) and the recorder's free-text redaction of the header's
+title, app version name, SDK version, and device model before writing to disk, assigned a fresh server session ID
 (normalizing `status: "recording"` to `"interrupted"`), and checked against the `30`-session / `256 MiB` retention quota. The
 session currently recording is strictly read-only (`GET` and `POST .../export` succeed without mutating it; `PATCH`,
 `DELETE`, and quota eviction never modify or delete active or kept sessions). The `/reports` route serves

@@ -74,6 +74,10 @@ stacks.</sub>
 
 <!-- docs:added -->
 
+**Reports** in the top bar opens a separate page, `/reports`, for the sessions Lionscope records automatically:
+which screen was slow, why, and whether a change made it faster. It is not a workspace: it has its own menu and
+links back to the live Profiler. See [Reports](features/reports.md).
+
 ## Each part in detail
 
 - [Finding the line that blocks the main thread](features/stalls.md)
@@ -85,5 +89,6 @@ stacks.</sub>
 - [Saved state: what makes it too large](features/saved-state.md)
 - [Operating the emulator or a physical device from the dashboard](features/device.md)
 - [Changing the device's location](features/location.md)
+- [Reports: which screen was slow, why, and did a change fix it](features/reports.md)
 
 <!-- /docs:added -->
