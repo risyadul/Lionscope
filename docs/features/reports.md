@@ -189,8 +189,9 @@ keep a baseline outside the store or to share a session, after checking what it 
 **Import** (in Sessions) adds a session from such a file. Two size limits apply: the file you upload may be at
 most 8 MiB, and so may the session's `.jsonl` as stored under its new id after filtering (filtering can make labels
 longer or shorter). Lionscope checks it before storing anything: an empty file, a file that is not JSON, a file in
-the wrong shape or one over either limit is refused with the An accepted file goes through the same filters as a recording again (so an edited file cannot bring back a query
-string in a label, for example, but text those filters keep stays as it is in the file),
-gets a new id, and is marked Interrupted if it was still recording. It counts towards the store
+the wrong shape or one over either limit is refused, and Lionscope explains why it refused the file. An accepted
+file goes through the recording filters again (so an edited file cannot bring back a query string in a label, for
+example, but text those filters keep stays as it is in the file), gets a new id, and is marked Interrupted if it was
+still recording. It counts towards the store
 limits like any other session: to make room, the import removes the oldest sessions that are not kept, and when only
 kept sessions are left it is refused until you unkeep or delete one.
