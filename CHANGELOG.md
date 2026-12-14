@@ -41,9 +41,10 @@ All notable changes to Lionscope are documented here. The format is based on
     ported from closed PR `#142`). One app launch is one startup: the recorder writes one row per launch, the SDK
     row whenever the SDK reports the launch before the session stops, else one adb row (adb rows are held until the
     session stops, with `am start` folded into `Displayed` or matched to the SDK launch inside its command window,
-    and a confirmed `am start` launch without timings kept with no times); analysis counts sessions recorded with
-    raw duplicates the same way (every SDK row is its own launch, adb rows join one SDK launch each), each launch
-    type's medians come from one source, and Compare's app start uses the same 3-launch and `max(100 ms, 10 %)`
+    and a confirmed `am start` launch without timings kept with no times); analysis merges rows of files written by earlier
+    development builds by timing alone (SDK rows never merge, adb rows merge only with rows they overlap, so such
+    files can still count a launch twice or two overlapping adb-only launches once), each launch type's medians
+    come from one source, and Compare's app start uses the same 3-launch and `max(100 ms, 10 %)`
     rules.
   - **Store and API** (`#152`): loopback `/api/reports/*` (list, read with analysis, visit detail, rename, keep,
     delete, export, import) behind the dashboard's Host/Origin checks, an `X-Lionscope-Report: 1` mutation header,

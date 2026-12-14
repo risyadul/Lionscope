@@ -35,7 +35,6 @@ import {
   parseRecordedSessionJsonl,
   RECORDED_SESSION_SCHEMA_VERSION,
   REPORT_THRESHOLDS,
-  SAME_LAUNCH_TOLERANCE_MS,
   type RecordedBucketRecord,
   type RecordedSessionHeader,
   type RecordedSessionV1,
@@ -1534,30 +1533,16 @@ describe('Reports one app launch = one startup', () => {
     ];
   }
 
-  it('never merges two SDK launches, however close, and joins adb rows within the tolerance', () => {
+  it('never merges two SDK launches, however close, and joins adb rows only when they overlap', () => {
     const sdkCold = makeStartup(1_000, { ttidMs: 1_000, ttfdMs: null }); // 1000..2000
-    const sdkHot = makeStartup(2_000 + SAME_LAUNCH_TOLERANCE_MS, {
-      launchType: 'hot',
-      ttidMs: 100,
-      ttfdMs: null,
-    });
+    const sdkHot = makeStartup(1_990, { launchType: 'hot', ttidMs: 100, ttfdMs: null });
     expect(groupStartupLaunches([sdkHot, sdkCold]).map((g) => g.length)).toEqual([1, 1]);
 
-    const adbCold = makeStartup(1_000, { source: 'adb', ttidMs: 1_000, ttfdMs: null, phases: [] });
-    const adbAmCold = makeStartup(2_000 + SAME_LAUNCH_TOLERANCE_MS, {
-      source: 'adb',
-      ttidMs: 900,
-      ttfdMs: null,
-      phases: [],
-    });
-    const adbLater = makeStartup(2_001 + SAME_LAUNCH_TOLERANCE_MS, {
-      source: 'adb',
-      ttidMs: 900,
-      ttfdMs: null,
-      phases: [],
-    });
-    expect(groupStartupLaunches([adbCold, adbAmCold]).map((g) => g.length)).toEqual([2]);
-    expect(groupStartupLaunches([adbCold, adbLater]).map((g) => g.length)).toEqual([1, 1]);
+    const adb = (atMs: number, ttidMs: number): RecordedStartupRecord =>
+      makeStartup(atMs, { source: 'adb', ttidMs, ttfdMs: null, phases: [] });
+    // am start and Displayed of one launch overlap; a row starting as the other ends does not.
+    expect(groupStartupLaunches([adb(1_000, 1_000), adb(1_008, 1_000)]).map((g) => g.length)).toEqual([2]);
+    expect(groupStartupLaunches([adb(1_000, 1_000), adb(2_000, 900)]).map((g) => g.length)).toEqual([1, 1]);
   });
 
   it('keeps a cold SDK launch and a different hot SDK launch 40 ms after its first frame apart', () => {
@@ -1584,22 +1569,38 @@ describe('Reports one app launch = one startup', () => {
     ]);
   });
 
-  it('counts a hot launch once when its am start row was stamped after the shell returned', () => {
-    // SDK hot 1000..1060; Displayed 995..1055; am start -W returned 150 ms late, so its row is 1150..1210.
-    const withDisplayed = analyzeStartups([
+  it('keeps rows that do not overlap apart, so an old late-stamped am start row counts again (documented)', () => {
+    // A development build before the one-launch fix stored the SDK row (1000..1060) and the am start row, stamped
+    // when the shell replied (1150..1210). The file cannot tell it from a second launch, so it stays separate.
+    const lateAm = analyzeStartups([
       makeStartup(1_000, { source: 'sdk', launchType: 'hot', ttidMs: 60, ttfdMs: null }),
-      makeStartup(995, { source: 'adb', launchType: 'hot', ttidMs: 60, ttfdMs: null, phases: [] }),
       makeStartup(1_150, { source: 'adb', launchType: 'hot', ttidMs: 60, ttfdMs: null, phases: [] }),
     ]);
-    expect(withDisplayed.totalCount).toBe(1);
-    expect(withDisplayed.runs[0]?.source).toBe('sdk');
+    expect(lateAm.totalCount).toBe(2);
+  });
 
-    const amOnly = analyzeStartups([
-      makeStartup(1_000, { source: 'sdk', launchType: 'hot', ttidMs: 60, ttfdMs: null }),
-      makeStartup(1_150, { source: 'adb', launchType: 'hot', ttidMs: 60, ttfdMs: null, phases: [] }),
+  it('keeps two separate am start launches with near-equal TTIDs apart', () => {
+    const analysis = analyzeStartups([
+      makeStartup(1_010, { source: 'adb', launchType: 'hot', ttidMs: 60, ttfdMs: null, phases: [] }),
+      makeStartup(1_510, { source: 'adb', launchType: 'hot', ttidMs: 62, ttfdMs: null, phases: [] }),
     ]);
-    expect(amOnly.totalCount).toBe(1);
-    expect(amOnly.runs[0]?.source).toBe('sdk');
+    expect(analysis.totalCount).toBe(2);
+  });
+
+  it('keeps an SDK launch and a later adb-only launch of the same type apart when they do not overlap', () => {
+    const analysis = analyzeStartups([
+      makeStartup(1_000, { source: 'sdk', launchType: 'hot', ttidMs: 60, ttfdMs: null }),
+      makeStartup(1_500, { source: 'adb', launchType: 'hot', ttidMs: 180, ttfdMs: null, phases: [] }),
+    ]);
+    expect(analysis.totalCount).toBe(2);
+  });
+
+  it('never joins observations of incompatible types that do not overlap', () => {
+    const analysis = analyzeStartups([
+      makeStartup(1_002, { source: 'sdk', launchType: 'cold', ttidMs: 1_107, ttfdMs: null }), // 1002..2109
+      makeStartup(2_149, { source: 'adb', launchType: 'hot', ttidMs: 60, ttfdMs: null, phases: [] }),
+    ]);
+    expect(analysis.totalCount).toBe(2);
   });
 
   it('keeps a later adb-only launch of another type separate from an SDK launch', () => {

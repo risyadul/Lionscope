@@ -1,36 +1,28 @@
 /**
- * One app launch per startup (ADR 0006 §5).
+ * One app launch per startup in a recorded session (ADR 0006 §5).
  *
- * Lionscope can see the same launch up to three times: the `am start -W` result and the logcat `Displayed` line
- * (both ADB) and the SDK's own report. These pure helpers group such observations into launches and keep one per
- * launch with the precedence the live Profiler uses: the SDK's in-app timing when it has a TTID, else the ADB
- * timing. They never merge fields across rows, so ADB and SDK clocks are never mixed within one startup.
+ * The recorder resolves each launch at capture time, where it knows which raw rows belong together (process
+ * tokens, `am start -W` command windows, logcat `Displayed` lines), and writes one row per launch. A session file
+ * (`RecordedSessionV1`) keeps none of that identity, so these helpers can only use timing. They exist for files
+ * written by development builds before that fix, which stored the `am start`, `Displayed` and SDK rows of a launch
+ * side by side, and they must leave correctly recorded files alone:
  *
- * Recorded sessions (`RecordedSessionV1`) carry no raw ids, so grouping works from timing alone:
+ * 1. Every SDK row is a launch of its own (the SDK reports each launch once); two SDK rows are never merged.
+ * 2. ADB rows join when their start-to-first-frame intervals really overlap the group's first row (an untimed row
+ *    counts as a point) and their launch types are compatible (equal, or one unknown).
+ * 3. Each ADB group joins at most one SDK launch that it really overlaps: a compatible type first, then the larger
+ *    overlap, then the earlier SDK launch. Rows of incompatible types join only when they overlap.
+ * 4. Everything else is a launch of its own.
  *
- * 1. Every SDK observation is a launch of its own. The SDK reports each launch once (revisions are merged before
- *    recording), so two SDK rows are never merged, however close they are.
- * 2. ADB observations of one launch are grouped first: a row joins a group when its type is compatible and it
- *    overlaps the group's first row (within `SAME_LAUNCH_TOLERANCE_MS`), or, for an `am start` row stamped when
- *    the shell returned, when it has the same TTID (within `ADB_SAME_DURATION_TOLERANCE_MS`) and starts at most
- *    `SHORT_START_LATE_MS` after that row's first frame. Comparing with the first row keeps a group from creeping
- *    across later launches.
- * 3. Each ADB group joins at most one SDK launch and each SDK launch takes at most one ADB group: the pairs that
- *    overlap most go first (compatible launch types before others).
- * 4. Short starts (mostly hot): an ADB group left over joins the latest SDK launch that started before it when
- *    that launch has the same type, has no ADB group yet, and ended at most `SHORT_START_LATE_MS` before the group
- *    started. This covers `am start` rows stamped after a slow shell reply, without widening the overlap tolerance.
- * 5. Anything left is a launch of its own. Ambiguous imports therefore err towards counting a launch twice rather
- *    than merging two launches into one.
+ * Limits, both ways: rows of one launch that do not overlap stay apart and count twice (for example an `am start`
+ * row stamped when a slow shell reply arrived after a short launch had drawn), and separate launches whose rows
+ * overlap with compatible types count once (only adb rows, since SDK rows never merge). Files the current recorder
+ * writes hold one row per launch, and their rows of separate launches do not overlap.
  */
 import type { RecordedStartupSource, RecordedStartupType } from '../types.ts';
 
-/** Gap (ms) still treated as an overlap, absorbing host/device clock jitter between sources. */
+/** Clock jitter (ms) tolerated when the recorder matches raw rows of one launch at capture time. */
 export const SAME_LAUNCH_TOLERANCE_MS = 50;
-/** Longest delay (ms) between a short launch's first frame and a late-stamped ADB row of that launch. */
-export const SHORT_START_LATE_MS = 500;
-/** `am start` TotalTime and logcat `Displayed` come from the same integer milliseconds (plus rounding). */
-export const ADB_SAME_DURATION_TOLERANCE_MS = 3;
 
 export interface StartupLaunchObservation {
   /** Launch start (ms) on a clock shared by every observation being grouped. */
@@ -70,10 +62,6 @@ function typesCompatible(a: RecordedStartupType, b: RecordedStartupType): boolea
   return a === b || a === 'unknown' || b === 'unknown';
 }
 
-function overlapMs(aStart: number, aEnd: number, bStart: number, bEnd: number): number {
-  return Math.min(aEnd, bEnd) - Math.max(aStart, bStart);
-}
-
 function byStart<T>(a: Entry<T>, b: Entry<T>): number {
   return a.startMs - b.startMs || a.index - b.index;
 }
@@ -98,16 +86,15 @@ export function compareLaunchObservations(a: StartupLaunchObservation, b: Startu
   return 0;
 }
 
+/** Real overlap of two launch intervals; a zero-length (untimed) row overlaps an interval that contains it. */
+function overlaps<T>(a: Entry<T>, b: Entry<T>): boolean {
+  if (a.startMs === a.endMs) return a.startMs >= b.startMs && a.startMs <= b.endMs;
+  if (b.startMs === b.endMs) return b.startMs >= a.startMs && b.startMs <= a.endMs;
+  return a.startMs < b.endMs && b.startMs < a.endMs;
+}
+
 function joinsAdbGroup<T extends StartupLaunchObservation>(group: AdbGroup<T>, entry: Entry<T>): boolean {
-  const first = group.first;
-  if (!typesCompatible(group.launchType, entry.observation.launchType)) return false;
-  if (overlapMs(first.startMs, first.endMs, entry.startMs, entry.endMs) >= -SAME_LAUNCH_TOLERANCE_MS)
-    return true;
-  const a = first.observation.ttidMs;
-  const b = entry.observation.ttidMs;
-  if (a === null || b === null || Math.abs(a - b) > ADB_SAME_DURATION_TOLERANCE_MS) return false;
-  const lateMs = entry.startMs - first.endMs;
-  return lateMs >= 0 && lateMs <= SHORT_START_LATE_MS;
+  return typesCompatible(group.launchType, entry.observation.launchType) && overlaps(group.first, entry);
 }
 
 function groupAdbEntries<T extends StartupLaunchObservation>(entries: readonly Entry<T>[]): AdbGroup<T>[] {
@@ -139,19 +126,16 @@ function pairAdbGroupsWithSdk<T extends StartupLaunchObservation>(
   sdkEntries: readonly Entry<T>[],
   groups: readonly AdbGroup<T>[],
 ): Map<Entry<T>, AdbGroup<T>> {
-  const paired = new Map<Entry<T>, AdbGroup<T>>();
-  const taken = new Set<AdbGroup<T>>();
-
   const candidates: { sdk: Entry<T>; group: AdbGroup<T>; compatible: boolean; overlap: number }[] = [];
   for (const sdk of sdkEntries) {
     for (const group of groups) {
-      const overlap = overlapMs(sdk.startMs, sdk.endMs, group.startMs, group.endMs);
-      if (overlap < -SAME_LAUNCH_TOLERANCE_MS) continue;
+      const span: Entry<T> = { ...group.first, startMs: group.startMs, endMs: group.endMs };
+      if (!overlaps(sdk, span)) continue;
       candidates.push({
         sdk,
         group,
         compatible: typesCompatible(sdk.observation.launchType, group.launchType),
-        overlap,
+        overlap: Math.min(sdk.endMs, group.endMs) - Math.max(sdk.startMs, group.startMs),
       });
     }
   }
@@ -160,26 +144,14 @@ function pairAdbGroupsWithSdk<T extends StartupLaunchObservation>(
       Number(b.compatible) - Number(a.compatible) ||
       b.overlap - a.overlap ||
       a.sdk.startMs - b.sdk.startMs ||
+      a.sdk.index - b.sdk.index ||
       a.group.startMs - b.group.startMs,
   );
+  const paired = new Map<Entry<T>, AdbGroup<T>>();
+  const taken = new Set<AdbGroup<T>>();
   for (const { sdk, group } of candidates) {
     if (paired.has(sdk) || taken.has(group)) continue;
     paired.set(sdk, group);
-    taken.add(group);
-  }
-
-  // Short starts: an ADB row stamped after a slow shell reply lands just after its SDK launch ended.
-  const sortedSdk = [...sdkEntries].sort(byStart);
-  for (const group of groups) {
-    if (taken.has(group) || group.launchType === 'unknown') continue;
-    let latest: Entry<T> | undefined;
-    for (const sdk of sortedSdk) {
-      if (sdk.startMs <= group.startMs) latest = sdk;
-    }
-    if (!latest || paired.has(latest) || latest.observation.launchType !== group.launchType) continue;
-    const lateMs = group.startMs - latest.endMs;
-    if (lateMs < -SAME_LAUNCH_TOLERANCE_MS || lateMs > SHORT_START_LATE_MS) continue;
-    paired.set(latest, group);
     taken.add(group);
   }
   return paired;

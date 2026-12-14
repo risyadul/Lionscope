@@ -195,12 +195,16 @@ with a TTID from that source, and when both sides have enough but one measured w
 adb, the change reads **Not available yet**. Sessions recorded before this rule with an adb and an SDK row per
 launch are counted the same way.
 
-A session file keeps no device ids for its startups, so for older or imported sessions Reports matches rows by
-timing alone. Every SDK row is a launch of its own, and two SDK rows are never merged. Adb rows of one launch (the
-`am start` result and the `Displayed` line) are grouped first; each such group then joins at most one SDK launch,
-the one it overlaps most. A short launch whose `am start` row was stamped when the shell replied (up to 500 ms after
-its first frame) joins the SDK launch of the same type that ended just before it. When the timing does not settle it,
-the rows stay separate launches, so an ambiguous file may count a launch twice but never merges two launches.
+The recorder decides which rows belong to one launch while the session runs, from facts a session file does not keep
+(process ids, the time window of each `am start -W` command, which line a row came from). Files written by
+development builds before this fix may hold the `am start`, `Displayed` and SDK rows of a launch side by side, so
+analysis also merges a file's rows, by timing alone. Every SDK row stays a launch of its own. Adb rows merge when
+their start-to-first-frame intervals overlap and their launch types match (or one is unknown), and such a group
+joins at most one SDK launch it overlaps: one with a matching type first, then the larger overlap, then the earlier
+launch. Rows that do not overlap are never merged. This can go wrong both ways. Rows of one launch that do not
+overlap count twice; for example, an older file's `am start` row for a short launch was stamped when the shell
+replied, after the launch had drawn. Separate launches whose adb rows overlap count once. Files the current recorder
+writes hold one row per launch, and the rows of separate launches do not overlap, so they count as written.
 
 ## Export and import
 
