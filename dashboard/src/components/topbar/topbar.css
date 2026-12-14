@@ -663,6 +663,21 @@ button.sdk-pill[data-state='failed'] .sdk-dot {
   font-size: var(--text-meta);
 }
 
+/* Reports link ----------------------------------------------------------------- */
+
+/* A plain link to the separate /reports page, drawn like the Permissions button beside it. */
+.topbar-reports {
+  flex: 0 0 auto;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+@media (max-width: 639px), (any-pointer: coarse) {
+  .topbar-reports {
+    min-height: 44px;
+  }
+}
+
 /* Server link ------------------------------------------------------------------ */
 
 /* Wide enough for "Connected", so going offline doesn't widen the controls. */

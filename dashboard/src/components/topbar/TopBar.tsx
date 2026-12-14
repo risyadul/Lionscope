@@ -154,6 +154,14 @@ export function TopBar({
         </div>
       </div>
       {viewSwitch}
+      {/* A plain link: Reports is its own page and bundle (ADR 0006), so nothing of it loads here. */}
+      <a
+        className="btn topbar-reports"
+        href="/reports"
+        title="Recorded sessions: Overview, Screens, Sessions, Compare"
+      >
+        Reports
+      </a>
       {permissionsAction}
       <div className="topbar-link" data-state={connection} title={`Server connection: ${connection}`}>
         <span className="link-dot" aria-hidden="true" />

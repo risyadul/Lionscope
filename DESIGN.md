@@ -83,6 +83,10 @@ because navigation, the emulator and a row editor are visible together.
 - Permissions live in one top-bar action, with four labeled switches in a native modal dialog. Keep it within
   the viewport with internal scrolling. Show server-confirmed state, pending/offline/error feedback and the
   Storage read/write dependency; Escape closes and returns focus. Permission changes do not add workspace tabs.
+- A plain **Reports** link (`href="/reports"`, the `.btn` look of Permissions, just before it in the tab order) opens
+  the separate Reports page; it is a link, not a workspace, and the Profiler imports nothing from Reports for it.
+  Touch-sized (`44 px`) below 640 px or with a coarse pointer. On phones it shares the brand row, so Permissions moves
+  to the server-link row (about 25 px more header height at 320 and 430 px).
 - Profiler's **Screens** tab opens on **Visits** when protocol 16 visit data exists (with **By screen** one click
   away) and keeps the Visit Summary inside the side panel alongside live charts. Drilling into **Open Span
   Timeline** activates a reversible focus view (`data-focus="timeline"`) across Profiler's centre column so
@@ -108,7 +112,8 @@ because navigation, the emulator and a row editor are visible together.
   stacks above `<main>` as a compact grid with `44 px` touch targets below `640 px` or on coarse pointers;
   `DataTable` scrolls horizontally inside its `.r-table-scroll` region; and `Waterfall` and `BarGauge` use
   container queries to stack labels and durations cleanly above full-width tracks at `430 px` and `320 px` with
-  zero horizontal page overflow.
+  zero horizontal page overflow. The sidebar footer's **Live Profiler** link goes back to `/` (`44 px` on phones
+  and coarse pointers).
 - **Reports Overview (`/reports?menu=overview`, R6):** renders only R2 `analyzeRecordedSession` and
   `compareRecordedSessions` output without UI-computed verdicts: an "In short" headline panel with
   `MEASURED` / `SUSPECTED` legend, a 5-tile metric grid (`repeat(auto-fit, minmax(min(200px, 100%), 1fr))`) with
@@ -209,6 +214,9 @@ For changes to the components below, keep the matching browser checks meaningful
   Perfetto overlays across API 31+ (FrameTimeline, GC, Main state with non-red IO wait), API 29–30 (CPU frames
   and FrameMetrics note), no-trace optional card, API 28 SDK-only card (capture/export hidden), approximate/
   truncated styling, and Export `.pftrace`.
+- **Profiler ↔ Reports links:** the top-bar Reports link and the Reports sidebar's Live Profiler link at every
+  viewport: inside the viewport, not overlapping the brand, Permissions or server link, touch-sized where required,
+  keyboard-reachable and opening their page with Enter.
 - **Reports shell & UI kit:** standalone shell at 320, 430, 768, and 1440 px in light and dark themes with zero
   horizontal overflow, manual System/Light/Dark override, `?menu=&session=&screen=&before=&after=` reload survival,
   explicit unknown-session recovery, single-line aligned Select options, `Tab` traversal across header/menus/disclosure,
