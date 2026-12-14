@@ -59,6 +59,8 @@ import {
 export { SessionStoreError, type SessionStoreErrorCode };
 
 const MAX_META_BYTES = 64 * 1024;
+/** Shortest id the schema accepts: an import is validated under it until the server id is known. */
+const PREPARE_SESSION_ID = 'x';
 /** Generated ids tried for an import before random fallbacks (as many again). */
 const ID_ALLOCATION_ATTEMPTS = 8;
 
@@ -514,10 +516,13 @@ export class RecordedSessionStore {
       throw new SessionStoreError('invalid_session', parsed.error);
     }
 
+    // Validate with the shortest legal id: the file's own id may be longer than the server id it gets once queued,
+    // and only the stored JSONL with that server id decides whether the session fits (serializeWithId).
+    const source = parsed.value.header;
     const header: RecordedSessionHeader =
-      parsed.value.header.status === 'recording'
-        ? { ...parsed.value.header, status: 'interrupted', endedAt: null }
-        : parsed.value.header;
+      source.status === 'recording'
+        ? { ...source, id: PREPARE_SESSION_ID, status: 'interrupted', endedAt: null }
+        : { ...source, id: PREPARE_SESSION_ID };
     const revalidated = parseRecordedSessionObject(redactRecordedSession({ ...parsed.value, header }));
     if (!revalidated.ok) {
       throw new SessionStoreError('invalid_session', revalidated.error);
@@ -526,9 +531,18 @@ export class RecordedSessionStore {
     // The header line is written again with the server id once queued; the records are final now.
     const session = revalidated.value;
     const jsonlText = serializeRecordedSessionJsonl(session);
+    if (Buffer.byteLength(jsonlText, 'utf8') > this.maxSessionBytes) {
+      throw new SessionStoreError(
+        'payload_too_large',
+        `Imported session exceeds maximum size of ${this.maxSessionBytes} bytes`,
+      );
+    }
     const roundTripJsonl = parseRecordedSessionJsonl(jsonlText);
     if (!roundTripJsonl.ok) {
-      throw new SessionStoreError('invalid_session', roundTripJsonl.error);
+      throw new SessionStoreError(
+        roundTripJsonl.error.includes('exceeds maximum size') ? 'payload_too_large' : 'invalid_session',
+        roundTripJsonl.error,
+      );
     }
     const recordsText = jsonlText.slice(jsonlText.indexOf('\n') + 1);
     return { session, recordsText, recordsBytes: Buffer.byteLength(recordsText, 'utf8') };
