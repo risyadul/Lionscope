@@ -334,7 +334,7 @@ test('loads built /reports under production CSP headers without violations acros
   await expect(page.locator('.r-chart-host--bars canvas')).toBeVisible();
   await assertCleanCspState('initial /reports load');
 
-  // Exercise Select (session picker), Popover (TimeRangePicker), Tooltip (Export), Disclosure (Sessions), and Theme toggle.
+  // Exercise Select (session picker), Popover (TimeRangePicker), Export, Sessions (table, delete confirm, Disclosure), and Theme toggle.
   await page.getByRole('combobox', { name: 'Recorded session' }).click();
   await page.getByRole('option', { name: /CSP secondary run/ }).click();
   await expect(page.getByText('2.1.0 (release)')).toBeVisible();
@@ -346,13 +346,18 @@ test('loads built /reports under production CSP headers without violations acros
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).not.toBeVisible();
 
-  const exportBtn = page.getByRole('button', { name: 'Export' });
+  const exportBtn = page.getByRole('button', { name: /^Export .* as a session file$/ });
   await exportBtn.focus();
 
   await page.getByRole('button', { name: 'Sessions' }).click();
+  await expect(page.getByRole('region', { name: 'Recorded sessions' })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await page.getByRole('button', { name: /Show details/ }).click();
   await expect(page.getByRole('button', { name: /Hide details/ })).toBeVisible();
-  await expect(page.getByText('Ready (idle)')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Session details' })).toBeVisible();
 
   await page.getByRole('button', { name: /Color theme:/ }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');

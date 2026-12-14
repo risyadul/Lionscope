@@ -138,6 +138,34 @@ because navigation, the emulator and a row editor are visible together.
   Span evidence and each span's waiting time come from R2 `classifyDetailSpan`, which shares `splitSpanSelfTimeByReadiness` with the recorder breakdown; the span table keeps raw duration, own time and waiting time in separate columns, and spans after ready or without a ready time read "Off the waiting path" or "Unknown". Table row and sort buttons are `44 px` below `640 px` or
   on coarse pointers. Screens without time to ready, single-visit screens, and visits without kept details say so in
   plain English.
+- **Reports Sessions (`/reports?menu=sessions`, R8):** renders R4 listings and R2 analysis only. The session table
+  (session and start time, status chip, `Kept` flag, app version, build, device, length, size, and an R2
+  comparability badge against the selected session with every reason in visible text) scrolls inside its panel below
+  `1100 px`; the selected row lives in `?session=`. Under it: the R2 headline, four tiles, the three slowest screens as
+  a `BarGauge` linking to Screens, and an action row (Open its overview, Compare with the previous comparable session,
+  Keep/Unkeep with `aria-pressed`, Rename, Export, Delete). Delete opens an in-page `alertdialog` with focus on
+  Cancel; Escape or Cancel closes it and returns focus to Delete, and after a delete focus moves to the outcome notice.
+  A confirmed delete leaves the listing at once and selects the next session, or clears `?session=` (and a matching
+  `before`/`after`) and shows the no-sessions state when it was the last one. When the delete makes Compare fall back
+  to another after session, a `before` equal to it is dropped so the default before applies instead of one session on
+  both sides; a same-session pair the user picked still shows "Pick two different sessions". A delete that completes
+  after the user picked another session only removes the deleted id; it never overrides the newer selection.
+  Rename is an inline labelled field; Escape returns focus to Rename. The session still recording keeps
+  Keep/Rename/Delete `aria-disabled` with a visible reason. `r-ctl--danger` reuses the verified `--r-chip-slow-*`
+  pair. Import is a visible button driving a hidden file input; every refusal is a `role="alert"` sentence. Action
+  buttons are `44 px` below `640 px` or on coarse pointers.
+- **Reports Compare (`/reports?menu=compare`, R8):** renders R2 `compareRecordedSessions` output only. Before/After
+  pickers and a Swap button write `?before=&after=`. One effective after session drives the page, the header picker,
+  the variable bar and Export: picking a session in the header on Compare makes it the after session, a link whose
+  `session` disagrees with its `after` is normalized to the after session, and picking a session elsewhere drops an
+  older `after` so Compare then compares the new selection. The pair header shows both sessions and the comparability
+  banner. "Not comparable" uses an `alert` banner listing every
+  R2 reason and notice and shows no tiles, per-screen verdicts or drivers. When comparable: delta tiles in a group named
+  "Comparison highlights" (R2 order, not ranked by size), a per-screen
+  `DataTable` (before bars hatched with `--r-hatch-*`, after bars `--r-series`, widths as SVG percentages so no inline
+  styles are needed, Change in `--r-delta-*` only for an R2 verdict, `—` otherwise), a `MEASURED` panel and a dashed
+  `SUSPECTED · NOT PROVEN` panel, a note on sessions not offered as a fair before, and a Show details technical table.
+  Tables scroll inside their panels; the page never scrolls sideways at 320 px.
 
 ## Themes and interaction
 
@@ -198,6 +226,18 @@ For changes to the components below, keep the matching browser checks meaningful
   keyboard row selection, Show details flame graph token colours, HiDPI canvas backing size, flame keyboard
   walk/zoom/Escape, span-table thread switching, and the no-time-to-ready, single-visit, unknown-screen, and
   no-details states.
+
+- **Reports Sessions (`/reports?menu=sessions`):** real R4 `/api/reports/*` server under production
+  `CONTENT_SECURITY_POLICY` at 320, 430, 768, and 1440 px in light and dark themes: table values and headline equal R2
+  output, internal table scroll, AA text contrast for status chips and the Delete button, `44 px` touch actions,
+  keyboard row selection and the delete confirm's focus path, an interrupted session, and an export → import → rename →
+  keep → delete round trip with invalid-import errors, and deleting the last session (empty state, no `?session=`,
+  also after reload).
+- **Reports Compare (`/reports?menu=compare`):** the same server and widths in both themes: a comparable pair (rows,
+  tiles, drivers and the technical table equal R2, AA contrast for deltas and verdict chips, internal table scroll), a
+  not-comparable pair (every reason, no verdicts), the same session twice, fewer than two sessions, the Sessions
+  selection becoming the after session, and a header pick, a conflicting link and a reload keeping the header and the
+  downloaded Export on the shown after session.
 
 Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
 screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.

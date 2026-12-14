@@ -208,18 +208,18 @@ describe('ReportsApp shell and R4 session loader', () => {
     expect(screen.getByRole('button', { name: 'Screens' }).getAttribute('aria-current')).toBe('page');
 
     fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
-    expect(screen.getByText('2 recordings · 390.6 KiB')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Show details/ }));
-    expect(screen.getByRole('button', { name: /Hide details/ })).toBeTruthy();
-    expect(screen.getByText('Ready (idle)')).toBeTruthy();
+    expect(
+      await screen.findByText('2 recordings · 390.6 KiB of 256.0 MiB used · Recorder ready'),
+    ).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Recorded sessions' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Color theme:/ }));
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     fireEvent.click(screen.getByRole('button', { name: /Color theme:/ }));
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
 
-    const exportButton = screen.getByRole('button', { name: 'Export' });
-    expect(exportButton.getAttribute('aria-disabled')).toBe('true');
+    const exportButton = screen.getByRole('button', { name: /^Export .* as a session file$/ });
+    expect(exportButton.getAttribute('aria-disabled')).toBeNull();
   });
 
   it('shows honest empty placeholder when there are no recorded sessions', async () => {
