@@ -139,6 +139,8 @@ export interface ActiveRecording extends DiskSessionTarget {
   readonly recordedStartupIds: Set<number>;
   /** Raw adb startup run ids not written because another adb row of the same launch stands for them. */
   readonly suppressedStartupIds: Set<number>;
+  /** The session holds as many startup rows as it may: runs not written yet are ignored. */
+  startupBudgetFull: boolean;
   /** Startup rows queued for the processor, by raw run id, so a revision updates the queued row. */
   readonly queuedStartups: Map<number, StartupWorkItem>;
   /** The line written for each startup row, by raw run id, to reconcile late updates when the session ends. */
@@ -220,6 +222,7 @@ export function createActiveRecordingState(params: {
     settledVisitIds: new Set(),
     recordedStartupIds: new Set(),
     suppressedStartupIds: new Set(),
+    startupBudgetFull: false,
     queuedStartups: new Map(),
     writtenStartupLines: new Map(),
     observedStartupRuns: new Map(),

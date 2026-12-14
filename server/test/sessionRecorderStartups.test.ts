@@ -73,7 +73,7 @@ function setup(options: { startupSettleMs: number; maxQueueEntries?: number; lat
       if (!parsed.ok) throw new Error(parsed.error);
       return parsed.value.startups;
     };
-    return { store, readStartups, dir, id: id! };
+    return { store, readStartups, dir, id: id!, recorder };
   })();
 }
 
@@ -637,5 +637,68 @@ describe('SessionRecorder keeps startup partner decisions and late updates beyon
 
     expect((await recordedStartups(dir, id)).map((s) => s.ttidMs)).toEqual([300]);
     await readStartups();
+  });
+});
+
+/** The live recording state, to check what the recorder keeps in memory. */
+function activeOf(recorder: SessionRecorder): {
+  recordedStartupIds: Set<number>;
+  suppressedStartupIds: Set<number>;
+} {
+  return (
+    recorder as unknown as { active: { recordedStartupIds: Set<number>; suppressedStartupIds: Set<number> } }
+  ).active;
+}
+
+describe('SessionRecorder keeps its startup bookkeeping bounded in long sessions', () => {
+  it('keeps recorded and suppressed ids bounded in a long SDK session also seen by adb', async () => {
+    const { store, readStartups, recorder } = await setup({ startupSettleMs: 0 });
+    for (let i = 0; i < 260; i += 1) {
+      addAdbColdLaunch(store, 1_000 + i * 20_000);
+      addSdkLaunch(store, i + 1, 1_160 + i * 20_000, 'cold', 1_107);
+      if (i % 20 === 19) await settle(20);
+    }
+    await settle(50);
+
+    const active = activeOf(recorder);
+    expect(active.recordedStartupIds.size).toBeLessThanOrEqual(50);
+    expect(active.suppressedStartupIds.size).toBeLessThanOrEqual(200);
+    expect(await readStartups()).toHaveLength(50);
+  }, 20_000);
+
+  it('keeps recorded and suppressed ids bounded in a long adb-only session', async () => {
+    const { store, readStartups, recorder } = await setup({ startupSettleMs: 0 });
+    for (let i = 0; i < 260; i += 1) {
+      addAdbColdLaunch(store, 1_000 + i * 20_000);
+      if (i % 20 === 19) await settle(20);
+    }
+    await settle(50);
+
+    const active = activeOf(recorder);
+    expect(active.recordedStartupIds.size).toBeLessThanOrEqual(50);
+    expect(active.suppressedStartupIds.size).toBeLessThanOrEqual(200);
+    expect(await readStartups()).toHaveLength(50);
+  }, 20_000);
+
+  it('keeps one row when Displayed arrives after its am start and Fully drawn rows were written', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 20 });
+    store.startups.addAmStart({
+      startedAt: T0 + 802,
+      ts: T0 + 2_160,
+      clockReliable: true,
+      activity: ACTIVITY,
+      launchState: 'cold',
+      thisTimeMs: 1_310,
+      totalTimeMs: 1_310,
+      waitTimeMs: 1_330,
+      forcedCold: true,
+    });
+    logAt(store, 4_842, `Fully drawn ${PKG}/.HomeActivity: +4s`);
+    await settle();
+    logAt(store, 2_152, `Displayed ${PKG}/.HomeActivity: +1s310ms`);
+
+    expect((await readStartups()).map((s) => [s.launchType, s.ttidMs, s.ttfdMs])).toEqual([
+      ['cold', 1_310, 4_000],
+    ]);
   });
 });

@@ -472,7 +472,8 @@ export class SessionProcessor {
 
     const record = buildStartupRecord(run, recording.header.startedAt);
     if (recording.startupsWritten >= this.limits.maxStartups) {
-      recording.recordedStartupIds.add(run.id);
+      // No more startup rows fit: say so once, and let the recorder ignore new runs instead of keeping their ids.
+      recording.startupBudgetFull = true;
       this.emitTruncationOnce(recording, 'max_startups', Math.max(0, record.atMs));
       return;
     }

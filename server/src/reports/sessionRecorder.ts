@@ -674,6 +674,9 @@ export class SessionRecorder {
       if (run.source === 'sdk') queued.run = run;
       return;
     }
+    // Nothing more is written for these, so no per-run bookkeeping is kept: the session is measured by the SDK
+    // (adb rows would be ignored), or it already holds as many startup rows as it may.
+    if ((run.source === 'adb' && recording.sdkStartupSeen) || recording.startupBudgetFull) return;
     if (!isRecordableStartup(run)) return;
     if (run.source === 'sdk') recording.sdkStartupSeen = true;
 
@@ -724,8 +727,10 @@ export class SessionRecorder {
     observed.set(run.id, run);
     for (const id of observed.keys()) {
       if (observed.size <= MAX_OBSERVED_STARTUP_RUNS) break;
-      if (!recording.writtenStartupLines.has(id) && !recording.writtenLaunchRunIds.has(id))
+      if (!recording.writtenStartupLines.has(id) && !recording.writtenLaunchRunIds.has(id)) {
         observed.delete(id);
+        recording.suppressedStartupIds.delete(id);
+      }
     }
     this.refreshLatestStartupLines(recording);
   }
@@ -750,8 +755,9 @@ export class SessionRecorder {
     let row: AppStartupRun | null = run;
     if (run.source === 'adb' && recording.sdkStartupSeen) {
       // The session is measured by the SDK: adb rows would be ignored, so they do not use the startup budget.
-      row = null;
-    } else if (run.source === 'adb') {
+      return;
+    }
+    if (run.source === 'adb') {
       // Decided against every observed run, so each settle timer sees the same partners, evicted or not.
       row = resolveAdbStartupRow(
         run,

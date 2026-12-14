@@ -50,7 +50,8 @@ export interface StartupLineReplacement {
  * The current line for each written startup row, rebuilt from the observed runs (`resolveAdbAssociations`, as the
  * Profiler shows them): a written `am start` or `Fully drawn` row follows its association to the `Displayed`
  * launch it belongs to, so it gains that launch's merged classification and TTFD; an SDK row takes its latest
- * revision. Rows whose launch is no longer among `runs` are left out. `relatedIds` lists every run that makes up
+ * revision; a second written row of the same launch gets an empty line, which removes it. Rows whose launch is
+ * no longer among `runs` are left out. `relatedIds` lists every run that makes up
  * a written row's launch (its `Displayed`, `am start` and `Fully drawn` rows), which the caller keeps.
  */
 export function currentStartupLines(
@@ -66,11 +67,17 @@ export function currentStartupLines(
   }
   const lines = new Map<number, string>();
   const relatedIds = new Set<number>();
+  const writtenLaunches = new Set<number>();
   for (const id of writtenIds) {
     const effectiveId = associatedAmToDisplayed.get(id) ?? associatedFullyDrawnToDisplayed.get(id) ?? id;
     const current = effectiveById.get(effectiveId);
     if (!current) continue;
-    lines.set(id, `${JSON.stringify(buildStartupRecord(current, startedAt))}\n`);
+    // Two written rows of one launch (its `Displayed` line came after both): the later one is removed.
+    const line = writtenLaunches.has(effectiveId)
+      ? ''
+      : `${JSON.stringify(buildStartupRecord(current, startedAt))}\n`;
+    writtenLaunches.add(effectiveId);
+    lines.set(id, line);
     for (const related of [effectiveId, ...(partnersOf.get(effectiveId) ?? [])]) relatedIds.add(related);
   }
   return { lines, relatedIds };
