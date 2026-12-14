@@ -102,10 +102,16 @@ export type PendingWorkItem =
       screen: ScreenRef | null;
       storageReadAtEvent: boolean;
     }
-  | { kind: 'startup'; run: AppStartupRun }
+  | StartupWorkItem
   | { kind: 'crash'; ts: number; screen: ScreenRef | null; storageReadAtEvent: boolean }
   | { kind: 'anr'; ts: number; screen: ScreenRef | null; storageReadAtEvent: boolean }
   | { kind: 'finalize'; status: 'complete' | 'interrupted' };
+
+/** A startup row waiting for the processor; revisions of the same run replace `run` until it is written. */
+export interface StartupWorkItem {
+  kind: 'startup';
+  run: AppStartupRun;
+}
 
 export function createSampleWindows(): SampleWindows {
   return {

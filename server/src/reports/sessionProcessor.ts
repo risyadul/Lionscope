@@ -155,6 +155,7 @@ export class SessionProcessor {
       if (entry.timer) clearTimeout(entry.timer);
     }
     recording.pendingStartups.clear();
+    recording.queuedStartups.clear();
     recording.pendingWork.length = 0;
     recording.pendingWorkHead = 0;
     recording.pendingVisitById.clear();
@@ -232,6 +233,7 @@ export class SessionProcessor {
         this.processBucketFlush(recording, item.bucket, item.screen, item.storageReadAtEvent);
         return;
       case 'startup':
+        recording.queuedStartups.delete(item.run.id);
         this.processStartupRecord(recording, item.run);
         return;
       case 'crash':

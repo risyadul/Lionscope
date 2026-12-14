@@ -8,8 +8,8 @@ import {
 
 /** Per-recording state for writing one startup row per app launch. */
 export interface StartupSelectionState {
-  /** Raw run ids already written or deliberately skipped (later updates of them are ignored). */
-  readonly recordedStartupIds: Set<number>;
+  /** Raw run ids deliberately not written (later updates of them are ignored). */
+  readonly suppressedStartupIds: Set<number>;
   /** Runs still waiting out their settle delay, by raw run id. */
   readonly pendingStartups: ReadonlyMap<number, { run: AppStartupRun }>;
   /** Launches already written to this session (laptop-clock `atMs`). */
@@ -43,7 +43,7 @@ function compareRuns(a: AppStartupRun, b: AppStartupRun): number {
  *   row with a TTID, else the ADB row: a run loses to a better same-launch run still settling, and is skipped
  *   when its launch was already written (an SDK row arriving after its ADB row was written is then dropped).
  *
- * Marks every skipped run in `recordedStartupIds` and every written launch in `writtenStartupLaunches`.
+ * Marks every skipped run in `suppressedStartupIds` and every written launch in `writtenStartupLaunches`.
  * Returns the effective runs to write, best first.
  */
 export function selectStartupsToWrite(
@@ -65,7 +65,7 @@ export function selectStartupsToWrite(
 
   const candidates: AppStartupRun[] = [];
   for (const run of released) {
-    if (isFolded(run)) state.recordedStartupIds.add(run.id);
+    if (isFolded(run)) state.suppressedStartupIds.add(run.id);
     else candidates.push(effective(run));
   }
   candidates.sort(compareRuns);
@@ -78,7 +78,7 @@ export function selectStartupsToWrite(
       (other) => isSameLaunch(startupObservationOf(other), observation) && compareRuns(other, run) < 0,
     );
     if (alreadyWritten || betterSettling) {
-      state.recordedStartupIds.add(run.id);
+      state.suppressedStartupIds.add(run.id);
       continue;
     }
     state.writtenStartupLaunches.push(observation);

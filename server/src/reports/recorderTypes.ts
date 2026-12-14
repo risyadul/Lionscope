@@ -22,6 +22,7 @@ import {
   type PendingVisitWorkItem,
   type PendingWorkItem,
   type SampleWindows,
+  type StartupWorkItem,
   type VisitSpanState,
 } from './recorderBuffers.ts';
 import type { DiskSessionTarget, RecorderNotice, WriteTask } from './sessionWriter.ts';
@@ -137,7 +138,12 @@ export interface ActiveRecording extends DiskSessionTarget {
   readonly seenSyncVisitIds: Set<number>;
   readonly recordedVisitIds: Set<number>;
   readonly settledVisitIds: Set<number>;
+  /** Raw startup run ids the processor has written or truncated (later updates of them are ignored). */
   readonly recordedStartupIds: Set<number>;
+  /** Raw startup run ids deliberately not written because another row stands for their launch. */
+  readonly suppressedStartupIds: Set<number>;
+  /** Startup rows queued for the processor, by raw run id, so a revision updates the queued row. */
+  readonly queuedStartups: Map<number, StartupWorkItem>;
   readonly pendingStartups: Map<number, { run: AppStartupRun; timer: ReturnType<typeof setTimeout> | null }>;
   /** App launches already written (one startup row per launch; see `selectStartupsToWrite`). */
   readonly writtenStartupLaunches: StartupLaunchObservation[];
@@ -205,6 +211,8 @@ export function createActiveRecordingState(params: {
     recordedVisitIds: new Set(),
     settledVisitIds: new Set(),
     recordedStartupIds: new Set(),
+    suppressedStartupIds: new Set(),
+    queuedStartups: new Map(),
     pendingStartups: new Map(),
     writtenStartupLaunches: [],
     detailTrackers: new Map(),

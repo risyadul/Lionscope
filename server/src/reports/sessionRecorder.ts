@@ -55,6 +55,7 @@ import {
   sweepClosedVisitGrace,
   type LateSpanDropStats,
   type PendingVisitWorkItem,
+  type StartupWorkItem,
 } from './recorderBuffers.ts';
 import {
   DEFAULT_RECORDER_SETTINGS,
@@ -670,7 +671,13 @@ export class SessionRecorder {
 
   private onStartupRun(recording: ActiveRecording, run: AppStartupRun): void {
     if (this.isEventDroppedState(recording)) return;
-    if (recording.recordedStartupIds.has(run.id)) return;
+    if (recording.recordedStartupIds.has(run.id) || recording.suppressedStartupIds.has(run.id)) return;
+    const queued = recording.queuedStartups.get(run.id);
+    if (queued) {
+      // A revision of a row the processor has not written yet (e.g. TTFD after TTID): write the newest.
+      queued.run = run;
+      return;
+    }
     if (run.ttidMs === null && run.ttfdMs === null) return;
 
     const settleMs = run.source === 'adb' ? this.adbStartupSettleMs : this.startupSettleMs;
@@ -706,7 +713,7 @@ export class SessionRecorder {
   /** Writes the released runs that represent an app launch not yet written (one row per launch). */
   private releaseStartups(recording: ActiveRecording, released: readonly AppStartupRun[]): void {
     const toWrite = selectStartupsToWrite(recording, released, recording.source.startups?.list() ?? released);
-    for (const run of toWrite) this.processor.enqueueWork(recording, { kind: 'startup', run });
+    for (const run of toWrite) this.queueStartup(recording, run, false);
   }
 
   private enqueuePendingStartups(recording: ActiveRecording): void {
@@ -719,8 +726,16 @@ export class SessionRecorder {
     if (released.length === 0) return;
     const allRuns = recording.source.startups?.list() ?? released;
     for (const run of selectStartupsToWrite(recording, released, allRuns)) {
-      recording.pendingWork.push({ kind: 'startup', run });
+      this.queueStartup(recording, run, true);
     }
+  }
+
+  /** Queues one startup row for the processor (`direct` pushes without scheduling, while stopping). */
+  private queueStartup(recording: ActiveRecording, run: AppStartupRun, direct: boolean): void {
+    const item: StartupWorkItem = { kind: 'startup', run };
+    recording.queuedStartups.set(run.id, item);
+    if (direct) recording.pendingWork.push(item);
+    else this.processor.enqueueWork(recording, item);
   }
 
   private onCrash(recording: ActiveRecording, ts: number): void {

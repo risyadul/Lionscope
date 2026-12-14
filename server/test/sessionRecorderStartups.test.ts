@@ -179,3 +179,31 @@ describe('SessionRecorder records one startup per app launch', () => {
     ]);
   });
 });
+
+describe('SessionRecorder startup revisions', () => {
+  it('keeps a launch whose SDK revisions arrive before the processor writes it, with the newest values', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 1_500 });
+    for (const [revision, ttfdMs] of [
+      [1, 1_500],
+      [2, 1_640],
+    ] as const) {
+      store.startups.addSdkStartup({
+        pid: 1105,
+        runId: 1,
+        revision,
+        ts: T0 + 1_000,
+        launchType: 'cold',
+        classificationSource: 'application_start_info',
+        activity: ACTIVITY,
+        ttidMs: 1_000,
+        ttfdMs,
+        phases: [],
+        milestones: [],
+      });
+    }
+
+    const startups = await readStartups();
+    expect(startups).toHaveLength(1);
+    expect(startups[0]).toMatchObject({ source: 'sdk', ttidMs: 1_000, ttfdMs: 1_640 });
+  });
+});
