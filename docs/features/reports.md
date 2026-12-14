@@ -189,6 +189,13 @@ of that type on a side, and **No real change** within 100 ms or 10 %. Each launc
 medians come from one source (the SDK when it measured that launch type, otherwise adb), so the two clocks are never
 mixed. Sessions recorded before this rule with an adb and an SDK row per launch are counted the same way.
 
+A session file keeps no device ids for its startups, so for older or imported sessions Reports matches rows by
+timing alone. Every SDK row is a launch of its own, and two SDK rows are never merged. Adb rows of one launch (the
+`am start` result and the `Displayed` line) are grouped first; each such group then joins at most one SDK launch,
+the one it overlaps most. A short launch whose `am start` row was stamped when the shell replied (up to 500 ms after
+its first frame) joins the SDK launch of the same type that ended just before it. When the timing does not settle it,
+the rows stay separate launches, so an ambiguous file may count a launch twice but never merges two launches.
+
 ## Export and import
 
 **Export** (in Sessions, or in the header for the selected session) downloads one session as a single JSON file

@@ -23,7 +23,6 @@ import {
   computeTimingDistribution,
   detectLateFrameClusters,
   groupStartupLaunches,
-  isSameLaunch,
   isWithinTimeToReadyDeadband,
   LATE_FRAMES_OK_MAX_PERCENT,
   LATE_FRAMES_SLOW_THRESHOLD_PERCENT,
@@ -1535,13 +1534,81 @@ describe('Reports one app launch = one startup', () => {
     ];
   }
 
-  it('groups observations whose start-to-first-frame intervals overlap, within a small tolerance', () => {
-    const cold = makeStartup(1_000, { ttidMs: 1_000 }); // 1000..2000
-    const justAfter = makeStartup(2_000 + SAME_LAUNCH_TOLERANCE_MS, { launchType: 'hot', ttidMs: 100 });
-    const later = makeStartup(2_001 + SAME_LAUNCH_TOLERANCE_MS, { launchType: 'hot', ttidMs: 100 });
-    expect(isSameLaunch(cold, justAfter)).toBe(true);
-    expect(isSameLaunch(cold, later)).toBe(false);
-    expect(groupStartupLaunches([later, cold]).map((g) => g.length)).toEqual([1, 1]);
+  it('never merges two SDK launches, however close, and joins adb rows within the tolerance', () => {
+    const sdkCold = makeStartup(1_000, { ttidMs: 1_000, ttfdMs: null }); // 1000..2000
+    const sdkHot = makeStartup(2_000 + SAME_LAUNCH_TOLERANCE_MS, {
+      launchType: 'hot',
+      ttidMs: 100,
+      ttfdMs: null,
+    });
+    expect(groupStartupLaunches([sdkHot, sdkCold]).map((g) => g.length)).toEqual([1, 1]);
+
+    const adbCold = makeStartup(1_000, { source: 'adb', ttidMs: 1_000, ttfdMs: null, phases: [] });
+    const adbAmCold = makeStartup(2_000 + SAME_LAUNCH_TOLERANCE_MS, {
+      source: 'adb',
+      ttidMs: 900,
+      ttfdMs: null,
+      phases: [],
+    });
+    const adbLater = makeStartup(2_001 + SAME_LAUNCH_TOLERANCE_MS, {
+      source: 'adb',
+      ttidMs: 900,
+      ttfdMs: null,
+      phases: [],
+    });
+    expect(groupStartupLaunches([adbCold, adbAmCold]).map((g) => g.length)).toEqual([2]);
+    expect(groupStartupLaunches([adbCold, adbLater]).map((g) => g.length)).toEqual([1, 1]);
+  });
+
+  it('keeps a cold SDK launch and a different hot SDK launch 40 ms after its first frame apart', () => {
+    const analysis = analyzeStartups([
+      makeStartup(1_002, { source: 'sdk', ttidMs: 1_107, ttfdMs: null }), // 1002..2109
+      makeStartup(2_149, { source: 'sdk', launchType: 'hot', ttidMs: 60, ttfdMs: null }),
+    ]);
+    expect(analysis.totalCount).toBe(2);
+    expect(analysis.byType.cold.count).toBe(1);
+    expect(analysis.byType.hot.count).toBe(1);
+  });
+
+  it('does not let a delayed adb row bridge two SDK launches (imports merge one-to-one)', () => {
+    const runs = [
+      makeStartup(0, { source: 'sdk', ttidMs: 1_000, ttfdMs: null }),
+      makeStartup(300, { source: 'adb', ttidMs: 1_000, ttfdMs: null, phases: [] }),
+      makeStartup(1_250, { source: 'sdk', launchType: 'warm', ttidMs: 300, ttfdMs: null }),
+    ];
+    const analysis = analyzeStartups(runs);
+    expect(analysis.totalCount).toBe(2);
+    expect(analysis.runs.map((run) => [run.source, run.launchType])).toEqual([
+      ['sdk', 'cold'],
+      ['sdk', 'warm'],
+    ]);
+  });
+
+  it('counts a hot launch once when its am start row was stamped after the shell returned', () => {
+    // SDK hot 1000..1060; Displayed 995..1055; am start -W returned 150 ms late, so its row is 1150..1210.
+    const withDisplayed = analyzeStartups([
+      makeStartup(1_000, { source: 'sdk', launchType: 'hot', ttidMs: 60, ttfdMs: null }),
+      makeStartup(995, { source: 'adb', launchType: 'hot', ttidMs: 60, ttfdMs: null, phases: [] }),
+      makeStartup(1_150, { source: 'adb', launchType: 'hot', ttidMs: 60, ttfdMs: null, phases: [] }),
+    ]);
+    expect(withDisplayed.totalCount).toBe(1);
+    expect(withDisplayed.runs[0]?.source).toBe('sdk');
+
+    const amOnly = analyzeStartups([
+      makeStartup(1_000, { source: 'sdk', launchType: 'hot', ttidMs: 60, ttfdMs: null }),
+      makeStartup(1_150, { source: 'adb', launchType: 'hot', ttidMs: 60, ttfdMs: null, phases: [] }),
+    ]);
+    expect(amOnly.totalCount).toBe(1);
+    expect(amOnly.runs[0]?.source).toBe('sdk');
+  });
+
+  it('keeps a later adb-only launch of another type separate from an SDK launch', () => {
+    const analysis = analyzeStartups([
+      makeStartup(1_000, { source: 'sdk', launchType: 'hot', ttidMs: 60, ttfdMs: null }),
+      makeStartup(1_150, { source: 'adb', launchType: 'warm', ttidMs: 400, ttfdMs: null, phases: [] }),
+      makeStartup(5_000, { source: 'adb', launchType: 'hot', ttidMs: 60, ttfdMs: null, phases: [] }),
+    ]);
+    expect(analysis.totalCount).toBe(3);
   });
 
   it('counts each launch once, preferring the SDK row, in sessions recorded with raw duplicates', () => {
