@@ -4,7 +4,11 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_SDK_OPTIONS } from '@lionscope/protocol';
-import { parseRecordedSessionJsonl, type RecordedStartupRecord } from '@lionscope/protocol/reports';
+import {
+  analyzeStartups,
+  parseRecordedSessionJsonl,
+  type RecordedStartupRecord,
+} from '@lionscope/protocol/reports';
 import { SessionRecorder, type RecorderSessionSource } from '../src/reports/sessionRecorder.ts';
 import { SessionStore } from '../src/store/sessionStore.ts';
 
@@ -315,5 +319,170 @@ describe('SessionRecorder matches adb startups to SDK launches', () => {
 
     const startups = await readStartups();
     expect(startups.map((s) => [s.source, s.launchType, s.ttidMs])).toEqual([['adb', 'hot', 60]]);
+  });
+});
+
+/** A `launch_app` style `am start -W`: command starts 20 ms before the launch, replies `replyLagMs` after it drew. */
+function addAmCommand(
+  store: SessionStore,
+  launchStartMs: number,
+  totalMs: number,
+  options: { launchState?: 'hot' | 'warm' | 'cold'; replyLagMs?: number; clockReliable?: boolean } = {},
+): void {
+  const launchState = options.launchState ?? 'hot';
+  store.startups.addAmStart({
+    startedAt: T0 + launchStartMs - 20,
+    ts: T0 + launchStartMs + totalMs + (options.replyLagMs ?? 10),
+    clockReliable: options.clockReliable ?? true,
+    activity: `${PKG}/.HomeActivity`,
+    launchState,
+    thisTimeMs: totalMs,
+    totalTimeMs: totalMs,
+    waitTimeMs: totalMs + 5,
+    forcedCold: launchState === 'cold',
+  });
+}
+
+function addDisplayed(store: SessionStore, displayedOffsetMs: number, text: string): void {
+  store.startups.addLogs([
+    {
+      ts: T0 + displayedOffsetMs,
+      pid: 500,
+      tid: 500,
+      level: 'I',
+      tag: 'ActivityTaskManager',
+      message: `Displayed ${PKG}/.HomeActivity: ${text}`,
+    },
+  ]);
+}
+
+/** The recorded rows, and the launch count analysis derives from them (the JSONL boundary). */
+function launchesOf(startups: readonly RecordedStartupRecord[]): (string | number | null)[][] {
+  expect(analyzeStartups(startups).totalCount).toBe(startups.length);
+  return startups.map((s) => [s.source, s.launchType, s.ttidMs]);
+}
+
+describe('SessionRecorder resolves startups by capture-time identity', () => {
+  it('keeps two separate am start launches with disjoint command windows apart', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 1_500 });
+    addAmCommand(store, 1_000, 60);
+    addAmCommand(store, 1_500, 62);
+
+    expect(launchesOf(await readStartups())).toEqual([
+      ['adb', 'hot', 60],
+      ['adb', 'hot', 62],
+    ]);
+  });
+
+  it('does not let an SDK launch outside an am start command window absorb that launch', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 1_500 });
+    addSdkHotLaunch(store, 1_000); // 1000..1060
+    addAmCommand(store, 1_500, 180); // window 1480..1690
+
+    expect(launchesOf(await readStartups())).toEqual([
+      ['sdk', 'hot', 60],
+      ['adb', 'hot', 180],
+    ]);
+  });
+
+  it('matches only the SDK launch inside each of two non-overlapping command windows', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 1_500 });
+    addSdkHotLaunch(store, 1_000); // inside the first window only
+    addAmCommand(store, 1_000, 60, { replyLagMs: 400 }); // window 980..1460, row stamped 1400..1460
+    addAmCommand(store, 1_500, 62); // window 1480..1572
+
+    expect(launchesOf(await readStartups())).toEqual([
+      ['sdk', 'hot', 60],
+      ['adb', 'hot', 62],
+    ]);
+  });
+
+  it('keeps an am start launch apart from an SDK launch that overlaps its row but began before the command', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 60_000 });
+    store.startups.addSdkStartup({
+      pid: 1105,
+      runId: 3,
+      ts: T0 + 1_000,
+      launchType: 'warm',
+      classificationSource: 'sdk_lifecycle',
+      activity: ACTIVITY,
+      ttidMs: 650, // 1000..1650
+      ttfdMs: null,
+      phases: [],
+      milestones: [],
+    });
+    addAmCommand(store, 1_500, 180, { launchState: 'warm' }); // window 1480..1690, row 1510..1690
+
+    // Analysis of this file would merge the two overlapping rows (a documented limit), so check the rows only.
+    const startups = await readStartups();
+    expect(startups.map((s) => [s.source, s.launchType, s.ttidMs])).toEqual([
+      ['sdk', 'warm', 650],
+      ['adb', 'warm', 180],
+    ]);
+  });
+
+  it('matches an am start row to the SDK launch in its window even when the reply came 700 ms late', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 1_500 });
+    addSdkHotLaunch(store, 1_000); // 1000..1060
+    addAmCommand(store, 1_000, 60, { replyLagMs: 700 }); // row 1700..1760, window 980..1770
+
+    expect(launchesOf(await readStartups())).toEqual([['sdk', 'hot', 60]]);
+  });
+
+  it('matches a cold Displayed row to the SDK run with the same process token even when their clocks disagree', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 60_000 });
+    store.startups.addLogs([
+      {
+        ts: T0 + 800,
+        pid: 2001,
+        tid: 2001,
+        level: 'I',
+        tag: 'ActivityManager',
+        message: `Start proc 2001:${PKG}/u0a12 for top-activity {${PKG}/.HomeActivity}`,
+      },
+    ]);
+    store.startups.noteProcStartTime(2001, 100, T0 + 900);
+    addDisplayed(store, 2_152, '+1s310ms'); // 842..2152
+    store.startups.addSdkStartup({
+      pid: 2001,
+      processStartTicks: 100,
+      runId: 1,
+      ts: T0 + 4_000, // SDK clock mapped 3 s late: no overlap with the Displayed row
+      launchType: 'cold',
+      classificationSource: 'application_start_info',
+      activity: ACTIVITY,
+      ttidMs: 1_107,
+      ttfdMs: null,
+      phases: [],
+      milestones: [],
+    });
+
+    expect(launchesOf(await readStartups())).toEqual([['sdk', 'cold', 1_107]]);
+  });
+
+  it('drops the Displayed and am start rows of one launch together when am start durations disagree', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 60_000 });
+    addSdkColdLaunch(store, 842); // 1002..2109
+    addDisplayed(store, 2_152, '+1s310ms'); // 842..2152
+    addAmCommand(store, 842, 1_315, { launchState: 'cold' }); // TotalTime 1315 vs Displayed 1310
+
+    expect(launchesOf(await readStartups())).toEqual([['sdk', 'cold', 1_107]]);
+  });
+
+  it('drops the Displayed and am start rows of one launch together when the device clock is not reliable', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 60_000 });
+    addSdkColdLaunch(store, 842);
+    addDisplayed(store, 2_152, '+1s310ms');
+    addAmCommand(store, 842, 1_310, { launchState: 'cold', clockReliable: false });
+
+    expect(launchesOf(await readStartups())).toEqual([['sdk', 'cold', 1_107]]);
+  });
+
+  it('keeps an adb-only launch whose Displayed and am start rows agree as one row', async () => {
+    const { store, readStartups } = await setup({ startupSettleMs: 60_000 });
+    addDisplayed(store, 2_152, '+1s310ms');
+    addAmCommand(store, 842, 1_315, { launchState: 'cold', clockReliable: false });
+
+    expect(launchesOf(await readStartups())).toEqual([['adb', 'cold', 1_310]]);
   });
 });

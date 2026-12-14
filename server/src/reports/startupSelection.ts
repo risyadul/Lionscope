@@ -1,17 +1,18 @@
 import type { AppStartupRun } from '@lionscope/protocol';
 import { resolveAdbAssociations } from '@lionscope/protocol/insights';
-import {
-  SAME_LAUNCH_TOLERANCE_MS,
-  compareLaunchObservations,
-  groupStartupLaunches,
-  type StartupLaunchObservation,
-} from '@lionscope/protocol/reports';
+import { SAME_LAUNCH_TOLERANCE_MS } from '@lionscope/protocol/reports';
 
 /**
  * Host/device latency allowed after an untimed `am start -W` (only `WaitTime`): the launch lies between the command
  * start and `WaitTime` later, shifted by the time the command took to reach the device.
  */
 export const UNTIMED_AM_WINDOW_SLACK_MS = 1_000;
+
+/**
+ * Slack (ms) on both sides of an `am start -W` window when the device clock was not calibrated to milliseconds: the
+ * window then comes from the shell reply alone, and logcat timestamps may be off by up to a second.
+ */
+export const UNRELIABLE_CLOCK_WINDOW_SLACK_MS = 1_000;
 
 /**
  * Whether a startup run is worth recording: it has a TTID or TTFD, or it is a confirmed `am start -W` launch
@@ -22,34 +23,60 @@ export function isRecordableStartup(run: AppStartupRun): boolean {
   return run.source === 'adb' && run.amStart !== null && run.type !== 'unknown';
 }
 
-function startupObservationOf(run: AppStartupRun): StartupLaunchObservation {
-  return { atMs: run.ts, launchType: run.type, source: run.source, ttidMs: run.ttidMs, ttfdMs: run.ttfdMs };
+interface Window {
+  before: number;
+  after: number;
 }
 
-/** Same-launch precedence (`compareLaunchObservations`), then the logcat `Displayed` row over an `am start` row. */
-function compareRuns(a: AppStartupRun, b: AppStartupRun): number {
-  const byObservation = compareLaunchObservations(startupObservationOf(a), startupObservationOf(b));
-  if (byObservation !== 0) return byObservation;
-  return (a.displayedMs !== null ? 0 : 1) - (b.displayedMs !== null ? 0 : 1);
+/**
+ * The ADB rows of one launch, as far as capture-time identity tells: a logcat `Displayed` row with the `am start`
+ * and `Fully drawn` rows of the same launch, or a lone `am start` command, or a lone `Fully drawn` row.
+ */
+interface LaunchUnit {
+  /** Raw rows of the launch. */
+  rows: AppStartupRun[];
+  /** The row written when no SDK run reports the launch. */
+  representative: AppStartupRun;
+  /** The `am start -W` row, whose command window bounds the launch. */
+  am: AppStartupRun | null;
+  /** The (effective) `Displayed` row. */
+  displayed: AppStartupRun | null;
 }
 
 function isAmRow(run: AppStartupRun): boolean {
   return run.source === 'adb' && run.amStart !== null && run.displayedMs === null;
 }
 
-/** The host-clock interval an `am start -W` command covered: the launch happened inside it. */
-function amCommandWindow(run: AppStartupRun): { before: number; after: number } {
-  if (run.amWindow) return run.amWindow;
-  if (run.displayedTs !== null) return { before: run.ts, after: run.displayedTs };
-  return { before: run.ts, after: run.ts + (run.amStart?.waitTimeMs ?? 0) + UNTIMED_AM_WINDOW_SLACK_MS };
+/** The host-clock interval an `am start -W` command covered: its launch happened inside it, and no other did. */
+function amCommandWindow(am: AppStartupRun): Window {
+  if (am.amWindow) return am.amWindow;
+  if (am.displayedTs !== null) {
+    // Timed but without a calibrated clock: `ts` is the reply minus TotalTime, `displayedTs` the reply.
+    return {
+      before: am.ts - UNRELIABLE_CLOCK_WINDOW_SLACK_MS,
+      after: am.displayedTs + UNRELIABLE_CLOCK_WINDOW_SLACK_MS,
+    };
+  }
+  return { before: am.ts, after: am.ts + (am.amStart?.waitTimeMs ?? 0) + UNTIMED_AM_WINDOW_SLACK_MS };
 }
 
-/** A launch (start to first frame) that lies inside an `am start -W` command window. */
-function liesWithin(window: { before: number; after: number }, run: AppStartupRun): boolean {
-  return (
-    run.ts >= window.before - SAME_LAUNCH_TOLERANCE_MS &&
-    (run.displayedTs ?? run.ts) <= window.after + SAME_LAUNCH_TOLERANCE_MS
-  );
+/** A launch (start to first frame) that lies inside a command window. */
+function liesWithin(window: Window, run: AppStartupRun): boolean {
+  const end = run.displayedTs ?? run.fullyDrawnTs ?? run.ts;
+  return run.ts >= window.before - SAME_LAUNCH_TOLERANCE_MS && end <= window.after + SAME_LAUNCH_TOLERANCE_MS;
+}
+
+function launchInterval(run: AppStartupRun): Window {
+  const end = run.displayedTs ?? run.fullyDrawnTs ?? run.ts + (run.ttidMs ?? run.ttfdMs ?? 0);
+  return { before: run.ts, after: Math.max(run.ts, end) };
+}
+
+function overlapMs(a: Window, b: Window): number {
+  return Math.min(a.after, b.after) - Math.max(a.before, b.before);
+}
+
+function typesCompatible(a: AppStartupRun['type'], b: AppStartupRun['type']): boolean {
+  return a === b || a === 'unknown' || b === 'unknown';
 }
 
 function coldToken(run: AppStartupRun): string | null {
@@ -58,29 +85,149 @@ function coldToken(run: AppStartupRun): string | null {
   return `${run.pid}:${run.processStartTicks}`;
 }
 
-/** Folds an untimed `am start` row into the one `Displayed` row of its command window (stronger evidence). */
-function foldUntimedAmRows(rows: AppStartupRun[], suppressed: Set<number>): AppStartupRun[] {
-  const result = [...rows];
-  for (const am of rows) {
-    if (!isAmRow(am) || am.ttidMs !== null || am.ttfdMs !== null) continue;
-    const window = amCommandWindow(am);
-    const candidates = result.filter(
-      (row) =>
-        row.displayedMs !== null &&
-        (am.activity === null || row.activity === null || row.activity === am.activity) &&
-        liesWithin(window, row),
-    );
-    if (candidates.length !== 1) continue;
-    const displayed = candidates[0]!;
-    const merged: AppStartupRun =
-      displayed.type === 'unknown'
-        ? { ...displayed, type: am.type, classificationSource: 'am_start' }
-        : displayed;
-    result.splice(result.indexOf(displayed), 1, merged);
-    result.splice(result.indexOf(am), 1);
-    suppressed.add(am.id);
+/** Keeps only one-to-one pairs from candidate lists (an item claimed twice, or claiming twice, stays unpaired). */
+function uniquePairs<A, B>(candidates: ReadonlyMap<A, readonly B[]>): Map<A, B> {
+  const claims = new Map<B, number>();
+  for (const list of candidates.values()) {
+    for (const b of list) claims.set(b, (claims.get(b) ?? 0) + 1);
   }
-  return result;
+  const pairs = new Map<A, B>();
+  for (const [a, list] of candidates) {
+    if (list.length === 1 && claims.get(list[0]!) === 1) pairs.set(a, list[0]!);
+  }
+  return pairs;
+}
+
+/**
+ * Groups raw ADB rows into launch units: `am start` and `Fully drawn` rows the live Profiler associates with a
+ * `Displayed` row (`resolveAdbAssociations`), then an `am start` row whose command window holds exactly one
+ * `Displayed` row that no other command claims (same activity preferred). This also covers a device clock without
+ * millisecond calibration and an `am start` TotalTime a few ms off the `Displayed` line.
+ */
+function buildLaunchUnits(adbRuns: readonly AppStartupRun[]): LaunchUnit[] {
+  const { associatedAmToDisplayed, associatedFullyDrawnToDisplayed, effectiveById } =
+    resolveAdbAssociations(adbRuns);
+  const byId = new Map(adbRuns.map((run) => [run.id, run]));
+  const displayedUnits = new Map<number, LaunchUnit>();
+  for (const run of adbRuns) {
+    if (run.displayedMs === null) continue;
+    const effective = effectiveById.get(run.id) ?? run;
+    displayedUnits.set(run.id, { rows: [run], representative: effective, am: null, displayed: effective });
+  }
+  for (const [amId, displayedId] of associatedAmToDisplayed) {
+    const unit = displayedUnits.get(displayedId);
+    const am = byId.get(amId);
+    if (unit && am) {
+      unit.rows.push(am);
+      unit.am = am;
+    }
+  }
+  for (const [fdId, displayedId] of associatedFullyDrawnToDisplayed) {
+    const unit = displayedUnits.get(displayedId);
+    const fd = byId.get(fdId);
+    if (unit && fd) unit.rows.push(fd);
+  }
+
+  const looseAm = adbRuns.filter((run) => isAmRow(run) && !associatedAmToDisplayed.has(run.id));
+  const candidates = new Map<AppStartupRun, LaunchUnit[]>();
+  for (const am of looseAm) {
+    const window = amCommandWindow(am);
+    const inWindow = [...displayedUnits.values()].filter(
+      (unit) => unit.am === null && liesWithin(window, unit.displayed!),
+    );
+    const sameActivity = inWindow.filter(
+      (unit) => am.activity !== null && unit.displayed!.activity === am.activity,
+    );
+    candidates.set(am, sameActivity.length > 0 ? sameActivity : inWindow);
+  }
+  const attached = uniquePairs(candidates);
+  for (const [am, unit] of attached) {
+    unit.rows.push(am);
+    unit.am = am;
+    if (unit.representative.type === 'unknown' && am.type !== 'unknown') {
+      unit.representative = { ...unit.representative, type: am.type, classificationSource: 'am_start' };
+      unit.displayed = unit.representative;
+    }
+  }
+
+  const units = [...displayedUnits.values()];
+  for (const am of looseAm) {
+    if (!attached.has(am)) units.push({ rows: [am], representative: am, am, displayed: null });
+  }
+  for (const run of adbRuns) {
+    const isLooseFullyDrawn =
+      run.displayedMs === null && !isAmRow(run) && !associatedFullyDrawnToDisplayed.has(run.id);
+    if (isLooseFullyDrawn) units.push({ rows: [run], representative: run, am: null, displayed: null });
+  }
+  return units;
+}
+
+/**
+ * Links launch units to SDK runs one-to-one, strongest identity first, and never by timing alone when a command
+ * window is known:
+ *
+ * 1. the cold process token (`pid` + kernel start ticks) of a `Displayed` row and an SDK run;
+ * 2. the SDK launch inside a unit's `am start -W` command window; a unit whose window holds no free SDK launch is
+ *    a launch the SDK did not report (an SDK launch outside the window never absorbs it);
+ * 3. for a unit without a command window (a `Displayed` or `Fully drawn` row from logcat, on the same clock as the
+ *    SDK), the SDK launch it overlaps most, with a compatible launch type.
+ */
+function linkUnitsToSdk(units: readonly LaunchUnit[], sdkRuns: readonly AppStartupRun[]): Set<LaunchUnit> {
+  const linkedUnits = new Set<LaunchUnit>();
+  const linkedSdk = new Set<number>();
+  const link = (unit: LaunchUnit, sdk: AppStartupRun): void => {
+    linkedUnits.add(unit);
+    linkedSdk.add(sdk.id);
+  };
+
+  const tokenCandidates = new Map<LaunchUnit, AppStartupRun[]>();
+  for (const unit of units) {
+    const token = unit.displayed ? coldToken(unit.displayed) : null;
+    if (token !== null)
+      tokenCandidates.set(
+        unit,
+        sdkRuns.filter((sdk) => coldToken(sdk) === token),
+      );
+  }
+  for (const [unit, sdk] of uniquePairs(tokenCandidates)) link(unit, sdk);
+
+  const unitIntervalOf = (unit: LaunchUnit): Window => launchInterval(unit.displayed ?? unit.representative);
+  const byOverlapThenStart =
+    (unit: LaunchUnit) =>
+    (a: AppStartupRun, b: AppStartupRun): number =>
+      overlapMs(launchInterval(b), unitIntervalOf(unit)) -
+        overlapMs(launchInterval(a), unitIntervalOf(unit)) ||
+      a.ts - b.ts ||
+      a.id - b.id;
+
+  for (const unit of units) {
+    if (linkedUnits.has(unit) || unit.am === null) continue;
+    const window = amCommandWindow(unit.am);
+    const inWindow = sdkRuns
+      .filter((sdk) => !linkedSdk.has(sdk.id) && liesWithin(window, sdk))
+      .sort(byOverlapThenStart(unit));
+    if (inWindow.length > 0) link(unit, inWindow[0]!);
+  }
+
+  const overlapPairs: { unit: LaunchUnit; sdk: AppStartupRun; compatible: boolean; overlap: number }[] = [];
+  for (const unit of units) {
+    if (linkedUnits.has(unit) || unit.am !== null) continue;
+    const interval = unitIntervalOf(unit);
+    for (const sdk of sdkRuns) {
+      if (linkedSdk.has(sdk.id)) continue;
+      const overlap = overlapMs(interval, launchInterval(sdk));
+      const compatible = typesCompatible(unit.representative.type, sdk.type);
+      if (overlap < -SAME_LAUNCH_TOLERANCE_MS || (!compatible && overlap <= 0)) continue;
+      overlapPairs.push({ unit, sdk, compatible, overlap });
+    }
+  }
+  overlapPairs.sort(
+    (a, b) => Number(b.compatible) - Number(a.compatible) || b.overlap - a.overlap || a.sdk.ts - b.sdk.ts,
+  );
+  for (const { unit, sdk } of overlapPairs) {
+    if (!linkedUnits.has(unit) && !linkedSdk.has(sdk.id)) link(unit, sdk);
+  }
+  return linkedUnits;
 }
 
 export interface AdbStartupSelection {
@@ -91,80 +238,24 @@ export interface AdbStartupSelection {
 }
 
 /**
- * Decides which ADB startup runs to write once the SDK has had every chance to report the same launches (when the
- * session stops), so a recorded session holds exactly one row per launch and the SDK row whenever there is one:
- *
- * 1. `am start` and `Fully drawn` rows associated with a `Displayed` row fold into it (the live Profiler's
- *    `resolveAdbAssociations`); an untimed `am start` row folds into the one `Displayed` row of its command window.
- * 2. ADB rows match an SDK run one-to-one by identity where it is known: the cold process token, or the unique SDK
- *    launch inside an `am start -W` command window (the AM row is stamped when the shell returns, so its own
- *    timing can trail a short launch).
- * 3. The rest are grouped with the remaining SDK runs by timing (`groupStartupLaunches`): adb rows that join an
- *    SDK launch are dropped, and each adb-only launch keeps its best row (`Displayed` over `am start`).
+ * Decides which ADB startup runs to write once the SDK has had every chance to report the same launches, so a
+ * recorded session holds exactly one row per launch and the SDK row whenever there is one. Uses only capture-time
+ * identity (`buildLaunchUnits`, `linkUnitsToSdk`), never the timing heuristics analysis applies to old files: a
+ * launch unit the SDK reported is dropped whole, and each other unit writes one row (`Displayed` over `am start`).
  */
 export function selectAdbStartupsToWrite(
   adbRuns: readonly AppStartupRun[],
   sdkRuns: readonly AppStartupRun[],
 ): AdbStartupSelection {
+  const units = buildLaunchUnits(adbRuns);
+  const linked = linkUnitsToSdk(units, sdkRuns);
   const suppressedIds = new Set<number>();
-  const { associatedAmToDisplayed, associatedFullyDrawnToDisplayed, effectiveById } =
-    resolveAdbAssociations(adbRuns);
-  let rows: AppStartupRun[] = [];
-  for (const run of adbRuns) {
-    if (associatedAmToDisplayed.has(run.id) || associatedFullyDrawnToDisplayed.has(run.id)) {
-      suppressedIds.add(run.id);
-    } else {
-      rows.push(effectiveById.get(run.id) ?? run);
-    }
-  }
-  rows = foldUntimedAmRows(rows, suppressedIds);
-
-  const linkedSdkIds = new Set<number>();
-  const linkSdk = (row: AppStartupRun, candidates: readonly AppStartupRun[]): boolean => {
-    const free = candidates.filter((sdk) => !linkedSdkIds.has(sdk.id));
-    if (free.length !== 1 || candidates.length !== 1) return false;
-    linkedSdkIds.add(free[0]!.id);
-    suppressedIds.add(row.id);
-    return true;
-  };
-  rows = rows.filter((row) => {
-    const token = coldToken(row);
-    if (
-      token !== null &&
-      linkSdk(
-        row,
-        sdkRuns.filter((sdk) => coldToken(sdk) === token),
-      )
-    )
-      return false;
-    if (isAmRow(row)) {
-      const window = amCommandWindow(row);
-      if (
-        linkSdk(
-          row,
-          sdkRuns.filter((sdk) => liesWithin(window, sdk)),
-        )
-      )
-        return false;
-    }
-    return true;
-  });
-
-  const unlinkedSdk = sdkRuns.filter((sdk) => !linkedSdkIds.has(sdk.id));
-  const observations = [
-    ...rows.map((run) => ({ ...startupObservationOf(run), run })),
-    ...unlinkedSdk.map((run) => ({ ...startupObservationOf(run), run })),
-  ];
   const toWrite: AppStartupRun[] = [];
-  for (const launch of groupStartupLaunches(observations)) {
-    const adbMembers = launch.map((member) => member.run).filter((run) => run.source !== 'sdk');
-    if (adbMembers.length === 0) continue;
-    const reportedBySdk = launch.some((member) => member.run.source === 'sdk');
-    const best = reportedBySdk ? null : [...adbMembers].sort(compareRuns)[0]!;
-    for (const run of adbMembers) {
-      if (run === best) toWrite.push(run);
-      else suppressedIds.add(run.id);
+  for (const unit of units) {
+    for (const row of unit.rows) {
+      if (linked.has(unit) || row.id !== unit.representative.id) suppressedIds.add(row.id);
     }
+    if (!linked.has(unit)) toWrite.push(unit.representative);
   }
   toWrite.sort((a, b) => a.ts - b.ts || a.id - b.id);
   return { toWrite, suppressedIds };
