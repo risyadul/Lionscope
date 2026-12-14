@@ -609,3 +609,44 @@ describe('Reports overview data mapping and empty states', () => {
     expect(forcedSlow[3]?.tone).toBe('slow');
   });
 });
+
+describe('App start tile sparkline uses one source', () => {
+  function coldLaunch(atMs: number, source: 'sdk' | 'adb', ttidMs: number): RecordedStartupRecord {
+    return { type: 'startup', atMs, launchType: 'cold', ttidMs, ttfdMs: null, source, phases: [] };
+  }
+
+  it('plots only the launches of the source the tile median uses', () => {
+    const analysis = analyzeRecordedSession(
+      makeSession({
+        startups: [
+          coldLaunch(0, 'sdk', 1_000),
+          coldLaunch(30_000, 'sdk', 1_100),
+          coldLaunch(60_000, 'adb', 4_000),
+        ],
+      }),
+    );
+    const startupTile = buildOverviewStatTiles(analysis, null, null)[1]!;
+    expect(startupTile.sparkline.map((bar) => bar.value)).toEqual([1_000, 1_100]);
+  });
+
+  it('shows no before/after bars when the two sessions measured app start with different sources', () => {
+    const prevHeader = makeHeader({
+      id: 'ses_prev_sdk',
+      startedAt: 1_765_690_000_000,
+      endedAt: 1_765_690_540_000,
+    });
+    const prevSession = makeSession({
+      header: prevHeader,
+      startups: [0, 30_000, 60_000].map((atMs) => coldLaunch(atMs, 'sdk', 1_000)),
+    });
+    const currSession = makeSession({
+      startups: [0, 30_000, 60_000].map((atMs) => coldLaunch(atMs, 'adb', 1_400)),
+    });
+    const analysis = analyzeRecordedSession(currSession);
+    const comparison = compareRecordedSessions(prevSession, currSession);
+    expect(comparison.comparability.comparable).toBe(true);
+    const startupTile = buildOverviewStatTiles(analysis, comparison, makeListItem(prevHeader))[1]!;
+    expect(startupTile.sparkline.map((bar) => bar.value)).toEqual([1_400, 1_400, 1_400]);
+    expect(startupTile.sparkline.some((bar) => bar.label?.startsWith('Before'))).toBe(false);
+  });
+});
