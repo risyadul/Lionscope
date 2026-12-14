@@ -168,4 +168,21 @@ describe('Reports Compare view', () => {
     );
     expect(new URLSearchParams(window.location.search).get('before')).not.toBe(BEFORE_ID);
   });
+
+  it('renders the plain reason when app start was measured by the SDK in one session and adb in the other', async () => {
+    const [after, before] = buildComparableTrio();
+    fakeApi({
+      recordings: [
+        { ...after!, startups: after!.startups.map((s) => ({ ...s, source: 'adb' as const })) },
+        before!,
+      ],
+    });
+    openCompare(`&before=${BEFORE_ID}&after=${AFTER_ID}`);
+    const tiles = await screen.findByRole('group', { name: 'Comparison highlights' });
+    const startupTile = within(tiles).getByText('App start (cold)').closest('.r-stat-tile')!;
+    expect(startupTile.textContent).toContain('Not comparable');
+    expect(startupTile.textContent).toContain(
+      'Different measurement source: app start was measured by the Lionscope SDK in the before session and by adb in the after session.',
+    );
+  });
 });
