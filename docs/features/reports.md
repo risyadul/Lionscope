@@ -86,7 +86,8 @@ Lionscope filters what it writes. It never writes:
 - HTTP headers or bodies, even when the Network bodies permission is on;
 - logcat text, Storage values, or crash and ANR stack traces (crashes and ANRs keep only their time and screen).
 
-Labels (span and visit names, screen names, library and method names) are filtered as they are written:
+Every label (span and visit names, database span labels, screen names, library and method names) is filtered as
+it is written, and again on import:
 
 - A URL in a label keeps its host and a path template: path segments that look like identifiers (numbers, UUIDs,
   long hex strings, emails, tokens) become `{id}`, while other segments, such as a user name, stay. Its query
@@ -94,12 +95,12 @@ Labels (span and visit names, screen names, library and method names) are filter
 - Values of sensitive-looking `name=value` pairs (`password=`, `token=`, `api_key=` and similar) and `Bearer …`,
   `Basic …` or `Token …` credentials become `‹redacted›`.
 - With the Storage read permission off, database span labels and anything shaped like SQL read
-  `[hidden: storage read disabled]`. With it on, database queries are kept as they ran, apart from the masked
-  values above.
+  `[hidden: storage read disabled]`. With it on, database labels are kept, with the URL and credential filters
+  above applied to them like to any other label.
 
 The session's own text gets a lighter filter. The title, app version name, SDK version and device model only have
 sensitive `name=value` values and credentials masked: a URL in them keeps its path, its other query values and its
-fragment. A title you type with **Rename** is stored exactly as you typed it.
+fragment. A title you type with **Rename** is stored without that filter: only spaces at its ends are trimmed.
 
 What is kept on purpose: screen, Activity and Fragment class names, method and library names behind Show details,
 the hosts and path templates the app called, and the timings themselves. Before you share an export, open it and
@@ -183,10 +184,11 @@ For each screen both sessions opened, Compare takes the change in median time to
 holding exactly what is on disk, filtered as described in [Privacy and redaction](#privacy-and-redaction). Use it to
 keep a baseline outside the store or to share a session, after checking what it contains.
 
-**Import** (in Sessions) adds a session from such a file, up to 8 MiB. Lionscope checks it before storing anything:
-an empty file, a file that is not JSON, a file in the wrong shape or one over the size limit is refused with the
-reason in plain words. An accepted file goes through the same filters as a recording again (so an edited file
-cannot bring back a query string in a label, for example, but text those filters keep stays as it is in the file),
+**Import** (in Sessions) adds a session from such a file. Two size limits apply: the file you upload may be at
+most 8 MiB, and so may the session's `.jsonl` as stored under its new id after filtering (filtering can make labels
+longer or shorter). Lionscope checks it before storing anything: an empty file, a file that is not JSON, a file in
+the wrong shape or one over either limit is refused with the An accepted file goes through the same filters as a recording again (so an edited file cannot bring back a query
+string in a label, for example, but text those filters keep stays as it is in the file),
 gets a new id, and is marked Interrupted if it was still recording. It counts towards the store
 limits like any other session: to make room, the import removes the oldest sessions that are not kept, and when only
 kept sessions are left it is refused until you unkeep or delete one.

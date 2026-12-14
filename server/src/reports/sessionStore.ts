@@ -488,10 +488,11 @@ export class RecordedSessionStore {
 
   /**
    * Parses, validates (R1), re-redacts and serializes an imported single-JSON `RecordedSessionV1` (normalizing
-   * `status: 'recording'` to `'interrupted'`) before taking the shared store queue, so the queue recorder drains share
-   * is held only for the store work and refusals need no queue turn (the parsing itself still runs on the server's
-   * one thread). Queued: a fresh server id, the exact size check under it, the store quota (evicting the oldest unkept
-   * non-recording sessions only), and the atomic writes.
+   * `status: 'recording'` to `'interrupted'`) before taking the shared store queue: refusals found there (invalid
+   * JSON or shape, the raw upload over the size cap, or a JSONL over it even under the shortest id) need no queue
+   * turn, and the parsing work does not hold the queue that recorder drains share (it still runs on the server's one
+   * thread). Queued: the store scan, a fresh server id, the exact size check under it, the store quota (evicting the
+   * oldest unkept non-recording sessions only), and the atomic writes.
    */
   async importSession(rawJson: string): Promise<ImportedRecordedSession> {
     const prepared = this.prepareImport(rawJson);
