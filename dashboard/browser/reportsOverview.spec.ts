@@ -17,6 +17,7 @@ import {
   type RecordedBucketRecord,
   type RecordedSessionHeader,
   type RecordedSessionV1,
+  type RecordedStartupRecord,
   type RecordedVisitRecord,
 } from '@lionscope/protocol/reports';
 import {
@@ -112,6 +113,19 @@ function makeVisit(
   };
 }
 
+/** Three separate cold launches: Compare needs 3 per side before it calls an app start change. */
+function coldLaunches(ttidMs: number, ttfdMs: number, processInitMs: number): RecordedStartupRecord[] {
+  return [0, 60_000, 120_000].map((atMs) => ({
+    type: 'startup',
+    atMs,
+    launchType: 'cold',
+    ttidMs,
+    ttfdMs,
+    source: 'sdk',
+    phases: [{ kind: 'process_init', startMs: 0, durationMs: processInitMs }],
+  }));
+}
+
 function buildFixtures() {
   const prevHeader = makeHeader({
     id: 'ses_field_prev',
@@ -141,17 +155,7 @@ function buildFixtures() {
       makeVisit(8, RECEIPT_KEY, 330_000, 830),
       makeVisit(9, RECEIPT_KEY, 530_000, 790),
     ],
-    startups: [
-      {
-        type: 'startup',
-        atMs: 0,
-        launchType: 'cold',
-        ttidMs: 4_700,
-        ttfdMs: 5_100,
-        source: 'sdk',
-        phases: [{ kind: 'process_init', startMs: 0, durationMs: 360 }],
-      },
-    ],
+    startups: coldLaunches(4_700, 5_100, 360),
     buckets: [],
     details: [],
     crashes: [],
@@ -255,17 +259,7 @@ function buildFixtures() {
   const currSession: RecordedSessionV1 = {
     header: currHeader,
     visits: currVisits,
-    startups: [
-      {
-        type: 'startup',
-        atMs: 0,
-        launchType: 'cold',
-        ttidMs: 5_350,
-        ttfdMs: 5_900,
-        source: 'sdk',
-        phases: [{ kind: 'process_init', startMs: 0, durationMs: 420 }],
-      },
-    ],
+    startups: coldLaunches(5_350, 5_900, 420),
     buckets: currBuckets,
     details: [],
     crashes: [],
