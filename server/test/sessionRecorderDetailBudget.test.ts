@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -78,6 +78,10 @@ async function recordLongSession(dir: string) {
   await h.recorder.stopRecording();
   return { h, firstVisitIds, typicalVisitIds, slowVisitId };
 }
+
+const FIXTURE_7F437D9 = path.join(import.meta.dirname, 'fixtures', 'reports-detail-slots-7f437d9');
+// Ids in the fixture recorded by 7f437d9 with `recordSlotReplacementSession`.
+const FIXTURE_IDS = { id: 'ses_mj44k740_98a9d36e', x: 1, z: 2, y: 3, w: 4 };
 
 describe('SessionRecorder detail budget', () => {
   it('keeps the late slowest visit detail in a long many-screen session within the default budget', async () => {
@@ -169,6 +173,35 @@ describe('SessionRecorder detail budget', () => {
     const marker = session.truncations.find((t) => t.reason === 'max_detail_bytes');
     expect(marker).toMatchObject({ limit: maxDetailBytes, limitKind: 'bytes' });
     expect(session.visits).toHaveLength(SCREENS);
+  });
+
+  it('reads, analyzes and round-trips a 7f437d9 recording with duplicate slot lines', async () => {
+    const dir = await makeTempDir();
+    await copyFile(`${FIXTURE_7F437D9}.jsonl`, path.join(dir, `${FIXTURE_IDS.id}.jsonl`));
+    await copyFile(`${FIXTURE_7F437D9}.meta.json`, path.join(dir, `${FIXTURE_IDS.id}.meta.json`));
+    const raw = await readFile(path.join(dir, `${FIXTURE_IDS.id}.jsonl`), 'utf8');
+    const rawLines = detailLines(raw);
+    // The fixture really has the old shape: the same payload under both slots.
+    expect(rawLines.length).toBeGreaterThan(new Set(rawLines.map(({ record }) => payloadKey(record))).size);
+    expect(rawLines.some(({ record }) => isDetailSlotAlias(record))).toBe(false);
+
+    const store = new RecordedSessionStore({ dir });
+    const { session } = await store.read(FIXTURE_IDS.id);
+    expect(refsOf(session, 'Screen0')).toEqual({ slowest: FIXTURE_IDS.z, median: FIXTURE_IDS.x });
+    expect(refsOf(session, 'Screen1')).toEqual({ slowest: FIXTURE_IDS.y, median: FIXTURE_IDS.w });
+    const median = await store.getVisitDetail(FIXTURE_IDS.id, FIXTURE_IDS.x);
+    expect(median.slots).toEqual(['median']);
+    expect(median.detail.methodStats?.rows[0]?.count).toBe(6);
+    const slowest = await store.getVisitDetail(FIXTURE_IDS.id, FIXTURE_IDS.z);
+    expect(slowest.slots).toEqual(['slowest']);
+    expect(slowest.detail.spans).toHaveLength(3);
+
+    await expectExportImportRoundTrip(store, FIXTURE_IDS.id, [
+      FIXTURE_IDS.x,
+      FIXTURE_IDS.z,
+      FIXTURE_IDS.y,
+      FIXTURE_IDS.w,
+    ]);
   });
 
   it('exports each payload once and imports it back with the same slots and details', async () => {
