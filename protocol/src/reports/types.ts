@@ -348,15 +348,82 @@ export function formatScreenKey(screen: Pick<ScreenRef, 'kind' | 'className' | '
 }
 
 /**
+ * True for a detail record that only assigns its visit to a slot. A visit's payload is written once; a second slot
+ * holding the same visit gets this empty record (no labels, libraries, spans or method stats) instead of a copy.
+ */
+export function isDetailSlotAlias(detail: RecordedDetailRecord): boolean {
+  return (
+    detail.spans.length === 0 &&
+    detail.labels.length === 0 &&
+    detail.libraries.length === 0 &&
+    detail.methodStats === null &&
+    !detail.spansTruncated
+  );
+}
+
+/** Builds the slot alias record for `detail`'s visit (see `isDetailSlotAlias`). */
+export function createDetailSlotAlias(
+  detail: RecordedDetailRecord,
+  slot: DetailVisitSlot,
+): RecordedDetailRecord {
+  return {
+    type: 'detail',
+    visitId: detail.visitId,
+    screenKey: detail.screenKey,
+    slot,
+    labels: [],
+    libraries: [],
+    spans: [],
+    spansTruncated: false,
+    methodStats: null,
+  };
+}
+
+/** True when two detail records carry the same payload for the same visit, whatever their slots. */
+export function sameDetailPayload(a: RecordedDetailRecord, b: RecordedDetailRecord): boolean {
+  return JSON.stringify({ ...a, slot: b.slot }) === JSON.stringify(b);
+}
+
+function detailVisitKey(detail: RecordedDetailRecord): string {
+  return `${detail.screenKey}\0${detail.visitId}`;
+}
+
+/**
  * Resolves append-only `detail` records so the last record wins for each `(screenKey, slot)` pair.
- * Returns at most `MAX_DETAIL_VISITS_PER_SCREEN` active detail records per screen.
+ * Returns at most `MAX_DETAIL_VISITS_PER_SCREEN` active detail records per screen. A winning slot alias takes the
+ * latest payload recorded for its visit, so every returned record carries its visit's payload.
  */
 export function resolveLatestDetails(details: readonly RecordedDetailRecord[]): RecordedDetailRecord[] {
   const latest = new Map<string, RecordedDetailRecord>();
+  const latestPayload = new Map<string, RecordedDetailRecord>();
   for (const detail of details) {
     latest.set(`${detail.screenKey}\0${detail.slot}`, detail);
+    if (!isDetailSlotAlias(detail)) latestPayload.set(detailVisitKey(detail), detail);
   }
-  return [...latest.values()];
+  return [...latest.values()].map((detail) => {
+    if (!isDetailSlotAlias(detail)) return detail;
+    const payload = latestPayload.get(detailVisitKey(detail));
+    return payload ? { ...payload, slot: detail.slot } : detail;
+  });
+}
+
+/**
+ * `resolveLatestDetails` for writing a session out: a `median` record that repeats its visit's `slowest` payload is
+ * written as a slot alias, so each payload is stored once and readers that prefer `slowest` still find it.
+ */
+export function compactLatestDetails(details: readonly RecordedDetailRecord[]): RecordedDetailRecord[] {
+  const resolved = resolveLatestDetails(details);
+  const slowestByVisit = new Map<string, RecordedDetailRecord>();
+  for (const detail of resolved) {
+    if (detail.slot === 'slowest' && !isDetailSlotAlias(detail)) {
+      slowestByVisit.set(detailVisitKey(detail), detail);
+    }
+  }
+  return resolved.map((detail) => {
+    if (detail.slot !== 'median' || isDetailSlotAlias(detail)) return detail;
+    const slowest = slowestByVisit.get(detailVisitKey(detail));
+    return slowest && sameDetailPayload(slowest, detail) ? createDetailSlotAlias(detail, 'median') : detail;
+  });
 }
 
 const utf8 = new TextEncoder();

@@ -2,11 +2,14 @@ import { performance } from 'node:perf_hooks';
 import type { AppStartupRun, ScreenRef } from '@lionscope/protocol';
 import {
   MAX_SESSION_TRUNCATION_MARKERS,
+  createDetailSlotAlias,
   createTruncationMarker,
+  sameDetailPayload,
   type CreateTruncationMarkerOptions,
   type DetailVisitSlot,
   type RecordedAnrRecord,
   type RecordedCrashRecord,
+  type RecordedDetailRecord,
   type RecordedSessionHeader,
   type RecordedSessionRecord,
   type TruncationReason,
@@ -369,44 +372,40 @@ export class SessionProcessor {
     const slotsToWrite = selectDetailSlotsForVisit(tracker, visit.id, scoreMs);
     if (slotsToWrite.length === 0) return;
 
-    let trackedEntry = recording.latestDetailByVisitId.get(visit.id);
-    if (!trackedEntry) {
-      trackedEntry = {
+    // The payload is written once; another slot this visit fills gets a small alias that readers resolve to it.
+    const built = buildDetailRecord(
+      visit,
+      screenKey,
+      slotsToWrite[0]!,
+      visitSpans,
+      methodStats,
+      storageReadAllowed,
+      recording.header.app.packageName,
+    );
+    if (this.appendRecord(recording, built.detail, atMs)) {
+      recording.latestDetailByVisitId.set(visit.id, {
         screenKey,
         visit,
         readyCutoffMs: readyMs,
         builtWithStorageRead: storageReadAllowed,
-        details: {},
-      };
-      recording.latestDetailByVisitId.set(visit.id, trackedEntry);
-    }
-
-    for (const slot of slotsToWrite) {
-      const built = buildDetailRecord(
-        visit,
-        screenKey,
-        slot,
-        visitSpans,
-        methodStats,
-        storageReadAllowed,
-        recording.header.app.packageName,
-      );
-      if (this.appendRecord(recording, built.detail, atMs)) {
-        trackedEntry.details[slot] = built.detail;
-        if (built.spansDropped > 0) {
-          this.emitTruncationOnce(recording, 'max_detail_spans', atMs, {
-            dropped: built.spansDropped,
-            screenKey,
-            visitId: visit.id,
-          });
-        }
-        if (built.methodStatsDropped > 0) {
-          this.emitTruncationOnce(recording, 'max_detail_method_stats', atMs, {
-            dropped: built.methodStatsDropped,
-            screenKey,
-            visitId: visit.id,
-          });
-        }
+        detail: built.detail,
+      });
+      if (built.spansDropped > 0) {
+        this.emitTruncationOnce(recording, 'max_detail_spans', atMs, {
+          dropped: built.spansDropped,
+          screenKey,
+          visitId: visit.id,
+        });
+      }
+      if (built.methodStatsDropped > 0) {
+        this.emitTruncationOnce(recording, 'max_detail_method_stats', atMs, {
+          dropped: built.methodStatsDropped,
+          screenKey,
+          visitId: visit.id,
+        });
+      }
+      for (const slot of slotsToWrite.slice(1)) {
+        this.appendRecord(recording, createDetailSlotAlias(built.detail, slot), atMs);
       }
     }
 
@@ -434,34 +433,35 @@ export class SessionProcessor {
     const screenTracker = recording.detailTrackers.get(info.screenKey);
     if (!screenTracker) return;
 
-    const activeSlots: DetailVisitSlot[] = [];
-    if (screenTracker.slowest?.visitId === stats.visitId) activeSlots.push('slowest');
-    if (screenTracker.median?.visitId === stats.visitId) activeSlots.push('median');
-    if (activeSlots.length === 0) return;
+    // One payload line per change: an alias in the visit's other slot resolves to the latest payload.
+    let slot: DetailVisitSlot;
+    if (screenTracker.slowest?.visitId === stats.visitId) slot = 'slowest';
+    else if (screenTracker.median?.visitId === stats.visitId) slot = 'median';
+    else return;
 
     const storageReadAllowed = storageReadAtEvent && this.effectiveStorageRead(recording);
     const atMs = this.relativeMs(recording, stats.ts);
-
-    for (const slot of activeSlots) {
-      const existingDetail = info.details[slot];
-      if (!existingDetail) continue;
-      const updated = updateDetailWithMethodStats(
-        existingDetail,
-        stats,
-        storageReadAllowed,
-        recording.header.app.packageName,
-        info.builtWithStorageRead,
-      );
-      if (this.appendRecord(recording, updated.detail, atMs)) {
-        info.details[slot] = updated.detail;
-        info.builtWithStorageRead = info.builtWithStorageRead && storageReadAllowed;
-        if (updated.methodStatsDropped > 0) {
-          this.emitTruncationOnce(recording, 'max_detail_method_stats', atMs, {
-            dropped: updated.methodStatsDropped,
-            screenKey: info.screenKey,
-            visitId: stats.visitId,
-          });
-        }
+    const updated = updateDetailWithMethodStats(
+      info.detail,
+      stats,
+      storageReadAllowed,
+      recording.header.app.packageName,
+      info.builtWithStorageRead,
+    );
+    const record: RecordedDetailRecord = { ...updated.detail, slot };
+    if (sameDetailPayload(info.detail, record)) {
+      info.builtWithStorageRead = info.builtWithStorageRead && storageReadAllowed;
+      return;
+    }
+    if (this.appendRecord(recording, record, atMs)) {
+      info.detail = record;
+      info.builtWithStorageRead = info.builtWithStorageRead && storageReadAllowed;
+      if (updated.methodStatsDropped > 0) {
+        this.emitTruncationOnce(recording, 'max_detail_method_stats', atMs, {
+          dropped: updated.methodStatsDropped,
+          screenKey: info.screenKey,
+          visitId: stats.visitId,
+        });
       }
     }
   }

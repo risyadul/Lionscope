@@ -60,6 +60,9 @@ import {
   redactSpanName,
   redactUrlToTemplate,
   replaceDbLabelUrls,
+  compactLatestDetails,
+  createDetailSlotAlias,
+  isDetailSlotAlias,
   resolveLatestDetails,
   safeTruncate,
   sanitizeSingleLine,
@@ -563,6 +566,47 @@ describe('bounds enforcement and truncation markers', () => {
     });
     expect(parseRecordedSessionObject(overLimit).ok).toBe(false);
     expect(parseRecordedSessionJsonl(serializeRecordedSessionJsonl(overLimit)).ok).toBe(false);
+  });
+
+  it('resolves a slot alias to the latest payload of its visit and writes each payload once on export', () => {
+    const screenKey = 'activity:com.example.shop.CatalogActivity:Catalog';
+    const first = makeDetail(1, 'slowest', screenKey);
+    const alias = createDetailSlotAlias(first, 'median');
+    const updated = makeDetail(1, 'slowest', screenKey, {
+      methodStats: { truncated: false, rows: [{ libIdx: 0, count: 2, totalMs: 4, maxMs: 3 }] },
+    });
+    const takesSlowest = makeDetail(3, 'slowest', screenKey);
+    expect(isDetailSlotAlias(alias)).toBe(true);
+    expect(isDetailSlotAlias(first)).toBe(false);
+
+    // Visit 1 filled both slots, got an update, then lost `slowest`: its alias still resolves to the update.
+    const appended = [first, alias, updated, takesSlowest];
+    const resolved = resolveLatestDetails(appended);
+    expect(resolved).toEqual([takesSlowest, { ...updated, slot: 'median' }]);
+    // An alias with no payload line for its visit stays as it is.
+    expect(resolveLatestDetails([alias])).toEqual([alias]);
+
+    const session = makeMinimalSession({
+      visits: [makeVisit(1, screenKey), makeVisit(3, screenKey)],
+      details: appended,
+    });
+    const parsed = parseRecordedSessionJsonl(
+      [JSON.stringify(session.header), ...session.visits.map((v) => JSON.stringify(v))]
+        .concat(appended.map((d) => JSON.stringify(d)))
+        .join('\n') + '\n',
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.details).toEqual(resolved);
+    const reparsed = parseRecordedSessionJsonl(serializeRecordedSessionJsonl(parsed.value));
+    expect(reparsed.ok && reparsed.value.details).toEqual(resolved);
+
+    // A median repeating its visit's slowest payload is written as an alias; a different payload is kept.
+    const both = [first, { ...first, slot: 'median' as const }];
+    expect(compactLatestDetails(both)).toEqual([first, createDetailSlotAlias(first, 'median')]);
+    expect(resolveLatestDetails(compactLatestDetails(both))).toEqual(resolveLatestDetails(both));
+    const differing = [first, { ...updated, slot: 'median' as const }];
+    expect(compactLatestDetails(differing)).toEqual(differing);
   });
 
   it('supports append-only detail replacement (last wins per screen+slot), resolves live details on parse/export, and rejects unknown slots', () => {

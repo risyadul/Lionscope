@@ -136,7 +136,8 @@ until the first SDK report.
     screen.
   - `detail`: compact spans and method stats for a **bounded set of visits**: the slowest visit of each screen
     and one near its median (replaced as better candidates arrive). Feeds the flame graph and span table behind
-    Show details.
+    Show details. A visit's payload is written once: when it holds both slots, the second gets an empty alias
+    record that readers resolve to the visit's latest payload, so copies do not use the detail budget.
   - `crash` / `anr`: time and screen only, no stack text.
 - **Privacy** (ported from #141): no logcat text, no HTTP headers or bodies, URLs redacted to host + path
   template before truncation, DB labels masked when Storage read is off, no stack text outside `detail` method

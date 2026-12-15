@@ -78,7 +78,7 @@ answers only on the loopback address, like the rest of Lionscope ([Security mode
 
 One session holds at most 10,000 visits, 2 hours of 10-second buckets, 100 screens and 2 detail visits per screen,
 and its `.jsonl` file at most 8 MiB, of which detail visits may use 4 MiB (the small `.meta.json` sidecar is
-separate). When a session reaches a bound it stops adding that kind of record and says so in the file: Compare
+separate). A visit that is both the slowest and the near-median one has its details written once. When a session reaches a bound it stops adding that kind of record and says so in the file: Compare
 notes that the pair hit a bound, so a cut-short session is never compared silently.
 
 The store holds at most **30 sessions or 256 MiB**. When a new session needs room, the oldest sessions that are not

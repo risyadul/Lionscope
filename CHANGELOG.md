@@ -23,7 +23,7 @@ All notable changes to Lionscope are documented here. The format is based on
     the recorder.
   - **Bounds and privacy** (`#149`, `#151`): `RecordedSessionV1` types, bounds and a dependency-free validator in
     `@lionscope/protocol/reports`. Per session `10,000` visits, `720` buckets, `100` screens, 2 detail visits per
-    screen and `8 MiB` (`4 MiB` for details), with truncation markers when a bound is hit; the store keeps `30`
+    screen and `8 MiB` (`4 MiB` for details, each visit's details written once), with truncation markers when a bound is hit; the store keeps `30`
     sessions / `256 MiB`, removes the oldest unkept sessions first, never removes kept ones, and stops recording
     with a visible notice when only kept sessions are left. No HTTP headers or bodies, logcat text, Storage values
     or stack text are written; URLs in labels (including library names) become `host/path/{id}` templates, while

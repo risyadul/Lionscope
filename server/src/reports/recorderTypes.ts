@@ -2,7 +2,6 @@ import path from 'node:path';
 import type { FileHandle } from 'node:fs/promises';
 import type { AppStartupRun, Permissions, ScreenRef } from '@lionscope/protocol';
 import type {
-  DetailVisitSlot,
   RecordedDetailRecord,
   RecordedSessionHeader,
   TruncationReason,
@@ -123,7 +122,8 @@ export interface TrackedDetailVisit {
   visit: ScreenVisitRecord;
   readyCutoffMs: number | null;
   builtWithStorageRead: boolean;
-  details: Partial<Record<DetailVisitSlot, RecordedDetailRecord>>;
+  /** The latest payload line written for this visit (its `slot` is the slot it was written under). */
+  detail: RecordedDetailRecord;
 }
 
 export interface ActiveRecording extends DiskSessionTarget {

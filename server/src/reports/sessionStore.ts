@@ -21,6 +21,7 @@ import {
   MAX_SESSION_BYTES,
   MAX_STORED_SESSIONS,
   MAX_STORE_BYTES,
+  compactLatestDetails,
   isValidRecordedSessionId,
   parseRecordedSessionHeader,
   parseRecordedSessionJson,
@@ -445,10 +446,13 @@ export class RecordedSessionStore {
     });
   }
 
-  /** Exports one validated session as a single JSON `RecordedSessionV1` string (safe for active sessions). */
+  /**
+   * Exports one validated session as a single JSON `RecordedSessionV1` string (safe for active sessions), storing each
+   * detail payload once (`compactLatestDetails`).
+   */
   async exportSession(id: string): Promise<ExportedRecordedSession> {
     const { session } = await this.read(id);
-    const rawJson = JSON.stringify(session);
+    const rawJson = JSON.stringify({ ...session, details: compactLatestDetails(session.details) });
     const sizeBytes = Buffer.byteLength(rawJson, 'utf8');
     if (sizeBytes > this.maxSessionBytes) {
       throw new SessionStoreError(
