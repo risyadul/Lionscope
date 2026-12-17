@@ -148,7 +148,9 @@ export interface PreparedDetailSpan {
   readonly id: number;
   readonly parent: number | null;
   readonly kind: SpanKind;
+  readonly nameIdx: number;
   readonly name: string;
+  readonly libIdx: number;
   readonly library: string;
   readonly thread: SpanThread;
   readonly startOffsetMs: number;
@@ -193,7 +195,9 @@ export function prepareDetailSpans(
       id: raw.id,
       parent: raw.parent,
       kind: raw.kind,
+      nameIdx: raw.nameIdx,
       name: detail.labels[raw.nameIdx] ?? '',
+      libIdx: raw.libIdx,
       library: detail.libraries[raw.libIdx] ?? 'unknown',
       thread: raw.thread,
       startOffsetMs,

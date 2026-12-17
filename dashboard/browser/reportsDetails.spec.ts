@@ -327,11 +327,15 @@ test('Show details supports ARIA tree keyboard walk, filters, zoom, visit switch
   await page.getByRole('option', { name: /^Slowest visit/ }).click();
   await expect(tree.getByRole('treeitem', { name: /^GET \/v1\/orders, 1\.52 s/ })).toBeVisible();
 
-  // Open Time per function, mark steps, verify first marked step is in view, then Clear.
+  // Open Time per function, verify methodStats sub-threshold row, mark ItemAdapter.bind steps, then Clear.
   const functionsToggle = page.getByRole('button', { name: /^Time per function/ });
   await expect(functionsToggle).toHaveAttribute('aria-expanded', 'false');
   await functionsToggle.click();
+  await expect(page.getByText('CountryJsonAdapter.fromJson')).toBeVisible();
+  await expect(page.getByText('0 of 90 calls recorded as steps')).toBeVisible();
+  await expect(page.getByText('4 of 12 calls recorded as steps')).toBeVisible();
   await page.getByRole('button', { name: 'ItemAdapter.bind' }).click();
+  await expect(page.getByText(/4 of 12 calls recorded as steps, 42 ms total \(inclusive\)/)).toBeVisible();
   const marked = page.getByRole('treeitem', { name: /, marked$/ });
   await expect(marked).toHaveCount(4);
   const firstMarkedInView = await marked.first().evaluate((el) => {
@@ -383,10 +387,11 @@ test('Show details virtualises the 1,500-step limit cleanly and keeps Time per f
   await page.keyboard.press('Home');
   await search.fill('');
 
-  // Time per function on 1,500 steps: CountryJsonAdapter.fromJson (90 calls, 0.14 s own time) marks & scrolls into view.
+  // Time per function on 1,500 steps with missing methodStats falls back honestly to spans and marks steps.
   await page.getByRole('button', { name: /^Time per function/ }).click();
+  await expect(page.getByText(/Method statistics were not recorded for this visit/)).toBeVisible();
   await page.getByRole('button', { name: 'CountryJsonAdapter.fromJson' }).click();
-  await expect(page.getByText(/90 calls, 0\.14 s of its own time/)).toBeVisible();
+  await expect(page.getByText(/90 recorded steps, 0\.14 s of their own time/)).toBeVisible();
   const marked = tree.getByRole('treeitem', { name: /, marked$/ });
   expect(await marked.count()).toBeGreaterThan(5);
   expect(await tree.locator('> [role="treeitem"]').count()).toBeLessThan(60);

@@ -247,11 +247,21 @@ function ordersDetail(
       'load avatar',
       'ItemAdapter.bind',
       'OrdersTracker.screenReady',
+      'CountryJsonAdapter.fromJson',
     ],
     libraries: ['app', 'okhttp3', 'androidx.room', 'coil'],
     spans: ordersSpans(apiMs, readyMs),
     spansTruncated: false,
-    methodStats: null,
+    methodStats: {
+      truncated: false,
+      calls: 104,
+      rows: [
+        { libIdx: 0, methodIdx: 0, count: 1, totalMs: 180, maxMs: 180 },
+        { libIdx: 0, methodIdx: 7, count: 90, totalMs: 126, maxMs: 1.6 },
+        { libIdx: 0, methodIdx: 6, count: 1, totalMs: 85, maxMs: 85 },
+        { libIdx: 0, methodIdx: 5, count: 12, totalMs: 42, maxMs: 7 },
+      ],
+    },
   };
 }
 

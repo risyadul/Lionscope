@@ -1,7 +1,11 @@
-import { formatMsPlain, type RecordedVisitRecord } from '@lionscope/protocol/reports';
+import {
+  formatMsPlain,
+  type RecordedDetailRecord,
+  type RecordedVisitRecord,
+} from '@lionscope/protocol/reports';
 import { Check, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { FunctionTime } from '../lib/functionTimes.ts';
+import { buildFunctionTimes, type FunctionTime } from '../lib/functionTimes.ts';
 import {
   formatThread,
   pluralize,
@@ -37,13 +41,15 @@ const LEGEND = [
 
 interface VisitWaterfallProps {
   visit: Pick<RecordedVisitRecord, 'timeToReadyMs' | 'timeToReadyConfidence'>;
+  detail: Pick<RecordedDetailRecord, 'labels' | 'libraries' | 'spansTruncated' | 'methodStats'>;
   spans: readonly PreparedDetailSpan[];
 }
 
 /** Multi-thread virtualised waterfall with filters, zoom, inline facts, and Time per function. */
-export function VisitWaterfall({ visit, spans }: VisitWaterfallProps) {
+export function VisitWaterfall({ visit, detail, spans }: VisitWaterfallProps) {
   const tree = useMemo(() => buildWaterfallTree(spans, visit), [spans, visit]);
   const threads = useMemo(() => listThreads(spans), [spans]);
+  const fnSummary = useMemo(() => buildFunctionTimes(detail, spans), [detail, spans]);
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => slowBranchKeys(tree));
   const [isAllOpen, setIsAllOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -197,7 +203,15 @@ export function VisitWaterfall({ visit, spans }: VisitWaterfallProps) {
         <p role="status" className="mb-2 flex flex-wrap items-center gap-x-3 text-xs">
           <span className="min-w-0">
             Marked: <span className="font-mono break-all text-ink-strong">{picked.name}</span>,{' '}
-            {pluralize(picked.spanIds.length, 'call')}, {formatMsPlain(picked.ownMs)} of its own time
+            {fnSummary.source === 'method_stats'
+              ? `${
+                  picked.spanIds.length !== picked.calls
+                    ? `${picked.spanIds.length} of ${pluralize(picked.calls, 'call')} recorded as steps`
+                    : pluralize(picked.calls, 'call')
+                }, ${formatMsPlain(picked.totalMs)} total (inclusive)${
+                  picked.ownMs !== null ? `, ${formatMsPlain(picked.ownMs)} own time in recorded steps` : ''
+                }`
+              : `${pluralize(picked.spanIds.length, 'recorded step')}, ${formatMsPlain(picked.ownMs)} of their own time`}
           </span>
           <button type="button" onClick={() => setPicked(null)} className="link touch-target">
             Clear
@@ -229,7 +243,7 @@ export function VisitWaterfall({ visit, spans }: VisitWaterfallProps) {
       <FunctionTimesTable
         isOpen={isFunctionsOpen}
         onOpenChange={setIsFunctionsOpen}
-        spans={spans}
+        summary={fnSummary}
         pickedKey={picked?.key ?? null}
         onPick={pickFunction}
       />

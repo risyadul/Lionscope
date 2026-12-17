@@ -189,21 +189,67 @@ describe('Reports Show details (ScreenDetails, VisitWaterfall, StepFacts, Functi
     expect(sortedItems[0]!.getAttribute('aria-label')).toMatch(/^GET \/v1\/orders, 1\.30 s/);
   });
 
-  it('opens Time per function, marks steps across collapsed groups, and clears marking', async () => {
+  it('opens Time per function backed by methodStats, marks joined steps, and clears marking', async () => {
     renderScreenDetails(buildDetailsSession());
     await screen.findByRole('tree');
 
     fireEvent.click(screen.getByRole('button', { name: /^Time per function/ }));
+    expect(screen.getByText('Total (inclusive)')).toBeTruthy();
+    expect(screen.getByText('Own (steps)')).toBeTruthy();
+    expect(screen.getByText('CountryJsonAdapter.fromJson')).toBeTruthy();
+    expect(screen.getByText('0 of 90 calls recorded as steps')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'CountryJsonAdapter.fromJson' })).toBeNull();
+
     const fnButton = await screen.findByRole('button', { name: 'ItemAdapter.bind' });
+    expect(screen.getByText('4 of 12 calls recorded as steps')).toBeTruthy();
     fireEvent.click(fnButton);
 
     expect(fnButton.getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByText(/4 calls, 24 ms of its own time/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        /4 of 12 calls recorded as steps, 42 ms total \(inclusive\), 24 ms own time in recorded steps/,
+      ),
+    ).toBeTruthy();
     const marked = within(screen.getByRole('tree')).getAllByRole('treeitem', { name: /, marked$/ });
     expect(marked).toHaveLength(4);
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(within(screen.getByRole('tree')).queryAllByRole('treeitem', { name: /, marked$/ })).toEqual([]);
+  });
+
+  it('shows honest notes for missing/truncated methodStats and exposes methodStats when zero spans exist', async () => {
+    renderScreenDetails(buildDetailsSession(), ORDERS_KEY, {
+      detailOverride: (detail) => ({ ...detail, methodStats: null }),
+    });
+    await screen.findByRole('tree');
+    fireEvent.click(screen.getByRole('button', { name: /^Time per function/ }));
+    expect(
+      screen.getByText(/Method statistics were not recorded for this visit, so only recorded steps/),
+    ).toBeTruthy();
+    expect(screen.getByText('Own time (steps)')).toBeTruthy();
+    cleanup();
+
+    renderScreenDetails(buildDetailsSession(), ORDERS_KEY, {
+      detailOverride: (detail) => ({
+        ...detail,
+        methodStats: { ...detail.methodStats!, truncated: true, untracked: 15 },
+      }),
+    });
+    await screen.findByRole('tree');
+    fireEvent.click(screen.getByRole('button', { name: /^Time per function/ }));
+    expect(screen.getByText(/Method statistics were truncated at 200 rows/)).toBeTruthy();
+    expect(screen.getByText(/15 untracked calls could not be recorded/)).toBeTruthy();
+    cleanup();
+
+    renderScreenDetails(buildDetailsSession(), ORDERS_KEY, {
+      detailOverride: (detail) => ({ ...detail, spans: [] }),
+    });
+    expect(
+      await screen.findByText(/Not available yet\. No steps were recorded for this visit\./),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Time per function/ }));
+    expect(screen.getByText('CountryJsonAdapter.fromJson')).toBeTruthy();
+    expect(screen.getByText('0 of 90 calls recorded as steps')).toBeTruthy();
   });
 
   it('switches between kept visits and renders capture notes', async () => {

@@ -1,5 +1,6 @@
 import {
   NOT_AVAILABLE_YET,
+  type RecordedDetailRecord,
   type ScreenAnalysis,
   type SessionReportAnalysis,
 } from '@lionscope/protocol/reports';
@@ -10,6 +11,7 @@ import {
   type ReportsVisitDetailResponse,
 } from '../lib/api.ts';
 import { cn } from '../lib/cn.ts';
+import { buildFunctionTimes } from '../lib/functionTimes.ts';
 import type { ResolvedReportsTheme } from '../lib/theme.ts';
 import {
   buildDetailNotes,
@@ -18,6 +20,7 @@ import {
   prepareDetailSpans,
 } from '../lib/visitDetailModel.ts';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../primitives/index.ts';
+import { FunctionTimesTable } from './FunctionTimesTable.tsx';
 import { VisitWaterfall } from './VisitWaterfall.tsx';
 import './screenDetails.css';
 
@@ -170,11 +173,16 @@ function VisitDetailBody({ data }: { data: ReportsVisitDetailResponse }) {
       </dl>
 
       {spans.length > 0 ? (
-        <VisitWaterfall visit={data.visit} spans={spans} />
+        <VisitWaterfall visit={data.visit} detail={data.detail} spans={spans} />
       ) : (
-        <p className="text-xs text-ink-muted" role="status">
-          {NOT_AVAILABLE_YET}. No steps were recorded for this visit.
-        </p>
+        <div className="space-y-3">
+          <p className="text-xs text-ink-muted" role="status">
+            {NOT_AVAILABLE_YET}. No steps were recorded for this visit.
+          </p>
+          {data.detail.methodStats !== null && data.detail.methodStats.rows.length > 0 && (
+            <ZeroSpansFunctionTimes detail={data.detail} />
+          )}
+        </div>
       )}
 
       {notes.length > 0 && (
@@ -185,5 +193,20 @@ function VisitDetailBody({ data }: { data: ReportsVisitDetailResponse }) {
         </ul>
       )}
     </div>
+  );
+}
+
+function ZeroSpansFunctionTimes({ detail }: { detail: RecordedDetailRecord }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const summary = useMemo(() => buildFunctionTimes(detail, []), [detail]);
+  return (
+    <FunctionTimesTable
+      isOpen={isOpen}
+      onOpenChange={setIsOpen}
+      summary={summary}
+      pickedKey={null}
+      onPick={() => undefined}
+      canMark={false}
+    />
   );
 }

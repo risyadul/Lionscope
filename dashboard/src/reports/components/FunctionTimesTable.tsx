@@ -1,8 +1,8 @@
 import { formatMsPlain } from '@lionscope/protocol/reports';
 import { ChevronDown } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { functionTimes, type FunctionTime } from '../lib/functionTimes.ts';
-import type { PreparedDetailSpan } from '../lib/visitDetailModel.ts';
+import { useState } from 'react';
+import type { FunctionTime, FunctionTimesSummary } from '../lib/functionTimes.ts';
+import { pluralize } from '../lib/visitDetailModel.ts';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../primitives/index.ts';
 
 const SHOWN_AT_FIRST = 10;
@@ -11,22 +11,34 @@ const NUMBER = 'py-1 pl-3 text-right whitespace-nowrap';
 interface FunctionTimesTableProps {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
-  spans: readonly PreparedDetailSpan[];
+  summary: FunctionTimesSummary;
   pickedKey: string | null;
   onPick: (picked: FunctionTime | null) => void;
+  canMark?: boolean;
 }
 
-/** Aggregated own time per function across all calls in one visit, collapsed by default under the waterfall. */
+/**
+ * Per-visit function timing breakdown, collapsed by default under the waterfall.
+ * Uses `detail.methodStats` for inclusive totals/call counts when recorded, joining to spans to mark steps.
+ */
 export function FunctionTimesTable({
   isOpen,
   onOpenChange,
-  spans,
+  summary,
   pickedKey,
   onPick,
+  canMark = true,
 }: FunctionTimesTableProps) {
-  const functions = useMemo(() => functionTimes(spans), [spans]);
+  const { source, rows, notes } = summary;
+  const isMethodStats = source === 'method_stats';
   const [isShowingAll, setIsShowingAll] = useState(false);
-  const shown = isShowingAll ? functions : functions.slice(0, SHOWN_AT_FIRST);
+  const shown = isShowingAll ? rows : rows.slice(0, SHOWN_AT_FIRST);
+
+  const subtitle = isMethodStats
+    ? canMark
+      ? 'All probed calls with inclusive total time (including steps inside). Pick one with recorded steps to mark it above.'
+      : 'All probed calls with inclusive total time (including steps inside). No recorded steps to mark.'
+    : 'Recorded steps only (own time, without steps inside). Pick one to mark it above.';
 
   return (
     <Collapsible open={isOpen} onOpenChange={onOpenChange} className="mt-3">
@@ -43,74 +55,123 @@ export function FunctionTimesTable({
           aria-hidden="true"
         />
         <span className="font-semibold whitespace-nowrap text-ink-strong">Time per function</span>
-        <span className="text-ink-muted max-sm:hidden">
-          All calls added up, without the steps inside them. Pick one to mark it above.
-        </span>
+        <span className="text-ink-muted max-sm:hidden">{subtitle}</span>
       </CollapsibleTrigger>
       <CollapsibleContent className="pt-1">
+        {notes.length > 0 && (
+          <ul className="mb-2 list-disc space-y-1 pl-5 text-xs leading-relaxed text-ink-muted">
+            {notes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        )}
         <table className="w-full table-fixed border-collapse text-xs">
           <thead className="text-ink-muted">
             <tr>
               <th scope="col" className="py-1.5 pl-2 text-left font-normal">
                 Function
               </th>
-              <th scope="col" className="w-[190px] py-1.5 pl-3 text-left font-normal max-md:hidden">
+              <th
+                scope="col"
+                className={`${isMethodStats ? 'w-36' : 'w-[180px]'} py-1.5 pl-3 text-left font-normal max-md:hidden`}
+              >
                 Library
               </th>
-              <th scope="col" className="w-12 py-1.5 pl-3 text-right font-normal sm:w-16">
-                Calls
+              <th scope="col" className="w-14 py-1.5 pl-3 text-right font-normal sm:w-16">
+                {isMethodStats ? 'Calls' : 'Steps'}
               </th>
-              <th scope="col" className="w-20 py-1.5 pl-3 text-right font-normal max-sm:pr-2 sm:w-28">
-                Own time
-              </th>
-              <th scope="col" className="w-28 py-1.5 pr-2 pl-3 text-right font-normal max-sm:hidden">
-                Longest call
+              {isMethodStats ? (
+                <>
+                  <th scope="col" className="w-24 py-1.5 pl-3 text-right font-normal max-md:pr-2 sm:w-28">
+                    Total (inclusive)
+                  </th>
+                  <th scope="col" className="w-24 py-1.5 pl-3 text-right font-normal max-md:hidden">
+                    Own (steps)
+                  </th>
+                </>
+              ) : (
+                <th scope="col" className="w-24 py-1.5 pl-3 text-right font-normal max-sm:pr-2 sm:w-32">
+                  Own time (steps)
+                </th>
+              )}
+              <th scope="col" className="w-24 py-1.5 pr-2 pl-3 text-right font-normal max-sm:hidden sm:w-28">
+                {isMethodStats ? 'Longest call' : 'Longest step'}
               </th>
             </tr>
           </thead>
           <tbody>
             {shown.map((fn) => {
-              const isPicked = fn.key === pickedKey;
+              const isMarkable = canMark && fn.spanIds.length > 0;
+              const isPicked = isMarkable && fn.key === pickedKey;
+              const stepCountNote =
+                isMethodStats && fn.spanIds.length !== fn.calls
+                  ? `${fn.spanIds.length} of ${pluralize(fn.calls, 'call')} recorded as steps`
+                  : null;
+              const detailNote = stepCountNote ?? (fn.isHiddenDb ? 'Storage read was off' : null);
+
               return (
                 <tr
                   key={fn.key}
-                  onClick={() => onPick(isPicked ? null : fn)}
-                  className={`cursor-pointer border-t border-divider ${isPicked ? 'bg-hover' : 'hover:bg-raised'}`}
+                  onClick={isMarkable ? () => onPick(isPicked ? null : fn) : undefined}
+                  className={`border-t border-divider ${
+                    isMarkable
+                      ? `cursor-pointer ${isPicked ? 'bg-hover' : 'hover:bg-raised'}`
+                      : 'cursor-default'
+                  }`}
                 >
                   <th scope="row" className="relative py-1 pl-2 text-left font-normal">
                     {isPicked && (
                       <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-link" />
                     )}
-                    <button
-                      type="button"
-                      aria-pressed={isPicked}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onPick(isPicked ? null : fn);
-                      }}
-                      className="touch-target text-left font-mono break-all text-ink-strong"
-                    >
-                      {fn.name}
-                    </button>
+                    {isMarkable ? (
+                      <button
+                        type="button"
+                        aria-pressed={isPicked}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onPick(isPicked ? null : fn);
+                        }}
+                        className="touch-target text-left font-mono break-all text-ink-strong"
+                      >
+                        {fn.name}
+                      </button>
+                    ) : (
+                      <span className="inline-block py-1 font-mono break-all text-ink-strong">{fn.name}</span>
+                    )}
+                    {detailNote && <div className="pb-0.5 text-xs text-ink-muted">{detailNote}</div>}
                   </th>
                   <td className="truncate py-1 pl-3 text-ink-muted max-md:hidden">{fn.library}</td>
-                  <td className={NUMBER}>{fn.spanIds.length}</td>
-                  <td className={`${NUMBER} font-semibold text-ink-strong max-sm:pr-2`}>
-                    {formatMsPlain(fn.ownMs)}
-                  </td>
+                  <td className={NUMBER}>{fn.calls}</td>
+                  {isMethodStats ? (
+                    <>
+                      <td className={`${NUMBER} font-semibold text-ink-strong max-md:pr-2`}>
+                        {formatMsPlain(fn.totalMs)}
+                      </td>
+                      <td
+                        className={`${NUMBER} max-md:hidden ${fn.ownMs !== null ? 'text-ink' : 'text-ink-muted'}`}
+                        aria-label={fn.ownMs === null ? 'No recorded steps' : undefined}
+                      >
+                        {fn.ownMs !== null ? formatMsPlain(fn.ownMs) : '—'}
+                      </td>
+                    </>
+                  ) : (
+                    <td className={`${NUMBER} font-semibold text-ink-strong max-sm:pr-2`}>
+                      {formatMsPlain(fn.ownMs)}
+                    </td>
+                  )}
                   <td className={`${NUMBER} pr-2 max-sm:hidden`}>{formatMsPlain(fn.longestMs)}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-        {functions.length > SHOWN_AT_FIRST && (
+        {rows.length > SHOWN_AT_FIRST && (
           <button
             type="button"
             onClick={() => setIsShowingAll((prev) => !prev)}
             className="link touch-target mt-1.5 text-xs"
           >
-            {isShowingAll ? `Show the top ${SHOWN_AT_FIRST}` : `Show all ${functions.length} functions`}
+            {isShowingAll ? `Show the top ${SHOWN_AT_FIRST}` : `Show all ${rows.length} functions`}
           </button>
         )}
       </CollapsibleContent>
