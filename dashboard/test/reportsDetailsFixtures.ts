@@ -91,7 +91,7 @@ function visit(
   };
 }
 
-function ordersSpans(apiMs: number): RecordedCompactSpan[] {
+function ordersSpans(apiMs: number, readyMs: number): RecordedCompactSpan[] {
   return [
     {
       id: 1,
@@ -102,7 +102,7 @@ function ordersSpans(apiMs: number): RecordedCompactSpan[] {
       thread: 'main',
       startOffsetMs: 0,
       durationMs: 180,
-      selfMs: 60,
+      selfMs: 66,
       attribution: 'causal',
       confidence: 'measured',
     },
@@ -116,6 +116,59 @@ function ordersSpans(apiMs: number): RecordedCompactSpan[] {
       startOffsetMs: 20,
       durationMs: 90,
       selfMs: 90,
+      attribution: 'causal',
+      confidence: 'measured',
+    },
+    // Four short sibling calls under OrdersActivity.onCreate (< 1% of readyMs) to exercise grouping and Time per function.
+    {
+      id: 10,
+      parent: 1,
+      kind: 'method',
+      nameIdx: 5,
+      libIdx: 0,
+      thread: 'main',
+      startOffsetMs: 120,
+      durationMs: 6,
+      selfMs: 6,
+      attribution: 'causal',
+      confidence: 'measured',
+    },
+    {
+      id: 11,
+      parent: 1,
+      kind: 'method',
+      nameIdx: 5,
+      libIdx: 0,
+      thread: 'main',
+      startOffsetMs: 130,
+      durationMs: 5,
+      selfMs: 5,
+      attribution: 'causal',
+      confidence: 'measured',
+    },
+    {
+      id: 12,
+      parent: 1,
+      kind: 'method',
+      nameIdx: 5,
+      libIdx: 0,
+      thread: 'main',
+      startOffsetMs: 140,
+      durationMs: 7,
+      selfMs: 7,
+      attribution: 'causal',
+      confidence: 'measured',
+    },
+    {
+      id: 13,
+      parent: 1,
+      kind: 'method',
+      nameIdx: 5,
+      libIdx: 0,
+      thread: 'main',
+      startOffsetMs: 150,
+      durationMs: 6,
+      selfMs: 6,
       attribution: 'causal',
       confidence: 'measured',
     },
@@ -138,7 +191,7 @@ function ordersSpans(apiMs: number): RecordedCompactSpan[] {
       kind: 'db',
       nameIdx: 3,
       libIdx: 2,
-      thread: 'main',
+      thread: DB_THREAD,
       startOffsetMs: 400,
       durationMs: 480,
       selfMs: 480,
@@ -159,10 +212,28 @@ function ordersSpans(apiMs: number): RecordedCompactSpan[] {
       confidence: 'measured',
       async: true,
     },
+    {
+      id: 6,
+      parent: null,
+      kind: 'method',
+      nameIdx: 6,
+      libIdx: 0,
+      thread: 'main',
+      startOffsetMs: readyMs + 40,
+      durationMs: 85,
+      selfMs: 85,
+      attribution: 'causal',
+      confidence: 'measured',
+    },
   ];
 }
 
-function ordersDetail(visitId: number, slot: 'median' | 'slowest', apiMs: number): RecordedDetailRecord {
+function ordersDetail(
+  visitId: number,
+  slot: 'median' | 'slowest',
+  apiMs: number,
+  readyMs: number,
+): RecordedDetailRecord {
   return {
     type: 'detail',
     visitId,
@@ -174,9 +245,11 @@ function ordersDetail(visitId: number, slot: 'median' | 'slowest', apiMs: number
       'GET /v1/orders',
       'OrderDao.recent()',
       'load avatar',
+      'ItemAdapter.bind',
+      'OrdersTracker.screenReady',
     ],
     libraries: ['app', 'okhttp3', 'androidx.room', 'coil'],
-    spans: ordersSpans(apiMs),
+    spans: ordersSpans(apiMs, readyMs),
     spansTruncated: false,
     methodStats: null,
   };
@@ -197,8 +270,8 @@ export function buildDetailsSession(overrides: Partial<RecordedSessionHeader> = 
     startups: [],
     buckets: [],
     details: [
-      ordersDetail(ORDERS_MEDIAN_VISIT, 'median', 1_300),
-      ordersDetail(ORDERS_SLOWEST_VISIT, 'slowest', 1_520),
+      ordersDetail(ORDERS_MEDIAN_VISIT, 'median', 1_300, 2_260),
+      ordersDetail(ORDERS_SLOWEST_VISIT, 'slowest', 1_520, 2_610),
     ],
     crashes: [],
     anrs: [],

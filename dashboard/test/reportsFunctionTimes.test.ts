@@ -28,13 +28,13 @@ describe('Reports Show details Time per function aggregation', () => {
       ownMs: 1_300,
       longestMs: 1_300,
     });
-    expect(rows.find((r) => r.name === 'OrderDao.recent()')).toEqual({
-      key: 'androidx.room\0OrderDao.recent()',
-      name: 'OrderDao.recent()',
-      library: 'androidx.room',
-      spanIds: [4],
-      ownMs: 480,
-      longestMs: 480,
+    expect(rows.find((r) => r.name === 'ItemAdapter.bind')).toEqual({
+      key: 'app\0ItemAdapter.bind',
+      name: 'ItemAdapter.bind',
+      library: 'app',
+      spanIds: [10, 11, 12, 13],
+      ownMs: 24,
+      longestMs: 7,
     });
   });
 
