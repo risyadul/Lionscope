@@ -303,14 +303,16 @@ export function buildScreensEdgeCasesSession(): RecordedSessionV1 {
 export const STRESS_SESSION_ID = 'ses_harbor_stress_60';
 export const STRESS_LONG_LABEL = 'ShipmentTrackingDetailBottomSheet';
 export const STRESS_LONG_LABEL_KEY = `activity:${SCREENS_PKG}.${STRESS_LONG_LABEL}Activity:${STRESS_LONG_LABEL}`;
+export const STRESS_ULTRA_LONG_LABEL = `EnterpriseFulfillment${'Segment'.repeat(29)}X`;
+export const STRESS_ULTRA_LONG_KEY = `activity:${SCREENS_PKG}.UltraLongLabelActivity:UltraLongLabel`;
 export const STRESS_MEDIUM_LABEL = 'PaymentMethodSelection';
 export const STRESS_MEDIUM_LABEL_KEY = `activity:${SCREENS_PKG}.${STRESS_MEDIUM_LABEL}Activity:${STRESS_MEDIUM_LABEL}`;
 export const STRESS_UNTIMED_KEY = `activity:${SCREENS_PKG}.UnreportedHelpCenterActivity:UnreportedHelpCenter`;
 export const STRESS_FORTY_VISITS_KEY = `activity:${SCREENS_PKG}.HighTrafficFeedActivity:HighTrafficFeed`;
 
 /**
- * 60-screen stress session with a 33-character unbroken slowest screen label, a 22-character label,
- * an untimed NoValue screen, and a 40-visit screen capped to 12 strip glyphs.
+ * 60-screen stress session with a 33-character unbroken slowest screen label, a 225-character unbroken
+ * label, a 22-character label, an untimed NoValue screen, and a 40-visit screen capped to 12 strip glyphs.
  */
 export function buildScreensStressSession(): RecordedSessionV1 {
   const visits: RecordedVisitRecord[] = [];
@@ -347,8 +349,16 @@ export function buildScreensStressSession(): RecordedSessionV1 {
     enterMs += 2_000;
   }
 
-  // 56 more screens -> 60 screens total
-  for (let i = 5; i <= 60; i++) {
+  // 5. 225-char unbroken label (verifies heading and table containment even at 1440 px)
+  visits.push(
+    visit(nextId++, STRESS_ULTRA_LONG_KEY, STRESS_ULTRA_LONG_LABEL, enterMs, 1_100, {
+      breakdown: { db: { waitingMs: 400, parallelMs: 0, confidence: 'measured' } },
+    }),
+  );
+  enterMs += 5_000;
+
+  // 55 more screens -> 60 screens total
+  for (let i = 6; i <= 60; i++) {
     const num = String(i).padStart(2, '0');
     const name = `Screen${num}`;
     const readyMs = 300 + (i % 10) * 70;

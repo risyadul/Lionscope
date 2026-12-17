@@ -389,7 +389,7 @@ export function describeEstimatedTimeToReady(
   if (screen.timeToReadyEvidence !== 'SUSPECTED') return null;
   const timed = screenVisitPoints(analysis, screen.screenKey).filter((point) => point.timeToReadyMs !== null);
   const estimatedCount = timed.filter((point) => point.evidence !== 'MEASURED').length;
-  if (timed.length === 0 || estimatedCount >= timed.length) {
+  if (timed.length === 0 || estimatedCount === 0 || estimatedCount >= timed.length) {
     return `~ marks an estimate. The app did not report when ${screen.label} was ready.`;
   }
   return `~ marks an estimate. ${estimatedCount} of ${timed.length} timed visits did not report when ${screen.label} was ready.`;

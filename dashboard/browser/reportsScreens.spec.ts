@@ -15,6 +15,8 @@ import {
   STRESS_LONG_LABEL,
   STRESS_MEDIUM_LABEL,
   STRESS_SESSION_ID,
+  STRESS_ULTRA_LONG_KEY,
+  STRESS_ULTRA_LONG_LABEL,
   buildScreensEdgeCasesSession,
   buildScreensSession,
   buildScreensStressSession,
@@ -90,6 +92,20 @@ async function assertNoHorizontalOverflow(page: Page) {
     return bad;
   });
   expect(clipped).toEqual([]);
+}
+
+async function assertSrOnlyContainedInTableRegion(page: Page) {
+  const containment = await page.evaluate(() => {
+    const region = document.querySelector('[aria-label="Screens and actions in this session"]');
+    if (!region) return { totalVisible: 0, escaped: 1 };
+    const visibleSrOnly = [...region.querySelectorAll<HTMLElement>('.sr-only')].filter(
+      (el) => el.offsetParent !== null,
+    );
+    const escaped = visibleSrOnly.filter((el) => !region.contains(el.offsetParent)).length;
+    return { totalVisible: visibleSrOnly.length, escaped };
+  });
+  expect(containment.totalVisible).toBeGreaterThan(0);
+  expect(containment.escaped).toBe(0);
 }
 
 async function assertMainContrast(page: Page, phase: string) {
@@ -206,7 +222,7 @@ test('Screens renders across 320, 390, 768, 1024, and 1440 px in light and dark 
 
 test('Screens renders R2/R12 data verbatim and supports search, sort, keyboard selection, and ?screen= reload', async ({
   page,
-}) => {
+}, info) => {
   const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
   const res = await page.goto(screensUrl());
   expect(res!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
@@ -275,6 +291,8 @@ test('Screens renders R2/R12 data verbatim and supports search, sort, keyboard s
   const isTouch = await page.evaluate(
     () => window.innerWidth <= 640 || window.matchMedia('(any-pointer: coarse)').matches,
   );
+  const expectsTouch = info.project.name.startsWith('phone') || info.project.name.includes('touch');
+  if (expectsTouch) expect(isTouch).toBe(true);
   if (isTouch) {
     expect((await box(page.getByRole('searchbox', { name: 'Find a screen' }))).height).toBeGreaterThanOrEqual(
       44,
@@ -406,6 +424,7 @@ test('Screens renders Sometimes slow, overlapping steps, timed-visit counts, est
 test('Screens renders 60 screens with long unbroken labels and untimed NoValue rows at 320 px without page overflow', async ({
   page,
 }, info) => {
+  test.setTimeout(60_000);
   await page.goto(screensUrl(undefined, STRESS_SESSION_ID));
   await page.evaluate(() => document.fonts.ready);
 
@@ -420,12 +439,31 @@ test('Screens renders 60 screens with long unbroken labels and untimed NoValue r
     await expect(highTrafficRow).toContainText('12 of 40');
   }
   await assertNoHorizontalOverflow(page);
+  await assertSrOnlyContainedInTableRegion(page);
 
   if (info.project.name === 'mouse-light') {
+    await page.goto(screensUrl(STRESS_ULTRA_LONG_KEY, STRESS_SESSION_ID));
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.getByRole('heading', { level: 2, name: STRESS_ULTRA_LONG_LABEL })).toBeVisible();
+    const ultra1440Box = await box(page.getByRole('heading', { level: 2, name: STRESS_ULTRA_LONG_LABEL }));
+    expect(ultra1440Box.x + ultra1440Box.width).toBeLessThanOrEqual(1441);
+    await assertNoHorizontalOverflow(page);
+    await assertSrOnlyContainedInTableRegion(page);
+
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await page.goto(screensUrl(undefined, STRESS_SESSION_ID));
+    await page.evaluate(() => document.fonts.ready);
+    await expect(tableRegion.locator('tbody tr')).toHaveCount(60);
+    const screen09BtnBox = await box(tableRegion.getByRole('button', { name: 'Screen09' }));
+    expect(screen09BtnBox.width).toBeGreaterThanOrEqual(100);
+    expect(screen09BtnBox.height).toBeLessThanOrEqual(40);
+    await assertNoHorizontalOverflow(page);
+    await assertSrOnlyContainedInTableRegion(page);
+
     await page.setViewportSize({ width: 320, height: 740 });
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
-      await page.reload();
+      await page.goto(screensUrl(undefined, STRESS_SESSION_ID));
       await page.evaluate(() => document.fonts.ready);
       await expect(tableRegion.locator('tbody tr')).toHaveCount(60);
       await expect(tableRegion.getByRole('button', { name: STRESS_MEDIUM_LABEL })).toBeVisible();
@@ -433,15 +471,15 @@ test('Screens renders 60 screens with long unbroken labels and untimed NoValue r
 
       const headingBox = await box(page.getByRole('heading', { level: 2, name: STRESS_LONG_LABEL }));
       expect(headingBox.x + headingBox.width).toBeLessThanOrEqual(321);
-
-      const escapedSrOnly = await page.evaluate(() => {
-        const region = document.querySelector('[aria-label="Screens and actions in this session"]')!;
-        const regionRect = region.getBoundingClientRect();
-        return [...region.querySelectorAll('.sr-only')]
-          .map((el) => el.getBoundingClientRect())
-          .filter((r) => r.right > regionRect.right + 1 || r.right > window.innerWidth + 1).length;
-      });
-      expect(escapedSrOnly).toBe(0);
+      await assertSrOnlyContainedInTableRegion(page);
+      await saveShot(page, `screens-stress-${scheme}-320.png`);
     }
+
+    await page.goto(screensUrl(STRESS_ULTRA_LONG_KEY, STRESS_SESSION_ID));
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.getByRole('heading', { level: 2, name: STRESS_ULTRA_LONG_LABEL })).toBeVisible();
+    const ultra320Box = await box(page.getByRole('heading', { level: 2, name: STRESS_ULTRA_LONG_LABEL }));
+    expect(ultra320Box.x + ultra320Box.width).toBeLessThanOrEqual(321);
+    await assertNoHorizontalOverflow(page);
   }
 });

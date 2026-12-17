@@ -66,7 +66,7 @@ export function ScreensTable({ rows, scaleMs, selectedKey, onSelect }: ScreensTa
                       event.stopPropagation();
                       onSelect(row.screenKey);
                     }}
-                    className={`touch-target min-h-8 max-w-[8.5rem] py-1 text-left [overflow-wrap:anywhere] focus-visible:outline-offset-[-2px] sm:max-w-[14rem] lg:max-w-xs ${isSelected ? 'font-semibold' : 'font-medium'} text-ink-strong`}
+                    className={`touch-target min-h-8 max-w-[8.5rem] py-1 text-left [overflow-wrap:anywhere] focus-visible:outline-offset-[-2px] sm:max-w-[14rem] md:min-w-[7rem] lg:max-w-xs ${isSelected ? 'font-semibold' : 'font-medium'} text-ink-strong`}
                   >
                     {row.label}
                   </button>
