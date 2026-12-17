@@ -54,7 +54,7 @@ export interface ScreenBreakdownCategoryAnalysis {
   visitsWithWaiting: number;
   measuredWaitingMs: number;
   approximateWaitingMs: number;
-  /** True when any visit contributing to `totalParallelMs` had an estimated (non-measured) time to ready. */
+  /** True when any visit contributing to `totalParallelMs` had a non-measured step confidence or a missing/estimated time to ready. */
   parallelHasEstimatedReadyTime?: boolean;
   evidence: EvidenceLevel;
   confirmNote: string | null;
@@ -320,11 +320,11 @@ function buildScreenBreakdown(
 
   for (const visit of visits) {
     const includeWaitingSample = readySet === null || readySet.has(visit);
-    const hasEstimatedReadyTime =
+    const hasMeasuredReadyTime =
       visit.timeToReadyMs !== null &&
       Number.isFinite(visit.timeToReadyMs) &&
       visit.timeToReadyMs >= 0 &&
-      visit.timeToReadyConfidence !== 'measured';
+      visit.timeToReadyConfidence === 'measured';
     for (const category of BREAKDOWN_CATEGORIES) {
       const acc = totals.get(category)!;
       const entry = visit.breakdown[category];
@@ -353,7 +353,7 @@ function buildScreenBreakdown(
       }
       acc.parallelSamples.push(parallelMs);
       acc.totalParallelMs += parallelMs;
-      if (parallelMs > 0 && hasEstimatedReadyTime) {
+      if (parallelMs > 0 && (entry?.confidence !== 'measured' || !hasMeasuredReadyTime)) {
         acc.parallelHasEstimatedReadyTime = true;
       }
     }
