@@ -1,0 +1,448 @@
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  DB_THREAD,
+  DEEP_NESTING_SCREEN_KEY,
+  DEEP_NESTING_SESSION_ID,
+  MAX_SPANS_SCREEN_KEY,
+  MAX_SPANS_SESSION_ID,
+  ORDERS_KEY,
+  buildDeepNestingDetailsSession,
+  buildDetailsSession,
+  buildMaxSpansDetailsSession,
+} from '../test/reportsDetailsFixtures.ts';
+import {
+  CONTENT_SECURITY_POLICY,
+  assertCleanCspState,
+  attachCspViolationTracker,
+  startCspServer,
+  type CspServerHandle,
+} from './reportsCspHarness.ts';
+
+const shotsDir = process.env.LIONSCOPE_DETAILS_SHOTS_DIR?.trim() || null;
+const SWEEP_VIEWPORTS = [
+  { width: 320, height: 740 },
+  { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+  { width: 1024, height: 900 },
+  { width: 1440, height: 900 },
+] as const;
+
+let server: CspServerHandle | null = null;
+
+test.beforeAll(async () => {
+  server = await startCspServer([
+    buildDetailsSession(),
+    buildMaxSpansDetailsSession(),
+    buildDeepNestingDetailsSession(40),
+  ]);
+});
+
+test.afterAll(async () => {
+  if (server) await server.close();
+});
+
+function detailsUrl(sessionId: string, screenKey: string): string {
+  return `${server!.baseUrl}/reports?menu=screens&session=${encodeURIComponent(sessionId)}&screen=${encodeURIComponent(screenKey)}`;
+}
+
+async function assertNoHorizontalOverflow(page: Page, rootSelector = '.r-details-root') {
+  const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(pageOverflow).toBeLessThanOrEqual(1);
+
+  const clipped = await page.evaluate((selector) => {
+    const root = document.querySelector(selector);
+    if (!root) return ['missing root'];
+    const bad: string[] = [];
+    for (const el of root.querySelectorAll('*')) {
+      if (el.closest('.sr-only')) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (rect.right > window.innerWidth + 1) {
+        bad.push(`${el.tagName}.${el.className}: right=${Math.round(rect.right)} > ${window.innerWidth}`);
+        if (bad.length >= 5) break;
+      }
+    }
+    return bad;
+  }, rootSelector);
+  expect(clipped).toEqual([]);
+}
+
+async function assertDetailsContrast(page: Page, phase: string) {
+  const failures = await page.evaluate(() => {
+    const root = document.querySelector('.r-details-root');
+    if (!root) return ['missing .r-details-root'];
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return ['no 2d context'];
+
+    const parseColor = (color: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      return { rgb: [r!, g!, b!] as [number, number, number], a: a! / 255 };
+    };
+    const blend = (top: { rgb: [number, number, number]; a: number }, under: [number, number, number]) =>
+      [
+        top.rgb[0] * top.a + under[0] * (1 - top.a),
+        top.rgb[1] * top.a + under[1] * (1 - top.a),
+        top.rgb[2] * top.a + under[2] * (1 - top.a),
+      ] as [number, number, number];
+    const luminance = (rgb: [number, number, number]) => {
+      const [r, g, b] = rgb.map((v) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const backgroundOf = (el: Element) => {
+      const layers: { rgb: [number, number, number]; a: number }[] = [];
+      for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+        layers.unshift(parseColor(getComputedStyle(cur).backgroundColor));
+      }
+      return layers.reduce<[number, number, number]>((under, layer) => blend(layer, under), [255, 255, 255]);
+    };
+
+    const bad: string[] = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let checked = 0;
+    while (walker.nextNode()) {
+      const text = walker.currentNode.textContent?.trim() ?? '';
+      const el = walker.currentNode.parentElement;
+      if (!text || !el || el.closest('.sr-only, script, title')) continue;
+      const style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      if (style.visibility === 'hidden' || rect.width < 1 || rect.height < 1) continue;
+      const bg = backgroundOf(el);
+      const fg = blend(parseColor(style.color), bg);
+      const [hi, lo] = [luminance(fg), luminance(bg)].sort((a, b) => b - a);
+      const ratio = (hi! + 0.05) / (lo! + 0.05);
+      const size = Number.parseFloat(style.fontSize);
+      const isLarge = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+      const needed = isLarge ? 3.0 : 4.5;
+      checked += 1;
+      if (ratio < needed) {
+        bad.push(`"${text.slice(0, 32)}" ratio=${ratio.toFixed(2)} < ${needed} (${style.color} on bg)`);
+      }
+    }
+    if (checked < 10) bad.push(`expected >= 10 text nodes checked, saw ${checked}`);
+    return bad;
+  });
+  expect(failures, `AA contrast failures during ${phase}`).toEqual([]);
+}
+
+async function saveShot(target: Locator, name: string) {
+  if (!shotsDir) return;
+  mkdirSync(shotsDir, { recursive: true });
+  await target.scrollIntoViewIfNeeded();
+  await target.screenshot({ path: path.join(shotsDir, name) });
+}
+
+async function box(locator: Locator) {
+  const b = await locator.boundingBox();
+  if (!b) throw new Error(`Expected visible box for ${String(locator)}`);
+  return b;
+}
+
+test('Show details renders cleanly at 320, 390, 768, 1024, and 1440 px in light and dark with AA contrast', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'mouse-light', 'Full viewport/theme sweep runs once on mouse-light');
+  test.setTimeout(90_000);
+
+  const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
+
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    for (const viewport of SWEEP_VIEWPORTS) {
+      await page.setViewportSize(viewport);
+      const res = await page.goto(detailsUrl('ses_details_01', ORDERS_KEY));
+      expect(res!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
+      await page.evaluate(() => document.fonts.ready);
+
+      await page.getByRole('button', { name: /Show details/ }).click();
+      await expect(page.getByRole('tree')).toBeVisible();
+      await page.waitForTimeout(80);
+      await saveShot(page.locator('.r-screen-details'), `details-${scheme}-${viewport.width}.png`);
+
+      // Open StepFacts and Time per function + marked function before auditing layout & contrast.
+      await page.getByRole('treeitem', { name: /^OrdersActivity\.onCreate/ }).click();
+      await expect(page.getByRole('region', { name: 'Facts about OrdersActivity.onCreate' })).toBeVisible();
+      await page.getByRole('button', { name: /^Time per function/ }).click();
+      await page.getByRole('button', { name: 'ItemAdapter.bind' }).click();
+      await expect(page.getByRole('treeitem', { name: /, marked$/ })).toHaveCount(4);
+      await page.waitForTimeout(80);
+
+      if (viewport.width === 1440) {
+        await saveShot(
+          page.locator('.r-screen-details'),
+          `details-functions-${scheme}-${viewport.width}.png`,
+        );
+      }
+
+      await assertNoHorizontalOverflow(page);
+      await assertDetailsContrast(page, `${scheme}-${viewport.width}`);
+      await assertCleanCspState(page, cspViolations, `${scheme}-${viewport.width}`);
+
+      if (viewport.width < 640) {
+        const search = page.getByRole('searchbox', { name: 'Find a step by name or library' });
+        expect((await box(search)).height).toBeGreaterThanOrEqual(44);
+        const searchFontPx = await search.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+        expect(searchFontPx).toBeGreaterThanOrEqual(16);
+
+        for (const label of ['Visit shown in details', 'Thread', 'Order']) {
+          expect((await box(page.getByRole('combobox', { name: label }))).height).toBeGreaterThanOrEqual(44);
+        }
+        expect((await box(page.getByText('Waiting path only'))).height).toBeGreaterThanOrEqual(44);
+        expect(
+          (await box(page.getByRole('button', { name: /^Time per function/ }))).height,
+        ).toBeGreaterThanOrEqual(44);
+      }
+    }
+  }
+
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
+
+test('Show details supports ARIA tree keyboard walk, filters, zoom, visit switch, and Time per function', async ({
+  page,
+}) => {
+  const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
+  await page.goto(detailsUrl('ses_details_01', ORDERS_KEY));
+  await page.evaluate(() => document.fonts.ready);
+
+  await page.getByRole('button', { name: /Show details/ }).click();
+  const tree = page.getByRole('tree');
+  await expect(tree).toHaveAttribute('aria-label', 'Steps of this visit, by start time');
+  await expect(tree).toBeVisible();
+
+  // Tab from Open all branches onto the tree so Chromium applies :focus-visible outline.
+  await page.getByRole('button', { name: 'Open all branches' }).focus();
+  await page.keyboard.press('Tab');
+
+  const readTreeState = () =>
+    page.evaluate(() => {
+      const treeEl = document.querySelector('[role="tree"]')!;
+      const activeId = treeEl.getAttribute('aria-activedescendant');
+      const item = activeId ? document.getElementById(activeId) : null;
+      const scroller = treeEl.closest('.overflow-y-auto')!;
+      const itemBox = item?.getBoundingClientRect();
+      const frameBox = scroller.getBoundingClientRect();
+      const outline = item ? getComputedStyle(item) : null;
+      return {
+        hasFocus: document.activeElement === treeEl,
+        onlyTreeItems: [...treeEl.children].every((el) => el.getAttribute('role') === 'treeitem'),
+        label: item?.getAttribute('aria-label') ?? null,
+        level: Number(item?.getAttribute('aria-level')),
+        pos: Number(item?.getAttribute('aria-posinset')),
+        setSize: Number(item?.getAttribute('aria-setsize')),
+        expanded: item?.getAttribute('aria-expanded') ?? null,
+        detailsId: item?.getAttribute('aria-details') ?? null,
+        isRingVisible:
+          outline !== null && outline.outlineStyle !== 'none' && Number.parseFloat(outline.outlineWidth) >= 2,
+        inView:
+          itemBox !== undefined && itemBox.top >= frameBox.top - 1 && itemBox.bottom <= frameBox.bottom + 1,
+      };
+    });
+
+  let state = await readTreeState();
+  expect(state.hasFocus).toBe(true);
+  expect(state.onlyTreeItems).toBe(true);
+  expect(state.isRingVisible).toBe(true);
+  expect([state.level, state.pos, state.setSize, state.expanded]).toEqual([1, 1, 5, 'false']);
+
+  await page.keyboard.press('ArrowRight'); // expands OrdersActivity.onCreate
+  state = await readTreeState();
+  expect(state.expanded).toBe('true');
+
+  await page.keyboard.press('ArrowRight'); // moves into inflate activity_orders
+  state = await readTreeState();
+  expect(state.label).toMatch(/^inflate activity_orders/);
+  expect(state.level).toBe(2);
+
+  await page.keyboard.press('ArrowDown'); // moves onto "4 short steps"
+  state = await readTreeState();
+  expect(state.label).toMatch(/^4 short steps/);
+  expect(state.expanded).toBe('false');
+
+  await page.keyboard.press('Enter'); // expands 4 short steps
+  state = await readTreeState();
+  expect(state.expanded).toBe('true');
+
+  await page.keyboard.press('ArrowDown'); // moves onto first ItemAdapter.bind
+  await page.keyboard.press('Enter'); // opens StepFacts
+  state = await readTreeState();
+  expect(state.detailsId).not.toBeNull();
+  const facts = page.locator(`[id="${state.detailsId}"]`);
+  await expect(facts).toBeVisible();
+  await expect(facts).toContainText('InsideOrdersActivity.onCreate');
+  await expect(facts).toContainText('EvidenceMeasured');
+
+  // Escape closes StepFacts while focus is in the tree or inside StepFacts.
+  await page.keyboard.press('Escape');
+  await expect(facts).toHaveCount(0);
+
+  // Re-open with Enter, zoom into step, then reset zoom via "Show the whole visit".
+  await page.keyboard.press('Enter');
+  const reopenedFacts = page.getByRole('region', { name: 'Facts about ItemAdapter.bind' });
+  await expect(reopenedFacts).toBeVisible();
+  await reopenedFacts.getByRole('button', { name: 'Zoom to this step' }).click();
+  await expect(page.getByRole('button', { name: 'Show the whole visit' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show the whole visit' }).click();
+  await expect(page.getByRole('button', { name: 'Show the whole visit' })).toHaveCount(0);
+  await reopenedFacts.getByRole('button', { name: 'Close' }).click();
+  await expect(reopenedFacts).toHaveCount(0);
+
+  // Filters and sort order
+  const search = page.getByRole('searchbox', { name: 'Find a step by name or library' });
+  await search.fill('ItemAdapter');
+  await expect(page.getByText(/4 steps of 10, 24 ms of their own time/)).toBeVisible();
+  await search.fill('no-such-step');
+  await expect(page.getByText(/No step matches\./)).toBeVisible();
+  await page.getByRole('button', { name: 'Show all steps' }).click();
+
+  await page.getByText('Waiting path only').click();
+  await expect(page.getByRole('treeitem', { name: /ran alongside|ran after/i })).toHaveCount(0);
+  await page.getByText('Waiting path only').click();
+
+  await page.getByRole('combobox', { name: 'Order' }).click();
+  await page.getByRole('option', { name: 'Longest first' }).click();
+  await expect(tree).toHaveAttribute('aria-label', 'Steps of this visit, longest first');
+  await expect(tree.getByRole('treeitem').first()).toHaveAttribute(
+    'aria-label',
+    /^GET \/v1\/orders, 1\.30 s/,
+  );
+
+  await page.getByRole('combobox', { name: 'Thread' }).click();
+  await page.getByRole('option', { name: new RegExp(`^thread ${DB_THREAD}`) }).click();
+  await expect(tree.getByRole('treeitem')).toHaveCount(1);
+  await page.getByRole('combobox', { name: 'Thread' }).click();
+  await page.getByRole('option', { name: 'All threads' }).click();
+
+  // Switch kept visit
+  await page.getByRole('combobox', { name: 'Visit shown in details' }).click();
+  await page.getByRole('option', { name: /^Slowest visit/ }).click();
+  await expect(tree.getByRole('treeitem', { name: /^GET \/v1\/orders, 1\.52 s/ })).toBeVisible();
+
+  // Open Time per function, mark steps, verify first marked step is in view, then Clear.
+  const functionsToggle = page.getByRole('button', { name: /^Time per function/ });
+  await expect(functionsToggle).toHaveAttribute('aria-expanded', 'false');
+  await functionsToggle.click();
+  await page.getByRole('button', { name: 'ItemAdapter.bind' }).click();
+  const marked = page.getByRole('treeitem', { name: /, marked$/ });
+  await expect(marked).toHaveCount(4);
+  const firstMarkedInView = await marked.first().evaluate((el) => {
+    const frame = el.closest('.overflow-y-auto')!.getBoundingClientRect();
+    const b = el.getBoundingClientRect();
+    return b.top >= frame.top - 1 && b.bottom <= frame.bottom + 1;
+  });
+  expect(firstMarkedInView).toBe(true);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(marked).toHaveCount(0);
+
+  await assertNoHorizontalOverflow(page);
+  await assertCleanCspState(page, cspViolations, 'Interactive details complete');
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
+
+test('Show details virtualises the 1,500-step limit cleanly and keeps Time per function responsive', async ({
+  page,
+}) => {
+  const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
+  await page.goto(detailsUrl(MAX_SPANS_SESSION_ID, MAX_SPANS_SCREEN_KEY));
+  await page.evaluate(() => document.fonts.ready);
+
+  await page.getByRole('button', { name: /Show details/ }).click();
+  const tree = page.getByRole('tree');
+  await expect(tree).toBeVisible();
+  await expect(page.getByText('1500 steps')).toBeVisible();
+
+  const expandStarted = performance.now();
+  await page.getByRole('button', { name: 'Open all branches' }).click();
+  const expandElapsed = performance.now() - expandStarted;
+  expect(expandElapsed).toBeLessThan(2_500);
+
+  const initialDomRows = await tree.locator('> [role="treeitem"]').count();
+  expect(initialDomRows).toBeGreaterThan(0);
+  expect(initialDomRows).toBeLessThan(60);
+
+  // Filter to CatalogRow so grouping turns off and > 1,400 live rows enter the tree, proving virtualisation holds.
+  const search = page.getByRole('searchbox', { name: 'Find a step by name or library' });
+  await search.fill('CatalogRow');
+  await expect(page.getByText(/1403 steps of 1500/)).toBeVisible();
+  expect(await tree.locator('> [role="treeitem"]').count()).toBeLessThan(60);
+
+  await tree.focus();
+  await page.keyboard.press('End');
+  await expect(tree.locator('> [role="treeitem"]')).not.toHaveCount(0);
+  expect(await tree.locator('> [role="treeitem"]').count()).toBeLessThan(60);
+  await page.keyboard.press('Home');
+  await search.fill('');
+
+  // Time per function on 1,500 steps: CountryJsonAdapter.fromJson (90 calls, 0.14 s own time) marks & scrolls into view.
+  await page.getByRole('button', { name: /^Time per function/ }).click();
+  await page.getByRole('button', { name: 'CountryJsonAdapter.fromJson' }).click();
+  await expect(page.getByText(/90 calls, 0\.14 s of its own time/)).toBeVisible();
+  const marked = tree.getByRole('treeitem', { name: /, marked$/ });
+  expect(await marked.count()).toBeGreaterThan(5);
+  expect(await tree.locator('> [role="treeitem"]').count()).toBeLessThan(60);
+
+  const inView = await marked.first().evaluate((el) => {
+    const frame = el.closest('.overflow-y-auto')!.getBoundingClientRect();
+    const b = el.getBoundingClientRect();
+    return b.top >= frame.top - 1 && b.bottom <= frame.bottom + 1;
+  });
+  expect(inView).toBe(true);
+  await page.getByRole('button', { name: 'Clear' }).click();
+
+  await assertNoHorizontalOverflow(page);
+  await assertCleanCspState(page, cspViolations, '1,500-step limit');
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
+
+test('Show details navigates 40-level deep nesting by keyboard without horizontal overflow', async ({
+  page,
+}) => {
+  const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
+  await page.goto(detailsUrl(DEEP_NESTING_SESSION_ID, DEEP_NESTING_SCREEN_KEY));
+  await page.evaluate(() => document.fonts.ready);
+
+  await page.getByRole('button', { name: /Show details/ }).click();
+  const tree = page.getByRole('tree');
+  await expect(tree).toBeVisible();
+  await page.getByRole('button', { name: 'Open all branches' }).click();
+
+  await tree.focus();
+  await page.keyboard.press('End');
+
+  const leafId = await tree.getAttribute('aria-activedescendant');
+  expect(leafId).not.toBeNull();
+  const leaf = page.locator(`[id="${leafId}"]`);
+  await expect(leaf).toHaveAttribute('aria-level', '40');
+  await expect(leaf).toHaveAttribute('aria-label', /^DepthLayer40\.render/);
+
+  await page.keyboard.press('Enter');
+  const facts = page.getByRole('region', { name: 'Facts about DepthLayer40.render' });
+  await expect(facts).toBeVisible();
+  await expect(facts).toContainText('InsideDepthLayer39.render');
+
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowLeft');
+  const parentId = await tree.getAttribute('aria-activedescendant');
+  await expect(page.locator(`[id="${parentId}"]`)).toHaveAttribute('aria-level', '39');
+
+  const scrollerOverflow = await tree.evaluate((el) => {
+    const scroller = el.closest('.overflow-y-auto')!;
+    return scroller.scrollWidth - scroller.clientWidth;
+  });
+  expect(scrollerOverflow).toBeLessThanOrEqual(1);
+  await assertNoHorizontalOverflow(page);
+  await assertCleanCspState(page, cspViolations, '40-level nesting');
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
