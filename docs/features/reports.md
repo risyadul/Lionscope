@@ -142,17 +142,17 @@ time to ready), and a sample too small to judge reads **Not enough data**.
 
 ## Statuses and their thresholds
 
-| What                                            | OK              | A bit slow   | Slow                                                  |
-| ----------------------------------------------- | --------------- | ------------ | ----------------------------------------------------- |
-| A screen's time to ready (median of its visits) | below 1 s       | 1 s to 1.5 s | above 1.5 s                                           |
-| App startup TTID (Android vitals limits)        | below the limit | (not used)   | cold 5 s or more, warm 2 s or more, hot 1.5 s or more |
-| Late frames, as a share of the session          | below 5 %       | 5 % to 10 %  | above 10 %                                            |
+| What                                            | OK              | Sometimes slow                                   | A bit slow   | Slow                                                  |
+| ----------------------------------------------- | --------------- | ------------------------------------------------ | ------------ | ----------------------------------------------------- |
+| A screen's time to ready (median of its visits) | below 1 s       | median 1.5 s or less, at least one visit > 1.5 s | 1 s to 1.5 s | above 1.5 s                                           |
+| App startup TTID (Android vitals limits)        | below the limit | (not used)                                       | (not used)   | cold 5 s or more, warm 2 s or more, hot 1.5 s or more |
+| Late frames, as a share of the session          | below 5 %       | (not used)                                       | 5 % to 10 %  | above 10 %                                            |
 
 **Time to ready** is how long a screen took from opening until it was ready to use: until the app called
 `Lionscope.reportFullyDrawn()` or `Activity.reportFullyDrawn()`, or, without either, an estimate from when the
 screen's activity settled (which is SUSPECTED). The late-frame status uses the whole session's share of late frames;
 late frames clustering around screen openings only add a SUSPECTED note and never change the status. Findings are
-ranked by the time users lost: a screen's visits times how far its median went over 1 s, plus slow startups' time
+ranked by the time users lost: every ready visit's time over 1 s summed per screen, plus slow startups' time
 over their limit and the estimated cost of clustered late frames. These thresholds
 are fixed for now; making them editable is future work.
 
@@ -186,10 +186,9 @@ mocks on in both sessions, or a session that reached a bound.
 For each screen both sessions opened, Compare takes the change in median time to ready:
 
 - **Not available yet** when either session has no visit of that screen with a time to ready;
-- **Not enough data** when either session has only 1 or 2 such visits;
+- **Not enough data** when either session has only 1 or 2 such visits (and for late frames when either session recorded fewer than 1,000 frames);
 - **No real change** when the change is smaller than 100 ms or 10 % of the before median, whichever is larger;
-- otherwise **Faster** or **Slower**, with a MEASURED panel on why it changed (the waiting-path categories that
-  moved) and a SUSPECTED panel for drivers based on approximate timings.
+- otherwise **Faster** or **Slower** (prefixed with **Probably** when either side used estimated times), with a MEASURED panel on why it changed (the waiting-path categories that moved in the same direction as the screen; steps moving the opposite way are tracked separately) and a SUSPECTED panel for drivers based on approximate timings.
 
 ### App start
 

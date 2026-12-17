@@ -153,6 +153,7 @@ describe('Reports UI kit and Base UI CSP primitives', () => {
           <EvidenceChip level="SUSPECTED" label="SUSPECTED · NOT PROVEN" />
           <StatusChip tone="ok" />
           <StatusChip tone="a_bit_slow" />
+          <StatusChip tone="sometimes_slow" />
           <StatusChip tone="slow" />
           <StatusChip tone="good" />
           <StatusChip tone="unavailable" />
@@ -164,6 +165,7 @@ describe('Reports UI kit and Base UI CSP primitives', () => {
 
     expect(screen.getByText('MEASURED')).toBeTruthy();
     expect(screen.getByText('SUSPECTED · NOT PROVEN')).toBeTruthy();
+    expect(screen.getByText('Sometimes slow')).toBeTruthy();
     expect(screen.getByText('Comparable')).toBeTruthy();
     expect(screen.getByText('Not available yet')).toBeTruthy();
     expect(container.querySelectorAll('line.r-threshold-line-mid')).toHaveLength(1);
@@ -217,17 +219,26 @@ describe('Reports UI kit and Base UI CSP primitives', () => {
             id: 'alpha',
             label: 'Alpha screen',
             value: 1200,
-            valueText: '1.2 s',
+            valueText: '1.20 s',
             status: 'a_bit_slow',
             onSelect,
           },
-          { id: 'beta', label: 'Beta screen', value: 700, valueText: '0.7 s', status: 'ok' },
+          { id: 'beta', label: 'Beta screen', value: 700, valueText: '0.70 s', status: 'ok' },
+          {
+            id: 'gamma',
+            label: 'Gamma screen',
+            value: 1300,
+            valueText: '1.30 s',
+            status: 'sometimes_slow',
+          },
         ]}
       />,
     );
 
     expect(container.querySelector('.r-gauge-fill--mid')).toBeTruthy();
     expect(container.querySelector('.r-gauge-val--mid')).toBeTruthy();
+    expect(container.querySelector('.r-gauge-fill--slow')).toBeTruthy();
+    expect(container.querySelector('.r-gauge-val--slow')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Alpha screen/ }));
     expect(onSelect).toHaveBeenCalledTimes(1);
 

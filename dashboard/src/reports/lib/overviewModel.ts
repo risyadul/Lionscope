@@ -130,6 +130,7 @@ function statusToTileTone(status: ReportStatus): StatTileTone {
       return 'ok';
     case 'a_bit_slow':
       return 'a_bit_slow';
+    case 'sometimes_slow':
     case 'slow':
       return 'slow';
     default:
@@ -143,6 +144,7 @@ function statusToSparkTone(status: ReportStatus): SparklineTone {
       return 'ok';
     case 'a_bit_slow':
       return 'a_bit_slow';
+    case 'sometimes_slow':
     case 'slow':
       return 'slow';
     default:
@@ -378,6 +380,7 @@ export function buildOverviewStatTiles(
   // 3. Slow screens count
   const measuredScreens = analysis.screens.filter((s) => s.status !== 'unavailable');
   const slowCount = analysis.screens.filter((s) => s.status === 'slow').length;
+  const sometimesSlowCount = analysis.screens.filter((s) => s.status === 'sometimes_slow').length;
   const aBitSlowCount = analysis.screens.filter((s) => s.status === 'a_bit_slow').length;
   const unmeasuredCount = analysis.screens.length - measuredScreens.length;
 
@@ -398,7 +401,12 @@ export function buildOverviewStatTiles(
         label: `${screen.label}: ${formatMsPlain(screen.medianTimeToReadyMs)}`,
       })),
     );
-    if (aBitSlowCount > 0) {
+    if (sometimesSlowCount > 0) {
+      slowScreensSubtitle = `${sometimesSlowCount} sometimes slow`;
+      if (aBitSlowCount > 0) {
+        slowScreensSubtitle += ` · ${aBitSlowCount} more a bit slow`;
+      }
+    } else if (aBitSlowCount > 0) {
       slowScreensSubtitle =
         slowCount > 0 ? `${aBitSlowCount} more a bit slow` : `${aBitSlowCount} a bit slow`;
     } else if (slowCount === 0) {

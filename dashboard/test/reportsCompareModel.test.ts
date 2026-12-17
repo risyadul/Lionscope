@@ -103,13 +103,13 @@ describe('Comparable details', () => {
   it('builds delta tiles from R2 screen rows, app start and late frames', () => {
     const tiles = buildDeltaTiles(comparable);
     expect(tiles.map((t) => [t.title, t.deltaText, t.verdictLabel])).toEqual([
-      ['Search', '+400 ms', 'Slower'],
-      ['Checkout', '-700 ms', 'Faster'],
+      ['Search', '+0.40 s', 'Probably slower'],
+      ['Checkout', '-0.70 s', 'Faster'],
       ['Home', '+40 ms', 'No real change'],
-      ['App start (cold)', '+500 ms', 'Slower'],
+      ['App start (cold)', '+0.50 s', 'Slower'],
       ['Late frames', '+2.0 pp', 'More late frames'],
     ]);
-    expect(tiles[0]!.fromToText).toBe('910 ms → 1.31 s');
+    expect(tiles[0]!.fromToText).toBe('0.91 s → 1.31 s');
     expect(tiles.map((t) => t.chipTone)).toEqual(['slow', 'good', 'ok', 'slow', 'slow']);
   });
 
@@ -195,13 +195,13 @@ describe('Comparable details', () => {
     expect(map['Checkout · median time to ready']).toMatchObject({
       before: formatMsPlain(checkoutR2.before!.medianTimeToReadyMs),
       after: formatMsPlain(checkoutR2.after!.medianTimeToReadyMs),
-      delta: '-700 ms',
+      delta: '-0.70 s',
     });
     expect(map['Checkout · p90 time to ready']!.delta).toBe('—');
     expect(map['App start (cold) · median TTID']).toMatchObject({
       before: '1.40 s',
       after: '1.90 s',
-      delta: '+500 ms',
+      delta: '+0.50 s',
     });
     expect(map['Late frames']).toMatchObject({ before: '3.0%', after: '5.0%', delta: '+2.0 pp' });
     expect(map['Crashes']).toMatchObject({ before: '0', after: '0', delta: '0' });

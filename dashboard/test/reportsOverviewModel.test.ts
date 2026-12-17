@@ -357,7 +357,7 @@ describe('Reports overview data mapping and empty states', () => {
       tone: 'slow',
       subtitleTone: 'bad',
     });
-    expect(tiles[1]?.subtitle).toContain('+600 ms vs build 3.1.0');
+    expect(tiles[1]?.subtitle).toContain('+0.60 s vs build 3.1.0');
 
     expect(tiles[2]).toMatchObject({
       id: 'slowScreens',
@@ -395,7 +395,7 @@ describe('Reports overview data mapping and empty states', () => {
 
     const gauge = buildBarGaugeModel(analysis);
     expect(gauge.items.map((i) => i.label)).toEqual(['Invoice', 'Inventory', 'Receipt', 'Home']);
-    expect(gauge.items.map((i) => i.valueText)).toEqual(['2.24 s', '1.29 s', '600 ms', '410 ms']);
+    expect(gauge.items.map((i) => i.valueText)).toEqual(['2.24 s', '1.29 s', '0.60 s', '0.41 s']);
 
     const findings = buildFindingsModel(analysis);
     expect(findings.length).toBeGreaterThan(0);
@@ -414,8 +414,8 @@ describe('Reports overview data mapping and empty states', () => {
     expect(compareStrip).not.toBeNull();
     expect(compareStrip?.kind).toBe('changes');
     expect(compareStrip?.highlights).toEqual([
-      { label: 'Invoice', deltaText: '-660 ms', tone: 'good' },
-      { label: 'App start (cold)', deltaText: '+600 ms', tone: 'bad' },
+      { label: 'Invoice', deltaText: '-0.66 s', tone: 'good' },
+      { label: 'App start (cold)', deltaText: '+0.60 s', tone: 'bad' },
     ]);
   });
 
@@ -648,5 +648,25 @@ describe('App start tile sparkline uses one source', () => {
     const startupTile = buildOverviewStatTiles(analysis, comparison, makeListItem(prevHeader))[1]!;
     expect(startupTile.sparkline.map((bar) => bar.value)).toEqual([1_400, 1_400, 1_400]);
     expect(startupTile.sparkline.some((bar) => bar.label?.startsWith('Before'))).toBe(false);
+  });
+
+  it('surfaces sometimes_slow screens in the slowScreens tile instead of reporting All measured screens OK', () => {
+    const productKey = 'activity:com.example.fieldnotes.Product:Product';
+    const session = makeSession({
+      visits: [
+        makeVisit(1, productKey, 10_000, 600),
+        makeVisit(2, productKey, 20_000, 700),
+        makeVisit(3, productKey, 30_000, 2_200),
+      ],
+    });
+    const analysis = analyzeRecordedSession(session);
+    const tiles = buildOverviewStatTiles(analysis, null, null);
+    expect(tiles[2]).toMatchObject({
+      id: 'slowScreens',
+      value: '0',
+      unit: 'of 1',
+      tone: 'slow',
+      subtitle: '1 sometimes slow',
+    });
   });
 });

@@ -308,8 +308,8 @@ describe('Reports Overview view', () => {
     // Comparison strip shows delta and navigates to Compare. The previous session loads separately from the current
     // one (ReportsApp), so the strip can appear after the headline.
     expect(await screen.findByText(/Compared with build 3\.1\.0/)).toBeTruthy();
-    expect(screen.getByText('-900 ms')).toBeTruthy();
-    expect(screen.getByText('+450 ms')).toBeTruthy();
+    expect(screen.getByText('-0.90 s')).toBeTruthy();
+    expect(screen.getByText('+0.45 s')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('link', { name: 'See comparison' }));
     expect(window.location.search).toContain('menu=compare');
