@@ -44,6 +44,7 @@ function SessionsHeader({
 
   const usage = listing ? buildStoreUsage(listing) : null;
   const sessions = listing?.sessions ?? [];
+  const showRecorderOff = recorder?.enabled === false;
 
   const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0] ?? null;
@@ -91,7 +92,11 @@ function SessionsHeader({
   return (
     <>
       <h1 className="text-lg font-semibold text-ink-strong">Sessions</h1>
-      <p className="min-w-0 text-sm text-ink-muted max-sm:order-3 max-sm:w-full sm:flex-1">
+      <p
+        className={`min-w-0 text-sm text-ink-muted max-sm:w-full sm:flex-1 ${
+          showRecorderOff ? '' : 'min-[390px]:max-sm:order-3'
+        }`}
+      >
         {usage ? (
           <>
             <span className="text-ink">
@@ -110,7 +115,13 @@ function SessionsHeader({
           'Loading recorded sessions…'
         )}
       </p>
-      <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
+      <div
+        className={`ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 ${
+          showRecorderOff
+            ? 'max-sm:ml-0 max-sm:w-full max-sm:justify-start'
+            : 'max-[389px]:ml-0 max-[389px]:w-full max-[389px]:justify-start'
+        }`}
+      >
         <RecorderOffNotice recorder={recorder} align="end" />
         <input
           ref={inputRef}

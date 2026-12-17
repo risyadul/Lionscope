@@ -37,6 +37,8 @@ export interface FakeApiOptions {
   activeId?: string;
   /** When set, DELETE commits and answers only after this promise resolves (a slow server). */
   deleteGate?: Promise<void>;
+  /** When set, PATCH commits and answers only after this promise resolves (a slow server). */
+  patchGate?: Promise<void>;
   recorder?: ReportsRecorderStatus;
   limits?: Partial<ReportsStoreLimits>;
   importedAt?: number;
@@ -130,6 +132,7 @@ export function fakeApi(options: FakeApiOptions = {}) {
         return json(200, { ok: true, id });
       }
       if (method === 'PATCH') {
+        if (options.patchGate) await options.patchGate;
         if (options.failPatch) {
           return json(options.failPatch.status ?? 500, { error: options.failPatch.message });
         }

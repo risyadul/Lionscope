@@ -122,17 +122,21 @@ export function SessionDetailPanel({
     setMessage(null);
     try {
       await patchReportsSession(targetId, { title: nextTitle });
+      onSessionsChanged();
       if (!mountedRef.current || sessionIdRef.current !== targetId) return;
       setIsRenaming(false);
       setMessage({ sessionId: targetId, tone: 'status', text: `Renamed to “${nextTitle}”.` });
-      onSessionsChanged();
     } catch (error) {
+      const shouldRefresh =
+        error instanceof ReportsMutationError && (error.status === 404 || error.status === 409);
+      if (shouldRefresh) {
+        onSessionsChanged();
+      }
       if (!mountedRef.current || sessionIdRef.current !== targetId) return;
       const errText = describeSessionActionError('rename', error);
-      if (error instanceof ReportsMutationError && (error.status === 404 || error.status === 409)) {
+      if (shouldRefresh) {
         setIsRenaming(false);
         setMessage({ sessionId: targetId, tone: 'error', text: errText });
-        onSessionsChanged();
       } else {
         setRenameError(errText);
       }
@@ -150,6 +154,7 @@ export function SessionDetailPanel({
     setMessage(null);
     try {
       await patchReportsSession(targetId, { kept: nextKept });
+      onSessionsChanged();
       if (!mountedRef.current || sessionIdRef.current !== targetId) return;
       setMessage({
         sessionId: targetId,
@@ -158,17 +163,16 @@ export function SessionDetailPanel({
           ? 'Kept. This session will not be removed automatically when the store fills up.'
           : 'No longer kept. It can be removed automatically when the store fills up.',
       });
-      onSessionsChanged();
     } catch (error) {
+      if (error instanceof ReportsMutationError && (error.status === 404 || error.status === 409)) {
+        onSessionsChanged();
+      }
       if (!mountedRef.current || sessionIdRef.current !== targetId) return;
       setMessage({
         sessionId: targetId,
         tone: 'error',
         text: describeSessionActionError('keep', error),
       });
-      if (error instanceof ReportsMutationError && (error.status === 404 || error.status === 409)) {
-        onSessionsChanged();
-      }
     } finally {
       if (mountedRef.current && sessionIdRef.current === targetId) {
         setPendingAction(null);

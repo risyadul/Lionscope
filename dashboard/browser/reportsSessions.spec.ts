@@ -188,11 +188,23 @@ test('fits 320, 390, 768, 1024, and 1440 px in dark and light with Recorder off 
         expect(await textContrast(fullAlert)).toBeGreaterThanOrEqual(4.5);
         await assertNoHorizontalOverflow(page);
 
+        const storageBox = await box(page.locator('header p'));
+        const recorderBox = await box(recorderButtons);
+        const importButton = page.getByRole('button', { name: 'Import a session' });
+        const importBox = await box(importButton);
+        if (width === 320) {
+          expect(storageBox.y + storageBox.height).toBeLessThanOrEqual(recorderBox.y + 1);
+          expect(storageBox.y + storageBox.height).toBeLessThanOrEqual(importBox.y + 1);
+          if (scheme === 'dark') {
+            await recorderButtons.click();
+            await expect(page.getByText(/--allow-session-recording/)).toBeVisible();
+            await assertNoHorizontalOverflow(page);
+            await page.keyboard.press('Escape');
+          }
+        }
         if (width <= 390) {
-          expect((await box(recorderButtons)).height).toBeGreaterThanOrEqual(44);
-          expect(
-            (await box(page.getByRole('button', { name: 'Import a session' }))).height,
-          ).toBeGreaterThanOrEqual(44);
+          expect(recorderBox.height).toBeGreaterThanOrEqual(44);
+          expect(importBox.height).toBeGreaterThanOrEqual(44);
         }
       }
     }

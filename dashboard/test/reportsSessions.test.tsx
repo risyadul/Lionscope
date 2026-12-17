@@ -8,6 +8,7 @@ import { fakeApi, mutations } from './reportsFakeApi.ts';
 import {
   AFTER_ID,
   BEFORE_ID,
+  CUT_ID,
   IMPORTED_ID,
   PHONE_ID,
   buildAfterSession,
@@ -416,5 +417,72 @@ describe('Reports Sessions view (R16)', () => {
 
     fireEvent.click(recorderButtons[0]!);
     expect(await screen.findByText(RECORDER_OFF_HELP)).toBeTruthy();
+  });
+
+  it('refreshes the session list and header when a slow rename finishes after switching rows', async () => {
+    let release!: () => void;
+    const patchGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const api = fakeApi({ patchGate });
+    await openSessions(CUT_ID);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Session name' }), {
+      target: { value: 'Renamed while switching' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    expect(screen.getByRole('button', { name: 'Renaming…' })).toBeTruthy();
+
+    const table = screen.getByRole('region', { name: 'Recorded sessions' });
+    fireEvent.click(within(table).getByRole('button', { name: 'Lantern on a field phone' }));
+    await waitFor(() => expect(window.location.search).toContain(`session=${PHONE_ID}`));
+    expect(screen.getByRole('heading', { level: 2, name: 'Lantern on a field phone' })).toBeTruthy();
+
+    await act(async () => {
+      release();
+      await patchGate;
+    });
+
+    await waitFor(() => expect(api.items.get(CUT_ID)?.title).toBe('Renamed while switching'));
+    await waitFor(() => expect(within(table).getByText('Renamed while switching')).toBeTruthy());
+    expect(document.querySelector('header')!.textContent).toContain(
+      'removed first: “Renamed while switching”.',
+    );
+    expect(screen.getByRole('heading', { level: 2, name: 'Lantern on a field phone' })).toBeTruthy();
+    expect(screen.queryByText(/Renamed to/)).toBeNull();
+  });
+
+  it('refreshes the session list and header when a slow keep toggle finishes after switching rows', async () => {
+    let release!: () => void;
+    const patchGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const api = fakeApi({ patchGate });
+    await openSessions(CUT_ID);
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Keep this session' }));
+    await waitFor(() => expect(mutations(api.calls)).toHaveLength(1));
+
+    const table = screen.getByRole('region', { name: 'Recorded sessions' });
+    fireEvent.click(within(table).getByRole('button', { name: 'Lantern on a field phone' }));
+    await waitFor(() => expect(window.location.search).toContain(`session=${PHONE_ID}`));
+    expect(screen.getByRole('heading', { level: 2, name: 'Lantern on a field phone' })).toBeTruthy();
+
+    await act(async () => {
+      release();
+      await patchGate;
+    });
+
+    await waitFor(() => expect(api.items.get(CUT_ID)?.kept).toBe(true));
+    await waitFor(() => {
+      const cutRow = within(table)
+        .getAllByRole('row')
+        .find((row) => row.textContent?.includes('Lantern stopped early'));
+      expect(cutRow?.textContent).toContain('Kept');
+    });
+    expect(document.querySelector('header')!.textContent).toContain('removed first: “Lantern route check”.');
+    expect(screen.getByRole('heading', { level: 2, name: 'Lantern on a field phone' })).toBeTruthy();
+    expect(screen.queryByText(/^Kept\. This session/)).toBeNull();
   });
 });
