@@ -239,7 +239,8 @@ export function detectLateFrameClusters(
 type FindingCandidate = Omit<ReportFinding, 'rank'>;
 
 const STATUS_PRIORITY: Readonly<Record<ReportStatus, number>> = {
-  slow: 3,
+  slow: 4,
+  sometimes_slow: 3,
   a_bit_slow: 2,
   ok: 1,
   unavailable: 0,
@@ -247,7 +248,7 @@ const STATUS_PRIORITY: Readonly<Record<ReportStatus, number>> = {
 
 /**
  * Selects and ranks at most 3 plain-English Overview findings by user-visible time lost
- * (`visits * excess over threshold`, plus slow startup excess and correlated late-frame cost).
+ * (sum of every ready visit's excess over 1 s, plus slow startup excess and correlated late-frame cost).
  */
 export function buildOverviewFindings(
   screens: readonly ScreenAnalysis[],
@@ -257,7 +258,10 @@ export function buildOverviewFindings(
   const candidates: FindingCandidate[] = [];
 
   for (const screen of screens) {
-    if ((screen.status !== 'slow' && screen.status !== 'a_bit_slow') || screen.medianTimeToReadyMs === null) {
+    if (
+      (screen.status !== 'slow' && screen.status !== 'sometimes_slow' && screen.status !== 'a_bit_slow') ||
+      screen.medianTimeToReadyMs === null
+    ) {
       continue;
     }
 
@@ -276,14 +280,23 @@ export function buildOverviewFindings(
         ? `Biggest waiting-path cost: ${biggest.label} (${formatMsPlain(biggest.meanWaitingMs)} avg per visit).`
         : 'No measured causal waiting-path breakdown was recorded.';
 
+    const title =
+      screen.status === 'sometimes_slow'
+        ? `${screen.label} is slow on ${screen.slowVisitCount} of ${screen.readyVisitCount} visits`
+        : `${screen.label} is ${screen.status === 'slow' ? 'slow' : 'a bit slow'} to become ready`;
+    const summary =
+      screen.status === 'sometimes_slow'
+        ? `Slow on ${screen.slowVisitCount} of ${screen.readyVisitCount} visits (median ${formatMsPlain(screen.medianTimeToReadyMs)}, slowest ${formatMsPlain(screen.slowestTimeToReadyMs)}). ${causeText}`
+        : `Median ${formatMsPlain(screen.medianTimeToReadyMs)} across ${screen.readyVisitCount} visit${screen.readyVisitCount === 1 ? '' : 's'}. ${causeText}`;
+
     candidates.push({
       id: `slow_screen:${screen.screenKey}`,
       kind: 'slow_screen',
       evidence,
       status: screen.status,
       statusLabel: screen.statusLabel,
-      title: `${screen.label} is ${screen.status === 'slow' ? 'slow' : 'a bit slow'} to become ready`,
-      summary: `Median ${formatMsPlain(screen.medianTimeToReadyMs)} across ${screen.readyVisitCount} visit${screen.readyVisitCount === 1 ? '' : 's'}. ${causeText}`,
+      title,
+      summary,
       confirmNote,
       timeLostMs: screen.userTimeLostMs,
       screenKey: screen.screenKey,

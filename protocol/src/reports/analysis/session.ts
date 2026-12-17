@@ -253,7 +253,33 @@ function buildMetadataView(session: RecordedSessionV1, durationMs: number): Sess
   };
 }
 
+const SCREEN_HEADLINE_STATUS_ORDER: readonly ReportStatus[] = ['slow', 'sometimes_slow', 'a_bit_slow', 'ok'];
+
+function pickSlowestScreen(screens: readonly ScreenAnalysis[]): ScreenAnalysis | null {
+  for (const status of SCREEN_HEADLINE_STATUS_ORDER) {
+    const match = screens.find((s) => s.medianTimeToReadyMs !== null && s.status === status);
+    if (match) return match;
+  }
+  return null;
+}
+
+/** Formats the plain-English summary sentence for a session's slowest screen. */
+export function formatSlowestScreenHeadline(screen: ScreenAnalysis): string {
+  if (screen.status === 'unavailable') return `${screen.label} has no recorded time to ready yet`;
+  if (screen.status === 'ok') return `${screen.label} is the slowest screen, and it is OK`;
+  if (screen.slowVisitCount > 0 && screen.slowVisitCount === screen.readyVisitCount) {
+    return screen.readyVisitCount === 1
+      ? `${screen.label} was slow on its one visit`
+      : `${screen.label} is slow on every visit`;
+  }
+  if (screen.slowVisitCount > 0) {
+    return `${screen.label} is slow on ${screen.slowVisitCount} of ${screen.readyVisitCount} visits`;
+  }
+  return `${screen.label} is a bit slow`;
+}
+
 function buildSessionHeadline(
+  slowestScreen: ScreenAnalysis | null,
   screens: readonly ScreenAnalysis[],
   startups: StartupAnalysis,
   findings: readonly ReportFinding[],
@@ -264,6 +290,10 @@ function buildSessionHeadline(
     crashesCount > 0 || anrsCount > 0
       ? ` Recorded ${crashesCount} crash${crashesCount === 1 ? '' : 'es'} and ${anrsCount} ANR${anrsCount === 1 ? '' : 's'}.`
       : '';
+
+  if (slowestScreen !== null && slowestScreen.status !== 'ok' && slowestScreen.status !== 'unavailable') {
+    return `${formatSlowestScreenHeadline(slowestScreen)}.${stabilitySuffix}`;
+  }
 
   if (findings.length > 0) {
     const top = findings[0]!;
@@ -295,7 +325,12 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
   const startups = analyzeStartups(session.startups);
   const lateFramesByMinute = aggregateLateFramesByMinute(session.buckets, session.visits);
   const lateFrameClusters = detectLateFrameClusters(lateFramesByMinute);
-  const screens = analyzeScreens(session.visits, session.details, lateFrameClusters);
+  const screens = analyzeScreens(
+    session.visits,
+    session.details,
+    lateFrameClusters,
+    session.header.app.packageName,
+  );
   const findings = buildOverviewFindings(screens, startups, lateFrameClusters);
 
   const visitTimeline: VisitTimelinePoint[] = [...session.visits]
@@ -330,7 +365,7 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
   const typicalMedianMs = computeMedian(readyVisitDurations);
   const typicalStatus = classifyTimeToReadyStatus(typicalMedianMs);
 
-  const slowestScreen = screens.find((s) => s.medianTimeToReadyMs !== null) ?? null;
+  const slowestScreen = pickSlowestScreen(screens);
 
   let totalFrames = 0;
   let lateFrames = 0;
@@ -417,7 +452,7 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
     metadata,
     overallStatus,
     overallStatusLabel: statusLabelOf(overallStatus),
-    headline: buildSessionHeadline(screens, startups, findings, crashesCount, anrsCount),
+    headline: buildSessionHeadline(slowestScreen, screens, startups, findings, crashesCount, anrsCount),
     tiles,
     screens,
     startups,

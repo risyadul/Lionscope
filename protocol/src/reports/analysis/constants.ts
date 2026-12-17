@@ -14,7 +14,7 @@ import type { BreakdownCategory } from '../types.ts';
 // Status & evidence vocabularies
 // ---------------------------------------------------------------------------
 
-export const REPORT_STATUSES = ['ok', 'a_bit_slow', 'slow', 'unavailable'] as const;
+export const REPORT_STATUSES = ['ok', 'a_bit_slow', 'sometimes_slow', 'slow', 'unavailable'] as const;
 export type ReportStatus = (typeof REPORT_STATUSES)[number];
 
 export const NOT_AVAILABLE_YET = 'Not available yet' as const;
@@ -26,6 +26,7 @@ export const COMPARABLE_LABEL = 'Comparable' as const;
 export const REPORT_STATUS_LABELS: Readonly<Record<ReportStatus, string>> = Object.freeze({
   ok: 'OK',
   a_bit_slow: 'A bit slow',
+  sometimes_slow: 'Sometimes slow',
   slow: 'Slow',
   unavailable: NOT_AVAILABLE_YET,
 });

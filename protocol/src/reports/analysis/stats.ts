@@ -112,6 +112,27 @@ export function classifyTimeToReadyStatus(timeToReadyMs: number | null): ReportS
 }
 
 /**
+ * Classifies a screen against ADR 0006 §5 + R12 thresholds (first match wins):
+ * - `'unavailable'` when median time-to-ready is missing/invalid
+ * - `'slow'` when typical (median) visit is `> 1500 ms`
+ * - `'sometimes_slow'` when typical visit is not slow but `slowVisitCount > 0`
+ * - `'a_bit_slow'` when median is `1000..1500 ms`
+ * - `'ok'` otherwise (`< 1000 ms`)
+ */
+export function classifyScreenStatus(
+  medianTimeToReadyMs: number | null,
+  slowVisitCount: number,
+): ReportStatus {
+  if (medianTimeToReadyMs === null || !Number.isFinite(medianTimeToReadyMs) || medianTimeToReadyMs < 0) {
+    return 'unavailable';
+  }
+  if (medianTimeToReadyMs > TIME_TO_READY_SLOW_THRESHOLD_MS) return 'slow';
+  if (Number.isFinite(slowVisitCount) && slowVisitCount > 0) return 'sometimes_slow';
+  if (medianTimeToReadyMs >= TIME_TO_READY_OK_MAX_MS) return 'a_bit_slow';
+  return 'ok';
+}
+
+/**
  * Classifies startup TTID (ms) against Android vitals limits:
  * - `cold >= 5000 ms`, `warm >= 2000 ms`, `hot >= 1500 ms` → `'slow'`, else `'ok'`.
  * - `'unknown'` launch type or `ttidMs === null` → `'unavailable'` (`"Not available yet"`), never guessed.
@@ -150,10 +171,11 @@ const STATUS_SEVERITY_RANK: Readonly<Record<ReportStatus, number>> = {
   unavailable: 0,
   ok: 1,
   a_bit_slow: 2,
-  slow: 3,
+  sometimes_slow: 3,
+  slow: 4,
 };
 
-/** Returns the worst status among `statuses` (`slow > a_bit_slow > ok > unavailable`). */
+/** Returns the worst status among `statuses` (`slow > sometimes_slow > a_bit_slow > ok > unavailable`). */
 export function worstReportStatus(statuses: readonly ReportStatus[]): ReportStatus {
   let worst: ReportStatus = 'unavailable';
   for (const status of statuses) {

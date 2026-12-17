@@ -11,6 +11,7 @@ import {
   checkSessionHeaderComparability,
   classifyBreakdownEntryEvidence,
   classifyLateFramesStatus,
+  classifyScreenStatus,
   classifySpanEvidence,
   classifyStartupStatus,
   classifyTimeToReadyStatus,
@@ -26,6 +27,7 @@ import {
   formatMsPlain,
   formatReadyTimePlain,
   formatSignedDeltaPlain,
+  formatSlowestScreenHeadline,
   sessionStartupSource,
   isWithinTimeToReadyDeadband,
   LATE_FRAMES_OK_MAX_PERCENT,
@@ -41,7 +43,9 @@ import {
   REPORT_THRESHOLDS,
   TIME_FORMAT_SECONDS_FROM_MS,
   TIME_FORMAT_WHOLE_MS_FROM_MS,
+  worstReportStatus,
   type RecordedBucketRecord,
+  type RecordedDetailRecord,
   type RecordedSessionHeader,
   type RecordedSessionV1,
   type RecordedStartupRecord,
@@ -1247,8 +1251,11 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
     const catalog = first.screens[0]!;
     expect(catalog.visitCount).toBe(2);
     expect(catalog.medianTimeToReadyMs).toBe(1_230); // (1620 + 840) / 2
-    expect(catalog.status).toBe('a_bit_slow');
-    expect(catalog.statusLabel).toBe('A bit slow');
+    expect(catalog.meanTimeToReadyMs).toBe(1_230);
+    expect(catalog.slowVisitCount).toBe(1);
+    expect(catalog.status).toBe('sometimes_slow');
+    expect(catalog.statusLabel).toBe('Sometimes slow');
+    expect(catalog.userTimeLostMs).toBe(620); // max(0, 1620-1000) + max(0, 840-1000)
     expect(catalog.biggestTimeCost?.category).toBe('api');
     expect(catalog.biggestTimeCost?.evidence).toBe('MEASURED');
     expect(catalog.biggestTimeCost?.confirmNote).toBeNull();
@@ -1256,6 +1263,9 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
     expect(catalog.breakdown.find((b) => b.category === 'db')?.evidence).toBe('SUSPECTED');
     expect(catalog.detailVisitIds).toEqual({ slowest: 1, median: 2 });
 
+    expect(first.overallStatus).toBe('sometimes_slow');
+    expect(first.tiles.slowestScreen.status).toBe('sometimes_slow');
+    expect(first.headline).toBe('Catalog is slow on 1 of 2 visits. Recorded 1 crash and 1 ANR.');
     expect(first.startups.primary?.launchType).toBe('cold');
     expect(first.startups.primary?.medianTtidMs).toBe(640);
     expect(first.startups.primary?.status).toBe('ok');
@@ -1263,6 +1273,8 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
     expect(first.anrsCount).toBe(1);
     expect(first.truncations).toHaveLength(1);
     expect(first.findings).toHaveLength(1);
+    expect(first.findings[0]?.status).toBe('sometimes_slow');
+    expect(first.findings[0]?.timeLostMs).toBe(620);
     expect(first.findings[0]?.evidence).toBe('MEASURED');
     expect(first.findings[0]?.confirmNote).toBeNull();
   });
@@ -1810,5 +1822,468 @@ describe('Reports R12 time formatting helpers', () => {
     expect(formatAxisTimePlain(100, 100)).toBe('0.1 s');
     expect(formatAxisTimePlain(50, 50)).toBe('0.05 s');
     expect(formatAxisTimePlain(Number.NaN, 500)).toBe(NOT_AVAILABLE_YET);
+  });
+});
+
+describe('Reports R12 single-session analysis (sometimes slow, total wait, step order, headline)', () => {
+  function makeDetail(
+    visitId: number,
+    screenKey: string,
+    slot: RecordedDetailRecord['slot'],
+    spans: RecordedDetailRecord['spans'],
+    overrides: Partial<RecordedDetailRecord> = {},
+  ): RecordedDetailRecord {
+    return {
+      type: 'detail',
+      visitId,
+      screenKey,
+      slot,
+      labels: ['step-0'],
+      libraries: ['app', 'com.analytics.sdk'],
+      spans,
+      spansTruncated: false,
+      methodStats: null,
+      ...overrides,
+    };
+  }
+
+  it('applies first-match-wins screen status order and exact threshold limits', () => {
+    expect(classifyScreenStatus(null, 0)).toBe('unavailable');
+    expect(classifyScreenStatus(1_501, 1)).toBe('slow');
+    expect(classifyScreenStatus(1_500, 0)).toBe('a_bit_slow');
+    expect(classifyScreenStatus(1_500, 1)).toBe('sometimes_slow');
+    expect(classifyScreenStatus(1_000, 0)).toBe('a_bit_slow');
+    expect(classifyScreenStatus(1_000, 1)).toBe('sometimes_slow');
+    expect(classifyScreenStatus(999, 0)).toBe('ok');
+    expect(classifyScreenStatus(999, 1)).toBe('sometimes_slow');
+
+    expect(worstReportStatus(['unavailable', 'ok'])).toBe('ok');
+    expect(worstReportStatus(['ok', 'a_bit_slow'])).toBe('a_bit_slow');
+    expect(worstReportStatus(['a_bit_slow', 'sometimes_slow'])).toBe('sometimes_slow');
+    expect(worstReportStatus(['sometimes_slow', 'slow'])).toBe('slow');
+
+    const atLimitKey = 'activity:com.example.shop.AtLimit:AtLimit';
+    const justOverKey = 'activity:com.example.shop.JustOver:JustOver';
+    const screens = analyzeScreens(
+      [
+        ...makeVisitsForMedians(atLimitKey, [600, 700, 800, 900, 1_500], 1),
+        ...makeVisitsForMedians(justOverKey, [600, 700, 800, 900, 1_501], 10),
+      ],
+      [],
+    );
+    const byKey = new Map(screens.map((s) => [s.screenKey, s]));
+    expect(byKey.get(atLimitKey)).toMatchObject({
+      slowVisitCount: 0,
+      status: 'ok',
+      statusLabel: 'OK',
+      userTimeLostMs: 500,
+    });
+    expect(byKey.get(justOverKey)).toMatchObject({
+      slowVisitCount: 1,
+      status: 'sometimes_slow',
+      statusLabel: 'Sometimes slow',
+      userTimeLostMs: 501,
+    });
+  });
+
+  it('flags a screen slow on one of many visits as sometimes_slow and ranks findings by every-visit extra wait', () => {
+    const productKey = 'activity:com.example.shop.Product:Product detail';
+    const settingsKey = 'activity:com.example.shop.Settings:Settings';
+
+    const session = makeSession({
+      visits: [
+        // Product detail: 5 visits, median 800 ms (OK on typical), 1 visit 2200 ms -> total extra wait = 1200 ms
+        ...makeVisitsForMedians(productKey, [600, 700, 800, 900, 2_200], 1, {
+          breakdown: { api: { waitingMs: 600, parallelMs: 0, confidence: 'measured' } },
+        }),
+        // Settings: 2 visits @ 1200 ms (a_bit_slow), total extra wait = 400 ms
+        ...makeVisitsForMedians(settingsKey, [1_200, 1_200], 10, {
+          breakdown: { db: { waitingMs: 300, parallelMs: 0, confidence: 'measured' } },
+        }),
+      ],
+    });
+
+    const report = analyzeRecordedSession(session);
+    const product = report.screens.find((s) => s.screenKey === productKey)!;
+    expect(product).toMatchObject({
+      medianTimeToReadyMs: 800,
+      meanTimeToReadyMs: 1_040,
+      slowVisitCount: 1,
+      status: 'sometimes_slow',
+      statusLabel: 'Sometimes slow',
+      userTimeLostMs: 1_200,
+    });
+
+    expect(report.findings.map((f) => [f.screenKey, f.timeLostMs, f.status])).toEqual([
+      [productKey, 1_200, 'sometimes_slow'],
+      [settingsKey, 400, 'a_bit_slow'],
+    ]);
+    expect(report.findings[0]?.title).toBe('Product detail is slow on 1 of 5 visits');
+  });
+
+  it('handles single-visit screens across slow, a_bit_slow, and ok boundaries', () => {
+    const slowReport = analyzeRecordedSession(
+      makeSession({
+        visits: [makeVisit(1, 'activity:com.example.shop.Checkout:Checkout', { timeToReadyMs: 1_800 })],
+      }),
+    );
+    expect(slowReport.screens[0]).toMatchObject({
+      visitCount: 1,
+      readyVisitCount: 1,
+      medianTimeToReadyMs: 1_800,
+      meanTimeToReadyMs: 1_800,
+      slowVisitCount: 1,
+      status: 'slow',
+      userTimeLostMs: 800,
+    });
+    expect(slowReport.headline).toBe('Checkout was slow on its one visit.');
+
+    const midReport = analyzeRecordedSession(
+      makeSession({
+        visits: [makeVisit(1, 'activity:com.example.shop.Checkout:Checkout', { timeToReadyMs: 1_500 })],
+      }),
+    );
+    expect(midReport.screens[0]).toMatchObject({
+      slowVisitCount: 0,
+      status: 'a_bit_slow',
+    });
+    expect(midReport.headline).toBe('Checkout is a bit slow.');
+
+    const okReport = analyzeRecordedSession(
+      makeSession({
+        visits: [makeVisit(1, 'activity:com.example.shop.Checkout:Checkout', { timeToReadyMs: 999 })],
+      }),
+    );
+    expect(okReport.screens[0]).toMatchObject({
+      slowVisitCount: 0,
+      status: 'ok',
+    });
+    expect(formatSlowestScreenHeadline(okReport.screens[0]!)).toBe(
+      'Checkout is the slowest screen, and it is OK',
+    );
+  });
+
+  it('computes average visit, unexplained waiting time, and chronological breakdownStepOrder from non-truncated details', () => {
+    const screenKey = 'activity:com.example.shop.Order:Order';
+    // Mean TTR = (1000 + 1100 + 1500) / 3 = 1200; waiting = api 600 + inflate 200 = 800 -> unexplained = 400
+    const visits = [
+      makeVisit(1, screenKey, {
+        enterMs: 1_000,
+        timeToReadyMs: 1_000,
+        breakdown: {
+          api: { waitingMs: 600, parallelMs: 0, confidence: 'measured' },
+          inflate: { waitingMs: 200, parallelMs: 0, confidence: 'measured' },
+          db: { waitingMs: 0, parallelMs: 300, confidence: 'measured' },
+        },
+      }),
+      makeVisit(2, screenKey, {
+        enterMs: 3_000,
+        timeToReadyMs: 1_100,
+        breakdown: {
+          api: { waitingMs: 600, parallelMs: 0, confidence: 'measured' },
+          inflate: { waitingMs: 200, parallelMs: 0, confidence: 'measured' },
+          db: { waitingMs: 0, parallelMs: 300, confidence: 'measured' },
+        },
+      }),
+      makeVisit(3, screenKey, {
+        enterMs: 5_000,
+        timeToReadyMs: 1_500,
+        breakdown: {
+          api: { waitingMs: 600, parallelMs: 0, confidence: 'measured' },
+          inflate: { waitingMs: 200, parallelMs: 0, confidence: 'measured' },
+          db: { waitingMs: 0, parallelMs: 300, confidence: 'measured' },
+        },
+      }),
+    ];
+
+    const medianDetail = makeDetail(2, screenKey, 'median', [
+      // Parallel db starts earliest at 5 ms, must NOT enter step order
+      {
+        id: 1,
+        parent: null,
+        kind: 'db',
+        nameIdx: 0,
+        libIdx: 0,
+        thread: 11,
+        startOffsetMs: 5,
+        durationMs: 300,
+        selfMs: 300,
+        attribution: 'during_visit',
+        confidence: 'measured',
+      },
+      // Off-path after ready cutoff (starts at 1100 ms)
+      {
+        id: 2,
+        parent: null,
+        kind: 'image',
+        nameIdx: 0,
+        libIdx: 0,
+        thread: 'main',
+        startOffsetMs: 1_100,
+        durationMs: 50,
+        selfMs: 50,
+        attribution: 'causal',
+        confidence: 'measured',
+      },
+      {
+        id: 3,
+        parent: null,
+        kind: 'inflate',
+        nameIdx: 0,
+        libIdx: 0,
+        thread: 'main',
+        startOffsetMs: 15,
+        durationMs: 200,
+        selfMs: 200,
+        attribution: 'causal',
+        confidence: 'measured',
+      },
+      {
+        id: 4,
+        parent: null,
+        kind: 'api',
+        nameIdx: 0,
+        libIdx: 0,
+        thread: 12,
+        startOffsetMs: 120,
+        durationMs: 600,
+        selfMs: 600,
+        attribution: 'causal',
+        confidence: 'measured',
+      },
+    ]);
+
+    const [screen] = analyzeScreens(visits, [medianDetail], [], 'com.example.shop');
+    expect(screen?.meanTimeToReadyMs).toBe(1_200);
+    expect(screen?.unexplainedWaitingMs).toBe(400);
+    // breakdown stays largest-first for waterfall compatibility
+    expect(screen?.breakdown.map((b) => b.category)).toEqual(['api', 'inflate', 'db']);
+    expect(screen?.breakdownStepOrder).toEqual(['inflate', 'api']);
+
+    // Overlapping waiting spans clamp unexplainedWaitingMs to 0
+    const [overlapped] = analyzeScreens(
+      [
+        makeVisit(10, screenKey, {
+          timeToReadyMs: 500,
+          breakdown: {
+            api: { waitingMs: 400, parallelMs: 0, confidence: 'measured' },
+            db: { waitingMs: 400, parallelMs: 0, confidence: 'measured' },
+          },
+        }),
+      ],
+      [],
+    );
+    expect(overlapped?.unexplainedWaitingMs).toBe(0);
+    expect(overlapped?.breakdownStepOrder).toBeNull();
+
+    // No breakdown recorded -> full mean is unexplained
+    const [noBreakdown] = analyzeScreens([makeVisit(11, screenKey, { timeToReadyMs: 1_200 })], []);
+    expect(noBreakdown?.unexplainedWaitingMs).toBe(1_200);
+    expect(noBreakdown?.breakdownStepOrder).toBeNull();
+
+    // Truncated median detail -> breakdownStepOrder null; fallback to slowest non-truncated detail works
+    const truncatedMedian = makeDetail(2, screenKey, 'median', medianDetail.spans, { spansTruncated: true });
+    const [withTruncatedOnly] = analyzeScreens(visits, [truncatedMedian], [], 'com.example.shop');
+    expect(withTruncatedOnly?.breakdownStepOrder).toBeNull();
+
+    const slowestDetail = makeDetail(3, screenKey, 'slowest', [
+      {
+        id: 10,
+        parent: null,
+        kind: 'api',
+        nameIdx: 0,
+        libIdx: 0,
+        thread: 12,
+        startOffsetMs: 10,
+        durationMs: 600,
+        selfMs: 600,
+        attribution: 'causal',
+        confidence: 'measured',
+      },
+      {
+        id: 11,
+        parent: null,
+        kind: 'inflate',
+        nameIdx: 0,
+        libIdx: 0,
+        thread: 'main',
+        startOffsetMs: 50,
+        durationMs: 200,
+        selfMs: 200,
+        attribution: 'causal',
+        confidence: 'measured',
+      },
+    ]);
+    const [fallbackSlowest] = analyzeScreens(
+      visits,
+      [truncatedMedian, slowestDetail],
+      [],
+      'com.example.shop',
+    );
+    expect(fallbackSlowest?.breakdownStepOrder).toEqual(['api', 'inflate']);
+
+    // Maps third-party SDK library spans via packageName just like the recorder
+    const sdkKey = 'activity:com.example.shop.Sdk:Sdk';
+    const [sdkScreen] = analyzeScreens(
+      [
+        makeVisit(20, sdkKey, {
+          timeToReadyMs: 800,
+          breakdown: {
+            third_party_sdk: { waitingMs: 150, parallelMs: 0, confidence: 'measured' },
+            main_thread: { waitingMs: 200, parallelMs: 0, confidence: 'approximate' },
+          },
+        }),
+      ],
+      [
+        makeDetail(20, sdkKey, 'median', [
+          {
+            id: 21,
+            parent: null,
+            kind: 'custom',
+            nameIdx: 0,
+            libIdx: 1, // com.analytics.sdk
+            thread: 'main',
+            startOffsetMs: 5,
+            durationMs: 150,
+            selfMs: 150,
+            attribution: 'causal',
+            confidence: 'measured',
+          },
+          {
+            id: 22,
+            parent: null,
+            kind: 'method',
+            nameIdx: 0,
+            libIdx: 0, // app
+            thread: 'main',
+            startOffsetMs: 160,
+            durationMs: 200,
+            selfMs: 200,
+            attribution: 'main_thread',
+            confidence: 'approximate',
+          },
+        ]),
+      ],
+      [],
+      'com.example.shop',
+    );
+    expect(sdkScreen?.breakdownStepOrder).toEqual(['third_party_sdk', 'main_thread']);
+  });
+
+  it('handles missing ready times and partial recordings accurately', () => {
+    const missingKey = 'activity:com.example.shop.Missing:Missing';
+    const partialKey = 'activity:com.example.shop.Partial:Partial';
+
+    const report = analyzeRecordedSession(
+      makeSession({
+        header: makeHeader({ status: 'recording', endedAt: null }),
+        visits: [
+          makeVisit(1, missingKey, { timeToReadyMs: null, exitMs: null, ongoing: true }),
+          makeVisit(2, missingKey, { timeToReadyMs: null }),
+          makeVisit(3, partialKey, {
+            timeToReadyMs: 1_200,
+            breakdown: {
+              api: { waitingMs: 500, parallelMs: 0, confidence: 'measured' },
+              inflate: { waitingMs: 200, parallelMs: 0, confidence: 'measured' },
+            },
+          }),
+          makeVisit(4, partialKey, {
+            timeToReadyMs: null,
+            exitMs: null,
+            ongoing: true,
+            breakdown: {},
+          }),
+        ],
+      }),
+    );
+
+    const missing = report.screens.find((s) => s.screenKey === missingKey)!;
+    expect(missing).toMatchObject({
+      visitCount: 2,
+      readyVisitCount: 0,
+      medianTimeToReadyMs: null,
+      meanTimeToReadyMs: null,
+      slowVisitCount: 0,
+      unexplainedWaitingMs: null,
+      breakdownStepOrder: null,
+      status: 'unavailable',
+      userTimeLostMs: 0,
+    });
+
+    const partial = report.screens.find((s) => s.screenKey === partialKey)!;
+    expect(partial).toMatchObject({
+      visitCount: 2,
+      readyVisitCount: 1,
+      medianTimeToReadyMs: 1_200,
+      meanTimeToReadyMs: 1_200,
+      unexplainedWaitingMs: 500,
+      userTimeLostMs: 200,
+      status: 'a_bit_slow',
+    });
+    expect(partial.breakdown.find((b) => b.category === 'api')?.meanWaitingMs).toBe(500);
+    expect(partial.breakdown.find((b) => b.category === 'inflate')?.meanWaitingMs).toBe(200);
+  });
+
+  it('keeps the session headline and slowestScreen tile consistent in all edge cases', () => {
+    // Case A: 1 slow visit (Checkout 3.00 s, lost 2000 ms) vs 10 a-bit-slow visits (Catalog 1.40 s, lost 4000 ms)
+    const caseA = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians('activity:com.example.shop.Checkout:Checkout', [3_000], 1),
+          ...makeVisitsForMedians('activity:com.example.shop.Catalog:Catalog', Array(10).fill(1_400), 10),
+        ],
+      }),
+    );
+    expect(caseA.tiles.slowestScreen.label).toBe('Checkout');
+    expect(caseA.tiles.slowestScreen.status).toBe('slow');
+    expect(caseA.headline).toBe('Checkout was slow on its one visit.');
+    expect(caseA.findings[0]?.screenKey).toBe('activity:com.example.shop.Catalog:Catalog');
+
+    // Case B: OK screen with higher median (Home 950 ms) vs sometimes_slow screen with lower median (Product detail 800 ms, one visit 2200 ms)
+    const caseB = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians('activity:com.example.shop.Home:Home', [950, 950, 950, 950, 950], 1),
+          ...makeVisitsForMedians(
+            'activity:com.example.shop.Product:Product detail',
+            [600, 700, 800, 900, 2_200],
+            10,
+          ),
+        ],
+      }),
+    );
+    expect(caseB.overallStatus).toBe('sometimes_slow');
+    expect(caseB.tiles.slowestScreen.label).toBe('Product detail');
+    expect(caseB.tiles.slowestScreen.status).toBe('sometimes_slow');
+    expect(caseB.headline).toBe('Product detail is slow on 1 of 5 visits.');
+    expect(caseB.findings[0]?.screenKey).toBe('activity:com.example.shop.Product:Product detail');
+
+    // Case C: slow screen with mix of slow and non-slow visits vs all slow visits
+    const partialSlow = analyzeRecordedSession(
+      makeSession({
+        visits: makeVisitsForMedians(
+          'activity:com.example.shop.Checkout:Checkout',
+          [1_200, 1_800, 1_900, 2_000],
+          1,
+        ),
+      }),
+    );
+    expect(partialSlow.headline).toBe('Checkout is slow on 3 of 4 visits.');
+
+    const allSlow = analyzeRecordedSession(
+      makeSession({
+        visits: makeVisitsForMedians('activity:com.example.shop.Checkout:Checkout', [1_800, 2_000], 1),
+      }),
+    );
+    expect(allSlow.headline).toBe('Checkout is slow on every visit.');
+
+    // Case D: all screens OK + slow startup
+    const slowStartupReport = analyzeRecordedSession(
+      makeSession({
+        visits: [makeVisit(1, 'activity:com.example.shop.Home:Home', { timeToReadyMs: 420 })],
+        startups: [makeStartup(0, { launchType: 'hot', ttidMs: 2_000 })],
+      }),
+    );
+    expect(slowStartupReport.headline).toBe('Hot startup reached the 1.50 s Android vitals limit.');
   });
 });
