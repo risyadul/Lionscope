@@ -4,6 +4,7 @@ import {
   CONTENT_SECURITY_POLICY,
   assertCleanCspState,
   attachCspViolationTracker,
+  focusViaKeyboardTab,
   startCspServer,
   type CspServerHandle,
 } from './reportsCspHarness.ts';
@@ -109,8 +110,8 @@ test('Overview charts, evidence tooltip, and chart disclosures run cleanly under
   await assertCleanCspState(page, cspViolations, 'Overview charts loaded');
 
   const measuredBadge = page.locator('.r-evidence-badge--measured').first();
-  await measuredBadge.focus();
-  await expect(page.getByRole('tooltip')).toBeVisible();
+  await focusViaKeyboardTab(page, measuredBadge);
+  await expect(page.locator('.r-tooltip-popup')).toBeVisible();
   await assertCleanCspState(page, cspViolations, 'Overview evidence Tooltip OPEN');
   await page.keyboard.press('Escape');
 

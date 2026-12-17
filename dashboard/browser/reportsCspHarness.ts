@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import {
   RECORDED_SESSION_SCHEMA_VERSION,
   serializeRecordedSessionJsonl,
@@ -135,6 +135,15 @@ export async function assertCleanCspState(page: Page, cspViolations: string[], p
   const inlineStyleElements = await page.evaluate(() => document.querySelectorAll('style').length);
   expect(cspViolations, `CSP violations during ${phase}`).toEqual([]);
   expect(inlineStyleElements, `<style> elements during ${phase}`).toBe(0);
+}
+
+/** Moves keyboard focus via Tab so `:focus-visible`-gated tooltips open reliably on mouse and touch projects. */
+export async function focusViaKeyboardTab(page: Page, target: Locator, maxTabs = 40): Promise<void> {
+  for (let i = 0; i < maxTabs; i++) {
+    await page.keyboard.press('Tab');
+    if (await target.evaluate((el) => document.activeElement === el)) return;
+  }
+  throw new Error(`Did not reach ${target} via Tab within ${maxTabs} presses`);
 }
 
 export function makeShellCspSession(

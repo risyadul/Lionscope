@@ -4,6 +4,7 @@ import {
   CONTENT_SECURITY_POLICY,
   assertCleanCspState,
   attachCspViolationTracker,
+  focusViaKeyboardTab,
   startCspServer,
   type CspServerHandle,
 } from './reportsCspHarness.ts';
@@ -29,8 +30,8 @@ test('Screens view and open evidence tooltips run cleanly under production CSP',
   await assertCleanCspState(page, cspViolations, 'Screens initial load');
 
   const measuredBadge = page.locator('.r-evidence-badge--measured').first();
-  await measuredBadge.focus();
-  await expect(page.getByRole('tooltip')).toBeVisible();
+  await focusViaKeyboardTab(page, measuredBadge);
+  await expect(page.locator('.r-tooltip-popup')).toBeVisible();
   await assertCleanCspState(page, cspViolations, 'Screens evidence Tooltip OPEN');
   await page.keyboard.press('Escape');
 

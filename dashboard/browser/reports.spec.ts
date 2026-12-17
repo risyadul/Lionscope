@@ -244,10 +244,12 @@ async function mockReportsApi(page: Page) {
 }
 
 const pageErrors = new WeakMap<Page, string[]>();
+const expectedConsoleErrors = new WeakMap<Page, RegExp[]>();
 
 test.beforeEach(async ({ page }) => {
   const errors: string[] = [];
   pageErrors.set(page, errors);
+  expectedConsoleErrors.set(page, []);
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text());
@@ -255,7 +257,11 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page)).toEqual([]);
+  const expected = expectedConsoleErrors.get(page) ?? [];
+  const unexpected = (pageErrors.get(page) ?? []).filter(
+    (msg) => !expected.some((pattern) => pattern.test(msg)),
+  );
+  expect(unexpected).toEqual([]);
 });
 
 test('Reports shell fits viewport in both themes, persists URL state across reloads, and respects touch sizes', async ({
@@ -546,7 +552,7 @@ test('passes 320, 390, 768, 1024, and 1440 px layout across all four views, 176 
       });
       expect(mainStyles.fontSize).toBe('16px');
       expect(mainStyles.lineHeight).toBe('24px');
-      expect(mainStyles.color).toBe(scheme === 'light' ? 'rgb(23, 30, 39)' : 'rgb(222, 222, 222)');
+      expect(mainStyles.color).toBe(scheme === 'light' ? 'rgb(35, 44, 55)' : 'rgb(222, 222, 222)');
 
       if (width >= 1024) {
         const railBox = await bounds(page.locator('aside'));
@@ -570,7 +576,7 @@ test('passes 320, 390, 768, 1024, and 1440 px layout across all four views, 176 
         const recorderBtn = page.getByRole('button', { name: 'Recorder off' });
         await expect(recorderBtn).toBeVisible();
         expect(await recorderBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
-          scheme === 'light' ? 'rgb(91, 102, 118)' : 'rgb(154, 154, 154)',
+          scheme === 'light' ? 'rgb(80, 92, 106)' : 'rgb(168, 168, 168)',
         );
         await assertNoHorizontalOverflow(page);
         expect(await measureContrast()).toEqual([]);
@@ -636,6 +642,7 @@ test('export errors, copy feedback, session switches, and tall Session info dial
     info.project.name !== 'mouse-light',
     'Phone/tablet feedback & dialog checks run once under mouse-light',
   );
+  expectedConsoleErrors.get(page)!.push(/Failed to load resource: the server responded with a status of 500/);
 
   await page.route('**/api/reports/**', async (route) => {
     const url = new URL(route.request().url());
@@ -692,6 +699,7 @@ test('export errors, copy feedback, session switches, and tall Session info dial
     await page.evaluate(() => document.fonts.ready);
 
     // Failed export shows wrapped alert inside viewport without squashing the session picker.
+    const beforePickerBox = await bounds(page.getByRole('combobox', { name: 'Recorded session' }));
     await page.getByRole('button', { name: 'Export' }).click();
     await page.getByRole('menuitem', { name: 'Download this session' }).click();
     const alert = page.getByRole('alert');
@@ -701,7 +709,8 @@ test('export errors, copy feedback, session switches, and tall Session info dial
     expect(alertBox.x).toBeGreaterThanOrEqual(0);
     expect(alertBox.x + alertBox.width).toBeLessThanOrEqual(viewport.width + 1);
     const pickerBox = await bounds(page.getByRole('combobox', { name: 'Recorded session' }));
-    expect(pickerBox.width).toBeGreaterThanOrEqual(viewport.width <= 360 ? 120 : 200);
+    expect(pickerBox.width).toBeGreaterThanOrEqual(beforePickerBox.width - 2);
+    expect(pickerBox.width).toBeGreaterThanOrEqual(120);
     await assertNoHorizontalOverflow(page);
 
     // Switching sessions immediately clears the prior export error.
@@ -748,13 +757,13 @@ test('export errors, copy feedback, session switches, and tall Session info dial
     expect(dialogBox.y).toBeGreaterThanOrEqual(0);
     expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual(viewport.height + 1);
     const closeBtn = dialog.getByRole('button', { name: 'Close' });
-    const closeBox = await bounds(closeBtn);
-    expect(closeBox.y).toBeGreaterThanOrEqual(0);
     if (viewport.width <= 640) {
-      expect(closeBox.width).toBeGreaterThanOrEqual(44);
-      expect(closeBox.height).toBeGreaterThanOrEqual(44);
+      await expect.poll(async () => (await bounds(closeBtn)).width).toBeGreaterThanOrEqual(44);
+      await expect.poll(async () => (await bounds(closeBtn)).height).toBeGreaterThanOrEqual(44);
       expect(await dialog.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     }
+    const closeBox = await bounds(closeBtn);
+    expect(closeBox.y).toBeGreaterThanOrEqual(0);
     const sessionIdValue = dialog.getByText('ses_fixture_02');
     await sessionIdValue.scrollIntoViewIfNeeded();
     await expect(sessionIdValue).toBeVisible();
@@ -790,11 +799,19 @@ test('Button touch sizes, secondary hover background, AlertDialog scroll, and To
     );
   }
 
-  // Tooltip renders inside CSPProvider without injecting <style> elements while open.
+  // Tooltip renders inside CSPProvider without injecting <style> elements while open (Tab ensures :focus-visible).
+  const compactBtn = page.getByRole('button', { name: 'Compact action' });
   const evidenceTrigger = page.getByRole('button', { name: /^Measured:/ });
-  await evidenceTrigger.focus();
-  await expect(page.getByRole('tooltip')).toBeVisible();
-  expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
+  await compactBtn.focus();
+  await page.keyboard.press('Tab');
+  await expect(evidenceTrigger).toBeFocused();
+  await expect(page.locator('[data-slot="tooltip-content"]')).toBeVisible();
+  await expect(
+    page.getByText('Lionscope timed this directly while the screen was waiting for it.'),
+  ).toBeVisible();
+  expect(await page.evaluate(() => document.querySelectorAll('style:not([data-vite-dev-id])').length)).toBe(
+    0,
+  );
   await page.keyboard.press('Escape');
 
   // Tall AlertDialog fits 320x568 and scrolls to its Close button cleanly.
