@@ -55,6 +55,16 @@ export interface LateFrameClusterSignal {
 
 export type ReportFindingKind = 'slow_screen' | 'slow_startup' | 'late_frame_cluster';
 
+export type FindingImpactKind = 'extra_wait' | 'estimated_late_frame_cost';
+
+export interface FindingImpact {
+  kind: FindingImpactKind;
+  ms: number;
+  valueLabel: string;
+  unitLabel: string;
+  label: string;
+}
+
 export interface ReportFinding {
   id: string;
   rank: 1 | 2 | 3;
@@ -66,8 +76,11 @@ export interface ReportFinding {
   summary: string;
   confirmNote: string | null;
   timeLostMs: number;
-  extraWaitMs: number;
-  extraWaitLabel: string;
+  impact: FindingImpact;
+  extraWaitMs: number | null;
+  extraWaitLabel: string | null;
+  estimatedCostMs: number | null;
+  estimatedCostLabel: string | null;
   screenKey: string | null;
   launchType: 'cold' | 'warm' | 'hot' | null;
 }
@@ -283,9 +296,11 @@ export function buildOverviewFindings(
     const visitsUnit = hasUntimed ? 'timed visits' : 'visits';
     const readyCountLabel = `${screen.readyVisitCount} ${screen.readyVisitCount === 1 ? visitUnit : visitsUnit}`;
 
+    const ttrEstimated = screen.timeToReadyEvidence !== 'MEASURED';
+    const biggestEstimated = biggest !== null && biggest.evidence !== 'MEASURED';
     const causeText =
       biggest !== null
-        ? `Biggest waiting-path cost: ${biggest.label} (${formatMsPlain(biggest.meanWaitingMs)} avg per ${visitUnit}).`
+        ? `Biggest waiting-path cost: ${biggest.label} (${formatMsPlain(biggest.meanWaitingMs, { estimated: biggestEstimated })} avg per ${visitUnit}).`
         : 'No measured causal waiting-path breakdown was recorded.';
 
     const title =
@@ -294,9 +309,10 @@ export function buildOverviewFindings(
         : `${screen.label} is ${screen.status === 'slow' ? 'slow' : 'a bit slow'} to become ready`;
     const summary =
       screen.status === 'sometimes_slow'
-        ? `Slow on ${screen.slowVisitCount} of ${readyCountLabel} (median ${formatMsPlain(screen.medianTimeToReadyMs)}, slowest ${formatMsPlain(screen.slowestTimeToReadyMs)}${hasUntimed ? `, ${untimedCount} had no ready time` : ''}). ${causeText}`
-        : `Median ${formatMsPlain(screen.medianTimeToReadyMs)} across ${readyCountLabel}${hasUntimed ? ` (${untimedCount} had no ready time)` : ''}. ${causeText}`;
+        ? `Slow on ${screen.slowVisitCount} of ${readyCountLabel} (median ${formatMsPlain(screen.medianTimeToReadyMs, { estimated: ttrEstimated })}, slowest ${formatMsPlain(screen.slowestTimeToReadyMs, { estimated: ttrEstimated })}${hasUntimed ? `, ${untimedCount} had no ready time` : ''}). ${causeText}`
+        : `Median ${formatMsPlain(screen.medianTimeToReadyMs, { estimated: ttrEstimated })} across ${readyCountLabel}${hasUntimed ? ` (${untimedCount} had no ready time)` : ''}. ${causeText}`;
 
+    const extraWaitLabel = formatMsPlain(screen.userTimeLostMs, { estimated: ttrEstimated });
     candidates.push({
       id: `slow_screen:${screen.screenKey}`,
       kind: 'slow_screen',
@@ -307,10 +323,17 @@ export function buildOverviewFindings(
       summary,
       confirmNote,
       timeLostMs: screen.userTimeLostMs,
+      impact: {
+        kind: 'extra_wait',
+        ms: screen.userTimeLostMs,
+        valueLabel: extraWaitLabel,
+        unitLabel: 'extra wait',
+        label: `${extraWaitLabel} extra wait`,
+      },
       extraWaitMs: screen.userTimeLostMs,
-      extraWaitLabel: formatMsPlain(screen.userTimeLostMs, {
-        estimated: screen.timeToReadyEvidence !== 'MEASURED',
-      }),
+      extraWaitLabel,
+      estimatedCostMs: null,
+      estimatedCostLabel: null,
       screenKey: screen.screenKey,
       launchType: null,
     });
@@ -322,6 +345,7 @@ export function buildOverviewFindings(
     if (typeSummary.slowCount === 0 || typeSummary.vitalsLimitMs === null) continue;
 
     const status: ReportStatus = 'slow';
+    const extraWaitLabel = formatMsPlain(typeSummary.timeLostMs);
     candidates.push({
       id: `slow_startup:${launchType}`,
       kind: 'slow_startup',
@@ -332,14 +356,24 @@ export function buildOverviewFindings(
       summary: `${typeSummary.slowCount} of ${typeSummary.measuredTtidCount} ${launchType} launch${typeSummary.measuredTtidCount === 1 ? '' : 'es'} took ${formatMsPlain(typeSummary.vitalsLimitMs)} or more${typeSummary.medianTtidMs !== null ? ` (median ${formatMsPlain(typeSummary.medianTtidMs)})` : ''}.`,
       confirmNote: null,
       timeLostMs: typeSummary.timeLostMs,
+      impact: {
+        kind: 'extra_wait',
+        ms: typeSummary.timeLostMs,
+        valueLabel: extraWaitLabel,
+        unitLabel: 'extra wait',
+        label: `${extraWaitLabel} extra wait`,
+      },
       extraWaitMs: typeSummary.timeLostMs,
-      extraWaitLabel: formatMsPlain(typeSummary.timeLostMs),
+      extraWaitLabel,
+      estimatedCostMs: null,
+      estimatedCostLabel: null,
       screenKey: null,
       launchType,
     });
   }
 
   for (const cluster of lateFrameClusters) {
+    const estimatedCostLabel = formatMsPlain(cluster.estimatedTimeLostMs, { estimated: true });
     candidates.push({
       id: `late_frame_cluster:${cluster.screenKey}`,
       kind: 'late_frame_cluster',
@@ -350,8 +384,17 @@ export function buildOverviewFindings(
       summary: `${cluster.openLateFrames} late frames occurred across ${cluster.openMinuteCount} minute${cluster.openMinuteCount === 1 ? '' : 's'} with ${cluster.label} opens (${cluster.openRatePerMin.toFixed(1)}/min vs ${cluster.baselineRatePerMin.toFixed(1)}/min otherwise).`,
       confirmNote: cluster.confirmNote,
       timeLostMs: cluster.estimatedTimeLostMs,
-      extraWaitMs: cluster.estimatedTimeLostMs,
-      extraWaitLabel: formatMsPlain(cluster.estimatedTimeLostMs, { estimated: true }),
+      impact: {
+        kind: 'estimated_late_frame_cost',
+        ms: cluster.estimatedTimeLostMs,
+        valueLabel: estimatedCostLabel,
+        unitLabel: 'estimated frame cost',
+        label: `${estimatedCostLabel} estimated frame cost`,
+      },
+      extraWaitMs: null,
+      extraWaitLabel: null,
+      estimatedCostMs: cluster.estimatedTimeLostMs,
+      estimatedCostLabel,
       screenKey: cluster.screenKey,
       launchType: null,
     });

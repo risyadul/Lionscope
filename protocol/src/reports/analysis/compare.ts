@@ -332,7 +332,7 @@ function buildScreenStepChanges(
       deltaWaitingMs,
       evidence,
       confirmNote,
-      summary: `${afterScreen.label}: ${label} shifted ${formatSignedDeltaPlain(deltaWaitingMs)} per ${visitNoun} (${formatMsPlain(beforeWaitingMs)} → ${formatMsPlain(afterWaitingMs)}).`,
+      summary: `${afterScreen.label}: ${label} shifted ${formatSignedDeltaPlain(deltaWaitingMs, { estimated: evidence !== 'MEASURED' })} per ${visitNoun} (${formatMsPlain(beforeWaitingMs, { estimated: !beforeSideMeasured })} → ${formatMsPlain(afterWaitingMs, { estimated: !afterSideMeasured })}).`,
     };
 
     if (Math.sign(deltaWaitingMs) === targetSign) {

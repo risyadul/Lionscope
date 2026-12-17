@@ -2398,6 +2398,8 @@ describe('Reports R12 single-session analysis (sometimes slow, total wait, step 
         slowVisitCount: 1,
         readyVisitCount: 5,
         visitCount: 5,
+        timeToReadyEvidence: 'MEASURED',
+        isEstimated: false,
       },
     ]);
     expect(caseB.headline).toBe(
@@ -2456,6 +2458,8 @@ describe('Reports R12 single-session analysis (sometimes slow, total wait, step 
         slowVisitCount: 1,
         readyVisitCount: 5,
         visitCount: 5,
+        timeToReadyEvidence: 'MEASURED',
+        isEstimated: false,
       },
     ]);
     expect(caseE.headline).toBe('Cart is a bit slow. Product was slow on 1 of 5 visits (slowest 1.50 s).');
@@ -2471,6 +2475,8 @@ describe('Reports R12 single-session analysis (sometimes slow, total wait, step 
     expect(soleSometimesSlow.headline).toBe('Product is slow on 1 of 5 visits.');
 
     const searchKey = 'activity:com.example.shop.Search:Search';
+    const alphaKey = 'activity:com.example.shop.Alpha:Alpha';
+    const zetaKey = 'activity:com.example.shop.Zeta:Zeta';
     const multipleSometimesSlow = analyzeRecordedSession(
       makeSession({
         visits: [
@@ -2484,14 +2490,242 @@ describe('Reports R12 single-session analysis (sometimes slow, total wait, step 
     expect(multipleSometimesSlow.headline).toBe(
       'Cart is a bit slow. Product was slow on 1 of 5 visits (slowest 2.20 s), and Search was also sometimes slow.',
     );
+
+    // Order must follow slowestTimeToReadyMs desc (even when an earlier screenKey has higher median and more slow visits)
+    const orderedBySlowestVisit = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(cartKey, [1_400, 1_400, 1_400], 1),
+          ...makeVisitsForMedians(alphaKey, [500, 600, 600, 1_700, 1_800], 10),
+          ...makeVisitsForMedians(zetaKey, [400, 400, 400, 400, 2_400], 20),
+        ],
+      }),
+    );
+    expect(orderedBySlowestVisit.sometimesSlowScreens.map((s) => s.label)).toEqual(['Zeta', 'Alpha']);
+    expect(orderedBySlowestVisit.headline).toBe(
+      'Cart is a bit slow. Zeta was slow on 1 of 5 visits (slowest 2.40 s), and Alpha was also sometimes slow.',
+    );
+
+    // Tie-breaker on equal slowestTimeToReadyMs prefers higher slowVisitCount before code-point key
+    const orderedBySlowCount = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(cartKey, [1_400, 1_400, 1_400], 1),
+          ...makeVisitsForMedians(alphaKey, [600, 600, 600, 600, 2_200], 10),
+          ...makeVisitsForMedians(zetaKey, [400, 400, 400, 1_600, 2_200], 20),
+        ],
+      }),
+    );
+    expect(orderedBySlowCount.sometimesSlowScreens.map((s) => s.label)).toEqual(['Zeta', 'Alpha']);
   });
 
-  it('returns total extra wait as both extraWaitMs and formatted extraWaitLabel on every finding', () => {
+  it('never claims all timed visits are OK or within limits when a visit is at or above 1.0 s', () => {
+    const homeKey = 'activity:com.example.shop.Home:Home';
+    const cartKey = 'activity:com.example.shop.Cart:Cart';
+    const productKey = 'activity:com.example.shop.Product:Product';
+
+    // Case A (review case): Home 0.90/0.95/1.40 s + 1 untimed alongside sometimes_slow Product
+    const caseA = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(homeKey, [900, 950, 1_400, null], 1),
+          ...makeVisitsForMedians(productKey, [400, 400, 2_200], 10),
+        ],
+      }),
+    );
+    expect(caseA.tiles.slowestScreen).toMatchObject({ label: 'Home', status: 'ok', timeToReadyMs: 950 });
+    expect(caseA.headline).toBe(
+      'Home is the slowest screen; its typical visit is OK (3 timed visits, 1 had no ready time; slowest 1.40 s). Product was slow on 1 of 3 visits (slowest 2.20 s).',
+    );
+    expect(caseA.headline).not.toContain('timed visits are OK');
+
+    // Case B: all visits timed on OK slowest screen with 1.40 s visit, next to sometimes_slow
+    const caseB = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(homeKey, [900, 950, 1_400], 1),
+          ...makeVisitsForMedians(productKey, [400, 400, 2_200], 10),
+        ],
+      }),
+    );
+    expect(caseB.headline).toBe(
+      'Home is the slowest screen; its typical visit is OK (slowest 1.40 s). Product was slow on 1 of 3 visits (slowest 2.20 s).',
+    );
+    expect(caseB.headline).not.toContain('and it is OK');
+
+    // Case C (review case): all-OK session with 1.40 s visit + 1 untimed visit and no startups
+    const caseC = analyzeRecordedSession(
+      makeSession({
+        visits: makeVisitsForMedians(homeKey, [500, 500, 1_400, null], 1),
+      }),
+    );
+    expect(caseC.headline).toBe(
+      'Typical screen visits stayed within default thresholds (some visits had no ready time), though Home had a slower visit (1.40 s). Startup timing data is not available yet.',
+    );
+
+    // Case D: all-OK session with 1.40 s visit, all timed, plus OK startup
+    const caseD = analyzeRecordedSession(
+      makeSession({
+        visits: makeVisitsForMedians(homeKey, [500, 500, 1_400], 1),
+        startups: [makeStartup(0, { launchType: 'cold', ttidMs: 1_000 })],
+      }),
+    );
+    expect(caseD.headline).toBe(
+      'Typical screen visits and startups stayed within default thresholds, though Home had a slower visit (1.40 s).',
+    );
+
+    // Case E: exact 1.00 s boundary visit + multiple slower visits + approximate confidence + multi-screen slower visits
+    const caseE = analyzeRecordedSession(
+      makeSession({
+        visits: makeVisitsForMedians(homeKey, [500, 500, 500, 1_000, 1_400], 1, {
+          timeToReadyConfidence: 'approximate',
+        }),
+      }),
+    );
+    expect(caseE.headline).toBe(
+      'Typical screen visits stayed within default thresholds, though Home had 2 slower visits (slowest ~1.40 s). Startup timing data is not available yet.',
+    );
+
+    const caseF = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(homeKey, [500, 500, 1_100], 1),
+          ...makeVisitsForMedians(cartKey, [400, 400, 1_400], 10),
+        ],
+      }),
+    );
+    expect(caseF.headline).toBe(
+      'Typical screen visits stayed within default thresholds, though Cart and 1 other screen had slower visits (slowest 1.40 s). Startup timing data is not available yet.',
+    );
+  });
+
+  it('prefixes estimated times with "~" across headlines, findings, screen claims, tiles, and comparison drivers', () => {
+    const homeKey = 'activity:com.example.shop.Home:Home';
+    const prodKey = 'activity:com.example.shop.Prod:Prod';
+    const approxKey = 'activity:com.example.shop.Approx:Approx';
+    const measuredTtrKey = 'activity:com.example.shop.MeasuredTtr:MeasuredTtr';
+    const searchKey = 'activity:com.example.shop.Search:Search';
+    const mixedKey = 'activity:com.example.shop.Mixed:Mixed';
+
+    // 1. Estimated sometimes_slow highlight + headline + finding
+    const sometimesApprox = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(homeKey, [900, 950, 1_400], 1, { timeToReadyConfidence: 'measured' }),
+          ...makeVisitsForMedians(prodKey, [400, 400, 2_200], 10, {
+            timeToReadyConfidence: 'approximate',
+            breakdown: { db: { waitingMs: 500, parallelMs: 0, confidence: 'approximate' } },
+          }),
+        ],
+      }),
+    );
+    expect(sometimesApprox.sometimesSlowScreens[0]).toMatchObject({
+      label: 'Prod',
+      timeToReadyEvidence: 'SUSPECTED',
+      isEstimated: true,
+      slowestTimeToReadyMs: 2_200,
+    });
+    expect(sometimesApprox.headline).toBe(
+      'Home is the slowest screen; its typical visit is OK (slowest 1.40 s). Prod was slow on 1 of 3 visits (slowest ~2.20 s).',
+    );
+    expect(sometimesApprox.findings[0]).toMatchObject({
+      summary:
+        'Slow on 1 of 3 visits (median ~0.40 s, slowest ~2.20 s). Biggest waiting-path cost: Database queries (~0.50 s avg per visit).',
+      extraWaitMs: 1_200,
+      extraWaitLabel: '~1.20 s',
+      estimatedCostMs: null,
+      estimatedCostLabel: null,
+      impact: {
+        kind: 'extra_wait',
+        ms: 1_200,
+        valueLabel: '~1.20 s',
+        unitLabel: 'extra wait',
+        label: '~1.20 s extra wait',
+      },
+    });
+
+    // 2. Estimated slow screen: tiles, finding summary, breakdown claim, time_to_ready_approximate claim, and stalls claim
+    const approxSession = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(approxKey, [1_600, 1_800], 1, {
+            timeToReadyConfidence: 'approximate',
+            breakdown: { db: { waitingMs: 400, parallelMs: 0, confidence: 'approximate' } },
+            stalls: { count: 1, blockedMs: 160 },
+          }),
+        ],
+      }),
+    );
+    expect(approxSession.tiles.slowestScreen.valueLabel).toBe('~1.70 s');
+    expect(approxSession.tiles.typicalTimeToReady.valueLabel).toBe('~1.70 s');
+    expect(approxSession.findings[0]?.summary).toBe(
+      'Median ~1.70 s across 2 visits. Biggest waiting-path cost: Database queries (~0.40 s avg per visit).',
+    );
+    expect(approxSession.screens[0]?.claims.find((c) => c.id === 'breakdown:db')?.summary).toBe(
+      '~0.80 s total across 2 visits (100% of waiting time, ~0.40 s avg per visit).',
+    );
+    expect(approxSession.screens[0]?.claims.find((c) => c.id === 'time_to_ready_approximate')?.summary).toBe(
+      'Median ~1.70 s includes visits without a measured causal ready signal.',
+    );
+    expect(approxSession.screens[0]?.claims.find((c) => c.id === 'main_thread_stalls')?.summary).toBe(
+      'Main thread blocked for ~0.32 s across visits to Approx.',
+    );
+
+    // 3. Measured TTR with suspected breakdown: TTR stays unprefixed while cause avg gets "~"
+    const measuredWithSuspectedCause = analyzeRecordedSession(
+      makeSession({
+        visits: makeVisitsForMedians(measuredTtrKey, [1_600, 1_600], 1, {
+          timeToReadyConfidence: 'measured',
+          breakdown: { db: { waitingMs: 400, parallelMs: 0, confidence: 'approximate' } },
+        }),
+      }),
+    );
+    expect(measuredWithSuspectedCause.findings[0]?.summary).toBe(
+      'Median 1.60 s across 2 visits. Biggest waiting-path cost: Database queries (~0.40 s avg per visit).',
+    );
+    expect(measuredWithSuspectedCause.findings[0]?.extraWaitLabel).toBe('1.20 s');
+
+    // 4. Compare driver summaries prefix estimated deltas and estimated before/after endpoints with "~"
+    const cmpApprox = compareRecordedSessions(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(searchKey, [900, 900, 900], 1, {
+            timeToReadyConfidence: 'approximate',
+            breakdown: { db: { waitingMs: 300, parallelMs: 0, confidence: 'approximate' } },
+          }),
+          ...makeVisitsForMedians(mixedKey, [900, 900, 900], 10, {
+            timeToReadyConfidence: 'measured',
+            breakdown: { api: { waitingMs: 300, parallelMs: 0, confidence: 'measured' } },
+          }),
+        ],
+      }),
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(searchKey, [1_300, 1_300, 1_300], 1, {
+            timeToReadyConfidence: 'approximate',
+            breakdown: { db: { waitingMs: 700, parallelMs: 0, confidence: 'approximate' } },
+          }),
+          ...makeVisitsForMedians(mixedKey, [1_300, 1_300, 1_300], 10, {
+            timeToReadyConfidence: 'approximate',
+            breakdown: { api: { waitingMs: 700, parallelMs: 0, confidence: 'approximate' } },
+          }),
+        ],
+      }),
+    );
+    expect(cmpApprox.suspectedDrivers.find((d) => d.screenKey === searchKey)?.summary).toBe(
+      'Search: Database queries shifted ~+0.40 s per visit (~0.30 s → ~0.70 s).',
+    );
+    expect(cmpApprox.suspectedDrivers.find((d) => d.screenKey === mixedKey)?.summary).toBe(
+      'Mixed: API requests shifted ~+0.40 s per visit (0.30 s → ~0.70 s).',
+    );
+  });
+
+  it('distinguishes extra wait from estimated late-frame cost on findings', () => {
     const measuredKey = 'activity:com.example.shop.Measured:Measured';
     const approxKey = 'activity:com.example.shop.Approx:Approx';
     const mixedKey = 'activity:com.example.shop.MixedCause:MixedCause';
 
-    // 1. Measured screen + measured startup
+    // 1. Measured screen + measured startup carry extra_wait impact and null estimatedCost*
     const measuredReport = analyzeRecordedSession(
       makeSession({
         visits: makeVisitsForMedians(measuredKey, [1_200, 1_800], 1, {
@@ -2506,15 +2740,33 @@ describe('Reports R12 single-session analysis (sometimes slow, total wait, step 
       timeLostMs: 1_250,
       extraWaitMs: 1_250,
       extraWaitLabel: '1.25 s',
+      estimatedCostMs: null,
+      estimatedCostLabel: null,
+      impact: {
+        kind: 'extra_wait',
+        ms: 1_250,
+        valueLabel: '1.25 s',
+        unitLabel: 'extra wait',
+        label: '1.25 s extra wait',
+      },
     });
     expect(measuredReport.findings[1]).toMatchObject({
       id: `slow_screen:${measuredKey}`,
       timeLostMs: 1_000,
       extraWaitMs: 1_000,
       extraWaitLabel: '1.00 s',
+      estimatedCostMs: null,
+      estimatedCostLabel: null,
+      impact: {
+        kind: 'extra_wait',
+        ms: 1_000,
+        valueLabel: '1.00 s',
+        unitLabel: 'extra wait',
+        label: '1.00 s extra wait',
+      },
     });
 
-    // 2. Approximate TTR screen gets "~" prefix, whereas measured TTR + suspected breakdown does not
+    // 2. Approximate TTR screen gets "~" prefix on extra wait; measured TTR + suspected breakdown stays unprefixed
     const suspectedReport = analyzeRecordedSession(
       makeSession({
         visits: [
@@ -2534,15 +2786,26 @@ describe('Reports R12 single-session analysis (sometimes slow, total wait, step 
       evidence: 'SUSPECTED',
       extraWaitMs: 1_000,
       extraWaitLabel: '~1.00 s',
+      estimatedCostMs: null,
+      estimatedCostLabel: null,
+      impact: {
+        kind: 'extra_wait',
+        ms: 1_000,
+        valueLabel: '~1.00 s',
+        unitLabel: 'extra wait',
+        label: '~1.00 s extra wait',
+      },
     });
     const mixedFinding = suspectedReport.findings.find((f) => f.screenKey === mixedKey)!;
     expect(mixedFinding).toMatchObject({
       evidence: 'SUSPECTED',
       extraWaitMs: 200,
       extraWaitLabel: '0.20 s',
+      estimatedCostMs: null,
+      estimatedCostLabel: null,
     });
 
-    // 3. Correlated late-frame cluster gets "~" formatted extraWaitLabel matching timeLostMs
+    // 3. Correlated late-frame cluster exposes estimated_late_frame_cost impact with null extraWait*
     const clusterKey = 'activity:com.example.shop.Cluster:Cluster';
     const clusterReport = analyzeRecordedSession(
       makeSession({
@@ -2555,9 +2818,21 @@ describe('Reports R12 single-session analysis (sometimes slow, total wait, step 
       }),
     );
     const clusterFinding = clusterReport.findings.find((f) => f.kind === 'late_frame_cluster')!;
-    expect(clusterFinding.extraWaitMs).toBe(clusterFinding.timeLostMs);
-    expect(clusterFinding.extraWaitLabel).toBe(formatMsPlain(clusterFinding.timeLostMs, { estimated: true }));
-    expect(clusterFinding.extraWaitLabel.startsWith('~')).toBe(true);
+    const expectedCostLabel = formatMsPlain(clusterFinding.timeLostMs, { estimated: true });
+    expect(clusterFinding).toMatchObject({
+      extraWaitMs: null,
+      extraWaitLabel: null,
+      estimatedCostMs: clusterFinding.timeLostMs,
+      estimatedCostLabel: expectedCostLabel,
+      impact: {
+        kind: 'estimated_late_frame_cost',
+        ms: clusterFinding.timeLostMs,
+        valueLabel: expectedCostLabel,
+        unitLabel: 'estimated frame cost',
+        label: `${expectedCostLabel} estimated frame cost`,
+      },
+    });
+    expect(expectedCostLabel.startsWith('~')).toBe(true);
   });
 
   it('says "timed visits" in headline, findings, screen claims, and comparisons whenever some visits have no ready time', () => {
@@ -2635,7 +2910,7 @@ describe('Reports R12 single-session analysis (sometimes slow, total wait, step 
       }),
     );
     expect(okAndSometimesWithUntimed.headline).toBe(
-      'Home is the slowest screen, and its 3 timed visits are OK (2 had no ready time). Product was slow on 1 of 3 timed visits (4 had no ready time; slowest 2.20 s).',
+      'Home is the slowest screen, and its typical visit is OK (3 timed visits, 2 had no ready time). Product was slow on 1 of 3 timed visits (4 had no ready time; slowest 2.20 s).',
     );
 
     // All screens OK with untimed visits and no startups
@@ -2645,7 +2920,7 @@ describe('Reports R12 single-session analysis (sometimes slow, total wait, step 
       }),
     );
     expect(allOkWithUntimed.headline).toBe(
-      'Recorded timed visits stayed within default thresholds. Startup timing data is not available yet.',
+      'Typical screen visits stayed within default thresholds (some visits had no ready time). Startup timing data is not available yet.',
     );
 
     // Comparisons with untimed visits
@@ -2672,6 +2947,59 @@ describe('Reports R12 single-session analysis (sometimes slow, total wait, step 
     expect(cmpMixed.verdict.details).toContain('Home did not really change across timed visits.');
     expect(cmpMixed.verdict.details).toContain('Settings had too few timed visits to judge.');
     expect(cmpMixed.measuredDrivers[0]?.summary).toContain('per timed visit');
+
+    // Other changed screens with untimed visits say "on timed visits" (catches compare.ts:407)
+    const searchKey = 'activity:com.example.shop.Search:Search';
+    const catalogKey = 'activity:com.example.shop.Catalog:Catalog';
+    const otherChangedUntimed = compareRecordedSessions(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(checkoutKey, [1_000, 1_000, 1_000], 1),
+          ...makeVisitsForMedians(searchKey, [900, 900, 900, null], 10),
+          ...makeVisitsForMedians(catalogKey, [1_250, 1_250, 1_250], 20),
+        ],
+      }),
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(checkoutKey, [1_800, 1_800, 1_800], 1),
+          ...makeVisitsForMedians(searchKey, [1_200, 1_200, 1_200], 10),
+          ...makeVisitsForMedians(catalogKey, [1_000, 1_000, 1_000, null, null], 20),
+        ],
+      }),
+    );
+    expect(otherChangedUntimed.verdict.headline).toBe('Checkout got 0.80 s slower.');
+    expect(otherChangedUntimed.verdict.details).toEqual([
+      'Search got slower too on timed visits, by 0.30 s.',
+      'Catalog got faster on timed visits, by 0.25 s.',
+    ]);
+
+    // No real change headline with untimed visits says "across timed visits" (catches compare.ts:481)
+    const noRealChangeOneUntimed = compareRecordedSessions(
+      makeSession({ visits: makeVisitsForMedians(homeKey, [600, 600, 600, null], 1) }),
+      makeSession({ visits: makeVisitsForMedians(homeKey, [620, 620, 620], 1) }),
+    );
+    expect(noRealChangeOneUntimed.verdict.outcome).toBe('no_real_change');
+    expect(noRealChangeOneUntimed.verdict.headline).toBe(
+      'No real change across timed visits on 1 comparable screen.',
+    );
+
+    const noRealChangeTwoUntimed = compareRecordedSessions(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(homeKey, [600, 600, 600], 1),
+          ...makeVisitsForMedians(catalogKey, [800, 800, 800, null], 10),
+        ],
+      }),
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(homeKey, [620, 620, 620], 1),
+          ...makeVisitsForMedians(catalogKey, [820, 820, 820], 10),
+        ],
+      }),
+    );
+    expect(noRealChangeTwoUntimed.verdict.headline).toBe(
+      'No real change across timed visits on 2 comparable screens.',
+    );
 
     // Only not_enough_data with untimed visits
     const cmpTooFewOnly = compareRecordedSessions(

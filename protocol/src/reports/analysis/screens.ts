@@ -483,11 +483,12 @@ function buildScreenClaims(
 
   for (const item of breakdown) {
     if (item.totalWaitingMs <= 0) continue;
+    const estimated = item.evidence !== 'MEASURED';
     claims.push({
       id: `breakdown:${item.category}`,
       evidence: item.evidence,
       title: `${item.label} on the waiting path`,
-      summary: `${formatMsPlain(item.totalWaitingMs)} total across ${item.visitsWithWaiting} ${item.visitsWithWaiting === 1 ? visitNoun : visitsNoun} (${Math.round(item.waitingSharePercent)}% of waiting time, ${formatMsPlain(item.meanWaitingMs)} avg per ${visitNoun}).`,
+      summary: `${formatMsPlain(item.totalWaitingMs, { estimated })} total across ${item.visitsWithWaiting} ${item.visitsWithWaiting === 1 ? visitNoun : visitsNoun} (${Math.round(item.waitingSharePercent)}% of waiting time, ${formatMsPlain(item.meanWaitingMs, { estimated })} avg per ${visitNoun}).`,
       confirmNote: item.confirmNote,
       category: item.category,
     });
@@ -498,7 +499,7 @@ function buildScreenClaims(
       id: 'time_to_ready_approximate',
       evidence: 'SUSPECTED',
       title: 'Estimated time-to-ready',
-      summary: `Median ${formatMsPlain(medianTimeToReadyMs)} includes visits without a measured causal ready signal.`,
+      summary: `Median ${formatMsPlain(medianTimeToReadyMs, { estimated: true })} includes visits without a measured causal ready signal.`,
       confirmNote: timeToReadyConfirmNote ?? TIME_TO_READY_APPROXIMATE_CONFIRM_NOTE,
       category: null,
     });
@@ -521,7 +522,7 @@ function buildScreenClaims(
       id: 'main_thread_stalls',
       evidence: 'SUSPECTED',
       title: `${stalls.count} main-thread stall${stalls.count === 1 ? '' : 's'}`,
-      summary: `Main thread blocked for ${formatMsPlain(stalls.blockedMs)} across visits to ${label}.`,
+      summary: `Main thread blocked for ${formatMsPlain(stalls.blockedMs, { estimated: true })} across visits to ${label}.`,
       confirmNote: STALLS_CONFIRM_NOTE,
       category: 'main_thread',
     });
