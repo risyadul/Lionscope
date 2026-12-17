@@ -1,49 +1,50 @@
 import { describe, expect, it } from 'vitest';
-import { computeMinuteAxisTicks, formatMinuteTick } from '../src/reports/lib/minuteTicks.ts';
+import { computeTimelineAxisTicksSec, formatClock } from '../src/reports/pages/overview/timelineModel.ts';
 
-const MIN_SPACING_PX = 64;
+const MIN_SPACING_PX = 52;
 
-function expectCleanTicks(ticks: readonly number[], startMin: number, endMin: number, widthPx: number) {
+function expectCleanTicks(ticks: readonly number[], startSec: number, endSec: number, widthPx: number) {
   expect(ticks.length).toBeGreaterThanOrEqual(2);
   for (const tick of ticks) {
-    expect(Number.isInteger(tick)).toBe(true);
-    expect(tick).toBeGreaterThanOrEqual(startMin);
-    expect(tick).toBeLessThanOrEqual(endMin);
+    expect(tick).toBeGreaterThanOrEqual(startSec);
+    expect(tick).toBeLessThanOrEqual(endSec);
   }
-  const labels = ticks.map(formatMinuteTick);
+  const labels = ticks.map((sec) => formatClock(sec * 1_000));
   expect(new Set(labels).size).toBe(labels.length);
   const steps = ticks.slice(1).map((tick, i) => tick - ticks[i]!);
   expect(new Set(steps).size).toBe(1);
-  expect((steps[0]! / (endMin - startMin)) * widthPx).toBeGreaterThanOrEqual(MIN_SPACING_PX);
+  expect((steps[0]! / (endSec - startSec)) * widthPx).toBeGreaterThanOrEqual(MIN_SPACING_PX);
 }
 
-describe('Late frames per minute x-axis ticks', () => {
+describe('Overview timeline x-axis ticks', () => {
   it.each([
-    ['42 s session', 0, 1],
-    ['3.5 min session', 0, 4],
-    ['30 min session', 0, 30],
-    ['a 2-5 min range', 2, 5],
-  ])('gives unique, evenly spaced whole minutes for a %s', (_name, startMin, endMin) => {
+    ['42 s session', 0, 42],
+    ['3.5 min session', 0, 210],
+    ['12 min session', 0, 720],
+    ['30 min session', 0, 1_800],
+    ['a 2-5 min cluster range', 120, 300],
+  ])('gives unique, evenly spaced m:ss ticks for a %s', (_name, startSec, endSec) => {
     for (const widthPx of [1_100, 580, 300]) {
       expectCleanTicks(
-        computeMinuteAxisTicks(startMin, endMin, widthPx, MIN_SPACING_PX),
-        startMin,
-        endMin,
+        computeTimelineAxisTicksSec(startSec, endSec, widthPx, MIN_SPACING_PX),
+        startSec,
+        endSec,
         widthPx,
       );
     }
   });
 
-  it('uses every minute when there is room and a coarser step when there is not', () => {
-    expect(computeMinuteAxisTicks(0, 4, 1_100, MIN_SPACING_PX)).toEqual([0, 1, 2, 3, 4]);
-    expect(computeMinuteAxisTicks(0, 30, 1_100, MIN_SPACING_PX)).toEqual([
-      0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30,
+  it('uses finer steps when there is room and coarser steps on narrow plots', () => {
+    expect(computeTimelineAxisTicksSec(0, 720, 800, MIN_SPACING_PX)).toEqual([
+      0, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720,
     ]);
-    expect(computeMinuteAxisTicks(0, 30, 300, MIN_SPACING_PX)).toEqual([0, 10, 20, 30]);
+    expect(computeTimelineAxisTicksSec(0, 1_800, 300, MIN_SPACING_PX)).toEqual([0, 600, 1_200, 1_800]);
   });
 
-  it('labels whole minutes', () => {
-    expect(formatMinuteTick(0)).toBe('0 min');
-    expect(formatMinuteTick(12)).toBe('12 min');
+  it('formats session clock positions as m:ss', () => {
+    expect(formatClock(0)).toBe('0:00');
+    expect(formatClock(30_000)).toBe('0:30');
+    expect(formatClock(720_000)).toBe('12:00');
+    expect(formatClock(7_200_000)).toBe('120:00');
   });
 });
