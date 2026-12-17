@@ -1,296 +1,377 @@
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import {
-  analyzeRecordedSession,
-  formatMsPlain,
-  serializeRecordedSessionJsonl,
-  type RecordedSessionV1,
-} from '@lionscope/protocol/reports';
-import { handleReportsHttp, handlesReportsPath } from '../../server/src/http/reports.ts';
-import { CONTENT_SECURITY_POLICY, applySecurityHeaders } from '../../server/src/http/securityHeaders.ts';
-import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
-import { RecordedSessionStore } from '../../server/src/reports/sessionStore.ts';
+import { analyzeRecordedSession, formatReadyTimePlain } from '@lionscope/protocol/reports';
 import {
   CATALOG_KEY,
+  EDGE_CART_KEY,
+  EDGE_CHECKOUT_KEY,
+  EDGE_INBOX_KEY,
+  EDGE_SESSION_ID,
+  EDGE_SETTINGS_KEY,
   HELP_KEY,
   ORDERS_KEY,
   PROFILE_KEY,
+  buildScreensEdgeCasesSession,
   buildScreensSession,
 } from '../test/reportsScreensFixtures.ts';
+import {
+  CONTENT_SECURITY_POLICY,
+  assertCleanCspState,
+  attachCspViolationTracker,
+  focusViaKeyboardTab,
+  startCspServer,
+  type CspServerHandle,
+} from './reportsCspHarness.ts';
 
-const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
 const shotsDir = process.env.LIONSCOPE_SCREENS_SHOTS_DIR?.trim() || null;
+const SWEEP_VIEWPORTS = [
+  { width: 320, height: 740 },
+  { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+  { width: 1024, height: 900 },
+  { width: 1440, height: 900 },
+] as const;
 
 const session = buildScreensSession();
+const edgeSession = buildScreensEdgeCasesSession();
 const analysis = analyzeRecordedSession(session);
 const sessionId = session.header.id;
 
-let distDir: string | null = null;
-let workDir: string | null = null;
-let baseUrl = '';
-let closeServer: (() => Promise<void>) | null = null;
-
-function writeSession(dir: string, recorded: RecordedSessionV1) {
-  writeFileSync(path.join(dir, `${recorded.header.id}.jsonl`), serializeRecordedSessionJsonl(recorded), {
-    mode: 0o600,
-  });
-  writeFileSync(path.join(dir, `${recorded.header.id}.meta.json`), `${JSON.stringify(recorded.header)}\n`, {
-    mode: 0o600,
-  });
-}
+let cspServer: CspServerHandle | null = null;
 
 test.beforeAll(async () => {
-  distDir = mkdtempSync(path.join(tmpdir(), 'lionscope-screens-dist-'));
-  execFileSync(process.execPath, [path.join(dashboardDir, 'scripts/build.mjs'), '--out-dir', distDir], {
-    cwd: dashboardDir,
-    stdio: 'pipe',
+  cspServer = await startCspServer([session, edgeSession], {
+    recorder: { enabled: true, recording: false, activeSessionId: null, notice: null },
   });
-  workDir = mkdtempSync(path.join(tmpdir(), 'lionscope-screens-store-'));
-  const sessionsDir = path.join(workDir, 'sessions');
-  mkdirSync(sessionsDir, { recursive: true });
-  writeSession(sessionsDir, session);
-
-  const store = new RecordedSessionStore({ dir: sessionsDir, activeSessionId: () => null });
-  const staticHandler = createStaticHandler(distDir, false);
-  const server = createServer((req, res) => {
-    applySecurityHeaders(res);
-    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
-    if (handlesReportsPath(pathname)) {
-      void handleReportsHttp(req, res, pathname, {
-        port: (server.address() as AddressInfo).port,
-        allowedOrigins: () => new Set([baseUrl]),
-        store,
-        recorderStatus: () => ({ enabled: true, recording: false, activeSessionId: null, notice: null }),
-      });
-      return;
-    }
-    void staticHandler(req, res, pathname);
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  closeServer = () =>
-    new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
 });
 
 test.afterAll(async () => {
-  if (closeServer) await closeServer();
-  if (workDir) rmSync(workDir, { recursive: true, force: true });
-  if (distDir) rmSync(distDir, { recursive: true, force: true });
+  if (cspServer) await cspServer.close();
 });
 
-function screensUrl(screenKey?: string): string {
+function screensUrl(screenKey?: string, targetSessionId = sessionId): string {
   const screen = screenKey ? `&screen=${encodeURIComponent(screenKey)}` : '';
-  return `${baseUrl}/reports?menu=screens&session=${sessionId}${screen}`;
-}
-
-async function assertNoHorizontalOverflow(page: Page) {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(1);
+  return `${cspServer!.baseUrl}/reports?menu=screens&session=${encodeURIComponent(targetSessionId)}${screen}`;
 }
 
 async function box(locator: Locator) {
   const result = await locator.boundingBox();
-  if (!result) throw new Error(`Expected a visible box for ${String(locator)}`);
+  if (!result) throw new Error(`Expected visible box for ${String(locator)}`);
   return result;
 }
 
-function overlaps(
-  a: { x: number; y: number; width: number; height: number },
-  b: { x: number; y: number; width: number; height: number },
-): boolean {
-  return (
-    a.x < b.x + b.width - 0.5 &&
-    b.x < a.x + a.width - 0.5 &&
-    a.y < b.y + b.height - 0.5 &&
-    b.y < a.y + a.height - 0.5
-  );
+async function assertNoHorizontalOverflow(page: Page) {
+  const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(pageOverflow).toBeLessThanOrEqual(1);
+
+  const clipped = await page.evaluate(() => {
+    const main = document.querySelector('#reports-main');
+    if (!main) return ['missing #reports-main'];
+    const tableScroll = main.querySelector('[aria-label="Screens and actions in this session"]');
+    const bad: string[] = [];
+    for (const el of main.querySelectorAll('*')) {
+      if (el.closest('.sr-only')) continue;
+      if (tableScroll && tableScroll.contains(el) && el !== tableScroll) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (rect.right > window.innerWidth + 1) {
+        bad.push(
+          `${el.tagName}.${String(el.className)}: right=${Math.round(rect.right)} > ${window.innerWidth}`,
+        );
+        if (bad.length >= 5) break;
+      }
+    }
+    return bad;
+  });
+  expect(clipped).toEqual([]);
 }
 
-async function assertWaterfallLabelsSeparate(page: Page) {
-  const rows = page.locator('.r-screen-wf .r-wf-row');
-  const count = await rows.count();
-  expect(count).toBeGreaterThan(0);
-  const viewport = page.viewportSize()!;
-  for (let i = 0; i < count; i++) {
-    const row = rows.nth(i);
-    const label = await box(row.locator('.r-wf-label'));
-    const duration = await box(row.locator('.r-wf-dur'));
-    const track = await box(row.locator('.r-wf-track'));
-    expect(overlaps(label, duration)).toBe(false);
-    expect(overlaps(label, track)).toBe(false);
-    expect(overlaps(duration, track)).toBe(false);
-    expect(track.width).toBeGreaterThan(80);
-    expect(track.x + track.width).toBeLessThanOrEqual(viewport.width + 1);
-  }
+async function assertMainContrast(page: Page, phase: string) {
+  const failures = await page.evaluate(() => {
+    const root = document.querySelector('#reports-main');
+    if (!root) return ['missing #reports-main'];
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return ['no 2d context'];
+
+    const parseColor = (color: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      return { rgb: [r!, g!, b!] as [number, number, number], a: a! / 255 };
+    };
+    const blend = (top: { rgb: [number, number, number]; a: number }, under: [number, number, number]) =>
+      [
+        top.rgb[0] * top.a + under[0] * (1 - top.a),
+        top.rgb[1] * top.a + under[1] * (1 - top.a),
+        top.rgb[2] * top.a + under[2] * (1 - top.a),
+      ] as [number, number, number];
+    const luminance = (rgb: [number, number, number]) => {
+      const [r, g, b] = rgb.map((v) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const backgroundOf = (el: Element) => {
+      const layers: { rgb: [number, number, number]; a: number }[] = [];
+      for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+        layers.unshift(parseColor(getComputedStyle(cur).backgroundColor));
+      }
+      return layers.reduce<[number, number, number]>((under, layer) => blend(layer, under), [255, 255, 255]);
+    };
+
+    const bad: string[] = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let checked = 0;
+    while (walker.nextNode()) {
+      const text = walker.currentNode.textContent?.trim() ?? '';
+      const el = walker.currentNode.parentElement;
+      if (!text || !el || el.closest('.sr-only, script, title')) continue;
+      const style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      if (style.visibility === 'hidden' || rect.width < 1 || rect.height < 1) continue;
+      const bg = backgroundOf(el);
+      const fg = blend(parseColor(style.color), bg);
+      const [hi, lo] = [luminance(fg), luminance(bg)].sort((a, b) => b - a);
+      const ratio = (hi! + 0.05) / (lo! + 0.05);
+      const size = Number.parseFloat(style.fontSize);
+      const isLarge = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+      const needed = isLarge ? 3.0 : 4.5;
+      checked += 1;
+      if (ratio < needed) {
+        bad.push(`"${text.slice(0, 32)}" ratio=${ratio.toFixed(2)} < ${needed} (${style.color} on bg)`);
+      }
+    }
+    if (checked < 15) bad.push(`expected >= 15 text nodes checked, saw ${checked}`);
+    return bad;
+  });
+  expect(failures, `AA contrast failures during ${phase}`).toEqual([]);
 }
 
-async function trackPageProblems(page: Page) {
-  const problems: string[] = [];
-  page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
-  page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(`console: ${message.text()}`);
-  });
-  await page.exposeBinding('__screensCspViolation', (_source, detail: string) => {
-    problems.push(`csp: ${detail}`);
-  });
-  await page.addInitScript(() => {
-    document.addEventListener('securitypolicyviolation', (event) => {
-      const report = (window as unknown as { __screensCspViolation?: (detail: string) => void })
-        .__screensCspViolation;
-      report?.(`${event.violatedDirective}: ${event.blockedURI || 'inline'}`);
-    });
-  });
-  return problems;
-}
-
-async function shoot(page: Page, name: string, target?: Locator) {
+async function saveShot(page: Page, name: string) {
   if (!shotsDir) return;
   mkdirSync(shotsDir, { recursive: true });
-  if (target) await target.screenshot({ path: path.join(shotsDir, name) });
-  else await page.screenshot({ path: path.join(shotsDir, name), fullPage: true });
+  await page.screenshot({ path: path.join(shotsDir, name), fullPage: true });
 }
 
-test('Screens renders R2 numbers through the real API at every width and theme without overflow', async ({
+test('Screens renders across 320, 390, 768, 1024, and 1440 px in light and dark with AA contrast and zero overflow', async ({
   page,
 }, info) => {
-  const problems = await trackPageProblems(page);
-  const response = await page.goto(screensUrl());
-  expect(response!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
-  await page.evaluate(() => document.fonts.ready);
+  test.skip(info.project.name !== 'mouse-light', 'Full 5-viewport × 2-theme sweep runs once on mouse-light');
+  test.setTimeout(90_000);
 
-  const table = page.getByRole('region', { name: 'Screens and actions in this session' });
-  await expect(table).toBeVisible();
-  const bodyRows = table.locator('tbody tr');
-  await expect(bodyRows).toHaveCount(analysis.screens.length);
-  for (let i = 0; i < analysis.screens.length; i++) {
-    const screen = analysis.screens[i]!;
-    const cells = bodyRows.nth(i).locator('th, td');
-    await expect(cells.nth(0)).toHaveText(screen.label);
-    await expect(cells.nth(1)).toHaveText(formatMsPlain(screen.medianTimeToReadyMs));
-    await expect(cells.nth(2)).toHaveText(formatMsPlain(screen.slowestTimeToReadyMs));
-    await expect(cells.nth(3)).toHaveText(`${screen.visitCount}×`);
-    await expect(cells.nth(4)).toHaveText(screen.statusLabel);
-    const bars = cells.nth(5).locator('rect');
-    await expect(bars).toHaveCount(screen.visitCount);
-  }
-  await expect(
-    page.getByText(/^4 screens and actions · 1 slow, 1 a bit slow, 1 OK · 1 without a time to ready/),
-  ).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Time range:/ })).toHaveCount(0);
-
-  const orders = analysis.screens.find((s) => s.screenKey === ORDERS_KEY)!;
-  const tiles = page.getByLabel('Timings for Orders');
-  await expect(tiles.locator('.r-stat-tile').nth(0)).toContainText(
-    (orders.medianTimeToReadyMs! / 1000).toFixed(2),
-  );
-  await expect(tiles.locator('.r-stat-tile').nth(1)).toContainText(
-    (orders.slowestTimeToReadyMs! / 1000).toFixed(2),
-  );
-  await expect(tiles.locator('.r-stat-tile').nth(2)).toContainText(
-    (orders.fastestTimeToReadyMs! / 1000).toFixed(2),
-  );
-  await expect(tiles.locator('.r-stat-tile').nth(3)).toContainText(orders.biggestTimeCost!.label);
-  await expect(page.getByText('Waiting path: 1.35 + 0.40 = 1.75 s')).toBeVisible();
-  for (const claim of orders.claims) {
-    await expect(page.getByText(claim.summary, { exact: false })).toBeVisible();
-  }
-
-  const viewportWidth = page.viewportSize()!.width;
-  if (viewportWidth < 760) {
-    const scroll = await table.evaluate((el) => ({
-      scrollWidth: el.scrollWidth,
-      clientWidth: el.clientWidth,
-    }));
-    expect(scroll.scrollWidth).toBeGreaterThan(scroll.clientWidth);
-  }
-  const tableBox = await box(table);
-  expect(tableBox.x + tableBox.width).toBeLessThanOrEqual(viewportWidth + 1);
-
-  const isTouch = await page.evaluate(
-    () => window.innerWidth <= 640 || window.matchMedia('(any-pointer: coarse)').matches,
-  );
-  if (isTouch) {
-    expect((await box(page.getByRole('button', { name: 'Catalog' }))).height).toBeGreaterThanOrEqual(44);
-    expect((await box(page.getByRole('button', { name: /Show details/ }))).height).toBeGreaterThanOrEqual(44);
-  }
-
-  await page.getByRole('button', { name: /Show details/ }).click();
-  const waterfallTree = page.getByRole('tree');
-  await expect(waterfallTree).toBeVisible();
+  const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
 
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
-    await expect(page.locator('body')).toHaveCSS(
-      'background-color',
-      scheme === 'light' ? 'rgb(239, 241, 244)' : 'rgb(20, 20, 20)',
-    );
-    await assertNoHorizontalOverflow(page);
-    await assertWaterfallLabelsSeparate(page);
-    const treeBox = await box(waterfallTree);
-    expect(treeBox.x + treeBox.width).toBeLessThanOrEqual(viewportWidth + 1);
+    for (const viewport of SWEEP_VIEWPORTS) {
+      await page.setViewportSize(viewport);
+      const res = await page.goto(screensUrl());
+      expect(res!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
+      await page.evaluate(() => document.fonts.ready);
 
-    const width = viewportWidth;
-    if ((width === 1440 || width === 430) && !info.project.name.startsWith('wide')) {
-      await shoot(page, `screens-table-${scheme}-${width}.png`, page.locator('.r-screens-table-panel'));
-      await shoot(page, `screens-waterfall-${scheme}-${width}.png`, page.locator('.r-screen-wf'));
-      await shoot(page, `screens-details-${scheme}-${width}.png`, page.locator('.r-screen-details'));
-      await shoot(page, `screens-page-${scheme}-${width}.png`);
+      await expect(page.getByRole('region', { name: 'Screens and actions in this session' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 2, name: 'Orders' })).toBeVisible();
+
+      await saveShot(page, `screens-${scheme}-${viewport.width}.png`);
+
+      await assertNoHorizontalOverflow(page);
+      await assertMainContrast(page, `${scheme}-${viewport.width}`);
+      await assertCleanCspState(page, cspViolations, `${scheme}-${viewport.width}`);
+
+      if (viewport.width < 640) {
+        const search = page.getByRole('searchbox', { name: 'Find a screen' });
+        expect((await box(search)).height).toBeGreaterThanOrEqual(44);
+        const searchFontPx = await search.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+        expect(searchFontPx).toBeGreaterThanOrEqual(16);
+        expect((await box(page.getByRole('button', { name: 'Catalog' }))).height).toBeGreaterThanOrEqual(44);
+        expect((await box(page.getByRole('button', { name: /Show details/ }))).height).toBeGreaterThanOrEqual(
+          44,
+        );
+      }
     }
   }
 
-  expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
-  expect(problems).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
 });
 
-test('Screens keeps the selected row in ?screen= across reload and supports the keyboard path', async ({
+test('Screens renders R2/R12 data verbatim and supports search, sort, keyboard selection, and ?screen= reload', async ({
   page,
 }) => {
-  await page.goto(screensUrl());
-  const catalogButton = page.getByRole('button', { name: 'Catalog' });
-  await catalogButton.focus();
-  await page.keyboard.press('Enter');
+  const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
+  const res = await page.goto(screensUrl());
+  expect(res!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
+  await page.evaluate(() => document.fonts.ready);
+
+  const tableRegion = page.getByRole('region', { name: 'Screens and actions in this session' });
+  await expect(tableRegion).toBeVisible();
+  const bodyRows = tableRegion.locator('tbody tr');
+  await expect(bodyRows).toHaveCount(analysis.screens.length);
+
+  const viewportWidth = page.viewportSize()!.width;
+  for (let i = 0; i < analysis.screens.length; i++) {
+    const screen = analysis.screens[i]!;
+    const estimated = screen.timeToReadyEvidence === 'SUSPECTED';
+    const cells = bodyRows.nth(i).locator('th, td');
+    await expect(cells.nth(0)).toHaveText(screen.label);
+    await expect(cells.nth(1)).toHaveText(screen.statusLabel);
+    if (screen.medianTimeToReadyMs !== null) {
+      await expect(cells.nth(2)).toHaveText(formatReadyTimePlain(screen.medianTimeToReadyMs, estimated));
+    } else {
+      await expect(cells.nth(2).locator('.sr-only')).toHaveText('Not available yet');
+    }
+    if (viewportWidth >= 640) {
+      if (screen.slowestTimeToReadyMs !== null) {
+        await expect(cells.nth(3)).toHaveText(formatReadyTimePlain(screen.slowestTimeToReadyMs, estimated));
+      }
+      await expect(cells.nth(4)).toHaveText(String(screen.visitCount));
+    }
+    if (viewportWidth >= 768) {
+      if (screen.readyVisitCount > 0) {
+        await expect(cells.nth(5).locator('svg')).toBeVisible();
+      } else {
+        await expect(cells.nth(5).locator('.sr-only')).toHaveText('Not available yet');
+      }
+    }
+    if (viewportWidth >= 1024 && screen.biggestTimeCost) {
+      await expect(cells.nth(6)).toContainText(screen.biggestTimeCost.label);
+      if (screen.biggestTimeCost.evidence !== 'MEASURED') {
+        await expect(cells.nth(6)).toContainText('~');
+      }
+    }
+  }
+
+  // Orders detail panel content
+  await expect(page.getByRole('heading', { level: 2, name: 'Orders' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { level: 3, name: /Where the time goes.*average of 3 visits/ }),
+  ).toBeVisible();
+  await expect(page.getByText('No step recorded')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 3, name: 'Why' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Measured:/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Suspected:/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 3, name: 'What to try' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Show details/ })).toContainText(
+    'Every step of one visit, on one time axis',
+  );
+
+  // Search filtering and reset
+  const search = page.getByRole('searchbox', { name: 'Find a screen' });
+  await search.fill('cat');
+  await expect(bodyRows).toHaveCount(1);
+  await expect(bodyRows.first().locator('th')).toHaveText('Catalog');
+  await search.fill('no-such-screen');
+  await expect(page.getByText(/No screen is called “no-such-screen”\./)).toBeVisible();
+  await page.getByRole('button', { name: 'Show all screens' }).click();
+  await expect(bodyRows).toHaveCount(analysis.screens.length);
+
+  // Sort by Visits (when visible >= 640px), Screen, and Typical
+  if (viewportWidth >= 640) {
+    await tableRegion.getByRole('button', { name: /^Visits/ }).click();
+    await expect(tableRegion.getByRole('columnheader', { name: /Visits/ })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+    await expect(bodyRows.first().locator('th')).toHaveText('Orders');
+  }
+
+  await tableRegion.getByRole('button', { name: /^Screen/ }).click();
+  await expect(tableRegion.getByRole('columnheader', { name: /Screen/ })).toHaveAttribute(
+    'aria-sort',
+    'ascending',
+  );
+  await expect(bodyRows.first().locator('th')).toHaveText('Catalog');
+
+  await tableRegion.getByRole('button', { name: /^Typical/ }).click();
+  await expect(tableRegion.getByRole('columnheader', { name: /Typical/ })).toHaveAttribute(
+    'aria-sort',
+    'descending',
+  );
+  await expect(bodyRows.first().locator('th')).toHaveText('Orders');
+  await expect(bodyRows.last().locator('th')).toHaveText('Help');
+
+  // Keyboard Tab reach + visible :focus-visible ring + ArrowDown selection into ?screen=
+  const ordersBtn = page.getByRole('button', { name: 'Orders' });
+  await focusViaKeyboardTab(page, ordersBtn, 30);
+  const focusOutlineWidth = await ordersBtn.evaluate((el) =>
+    Number.parseFloat(getComputedStyle(el).outlineWidth),
+  );
+  expect(focusOutlineWidth).toBeGreaterThanOrEqual(2);
+
+  await page.keyboard.press('ArrowDown');
   await expect(page).toHaveURL(new RegExp(`screen=${encodeURIComponent(CATALOG_KEY)}`));
   await expect(page.getByRole('heading', { level: 2, name: 'Catalog' })).toBeVisible();
-  // Row, ruler and path sum share one rounding rule (565 ms -> 0.57 s).
-  const catalogWaterfall = page.locator('.r-screen-wf');
-  await expect(catalogWaterfall.locator('.r-wf-dur')).toHaveText(['0.57 s']);
-  await expect(catalogWaterfall.locator('.r-wf-ticks span').last()).toHaveText('0.57 s');
-  await expect(catalogWaterfall.getByText('Waiting path: 0.57 s')).toBeVisible();
-  await expect(catalogWaterfall.getByText(/starts at/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Catalog' })).toHaveAttribute('aria-pressed', 'true');
 
   await page.reload();
   await expect(page.getByRole('heading', { level: 2, name: 'Catalog' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Catalog' })).toHaveAttribute('aria-pressed', 'true');
 
+  // Keyboard Enter on Show details opens R15 VisitWaterfall
   await page.goto(screensUrl(ORDERS_KEY));
-  await page.getByRole('button', { name: /Show details/ }).focus();
+  const showDetailsBtn = page.getByRole('button', { name: /Show details/ });
+  await showDetailsBtn.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: /Hide details/ })).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('tree')).toBeVisible();
+
+  await assertNoHorizontalOverflow(page);
+  await assertCleanCspState(page, cspViolations, 'Screens interactive');
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
 });
 
-test('Screens explains missing time to ready, single visits, unknown screens and missing details', async ({
+test('Screens renders Sometimes slow, overlapping steps, timed-visit counts, estimated parallel claims, and empty/unknown states', async ({
   page,
 }) => {
+  await page.goto(screensUrl(EDGE_CHECKOUT_KEY, EDGE_SESSION_ID));
+  await expect(page.getByRole('heading', { level: 2, name: 'Checkout' })).toBeVisible();
+  await expect(
+    page.getByText(/Some waiting steps ran at the same time \(0\.30 s of overlap on average\)/),
+  ).toBeVisible();
+  await expect(page.getByText('Ran at the same time (overlap)')).toBeVisible();
+  await expect(page.getByText('−0.30 s')).toBeVisible();
+  const overlapBars = page.locator('[data-overlap="true"] rect');
+  const overlapCount = await overlapBars.count();
+  expect(overlapCount).toBe(2);
+  for (let i = 0; i < overlapCount; i++) {
+    await expect(overlapBars.nth(i)).toHaveAttribute('x', '0.00%');
+  }
+  await expect(page.getByRole('button', { name: 'Product' }).locator('..').locator('..')).toContainText(
+    'Sometimes slow',
+  );
+  await assertNoHorizontalOverflow(page);
+
+  await page.goto(screensUrl(EDGE_INBOX_KEY, EDGE_SESSION_ID));
+  await expect(
+    page.getByRole('heading', { level: 3, name: /Where the time goes.*average of 2 timed visits/ }),
+  ).toBeVisible();
+
+  await page.goto(screensUrl(EDGE_SETTINGS_KEY, EDGE_SESSION_ID));
+  await expect(page.getByText('No step recorded')).toBeVisible();
+  await expect(page.getByText(/No waiting-path steps were recorded/)).toBeVisible();
+
+  await page.goto(screensUrl(EDGE_CART_KEY, EDGE_SESSION_ID));
+  await expect(page.getByText(/^~0\.42 s ran off the waiting path/)).toBeVisible();
+
   await page.goto(screensUrl(HELP_KEY));
   await expect(
-    page.getByText(/^Not available yet: none of the 2 visits recorded a time to ready/),
+    page.getByText(
+      /^Not available yet\. Help was opened 2 times, but the app never reported when it was ready\./,
+    ),
   ).toBeVisible();
   await page.getByRole('button', { name: /Show details/ }).click();
   await expect(page.getByText(/No step-by-step timings were kept for Help/)).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
   await page.goto(screensUrl(PROFILE_KEY));
-  await expect(page.getByText(/Only one visit has a time to ready/)).toBeVisible();
-  await page.getByRole('button', { name: /Show details/ }).click();
-  await expect(page.getByText(/No step-by-step timings were kept for Profile/)).toBeVisible();
+  await expect(
+    page.getByText('Only 1 visit was recorded, so typical, fastest and slowest are the same.'),
+  ).toBeVisible();
 
   await page.goto(screensUrl('activity:com.example.harbor.GoneActivity:Gone'));
   await expect(page.getByText(/This session has no screen/)).toBeVisible();
