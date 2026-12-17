@@ -29,6 +29,10 @@ export interface StartupPhaseStep {
   readonly durationMs: number;
 }
 
+function keepValueUnitTogether(formatted: string): string {
+  return formatted.replace(/ (?=[a-zA-Z%]+$)/, '\u00a0');
+}
+
 export interface StartupStepsSelection {
   readonly steps: readonly StartupPhaseStep[];
   readonly totalMs: number | null;
@@ -182,7 +186,7 @@ export function selectStartupSteps(
       caption =
         Math.abs(chosen.run.ttidMs - medianTtidMs) < 0.5
           ? `Launch #${chosen.launchIndex} of ${matching.length} (at ${atLabel}), matching the median`
-          : `Launch #${chosen.launchIndex} of ${matching.length} (at ${atLabel}), closest to median ${formatMsPlain(medianTtidMs)}`;
+          : `Launch #${chosen.launchIndex} of ${matching.length} (at ${atLabel}), closest to median ${keepValueUnitTogether(formatMsPlain(medianTtidMs))}`;
     } else {
       caption = `Launch #${chosen.launchIndex} of ${matching.length} (at ${atLabel})`;
     }

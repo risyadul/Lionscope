@@ -10,19 +10,61 @@ import {
 } from '@lionscope/protocol/reports';
 import { NoValue, StatusGlyph, StatusLabel } from '../../console/index.ts';
 
-const MIN_THRESHOLD_LABEL_GAP_PX = 30;
+const MIN_SEPARATE_LINE_GAP_PX = 4;
 
-/** Picks scale labels so `"1.0 s"` and `"1.5 s"` never collide inside the ranking bar track. */
-export function pickRankingThresholdMarks(scaleMs: number, trackWidthPx: number | null): readonly number[] {
-  const spanFraction = (TIME_TO_READY_SLOW_THRESHOLD_MS - TIME_TO_READY_OK_MAX_MS) / scaleMs;
-  if (trackWidthPx !== null && trackWidthPx > 0) {
-    return spanFraction * trackWidthPx >= MIN_THRESHOLD_LABEL_GAP_PX
-      ? [TIME_TO_READY_OK_MAX_MS, TIME_TO_READY_SLOW_THRESHOLD_MS]
-      : [TIME_TO_READY_SLOW_THRESHOLD_MS];
+export interface RankingThresholdLabel {
+  readonly key: string;
+  readonly text: string;
+  readonly xPct: string;
+  readonly dx: number;
+  readonly textAnchor: 'start' | 'end';
+}
+
+/**
+ * Anchors `"1.0 s"` ending at its line and `"1.5 s"` starting at its line so both threshold labels stay
+ * visible without overlapping even when bars shrink at 320 px or on 5 s+ slow sessions.
+ */
+export function buildRankingThresholdLabels(
+  scaleMs: number,
+  trackWidthPx: number | null,
+): readonly RankingThresholdLabel[] {
+  const safeScaleMs = Math.max(TIME_TO_READY_SLOW_THRESHOLD_MS, scaleMs);
+  const okPct = `${((TIME_TO_READY_OK_MAX_MS / safeScaleMs) * 100).toFixed(2)}%`;
+  const slowPct = `${((TIME_TO_READY_SLOW_THRESHOLD_MS / safeScaleMs) * 100).toFixed(2)}%`;
+  const spanFraction = (TIME_TO_READY_SLOW_THRESHOLD_MS - TIME_TO_READY_OK_MAX_MS) / safeScaleMs;
+  const linesSeparated =
+    trackWidthPx !== null && trackWidthPx > 0
+      ? spanFraction * trackWidthPx >= MIN_SEPARATE_LINE_GAP_PX
+      : spanFraction >= 0.03;
+
+  if (!linesSeparated) {
+    return [
+      {
+        key: 'combined',
+        text: '1.0 / 1.5\u00a0s',
+        xPct: okPct,
+        dx: 0,
+        textAnchor: 'start',
+      },
+    ];
   }
-  return spanFraction * 100 >= 14
-    ? [TIME_TO_READY_OK_MAX_MS, TIME_TO_READY_SLOW_THRESHOLD_MS]
-    : [TIME_TO_READY_SLOW_THRESHOLD_MS];
+
+  return [
+    {
+      key: String(TIME_TO_READY_OK_MAX_MS),
+      text: formatAxisTimePlain(TIME_TO_READY_OK_MAX_MS, 500).replace(' ', '\u00a0'),
+      xPct: okPct,
+      dx: -2,
+      textAnchor: 'end',
+    },
+    {
+      key: String(TIME_TO_READY_SLOW_THRESHOLD_MS),
+      text: formatAxisTimePlain(TIME_TO_READY_SLOW_THRESHOLD_MS, 500).replace(' ', '\u00a0'),
+      xPct: slowPct,
+      dx: 2,
+      textAnchor: 'start',
+    },
+  ];
 }
 
 const BAR_FILL: Readonly<Record<ReportStatus, string>> = {
@@ -88,7 +130,7 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
     0,
   );
   const scaleMs = Math.max(TIME_TO_READY_SLOW_THRESHOLD_MS, maxSlowest) * 1.03;
-  const thresholdMarks = pickRankingThresholdMarks(scaleMs, trackWidthPx);
+  const thresholdLabels = buildRankingThresholdLabels(scaleMs, trackWidthPx);
 
   return (
     <section aria-labelledby="ranking-heading" className="min-w-0 pt-3">
@@ -107,15 +149,16 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
             aria-hidden="true"
           >
             <svg ref={scaleSvgRef} width="100%" height="16" className="col-start-2 block overflow-visible">
-              {thresholdMarks.map((ms) => (
+              {thresholdLabels.map((label) => (
                 <text
-                  key={ms}
-                  x={`${((ms / scaleMs) * 100).toFixed(2)}%`}
+                  key={label.key}
+                  x={label.xPct}
+                  dx={label.dx}
                   y={11}
-                  textAnchor="middle"
+                  textAnchor={label.textAnchor}
                   fill="currentColor"
                 >
-                  {formatAxisTimePlain(ms, 500)}
+                  {label.text}
                 </text>
               ))}
             </svg>

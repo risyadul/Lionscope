@@ -422,7 +422,7 @@ export function placeSlowVisitLabels(
     }
 
     if (!placed && isSlowest) {
-      const verticalOffset = LABEL_HEIGHT_PX + 2;
+      const verticalOffset = LABEL_HEIGHT_PX + 5;
       const centeredLeft = Math.max(plotLeft + 2, Math.min(x - width / 2, plotRight - width - 6));
       for (const labelY of [y - verticalOffset, y + verticalOffset]) {
         const box: Box = {

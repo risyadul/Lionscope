@@ -37,7 +37,7 @@ import {
   groupFindingsByEvidence,
   selectStartupSteps,
 } from '../src/reports/pages/overview/overviewViewModel.ts';
-import { pickRankingThresholdMarks } from '../src/reports/pages/overview/ScreenRanking.tsx';
+import { buildRankingThresholdLabels } from '../src/reports/pages/overview/ScreenRanking.tsx';
 import {
   buildNamedTimeRanges,
   computeLateFramesYMax,
@@ -1166,7 +1166,7 @@ describe('R13 Overview view models', () => {
     const pickedPartial = selectStartupSteps(partialPhases, analysis, 'cold');
     expect(pickedPartial.launchIndex).toBe(1);
     expect(pickedPartial.totalMs).toBe(5_200);
-    expect(pickedPartial.caption).toBe('Launch #1 of 3 (at 0:00), closest to median 5.40 s');
+    expect(pickedPartial.caption).toBe('Launch #1 of 3 (at 0:00), closest to median 5.40\u00a0s');
   });
 
   it('formatFindingsLegend describes startup, screen, and late-frame limits accurately', () => {
@@ -1232,11 +1232,19 @@ describe('R13 Overview view models', () => {
     );
   });
 
-  it('pickRankingThresholdMarks hides 1.0 s on narrow 320 px tracks and shows both on wider tracks', () => {
-    expect(pickRankingThresholdMarks(2_451, 106)).toEqual([1_500]);
-    expect(pickRankingThresholdMarks(2_451, 158)).toEqual([1_000, 1_500]);
-    expect(pickRankingThresholdMarks(2_451, 176)).toEqual([1_000, 1_500]);
-    expect(pickRankingThresholdMarks(3_090, 158)).toEqual([1_500]);
+  it('buildRankingThresholdLabels keeps both 1.0 s and 1.5 s visible with end/start anchors across 3 s and 5 s sessions', () => {
+    for (const widthPx of [106, 158, 176]) {
+      for (const scaleMs of [2_451, 3_090, 5_150]) {
+        const labels = buildRankingThresholdLabels(scaleMs, widthPx);
+        expect(labels.map((l) => l.text)).toEqual(['1.0\u00a0s', '1.5\u00a0s']);
+        expect(labels[0]).toMatchObject({ dx: -2, textAnchor: 'end' });
+        expect(labels[1]).toMatchObject({ dx: 2, textAnchor: 'start' });
+      }
+    }
+
+    const collapsed = buildRankingThresholdLabels(20_000, 106);
+    expect(collapsed.map((l) => l.text)).toEqual(['1.0 / 1.5\u00a0s']);
+    expect(collapsed[0]?.textAnchor).toBe('start');
   });
 
   it('buildSlowestChangeLink returns null whenever sessions are not comparable', () => {
