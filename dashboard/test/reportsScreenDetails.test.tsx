@@ -258,6 +258,35 @@ describe('Reports Show details (ScreenDetails, VisitWaterfall, StepFacts, Functi
         /4 calls \(includes steps across visit boundary\), 88 ms total \(inclusive\), 88 ms own time in recorded steps/,
       ),
     ).toBeTruthy();
+    cleanup();
+
+    // Mixed case: recorded steps < methodStats calls AND a carried-in step bumped longest/total at the boundary.
+    renderScreenDetails(buildDetailsSession(), ORDERS_KEY, {
+      detailOverride: (detail) => ({
+        ...detail,
+        spans: detail.spans.map((s) =>
+          s.id === 10
+            ? { ...s, startOffsetMs: -40, durationMs: 70, selfMs: 70, carriedOver: true as const }
+            : s,
+        ),
+        methodStats: {
+          truncated: false,
+          rows: [{ libIdx: 0, methodIdx: 5, count: 10, totalMs: 25, maxMs: 7 }],
+        },
+      }),
+    });
+    await screen.findByRole('tree');
+    fireEvent.click(screen.getByRole('button', { name: /^Time per function/ }));
+
+    expect(
+      screen.getByText('4 of 10 calls recorded as steps · includes steps across visit boundary'),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'ItemAdapter.bind' }));
+    expect(
+      screen.getByText(
+        /4 of 10 calls recorded as steps \(includes steps across visit boundary\), 88 ms total \(inclusive\), 88 ms own time in recorded steps/,
+      ),
+    ).toBeTruthy();
   });
 
   it('shows honest notes for missing/truncated methodStats and exposes methodStats when zero spans exist', async () => {

@@ -15,6 +15,7 @@ import {
 import { pluralize, type PreparedDetailSpan } from './visitDetailModel.ts';
 
 export const LABEL_OVERFLOW_PLACEHOLDER = '[truncated]' as const;
+const FLOAT_EPSILON_MS = 1e-6;
 
 export type FunctionTimesSource = 'method_stats' | 'spans';
 
@@ -301,7 +302,9 @@ function buildFromMethodStats(
     const stepLongestMs = matched ? matched.longestMs : 0;
     const boundaryAdjusted =
       matched !== undefined &&
-      (stepCount > group.calls || matched.ownMs > group.totalMs || stepLongestMs > group.longestMs);
+      (stepCount > group.calls ||
+        matched.ownMs > group.totalMs + FLOAT_EPSILON_MS ||
+        stepLongestMs > group.longestMs + FLOAT_EPSILON_MS);
     if (boundaryAdjusted) hasBoundaryAdjustment = true;
 
     const longestMs = Math.max(group.longestMs, stepLongestMs);
@@ -360,11 +363,11 @@ function buildFromMethodStats(
     notes.push(
       'Rows marked as recorded steps only (such as API, database, layout, or image work) count spans above the SDK thresholds (default 2 ms for app methods, 1 ms for semantic steps) because method statistics cover probed methods only.',
     );
-    if (detail.spansTruncated) {
-      notes.push(
-        `Recorded steps were capped at the ${MAX_DETAIL_SPANS_PER_VISIT} longest spans, so shorter steps may also be missing.`,
-      );
-    }
+  }
+  if (detail.spansTruncated) {
+    notes.push(
+      `Recorded steps were capped at the ${MAX_DETAIL_SPANS_PER_VISIT} longest spans, so shorter steps may also be missing.`,
+    );
   }
   if (hasTruncatedLabel) {
     notes.push(

@@ -10,6 +10,7 @@ import {
 } from '@lionscope/protocol/reports';
 import { LABEL_OVERFLOW_PLACEHOLDER, buildFunctionTimes } from '../src/reports/lib/functionTimes.ts';
 import { prepareDetailSpans } from '../src/reports/lib/visitDetailModel.ts';
+import { buildWaterfallTree } from '../src/reports/lib/waterfallModel.ts';
 import {
   ORDERS_MEDIAN_VISIT,
   buildDetailsSession,
@@ -492,7 +493,150 @@ describe('Reports Show details Time per function aggregation', () => {
     );
   });
 
-  it('holds accounting, call-count, own<=total, and longest>=step invariants over 150 seeded random visits', () => {
+  it('keeps uncovered same-name spans from another library separate when methodStats is present', () => {
+    const visit = buildDetailsSession().visits[1]!;
+    const detail: RecordedDetailRecord = {
+      type: 'detail',
+      visitId: visit.visitId,
+      screenKey: visit.screenKey,
+      slot: 'median',
+      labels: ['parse'],
+      libraries: ['lib.a', 'lib.b'],
+      spans: [
+        {
+          id: 1,
+          parent: null,
+          kind: 'method',
+          nameIdx: 0,
+          libIdx: 0,
+          thread: 'main',
+          startOffsetMs: 0,
+          durationMs: 25,
+          selfMs: 18,
+          attribution: 'causal',
+          confidence: 'measured',
+        },
+        {
+          id: 2,
+          parent: null,
+          kind: 'method',
+          nameIdx: 0,
+          libIdx: 1,
+          thread: 'main',
+          startOffsetMs: 30,
+          durationMs: 20,
+          selfMs: 12,
+          attribution: 'causal',
+          confidence: 'measured',
+        },
+      ],
+      spansTruncated: false,
+      methodStats: {
+        truncated: false,
+        rows: [{ libIdx: 0, methodIdx: 0, count: 2, totalMs: 40, maxMs: 25 }],
+      },
+    };
+    expect(parseRecordedSessionObject(wrapDetailForValidation(detail)).ok).toBe(true);
+
+    const summary = buildFunctionTimes(detail, prepareDetailSpans(visit, detail));
+    expect(
+      summary.rows.map((r) => [r.rowSource, r.library, r.name, r.spanIds, r.calls, r.totalMs, r.ownMs]),
+    ).toEqual([
+      ['method_stats', 'lib.a', 'parse', [1], 2, 40, 18],
+      ['spans', 'lib.b', 'parse', [2], 1, null, 12],
+    ]);
+  });
+
+  it('avoids false boundary adjustments on IEEE-754 float sums while keeping ownMs <= totalMs', () => {
+    const visit = buildDetailsSession().visits[1]!;
+    const detail: RecordedDetailRecord = {
+      type: 'detail',
+      visitId: visit.visitId,
+      screenKey: visit.screenKey,
+      slot: 'median',
+      labels: ['FloatSum.work'],
+      libraries: ['app'],
+      spans: [
+        {
+          id: 1,
+          parent: null,
+          kind: 'method',
+          nameIdx: 0,
+          libIdx: 0,
+          thread: 'main',
+          startOffsetMs: 0,
+          durationMs: 2.1,
+          selfMs: 2.1,
+          attribution: 'causal',
+          confidence: 'measured',
+        },
+        {
+          id: 2,
+          parent: null,
+          kind: 'method',
+          nameIdx: 0,
+          libIdx: 0,
+          thread: 'main',
+          startOffsetMs: 5,
+          durationMs: 2.2,
+          selfMs: 2.2,
+          attribution: 'causal',
+          confidence: 'measured',
+        },
+      ],
+      spansTruncated: false,
+      methodStats: {
+        truncated: false,
+        rows: [{ libIdx: 0, methodIdx: 0, count: 2, totalMs: 4.3, maxMs: 2.2 }],
+      },
+    };
+
+    const summary = buildFunctionTimes(detail, prepareDetailSpans(visit, detail));
+    expect(summary.rows).toHaveLength(1);
+    expect(summary.rows[0]!.boundaryAdjusted).toBe(false);
+    expect(summary.rows[0]!.ownMs).toBeLessThanOrEqual(summary.rows[0]!.totalMs!);
+    expect(summary.rows[0]!.longestMs).toBeLessThanOrEqual(summary.rows[0]!.totalMs!);
+    expect(summary.notes).toEqual([]);
+  });
+
+  it('emits the spansTruncated note in methodStats mode even when every kept span joins a methodStats row', () => {
+    const visit = buildDetailsSession().visits[1]!;
+    const detail: RecordedDetailRecord = {
+      type: 'detail',
+      visitId: visit.visitId,
+      screenKey: visit.screenKey,
+      slot: 'median',
+      labels: ['JoinedWork.run'],
+      libraries: ['app'],
+      spans: [
+        {
+          id: 1,
+          parent: null,
+          kind: 'method',
+          nameIdx: 0,
+          libIdx: 0,
+          thread: 'main',
+          startOffsetMs: 0,
+          durationMs: 12,
+          selfMs: 12,
+          attribution: 'causal',
+          confidence: 'measured',
+        },
+      ],
+      spansTruncated: true,
+      methodStats: {
+        truncated: false,
+        rows: [{ libIdx: 0, methodIdx: 0, count: 1, totalMs: 12, maxMs: 12 }],
+      },
+    };
+
+    const summary = buildFunctionTimes(detail, prepareDetailSpans(visit, detail));
+    expect(summary.notes).toEqual([
+      `Recorded steps were capped at the ${MAX_DETAIL_SPANS_PER_VISIT} longest spans, so shorter steps may also be missing.`,
+    ]);
+  });
+
+  it('holds accounting, call-count, own<=total, and longest>=step invariants over 200 seeded random visits', () => {
     let seed = 0x5f3759df;
     const nextInt = (maxExclusive: number) => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -501,22 +645,46 @@ describe('Reports Show details Time per function aggregation', () => {
     const nextBool = (probPercent = 50) => nextInt(100) < probPercent;
 
     const visit = buildDetailsSession().visits[1]!;
-    const kinds: RecordedCompactSpan['kind'][] = ['api', 'db', 'inflate', 'image', 'lifecycle', 'method'];
+    const kinds: RecordedCompactSpan['kind'][] = [
+      'api',
+      'db',
+      'inflate',
+      'image',
+      'lifecycle',
+      'method',
+      'task',
+      'custom',
+    ];
+    const libraries = ['app', 'okhttp3', 'androidx.room', 'coil'];
+    const labels = [
+      'Activity.onCreate',
+      'GET /v1/feed',
+      'FeedDao.items()',
+      'inflate feed',
+      'load cover',
+      'FeedAdapter.bind',
+      DB_LABEL_HIDDEN,
+      LABEL_OVERFLOW_PLACEHOLDER,
+    ];
+    const boundaryNote =
+      'Some steps started before or ended after this visit, so recorded steps and method statistics disagreed at the visit boundary; the larger count or duration is shown.';
 
-    for (let trial = 0; trial < 150; trial += 1) {
-      const libraries = ['app', 'okhttp3', 'androidx.room', 'coil'];
-      const labels = [
-        'Activity.onCreate',
-        'GET /v1/feed',
-        'FeedDao.items()',
-        'inflate feed',
-        'load cover',
-        'FeedAdapter.bind',
-        DB_LABEL_HIDDEN,
-        LABEL_OVERFLOW_PLACEHOLDER,
-      ];
+    let sawSpanOnlyInStats = 0;
+    let sawBoundaryCount = 0;
+    let sawBoundaryOwn = 0;
+    let sawBoundaryLongest = 0;
+    let sawLongestExceedsTotal = 0;
+    let sawMixedSubCountAndBoundary = 0;
+    let sawCarriedIn = 0;
+    let sawCarriedOut = 0;
+    let sawAsync = 0;
+    let sawNestedParent = 0;
+    let sawNullStats = 0;
+    let sawEmptyStatsRows = 0;
+    let sawTruncatedStats = 0;
 
-      const spanCount = nextInt(22);
+    for (let trial = 0; trial < 200; trial += 1) {
+      const spanCount = nextInt(24);
       const spans: RecordedCompactSpan[] = [];
       for (let i = 0; i < spanCount; i += 1) {
         const kind = kinds[nextInt(kinds.length)]!;
@@ -525,52 +693,88 @@ describe('Reports Show details Time per function aggregation', () => {
         const nameIdx = isHidden ? 6 : isTrunc ? 7 : nextInt(6);
         const libIdx =
           kind === 'api' ? 1 : kind === 'db' ? 2 : kind === 'image' ? 3 : nextInt(libraries.length);
+        const parent = i > 0 && nextBool(35) ? 1 + nextInt(i) : null;
+        if (parent !== null) sawNestedParent += 1;
+
         const durationMs = Math.round((nextInt(500) + 1) * 10) / 10;
-        const selfMs = Math.round(durationMs * (0.2 + nextInt(81) / 100) * 10) / 10;
-        const carried = nextBool(25);
+        const selfMs = Math.min(durationMs, Math.round(durationMs * (0.1 + nextInt(91) / 100) * 10) / 10);
+
+        const boundaryMode = nextInt(4);
+        let startOffsetMs: number;
+        let carriedOver = false;
+        if (boundaryMode === 0) {
+          startOffsetMs = -(nextInt(80) + 1);
+          carriedOver = true;
+          sawCarriedIn += 1;
+        } else if (boundaryMode === 1) {
+          startOffsetMs = Math.max(0, Math.round((visit.durationMs - durationMs / 2) * 10) / 10);
+          carriedOver = true;
+          sawCarriedOut += 1;
+        } else {
+          startOffsetMs = nextInt(Math.max(1, visit.durationMs - 10));
+        }
+
+        const isAsync = nextBool(25);
+        if (isAsync) sawAsync += 1;
+
         spans.push({
           id: i + 1,
-          parent: null,
+          parent,
           kind,
           nameIdx,
           ...(isHidden ? { labelHidden: true as const } : {}),
           libIdx,
           thread: kind === 'api' ? 41 : kind === 'db' ? 47 : 'main',
-          startOffsetMs: carried ? -nextInt(80) : nextInt(2_000),
+          startOffsetMs,
           durationMs,
-          selfMs: Math.min(durationMs, selfMs),
+          selfMs,
           attribution: kind === 'db' && nextBool(60) ? 'during_visit' : 'causal',
           confidence: nextBool(80) ? 'measured' : 'approximate',
-          ...(carried ? { carriedOver: true as const } : {}),
-          ...(nextBool(20) ? { async: true as const } : {}),
+          ...(carriedOver ? { carriedOver: true as const } : {}),
+          ...(isAsync ? { async: true as const } : {}),
         });
       }
 
-      const mode = nextInt(4);
+      const mode = nextInt(5);
+      if (mode === 0) sawNullStats += 1;
+      if (mode === 1) sawEmptyStatsRows += 1;
+
       const methodStats: RecordedDetailRecord['methodStats'] =
         mode === 0
           ? null
           : mode === 1
             ? { truncated: nextBool(30), ...(nextBool(30) ? { untracked: nextInt(10) } : {}), rows: [] }
-            : {
-                truncated: nextBool(25),
-                ...(nextBool(30) ? { untracked: nextInt(25) } : {}),
-                rows: Array.from({ length: 1 + nextInt(8) }, () => {
-                  const omitMethod = nextBool(15);
-                  const libIdx = nextInt(libraries.length);
-                  const methodIdx = omitMethod ? undefined : nextInt(labels.length);
-                  const maxMs = Math.round((nextInt(80) + 1) * 10) / 10;
-                  const count = 1 + nextInt(12);
-                  const totalMs = Math.round((maxMs + nextInt(120)) * 10) / 10;
-                  return {
-                    libIdx,
-                    ...(methodIdx !== undefined ? { methodIdx } : {}),
-                    count,
-                    totalMs,
-                    maxMs,
-                  };
-                }),
-              };
+            : (() => {
+                const truncated = nextBool(30);
+                if (truncated) sawTruncatedStats += 1;
+                const rowCount = 1 + nextInt(8);
+                return {
+                  truncated,
+                  ...(nextBool(30) ? { untracked: nextInt(25) } : {}),
+                  rows: Array.from({ length: rowCount }, () => {
+                    const omitMethod = nextBool(15);
+                    const refSpan =
+                      !omitMethod && spans.length > 0 && nextBool(60) ? spans[nextInt(spans.length)]! : null;
+                    const libIdx = refSpan ? refSpan.libIdx : nextInt(libraries.length);
+                    const methodIdx = omitMethod
+                      ? undefined
+                      : refSpan
+                        ? refSpan.nameIdx
+                        : nextInt(labels.length);
+                    const smallStats = nextBool(45);
+                    const maxMs = Math.round((nextInt(smallStats ? 15 : 80) + 1) * 10) / 10;
+                    const count = 1 + nextInt(smallStats ? 3 : 12);
+                    const totalMs = Math.round((maxMs + nextInt(smallStats ? 10 : 120)) * 10) / 10;
+                    return {
+                      libIdx,
+                      ...(methodIdx !== undefined ? { methodIdx } : {}),
+                      count,
+                      totalMs,
+                      maxMs,
+                    };
+                  }),
+                };
+              })();
 
       const detail: RecordedDetailRecord = {
         type: 'detail',
@@ -583,36 +787,87 @@ describe('Reports Show details Time per function aggregation', () => {
         spansTruncated: nextBool(20),
         methodStats,
       };
-      const prepared = prepareDetailSpans(visit, detail);
-      const summary = buildFunctionTimes(detail, prepared);
-      const preparedById = new Map(prepared.map((s) => [s.id, s]));
+      expect(parseRecordedSessionObject(wrapDetailForValidation(detail)).ok, `trial ${trial}`).toBe(true);
 
-      // 1. Every waterfall step appears in exactly one row of the table.
+      const prepared = prepareDetailSpans(visit, detail);
+      const tree = buildWaterfallTree(prepared, visit);
+      const summary = buildFunctionTimes(detail, prepared);
+
+      // 1. Every waterfall node appears in exactly one row of the table.
       const flatSpanIds = summary.rows.flatMap((row) => row.spanIds);
-      expect(flatSpanIds, `trial ${trial}: duplicate or missing spanIds`).toHaveLength(prepared.length);
-      expect(new Set(flatSpanIds)).toEqual(new Set(prepared.map((s) => s.id)));
+      expect(flatSpanIds, `trial ${trial}: duplicate or missing spanIds`).toHaveLength(tree.nodeById.size);
+      expect(new Set(flatSpanIds)).toEqual(new Set(tree.nodeById.keys()));
+
+      // Track pre-adjustment methodStats totals per joinKey so we verify every boundary failure mode is hit.
+      const rawStatsByKey = new Map<string, { count: number; totalMs: number; maxMs: number }>();
+      if (methodStats && methodStats.rows.length > 0) {
+        for (const r of methodStats.rows) {
+          if (r.methodIdx === undefined) continue;
+          const label = labels[r.methodIdx] ?? '';
+          if (label === LABEL_OVERFLOW_PLACEHOLDER || label === DB_LABEL_HIDDEN) continue;
+          const k = `${r.libIdx}:${r.methodIdx}`;
+          const prev = rawStatsByKey.get(k);
+          if (prev) {
+            prev.count += r.count;
+            prev.totalMs += r.totalMs;
+            prev.maxMs = Math.max(prev.maxMs, r.maxMs);
+          } else {
+            rawStatsByKey.set(k, { count: r.count, totalMs: r.totalMs, maxMs: r.maxMs });
+          }
+        }
+      }
 
       for (const row of summary.rows) {
+        if (summary.source === 'method_stats' && row.rowSource === 'spans') {
+          sawSpanOnlyInStats += 1;
+        }
+
         // 2. Recorded steps never exceed displayed calls.
         expect(row.spanIds.length, `trial ${trial} row ${row.key}`).toBeLessThanOrEqual(row.calls);
 
         // 3. Own time from recorded steps never exceeds inclusive total, nor does longest call.
         if (row.totalMs !== null) {
-          expect(row.ownMs ?? 0, `trial ${trial} row ${row.key}`).toBeLessThanOrEqual(row.totalMs + 1e-6);
-          expect(row.longestMs, `trial ${trial} row ${row.key}`).toBeLessThanOrEqual(row.totalMs + 1e-6);
+          if (row.ownMs !== null) {
+            expect(row.ownMs, `trial ${trial} row ${row.key}`).toBeLessThanOrEqual(row.totalMs);
+          }
+          expect(row.longestMs, `trial ${trial} row ${row.key}`).toBeLessThanOrEqual(row.totalMs);
         }
 
-        // 4. Longest call is >= every recorded step of that row.
+        // 4. Longest call is >= every recorded step of that row in the waterfall.
         for (const id of row.spanIds) {
           expect(row.longestMs, `trial ${trial} row ${row.key} span ${id}`).toBeGreaterThanOrEqual(
-            preparedById.get(id)!.durationMs - 1e-6,
+            tree.nodeById.get(id)!.span.durationMs,
           );
+        }
+
+        if (row.rowSource === 'method_stats' && row.spanIds.length > 0) {
+          const raw = rawStatsByKey.get(row.key);
+          if (raw) {
+            if (row.spanIds.length > raw.count) sawBoundaryCount += 1;
+            if ((row.ownMs ?? 0) > raw.totalMs + 1e-6) sawBoundaryOwn += 1;
+            const maxSpanDur = Math.max(...row.spanIds.map((id) => tree.nodeById.get(id)!.span.durationMs));
+            if (maxSpanDur > raw.maxMs + 1e-6) sawBoundaryLongest += 1;
+            if (maxSpanDur > raw.totalMs + 1e-6) sawLongestExceedsTotal += 1;
+            if (row.spanIds.length < row.calls && row.boundaryAdjusted) sawMixedSubCountAndBoundary += 1;
+          }
         }
       }
 
-      const boundaryNote =
-        'Some steps started before or ended after this visit, so recorded steps and method statistics disagreed at the visit boundary; the larger count or duration is shown.';
       expect(summary.notes.includes(boundaryNote)).toBe(summary.rows.some((r) => r.boundaryAdjusted));
     }
+
+    expect(sawSpanOnlyInStats).toBeGreaterThan(0);
+    expect(sawBoundaryCount).toBeGreaterThan(0);
+    expect(sawBoundaryOwn).toBeGreaterThan(0);
+    expect(sawBoundaryLongest).toBeGreaterThan(0);
+    expect(sawLongestExceedsTotal).toBeGreaterThan(0);
+    expect(sawMixedSubCountAndBoundary).toBeGreaterThan(0);
+    expect(sawCarriedIn).toBeGreaterThan(0);
+    expect(sawCarriedOut).toBeGreaterThan(0);
+    expect(sawAsync).toBeGreaterThan(0);
+    expect(sawNestedParent).toBeGreaterThan(0);
+    expect(sawNullStats).toBeGreaterThan(0);
+    expect(sawEmptyStatsRows).toBeGreaterThan(0);
+    expect(sawTruncatedStats).toBeGreaterThan(0);
   });
 });

@@ -207,10 +207,8 @@ export function VisitWaterfall({ visit, detail, spans }: VisitWaterfallProps) {
               ? `${
                   picked.spanIds.length < picked.calls
                     ? `${picked.spanIds.length} of ${pluralize(picked.calls, 'call')} recorded as steps`
-                    : picked.boundaryAdjusted
-                      ? `${pluralize(picked.calls, 'call')} (includes steps across visit boundary)`
-                      : pluralize(picked.calls, 'call')
-                }, ${formatMsPlain(picked.totalMs)} total (inclusive)${
+                    : pluralize(picked.calls, 'call')
+                }${picked.boundaryAdjusted ? ' (includes steps across visit boundary)' : ''}, ${formatMsPlain(picked.totalMs)} total (inclusive)${
                   picked.ownMs !== null ? `, ${formatMsPlain(picked.ownMs)} own time in recorded steps` : ''
                 }`
               : `${pluralize(picked.spanIds.length, 'recorded step')}, ${formatMsPlain(picked.ownMs)} of their own time`}

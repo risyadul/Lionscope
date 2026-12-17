@@ -104,24 +104,25 @@ export function FunctionTimesTable({
               const isMarkable = canMark && fn.spanIds.length > 0;
               const isPicked = isMarkable && fn.key === pickedKey;
               const isSpanOnlyInStats = isMethodStats && fn.rowSource === 'spans';
-              const stepCountNote =
-                isMethodStats && fn.rowSource === 'method_stats' && fn.spanIds.length < fn.calls
-                  ? `${fn.spanIds.length} of ${pluralize(fn.calls, 'call')} recorded as steps`
-                  : null;
-              const boundaryNote =
-                isMethodStats && fn.rowSource === 'method_stats' && fn.boundaryAdjusted
-                  ? 'Includes steps across visit boundary'
-                  : null;
-              const spanOnlyLabel = isSpanOnlyInStats
-                ? `${fn.calls === 1 ? 'Recorded step only' : 'Recorded steps only'}${
-                    fn.isHiddenDb ? ' · Storage read was off' : ''
-                  }`
-                : null;
-              const detailNote =
-                spanOnlyLabel ??
-                stepCountNote ??
-                boundaryNote ??
-                (fn.isHiddenDb ? 'Storage read was off' : null);
+              const noteParts: string[] = [];
+              if (isSpanOnlyInStats) {
+                noteParts.push(fn.calls === 1 ? 'Recorded step only' : 'Recorded steps only');
+              } else if (isMethodStats) {
+                if (fn.spanIds.length < fn.calls) {
+                  noteParts.push(`${fn.spanIds.length} of ${pluralize(fn.calls, 'call')} recorded as steps`);
+                }
+                if (fn.boundaryAdjusted) {
+                  noteParts.push(
+                    noteParts.length > 0
+                      ? 'includes steps across visit boundary'
+                      : 'Includes steps across visit boundary',
+                  );
+                }
+              }
+              if (fn.isHiddenDb) {
+                noteParts.push('Storage read was off');
+              }
+              const detailNote = noteParts.length > 0 ? noteParts.join(' · ') : null;
 
               return (
                 <tr
