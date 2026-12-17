@@ -2,14 +2,14 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { compareRecordedSessions, formatMsPlain, formatSignedDeltaPlain } from '@lionscope/protocol/reports';
-import { AFTER_ID, BEFORE_ID, CUT_ID, PHONE_ID } from '../test/reportsSessionsFixtures.ts';
+import { AFTER_ID, BEFORE_ID, CUT_ID, PHONE_ID } from '../test/reportsCompareFixtures.ts';
 import {
   buildAfterSession,
   buildAllSessions,
   buildBeforeSession,
   buildComparableTrio,
   buildPhoneSession,
-} from '../test/reportsSessionsFixtures.ts';
+} from '../test/reportsCompareFixtures.ts';
 import {
   assertNoHorizontalOverflow,
   buildDashboardDist,

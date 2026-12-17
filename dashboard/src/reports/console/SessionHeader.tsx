@@ -32,11 +32,12 @@ export function SessionHeader({
   onSelect,
 }: SessionHeaderProps) {
   const currentSessionId = session?.id ?? null;
-  const [feedbackState, setFeedbackState] = useState<{
-    sessionId: string | null;
-    feedback: ExportFeedback | null;
-  } | null>(null);
-  const exportFeedback = feedbackState?.sessionId === currentSessionId ? feedbackState.feedback : null;
+  const [prevSessionId, setPrevSessionId] = useState<string | null>(currentSessionId);
+  const [exportFeedback, setExportFeedback] = useState<ExportFeedback | null>(null);
+  if (prevSessionId !== currentSessionId) {
+    setPrevSessionId(currentSessionId);
+    setExportFeedback(null);
+  }
 
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3">
@@ -57,10 +58,7 @@ export function SessionHeader({
         <div className="ml-auto flex shrink-0 items-center">
           <RecordingStatus session={session} detail={detail} recorder={recorder} />
           <SessionInfo session={session} detail={detail} />
-          <ExportMenu
-            session={session}
-            onFeedbackChange={(feedback) => setFeedbackState({ sessionId: currentSessionId, feedback })}
-          />
+          <ExportMenu session={session} onFeedbackChange={setExportFeedback} />
         </div>
       </div>
       {exportFeedback && (

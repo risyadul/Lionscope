@@ -217,4 +217,64 @@ describe('Reports Sessions view', () => {
       'Lantern on a field phone',
     );
   });
+
+  it('surfaces Recorder off in Sessions store usage summary when the recorder is disabled', async () => {
+    const after = buildAfterSession();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (input: string | URL) => {
+        const url = String(input);
+        if (url === '/api/reports/sessions') {
+          return new Response(
+            JSON.stringify({
+              sessions: [
+                {
+                  id: after.header.id,
+                  title: after.header.title,
+                  status: after.header.status,
+                  kept: after.header.kept,
+                  startedAt: after.header.startedAt,
+                  endedAt: after.header.endedAt,
+                  durationMs: 720_000,
+                  sizeBytes: 400_000,
+                  active: false,
+                  header: after.header,
+                },
+              ],
+              totalBytes: 400_000,
+              limits: {
+                maxStoredSessions: 30,
+                maxStoreBytes: 256 * 1024 * 1024,
+                maxSessionBytes: 8 * 1024 * 1024,
+              },
+              recorder: { enabled: false, recording: false, activeSessionId: null, notice: null },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            session: {
+              header: after.header,
+              visits: after.visits,
+              startups: after.startups,
+              buckets: after.buckets,
+              crashes: [],
+              anrs: [],
+              truncations: [],
+            },
+            detailRefs: [],
+            analysis: analyzeRecordedSession(after),
+            sizeBytes: 400_000,
+            active: false,
+            droppedTrailingLine: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }),
+    );
+
+    await openSessions(AFTER_ID);
+    expect(screen.getByText('1 recording · 390.6 KiB of 256.0 MiB used · Recorder off')).toBeTruthy();
+  });
 });

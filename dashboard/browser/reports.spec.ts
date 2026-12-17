@@ -328,7 +328,8 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
     expect(optionBox.x).toBeGreaterThanOrEqual(0);
     expect(optionBox.x + optionBox.width).toBeLessThanOrEqual(viewportWidth + 1);
     expect(optionBox.width).toBeGreaterThanOrEqual(200);
-    expect(optionBox.height).toBeLessThanOrEqual(80);
+    expect(optionBox.height).toBeLessThanOrEqual(72);
+    expect(labelBox.width).toBeGreaterThanOrEqual(160);
     expect(labelBox.height).toBeLessThanOrEqual(28);
     optionLefts.push(labelBox.x);
   }
@@ -409,6 +410,7 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   await expect(page.getByRole('menu')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).not.toBeVisible();
+  await expect(exportButton).toBeFocused();
 
   const themeButton = page.getByRole('button', { name: /Color theme:/ });
   await tabUntilFocused(page, themeButton, 'backward');
@@ -426,18 +428,14 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   await page.keyboard.press('Enter');
   await expect(sessionsNav).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/menu=sessions/);
-
-  const detailsTrigger = page.getByRole('button', { name: /Show details/ });
-  await tabUntilFocused(page, detailsTrigger);
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('region', { name: 'Session details' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Hide details/ })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toHaveCount(0);
 
   const compareNav = page.getByRole('button', { name: 'Compare', exact: true });
   await tabUntilFocused(page, compareNav, 'backward');
   await page.keyboard.press('Enter');
   await expect(compareNav).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/menu=compare/);
+  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toHaveCount(0);
 
   const overviewNav = page.getByRole('button', { name: 'Overview' });
   await tabUntilFocused(page, overviewNav, 'backward');
@@ -446,7 +444,7 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   await expect(page).toHaveURL(/menu=overview/);
 });
 
-test('passes 320, 390, 768, 1024, and 1440 px layout, Recorder off, 16 px input, and AA contrast in light and dark', async ({
+test('passes 320, 390, 768, 1024, and 1440 px layout across all four views, 176 px rail, visible Live Profiler, Recorder off, 16 px input, and AA contrast in light and dark', async ({
   page,
 }, info) => {
   // Run the full width matrix once from the mouse-light project so every R10/R11 breakpoint is verified.
@@ -540,23 +538,57 @@ test('passes 320, 390, 768, 1024, and 1440 px layout, Recorder off, 16 px input,
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto('/?scenario=reports&menu=overview');
       await page.evaluate(() => document.fonts.ready);
-      await expect(page.getByRole('combobox', { name: 'Recorded session' })).toBeVisible();
-      await assertNoHorizontalOverflow(page);
 
-      const profiler = page
-        .getByRole('navigation', { name: 'Reports menu' })
-        .getByRole('link', { name: 'Live Profiler' });
-      await expect(profiler).toBeVisible();
-      await expect(profiler).toHaveAttribute('href', '/');
-      await expect(page.getByRole('button', { name: 'Recorder off' })).toBeVisible();
+      // Verify <main> inherits R10 base typography & ink without needing `.r-view`.
+      const mainStyles = await page.locator('#reports-main').evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { fontSize: s.fontSize, lineHeight: s.lineHeight, color: s.color };
+      });
+      expect(mainStyles.fontSize).toBe('16px');
+      expect(mainStyles.lineHeight).toBe('24px');
+      expect(mainStyles.color).toBe(scheme === 'light' ? 'rgb(23, 30, 39)' : 'rgb(222, 222, 222)');
 
-      expect(await measureContrast()).toEqual([]);
+      if (width >= 1024) {
+        const railBox = await bounds(page.locator('aside'));
+        expect(Math.round(railBox.width)).toBe(176);
+      }
 
-      // Also check Compare & Sessions omit SessionHeader and still overflow zero px while Recorder off stays visible.
+      const assertSharedShellAtView = async (expectHeaderPicker: boolean) => {
+        if (expectHeaderPicker) {
+          await expect(page.getByRole('combobox', { name: 'Recorded session' })).toBeVisible();
+        } else {
+          await expect(page.getByRole('combobox', { name: 'Recorded session' })).toHaveCount(0);
+        }
+        const profiler = page
+          .getByRole('navigation', { name: 'Reports menu' })
+          .getByRole('link', { name: 'Live Profiler' });
+        await expect(profiler).toBeVisible();
+        await expect(profiler).toHaveAttribute('href', '/');
+        const profilerTextBox = await bounds(profiler.locator('span'));
+        expect(profilerTextBox.width).toBeGreaterThanOrEqual(50);
+
+        const recorderBtn = page.getByRole('button', { name: 'Recorder off' });
+        await expect(recorderBtn).toBeVisible();
+        expect(await recorderBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
+          scheme === 'light' ? 'rgb(91, 102, 118)' : 'rgb(154, 154, 154)',
+        );
+        await assertNoHorizontalOverflow(page);
+        expect(await measureContrast()).toEqual([]);
+      };
+
+      await assertSharedShellAtView(true);
+
+      await page.getByRole('button', { name: 'Screens', exact: true }).click();
+      await expect(page).toHaveURL(/menu=screens/);
+      await assertSharedShellAtView(true);
+
+      await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+      await expect(page).toHaveURL(/menu=sessions/);
+      await assertSharedShellAtView(false);
+
       await page.getByRole('button', { name: 'Compare', exact: true }).click();
-      await expect(page.getByRole('combobox', { name: 'Recorded session' })).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Recorder off' })).toBeVisible();
-      await assertNoHorizontalOverflow(page);
+      await expect(page).toHaveURL(/menu=compare/);
+      await assertSharedShellAtView(false);
     }
   }
 
@@ -570,6 +602,216 @@ test('passes 320, 390, 768, 1024, and 1440 px layout, Recorder off, 16 px input,
     await expect(input).toHaveCSS('font-size', '16px');
     expect((await bounds(input)).height).toBeGreaterThanOrEqual(44);
     await assertNoHorizontalOverflow(page);
+  }
+});
+
+test('overflow check detects deliberately wide content instead of masking it', async ({ page }, info) => {
+  test.skip(info.project.name !== 'mouse-light', 'Overflow detector check runs once under mouse-light');
+  await mockReportsApi(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?scenario=reports&menu=overview');
+  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+
+  await page.evaluate(() => {
+    const marker = document.createElement('div');
+    marker.id = 'overflow-detector-canary';
+    marker.style.width = '2000px';
+    marker.style.height = '10px';
+    document.getElementById('reports-main')?.appendChild(marker);
+  });
+  const detectedOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(detectedOverflow).toBeGreaterThan(500);
+
+  await page.evaluate(() => document.getElementById('overflow-detector-canary')?.remove());
+  await assertNoHorizontalOverflow(page);
+});
+
+test('export errors, copy feedback, session switches, and tall Session info dialogs work cleanly at 320x568 and 768x1024', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'mouse-light',
+    'Phone/tablet feedback & dialog checks run once under mouse-light',
+  );
+
+  await page.route('**/api/reports/**', async (route) => {
+    const url = new URL(route.request().url());
+    const pathname = url.pathname;
+    if (pathname === '/api/reports/sessions') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(SYNTHETIC_SESSIONS_RESPONSE),
+      });
+      return;
+    }
+    if (route.request().method() === 'POST' && pathname === '/api/reports/sessions/ses_fixture_01/export') {
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: 'Disk full while writing the temporary archive directory inside user storage',
+        }),
+      });
+      return;
+    }
+    if (route.request().method() === 'POST' && pathname.endsWith('/export')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'Content-Disposition': 'attachment; filename="session.lionscope-session.json"' },
+        body: JSON.stringify({ ok: true }),
+      });
+      return;
+    }
+    const match = /^\/api\/reports\/sessions\/([^/]+)$/.exec(pathname);
+    if (match?.[1]) {
+      const id = decodeURIComponent(match[1]);
+      const item = SYNTHETIC_SESSIONS_RESPONSE.sessions.find((s) => s.id === id);
+      if (item) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(buildDetailResponse(item)),
+        });
+        return;
+      }
+    }
+    await route.continue();
+  });
+
+  for (const viewport of [
+    { width: 320, height: 568 },
+    { width: 768, height: 1024 },
+  ] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto('/?scenario=reports&menu=overview');
+    await page.evaluate(() => document.fonts.ready);
+
+    // Failed export shows wrapped alert inside viewport without squashing the session picker.
+    await page.getByRole('button', { name: 'Export' }).click();
+    await page.getByRole('menuitem', { name: 'Download this session' }).click();
+    const alert = page.getByRole('alert');
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText('Disk full while writing');
+    const alertBox = await bounds(alert);
+    expect(alertBox.x).toBeGreaterThanOrEqual(0);
+    expect(alertBox.x + alertBox.width).toBeLessThanOrEqual(viewport.width + 1);
+    const pickerBox = await bounds(page.getByRole('combobox', { name: 'Recorded session' }));
+    expect(pickerBox.width).toBeGreaterThanOrEqual(viewport.width <= 360 ? 120 : 200);
+    await assertNoHorizontalOverflow(page);
+
+    // Switching sessions immediately clears the prior export error.
+    await page.getByRole('combobox', { name: 'Recorded session' }).click();
+    await page.getByRole('option', { name: /Offline smoke run/ }).click();
+    await expect(page.getByRole('combobox', { name: 'Recorded session' })).toContainText('Offline smoke run');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+
+    // Export success notice ("Exported") and copy-link fallback notice remain visible at all widths.
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export' }).click();
+    await page.getByRole('menuitem', { name: 'Download this session' }).click();
+    await downloadPromise;
+    const exportedStatus = page.getByRole('status').filter({ hasText: 'Exported' });
+    await expect(exportedStatus).toBeVisible();
+    expect((await bounds(exportedStatus)).x + (await bounds(exportedStatus)).width).toBeLessThanOrEqual(
+      viewport.width + 1,
+    );
+
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async () => {
+            throw new Error('Clipboard denied');
+          },
+        },
+      });
+    });
+    await page.getByRole('button', { name: 'Export' }).click();
+    await page.getByRole('menuitem', { name: 'Copy link to this view' }).click();
+    const copyFallback = page.getByRole('status').filter({ hasText: 'Copy the address bar instead' });
+    await expect(copyFallback).toBeVisible();
+    expect((await bounds(copyFallback)).x + (await bounds(copyFallback)).width).toBeLessThanOrEqual(
+      viewport.width + 1,
+    );
+    await assertNoHorizontalOverflow(page);
+
+    // Tall Session info dialog fits inside short viewport, has 44px Close button on phone, and scrolls to bottom facts.
+    await page.getByRole('button', { name: 'Session info' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const dialogBox = await bounds(dialog);
+    expect(dialogBox.y).toBeGreaterThanOrEqual(0);
+    expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual(viewport.height + 1);
+    const closeBtn = dialog.getByRole('button', { name: 'Close' });
+    const closeBox = await bounds(closeBtn);
+    expect(closeBox.y).toBeGreaterThanOrEqual(0);
+    if (viewport.width <= 640) {
+      expect(closeBox.width).toBeGreaterThanOrEqual(44);
+      expect(closeBox.height).toBeGreaterThanOrEqual(44);
+      expect(await dialog.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    }
+    const sessionIdValue = dialog.getByText('ses_fixture_02');
+    await sessionIdValue.scrollIntoViewIfNeeded();
+    await expect(sessionIdValue).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
+test('Button touch sizes, secondary hover background, AlertDialog scroll, and Tooltip CSP hold in the UI kit', async ({
+  page,
+}, info) => {
+  await page.goto('/?scenario=reports-kit');
+  await page.evaluate(() => document.fonts.ready);
+
+  const isTouchOrNarrow = await page.evaluate(
+    () => window.innerWidth <= 640 || window.matchMedia('(any-pointer: coarse)').matches,
+  );
+  if (isTouchOrNarrow) {
+    for (const label of ['Primary action', 'Secondary action', 'Compact action']) {
+      const btn = page.getByRole('button', { name: label });
+      expect((await bounds(btn)).height).toBeGreaterThanOrEqual(44);
+    }
+  }
+
+  // Secondary button retains opaque --hover fill on pointer hover in both light and dark themes.
+  if (info.project.name === 'mouse-light' || info.project.name === 'mouse-dark') {
+    const scheme = info.project.name === 'mouse-dark' ? 'dark' : 'light';
+    const secondary = page.getByRole('button', { name: 'Secondary action' });
+    await secondary.hover();
+    await expect(secondary).toHaveCSS(
+      'background-color',
+      scheme === 'light' ? 'rgb(219, 224, 231)' : 'rgb(55, 55, 55)',
+    );
+  }
+
+  // Tooltip renders inside CSPProvider without injecting <style> elements while open.
+  const evidenceTrigger = page.getByRole('button', { name: /^Measured:/ });
+  await evidenceTrigger.focus();
+  await expect(page.getByRole('tooltip')).toBeVisible();
+  expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
+  await page.keyboard.press('Escape');
+
+  // Tall AlertDialog fits 320x568 and scrolls to its Close button cleanly.
+  if (info.project.name === 'mouse-light') {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.getByRole('button', { name: 'Open tall alert' }).click();
+    const alertDialog = page.getByRole('alertdialog');
+    await expect(alertDialog).toBeVisible();
+    const alertBox = await bounds(alertDialog);
+    expect(alertBox.y).toBeGreaterThanOrEqual(0);
+    expect(alertBox.y + alertBox.height).toBeLessThanOrEqual(569);
+    expect(await alertDialog.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    const doneBtn = alertDialog.getByRole('button', { name: 'Done reading' });
+    await doneBtn.scrollIntoViewIfNeeded();
+    await expect(doneBtn).toBeVisible();
+    await doneBtn.click();
+    await expect(alertDialog).toHaveCount(0);
   }
 });
 

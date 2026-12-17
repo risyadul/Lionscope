@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
-import { fakeApi, mutations } from './reportsFakeApi.ts';
+import { fakeCompareApi as fakeApi, compareMutations as mutations } from './reportsCompareFakeApi.ts';
 import {
   AFTER_ID,
   BEFORE_ID,
@@ -9,7 +9,7 @@ import {
   PHONE_ID,
   buildAfterSession,
   buildComparableTrio,
-} from './reportsSessionsFixtures.ts';
+} from './reportsCompareFixtures.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
 

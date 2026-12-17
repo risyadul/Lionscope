@@ -243,19 +243,17 @@ export interface ExportMenuProps {
 }
 
 /** Export dropdown for downloading the real session JSON, checking privacy scope, or copying the permalink. */
-export function ExportMenu({ session, onFeedbackChange }: ExportMenuProps) {
+export function ExportMenu(props: ExportMenuProps) {
+  return <ExportMenuInner key={props.session?.id ?? 'none'} {...props} />;
+}
+
+function ExportMenuInner({ session, onFeedbackChange }: ExportMenuProps) {
   const currentSessionId = session?.id ?? null;
-  const [feedbackState, setFeedbackState] = useState<{
-    sessionId: string | null;
-    feedback: ExportFeedback | null;
-  } | null>(null);
-  const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<ExportFeedback | null>(null);
+  const [pending, setPending] = useState(false);
   const [isContentsOpen, setIsContentsOpen] = useState(false);
   const timerRef = useRef<number | null>(null);
   const sessionIdRef = useRef<string | null>(currentSessionId);
-
-  const feedback = feedbackState?.sessionId === currentSessionId ? feedbackState.feedback : null;
-  const pending = pendingSessionId !== null && pendingSessionId === currentSessionId;
 
   useEffect(() => {
     sessionIdRef.current = currentSessionId;
@@ -269,7 +267,7 @@ export function ExportMenu({ session, onFeedbackChange }: ExportMenuProps) {
 
   const publishFeedback = (targetSessionId: string | null, next: ExportFeedback | null) => {
     if (sessionIdRef.current !== targetSessionId) return;
-    setFeedbackState(next ? { sessionId: targetSessionId, feedback: next } : null);
+    setFeedback(next);
     onFeedbackChange?.(next);
   };
 
@@ -289,7 +287,7 @@ export function ExportMenu({ session, onFeedbackChange }: ExportMenuProps) {
       timerRef.current = null;
     }
     publishFeedback(targetSessionId, null);
-    setPendingSessionId(targetSessionId);
+    setPending(true);
     try {
       saveExportedSession(await exportReportsSession(targetSessionId));
       showNotice(targetSessionId, 'Exported');
@@ -299,7 +297,7 @@ export function ExportMenu({ session, onFeedbackChange }: ExportMenuProps) {
         text: describeSessionActionError('export', error),
       });
     } finally {
-      setPendingSessionId((cur) => (cur === targetSessionId ? null : cur));
+      if (sessionIdRef.current === targetSessionId) setPending(false);
     }
   };
 

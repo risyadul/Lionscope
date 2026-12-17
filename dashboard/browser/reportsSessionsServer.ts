@@ -14,6 +14,7 @@ import { serializeRecordedSessionJsonl, type RecordedSessionV1 } from '@lionscop
 import { handleReportsHttp, handlesReportsPath } from '../../server/src/http/reports.ts';
 import { applySecurityHeaders } from '../../server/src/http/securityHeaders.ts';
 import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
+import type { RecorderStatus } from '../../server/src/reports/recorderTypes.ts';
 import { RecordedSessionStore } from '../../server/src/reports/sessionStore.ts';
 
 const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
@@ -60,12 +61,19 @@ function writeSession(dir: string, recorded: RecordedSessionV1) {
 export async function startReportsServer(
   distDir: string,
   sessions: RecordedSessionV1[],
+  options: { recorder?: RecorderStatus } = {},
 ): Promise<RunningServer> {
   const sessionsDir = path.join(makeTempDir('lionscope-sessions-store-'), 'sessions');
   mkdirSync(sessionsDir, { recursive: true });
   for (const session of sessions) writeSession(sessionsDir, session);
   const store = new RecordedSessionStore({ dir: sessionsDir, activeSessionId: () => null });
   const staticHandler = createStaticHandler(distDir, false);
+  const recorder: RecorderStatus = options.recorder ?? {
+    enabled: true,
+    recording: false,
+    activeSessionId: null,
+    notice: null,
+  };
   let baseUrl = '';
   const server = createServer((req, res) => {
     applySecurityHeaders(res);
@@ -75,7 +83,7 @@ export async function startReportsServer(
         port: (server.address() as AddressInfo).port,
         allowedOrigins: () => new Set([baseUrl]),
         store,
-        recorderStatus: () => ({ enabled: true, recording: false, activeSessionId: null, notice: null }),
+        recorderStatus: () => recorder,
       });
       return;
     }

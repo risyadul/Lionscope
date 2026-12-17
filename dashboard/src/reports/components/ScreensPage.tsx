@@ -28,7 +28,7 @@ import {
   Waterfall,
   createReportsColumnHelper,
 } from '../ui/index.ts';
-import { ScreenDetails } from './ScreenDetails.tsx';
+import { ScreenDetails } from '../pages/details/index.tsx';
 import './screensPage.css';
 
 const rowHelper = createReportsColumnHelper<ScreensTableRow>();

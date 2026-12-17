@@ -1,28 +1,64 @@
 import { lazy, Suspense } from 'react';
 import type { SessionComparisonAnalysis } from '@lionscope/protocol/reports';
-import { ConsoleShell, ErrorView, LoadingView, SessionHeader } from '../console/index.ts';
-import type {
-  ReportsSessionDetailResponse,
-  ReportsSessionListItem,
-  ReportsSessionListResponse,
-} from '../lib/api.ts';
+import {
+  ConsoleShell,
+  ErrorView,
+  LoadingView,
+  type ReportsPageHeaderContext,
+  type ReportsPageHeaderResult,
+  type ReportsSessionDetailLoadState,
+  type ReportsSessionsLoadState,
+} from '../console/index.ts';
+import type { ReportsSessionListItem } from '../lib/api.ts';
 import type { ReportsThemeMode, ResolvedReportsTheme } from '../lib/theme.ts';
 import type { ReportsMenu, ReportsRouteState } from '../lib/urlState.ts';
+import { buildCompareHeader } from '../pages/compare/header.tsx';
+import { buildOverviewHeader } from '../pages/overview/header.tsx';
+import { OverviewPageSlot } from '../pages/overview/index.tsx';
+import { buildScreensHeader } from '../pages/screens/header.tsx';
+import { buildSessionsHeader } from '../pages/sessions/header.tsx';
 import { Button } from '../primitives/index.ts';
 import type { TimeRangePreset } from '../ui/index.ts';
-import { OverviewPage } from './OverviewPage.tsx';
 import './reportsShell.css';
 
 // Non-Overview views load on first navigation so the initial Reports entry keeps code-splitting.
-const ScreensPage = lazy(() =>
-  import('./ScreensPage.tsx').then((module) => ({ default: module.ScreensPage })),
+const ScreensPageSlot = lazy(() =>
+  import('../pages/screens/index.tsx').then((module) => ({ default: module.ScreensPageSlot })),
 );
-const SessionsPage = lazy(() =>
-  import('./SessionsPage.tsx').then((module) => ({ default: module.SessionsPage })),
+const SessionsPageSlot = lazy(() =>
+  import('../pages/sessions/index.tsx').then((module) => ({ default: module.SessionsPageSlot })),
 );
-const ComparePage = lazy(() =>
-  import('./ComparePage.tsx').then((module) => ({ default: module.ComparePage })),
+const ComparePageSlot = lazy(() =>
+  import('../pages/compare/index.tsx').then((module) => ({ default: module.ComparePageSlot })),
 );
+
+function resolvePageHeader(route: ReportsRouteState, ctx: ReportsPageHeaderContext): ReportsPageHeaderResult {
+  switch (route.menu) {
+    case 'overview':
+      return buildOverviewHeader(ctx);
+    case 'screens':
+      return buildScreensHeader(ctx);
+    case 'sessions':
+      return buildSessionsHeader(ctx);
+    case 'compare':
+      return buildCompareHeader(ctx);
+  }
+}
+
+function notFoundGuidance(menu: ReportsMenu, missingSessionId: string, hasSessions: boolean): string {
+  if (!hasSessions) {
+    return `Recorded session "${missingSessionId}" is not in the local store, and no recordings are available yet.`;
+  }
+  switch (menu) {
+    case 'sessions':
+      return `Recorded session "${missingSessionId}" is not in the local store. Pick another recording from the sessions list below or open the latest session.`;
+    case 'compare':
+      return `Recorded session "${missingSessionId}" is not in the local store. Pick another recording in Before or After below, or open the latest session.`;
+    case 'overview':
+    case 'screens':
+      return `Recorded session "${missingSessionId}" is not in the local store. Pick another recording from the Session selector above or open the latest session.`;
+  }
+}
 
 export interface ReportsShellProps {
   route: ReportsRouteState;
@@ -33,21 +69,12 @@ export interface ReportsShellProps {
   themeMode: ReportsThemeMode;
   resolvedTheme: ResolvedReportsTheme;
   onCycleTheme: () => void;
-  sessionsState: {
-    status: 'loading' | 'ready' | 'error';
-    data: ReportsSessionListResponse | null;
-    error: string | null;
-  };
+  sessionsState: ReportsSessionsLoadState;
   activeSession: ReportsSessionListItem | null;
   /** The session described in the single-session header on Overview and Screens. */
   headerSession?: ReportsSessionListItem | null;
   missingSessionId?: string | null;
-  sessionDetailState: {
-    status: 'idle' | 'loading' | 'ready' | 'error';
-    sessionId: string | null;
-    data: ReportsSessionDetailResponse | null;
-    error: string | null;
-  };
+  sessionDetailState: ReportsSessionDetailLoadState;
   previousComparable?: ReportsSessionListItem | null;
   overviewComparison?: SessionComparisonAnalysis | null;
   onRetryLoad: () => void;
@@ -108,27 +135,36 @@ export function ReportsShell({
           ? 'Session not found — pick another'
           : 'No recordings yet';
 
-  // Sessions and Compare own their own selectors and export controls (prototype change #10).
-  const showSessionHeader = route.menu === 'overview' || route.menu === 'screens';
-  const header = showSessionHeader ? (
-    <SessionHeader
-      session={headerSession}
-      sessions={sessionList}
-      detail={headerDetail}
-      placeholder={sessionPlaceholder}
-      onSelect={onSelectSession}
-    />
-  ) : null;
+  const recorder = sessionsState.data?.recorder ?? null;
+  const headerSlot = resolvePageHeader(route, {
+    route,
+    sessions: sessionList,
+    sessionsStatus: sessionsState.status,
+    sessionsState,
+    activeSession,
+    headerSession,
+    headerDetail,
+    previousComparable,
+    missingSessionId,
+    sessionPlaceholder,
+    recorder,
+    onSelectMenu,
+    onSelectSession,
+    onOpenCompare,
+    onChangeComparePair,
+    onSessionsChanged,
+  });
 
   return (
     <ConsoleShell
       menu={route.menu}
-      header={header}
+      header={headerSlot.header}
       onSelectMenu={onSelectMenu}
       themeMode={themeMode}
       resolvedTheme={resolvedTheme}
       onCycleTheme={onCycleTheme}
-      recorder={sessionsState.data?.recorder ?? null}
+      recorder={recorder}
+      showRecorderOff={!headerSlot.placesRecorderOff}
     >
       <div className="flex flex-col gap-4">
         {sessionsState.status === 'error' && (
@@ -161,85 +197,70 @@ export function ReportsShell({
               ) : null}
             </div>
             <p className="mt-2 break-words text-ink" role="status">
-              {sessionList.length > 0
-                ? `Recorded session "${missingSessionId}" is not in the local store. Pick another recording from the Session selector above or open the latest session.`
-                : `Recorded session "${missingSessionId}" is not in the local store, and no recordings are available yet.`}
+              {notFoundGuidance(route.menu, missingSessionId, sessionList.length > 0)}
             </p>
           </div>
         )}
 
         {route.menu === 'overview' && (
-          <section className="r-view" aria-labelledby="r-h-overview">
-            <h1 id="r-h-overview" className="sr-only">
-              Session overview
-            </h1>
-            {missingSessionId === null && (
-              <OverviewPage
-                route={route}
-                timeRange={timeRange}
-                resolvedTheme={resolvedTheme}
-                sessionsState={sessionsState}
-                activeSession={activeSession}
-                detailState={sessionDetailState}
-                previousComparable={previousComparable}
-                comparison={overviewComparison}
-                onRetryDetail={onRetryDetail}
-                onRefresh={onRefreshOverview}
-                onOpenScreen={onOpenScreen}
-                onOpenCompare={onOpenCompare}
-              />
-            )}
-          </section>
+          <OverviewPageSlot
+            missingSessionId={missingSessionId}
+            route={route}
+            timeRange={timeRange}
+            resolvedTheme={resolvedTheme}
+            sessionsState={sessionsState}
+            activeSession={activeSession}
+            detailState={sessionDetailState}
+            previousComparable={previousComparable}
+            comparison={overviewComparison}
+            onRetryDetail={onRetryDetail}
+            onRefresh={onRefreshOverview}
+            onOpenScreen={onOpenScreen}
+            onOpenCompare={onOpenCompare}
+          />
         )}
 
         {route.menu === 'screens' && (
-          <section className="r-view" aria-labelledby="r-h-screens">
-            {missingSessionId === null && (
-              <Suspense fallback={<LoadingView label="Loading screens…" />}>
-                <ScreensPage
-                  screenKey={route.screen}
-                  resolvedTheme={resolvedTheme}
-                  sessionsState={sessionsState}
-                  activeSession={activeSession}
-                  detailState={sessionDetailState}
-                  onRetryDetail={onRetryDetail}
-                  onSelectScreen={onSelectScreen}
-                />
-              </Suspense>
-            )}
-          </section>
+          <Suspense fallback={<LoadingView label="Loading screens…" />}>
+            <ScreensPageSlot
+              missingSessionId={missingSessionId}
+              screenKey={route.screen}
+              resolvedTheme={resolvedTheme}
+              sessionsState={sessionsState}
+              activeSession={activeSession}
+              detailState={sessionDetailState}
+              onRetryDetail={onRetryDetail}
+              onSelectScreen={onSelectScreen}
+            />
+          </Suspense>
         )}
 
         {route.menu === 'sessions' && (
-          <section className="r-view" aria-labelledby="r-h-sessions">
-            <Suspense fallback={<LoadingView label="Loading sessions…" />}>
-              <SessionsPage
-                sessionsState={sessionsState}
-                activeSession={activeSession}
-                detailState={sessionDetailState}
-                onSelectSession={onSelectSession}
-                onSessionsChanged={onSessionsChanged}
-                onSessionDeleted={onSessionDeleted}
-                onRetryDetail={onRetryDetail}
-                onOpenOverview={onOpenOverview}
-                onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
-                onOpenCompare={onOpenCompare}
-              />
-            </Suspense>
-          </section>
+          <Suspense fallback={<LoadingView label="Loading sessions…" />}>
+            <SessionsPageSlot
+              sessionsState={sessionsState}
+              activeSession={activeSession}
+              detailState={sessionDetailState}
+              onSelectSession={onSelectSession}
+              onSessionsChanged={onSessionsChanged}
+              onSessionDeleted={onSessionDeleted}
+              onRetryDetail={onRetryDetail}
+              onOpenOverview={onOpenOverview}
+              onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
+              onOpenCompare={onOpenCompare}
+            />
+          </Suspense>
         )}
 
         {route.menu === 'compare' && (
-          <section className="r-view" aria-labelledby="r-h-compare">
-            <Suspense fallback={<LoadingView label="Loading the comparison…" />}>
-              <ComparePage
-                route={route}
-                sessionsState={sessionsState}
-                onChangePair={onChangeComparePair}
-                onOpenSessions={() => onSelectMenu('sessions')}
-              />
-            </Suspense>
-          </section>
+          <Suspense fallback={<LoadingView label="Loading the comparison…" />}>
+            <ComparePageSlot
+              route={route}
+              sessionsState={sessionsState}
+              onChangePair={onChangeComparePair}
+              onOpenSessions={() => onSelectMenu('sessions')}
+            />
+          </Suspense>
         )}
       </div>
     </ConsoleShell>

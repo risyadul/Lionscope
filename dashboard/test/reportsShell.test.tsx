@@ -221,8 +221,20 @@ describe('ReportsApp shell and R4 session loader', () => {
     expect(screen.getByRole('button', { name: 'Recorder off' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
-    expect(await screen.findByText('2 recordings · 390.6 KiB of 256.0 MiB used · Recorder off')).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Recorded sessions' })).toBeTruthy();
+    expect(window.location.search).toBe('?menu=sessions&session=ses_beta_02');
+    expect(screen.getByRole('button', { name: 'Sessions' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByRole('combobox', { name: 'Recorded session' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Recorder off' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(window.location.search).toBe('?menu=compare&session=ses_beta_02');
+    expect(screen.getByRole('button', { name: 'Compare' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByRole('combobox', { name: 'Recorded session' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Recorder off' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recorder off' }));
+    expect(await screen.findByText(/--allow-session-recording/)).toBeTruthy();
+    expect(screen.getByText(/LIONSCOPE_RECORD_SESSIONS=1/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Color theme:/ }));
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
@@ -366,5 +378,30 @@ describe('ReportsApp shell and R4 session loader', () => {
       expect(screen.getByRole('heading', { name: 'No recorded sessions yet' })).toBeTruthy();
     });
     expect(window.location.search).toBe('?menu=overview');
+  });
+
+  it('tailors Session not found recovery text when opened on Sessions or Compare', async () => {
+    const first = makeSessionItem({ id: 'ses_alpha_01', title: 'Morning baseline' });
+    vi.stubGlobal(
+      'fetch',
+      mockFetchRoutes({
+        sessions: [first],
+        totalBytes: 245_760,
+        limits: { maxStoredSessions: 30, maxStoreBytes: 256 * 1024 * 1024, maxSessionBytes: 8 * 1024 * 1024 },
+      }),
+    );
+
+    window.history.replaceState(null, '', '/reports?menu=sessions&session=ses_missing_sessions');
+    render(<ReportsApp />);
+    const sessionsNotice = await screen.findByText(/from the sessions list below/);
+    expect(sessionsNotice.getAttribute('role')).toBe('status');
+    expect(screen.queryByText(/Session selector above/)).toBeNull();
+    cleanup();
+
+    window.history.replaceState(null, '', '/reports?menu=compare&session=ses_missing_compare');
+    render(<ReportsApp />);
+    const compareNotice = await screen.findByText(/in Before or After below/);
+    expect(compareNotice.getAttribute('role')).toBe('status');
+    expect(screen.queryByText(/Session selector above/)).toBeNull();
   });
 });

@@ -116,6 +116,12 @@ test('the keyboard reaches row selection, the delete confirm and Escape with foc
   await expect(page.getByRole('heading', { level: 2, name: 'Lantern stopped early' })).toBeVisible();
   await expect(page.locator('.r-sess-detail-head .r-status-chip')).toHaveText('Interrupted');
 
+  const detailsToggle = page.getByRole('button', { name: /Show details/ });
+  await detailsToggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('region', { name: 'Session details' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Hide details/ })).toBeVisible();
+
   const deleteButton = page.getByRole('button', { name: 'Delete', exact: true });
   await deleteButton.focus();
   await page.keyboard.press('Enter');

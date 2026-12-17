@@ -414,6 +414,16 @@ describe('Reports redesigned shared console components and Base UI primitives', 
 
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(screen.getByText('Dec 11, 2026')).toBeTruthy();
+
+    rerender(
+      <ReportsCspProvider>
+        <TooltipProvider>
+          <SessionHeader session={first} sessions={[first, second]} onSelect={() => undefined} />
+          <SessionFacts session={first} />
+        </TooltipProvider>
+      </ReportsCspProvider>,
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('uses valid hover tokens and 44px touch classes on Button variants and omits Recorder off when page places it', async () => {
