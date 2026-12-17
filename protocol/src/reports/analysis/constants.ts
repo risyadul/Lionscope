@@ -78,6 +78,12 @@ export const COMPARISON_TIME_TO_READY_REL_DEADBAND_PERCENT = 10;
 /** Duration of one minute bucket (ms) for late-frame clustering around screen opens. */
 export const MINUTE_MS = 60_000;
 
+/** Minimum duration (ms) formatted as seconds with 2 decimals (`0.10 s`); smaller reads as ms. */
+export const TIME_FORMAT_SECONDS_FROM_MS = 100;
+
+/** Minimum duration (ms) rounded to whole milliseconds; smaller keeps 1 decimal (dropping `.0`). */
+export const TIME_FORMAT_WHOLE_MS_FROM_MS = 10;
+
 /** Minimum late frames in screen-open minutes required to flag a late-frame cluster. */
 export const LATE_FRAME_CLUSTER_MIN_LATE_FRAMES = 10;
 

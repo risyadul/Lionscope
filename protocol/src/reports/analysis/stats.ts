@@ -14,6 +14,8 @@ import {
   NOT_AVAILABLE_YET,
   REPORT_STATUS_LABELS,
   STARTUP_VITALS_LIMITS_MS,
+  TIME_FORMAT_SECONDS_FROM_MS,
+  TIME_FORMAT_WHOLE_MS_FROM_MS,
   TIME_TO_READY_OK_MAX_MS,
   TIME_TO_READY_SLOW_THRESHOLD_MS,
   type MetricDeadband,
@@ -271,19 +273,75 @@ export function computeMetricDelta(
   };
 }
 
-/** Formats a non-negative duration (ms) in plain English (`420 ms` or `1.62 s`). */
-export function formatMsPlain(ms: number | null): string {
-  if (ms === null || !Number.isFinite(ms)) return NOT_AVAILABLE_YET;
-  const normalized = normalizeZero(ms);
-  if (Math.abs(normalized) < 1_000) return `${Math.round(normalized)} ms`;
-  return `${(normalized / 1_000).toFixed(2)} s`;
+export interface FormatTimeOptions {
+  /** Prepends `~` when the value or delta includes an estimated duration. */
+  estimated?: boolean;
 }
 
-/** Formats a signed duration delta (ms) in plain English (`+250 ms`, `-1.20 s`, `0 ms`). */
-export function formatSignedDeltaPlain(deltaMs: number | null): string {
-  if (deltaMs === null || !Number.isFinite(deltaMs)) return NOT_AVAILABLE_YET;
+function formatTimeMagnitude(size: number): string {
+  if (size === 0) return '0 s';
+  if (Math.round(size) >= TIME_FORMAT_SECONDS_FROM_MS) {
+    return `${(Math.round(size / 10) / 100).toFixed(2)} s`;
+  }
+  if (size >= TIME_FORMAT_WHOLE_MS_FROM_MS) {
+    return `${Math.round(size)} ms`;
+  }
+  const rounded = Math.round(size * 10) / 10;
+  if (rounded === 0) return '0 s';
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)} ms`;
+}
+
+/**
+ * Formats a duration (ms) in plain English: seconds with two decimals from `0.1 s` (100 ms) up,
+ * milliseconds below that (`45 ms`, `1.4 ms`, `0 s`), optionally prefixed with `~` when estimated.
+ */
+export function formatMsPlain(ms: number | null | undefined, options?: FormatTimeOptions): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return NOT_AVAILABLE_YET;
+  const normalized = normalizeZero(ms);
+  const body = formatTimeMagnitude(Math.abs(normalized));
+  const negative = normalized < 0 && body !== '0 s';
+  return `${options?.estimated ? '~' : ''}${negative ? '-' : ''}${body}`;
+}
+
+/** Formats time-to-ready in plain English, prefixing `~` when `estimated` is true. */
+export function formatReadyTimePlain(ms: number | null | undefined, estimated = false): string {
+  return formatMsPlain(ms, estimated ? { estimated: true } : undefined);
+}
+
+/**
+ * Formats a signed duration delta (ms) in plain English (`+0.31 s`, `-0.70 s`, `+40 ms`, `0 s`),
+ * keeping ASCII `-` and optional `~` prefix for estimated changes.
+ */
+export function formatSignedDeltaPlain(
+  deltaMs: number | null | undefined,
+  options?: FormatTimeOptions,
+): string {
+  if (deltaMs === null || deltaMs === undefined || !Number.isFinite(deltaMs)) return NOT_AVAILABLE_YET;
   const normalized = normalizeZero(deltaMs);
-  if (normalized === 0) return '0 ms';
+  const body = formatTimeMagnitude(Math.abs(normalized));
+  if (body === '0 s') return options?.estimated ? '~0 s' : '0 s';
   const sign = normalized > 0 ? '+' : '-';
-  return `${sign}${formatMsPlain(Math.abs(normalized))}`;
+  return `${options?.estimated ? '~' : ''}${sign}${body}`;
+}
+
+/** Formats chart axis ticks consistently in seconds, using only as many decimals as `stepMs` needs. */
+export function formatAxisTimePlain(ms: number, stepMs: number): string {
+  if (!Number.isFinite(ms)) return NOT_AVAILABLE_YET;
+  const normalized = normalizeZero(ms);
+  if (normalized === 0) return '0 s';
+  let decimals = 2;
+  if (Number.isFinite(stepMs) && stepMs > 0) {
+    const stepSec = Math.abs(stepMs) / 1_000;
+    decimals = 3;
+    for (let d = 0; d <= 3; d += 1) {
+      const scaled = stepSec * 10 ** d;
+      if (Math.abs(scaled - Math.round(scaled)) < 1e-6) {
+        decimals = d;
+        break;
+      }
+    }
+  }
+  const rounded = normalizeZero(Number((normalized / 1_000).toFixed(decimals)));
+  if (rounded === 0) return '0 s';
+  return `${rounded.toFixed(decimals)} s`;
 }

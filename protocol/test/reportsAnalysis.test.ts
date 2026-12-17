@@ -22,6 +22,10 @@ import {
   computePercentile,
   computeTimingDistribution,
   detectLateFrameClusters,
+  formatAxisTimePlain,
+  formatMsPlain,
+  formatReadyTimePlain,
+  formatSignedDeltaPlain,
   sessionStartupSource,
   isWithinTimeToReadyDeadband,
   LATE_FRAMES_OK_MAX_PERCENT,
@@ -35,6 +39,8 @@ import {
   parseRecordedSessionJsonl,
   RECORDED_SESSION_SCHEMA_VERSION,
   REPORT_THRESHOLDS,
+  TIME_FORMAT_SECONDS_FROM_MS,
+  TIME_FORMAT_WHOLE_MS_FROM_MS,
   type RecordedBucketRecord,
   type RecordedSessionHeader,
   type RecordedSessionV1,
@@ -1704,5 +1710,105 @@ describe('Reports startups use one source per session', () => {
     );
     expect(cmp.startupDeltas.cold).toMatchObject({ delta: -300, direction: 'improved' });
     expect(cmp.startupSourceReason).toBeNull();
+  });
+});
+
+describe('Reports R12 time formatting helpers', () => {
+  it('exposes the 0.1 s and 10 ms time formatting borders', () => {
+    expect(TIME_FORMAT_SECONDS_FROM_MS).toBe(100);
+    expect(TIME_FORMAT_WHOLE_MS_FROM_MS).toBe(10);
+  });
+
+  it('handles null, non-finite, zero, sub-10 ms, 0.1 s, and 1 s borders symmetrically', () => {
+    expect(formatMsPlain(null)).toBe(NOT_AVAILABLE_YET);
+    expect(formatMsPlain(undefined)).toBe(NOT_AVAILABLE_YET);
+    expect(formatMsPlain(Number.NaN)).toBe(NOT_AVAILABLE_YET);
+    expect(formatMsPlain(Number.POSITIVE_INFINITY)).toBe(NOT_AVAILABLE_YET);
+    expect(formatMsPlain(null, { estimated: true })).toBe(NOT_AVAILABLE_YET);
+    expect(formatReadyTimePlain(null, true)).toBe(NOT_AVAILABLE_YET);
+
+    expect(formatMsPlain(0)).toBe('0 s');
+    expect(formatMsPlain(-0)).toBe('0 s');
+    expect(formatMsPlain(0.04)).toBe('0 s');
+    expect(formatMsPlain(-0.04)).toBe('0 s');
+
+    expect(formatMsPlain(0.05)).toBe('0.1 ms');
+    expect(formatMsPlain(1)).toBe('1 ms');
+    expect(formatMsPlain(1.4)).toBe('1.4 ms');
+    expect(formatMsPlain(9.04)).toBe('9 ms');
+    expect(formatMsPlain(9.94)).toBe('9.9 ms');
+    expect(formatMsPlain(9.95)).toBe('10 ms');
+    expect(formatMsPlain(10)).toBe('10 ms');
+    expect(formatMsPlain(10.5)).toBe('11 ms');
+
+    // 0.1 s border
+    expect(formatMsPlain(99)).toBe('99 ms');
+    expect(formatMsPlain(99.4)).toBe('99 ms');
+    expect(formatMsPlain(99.49)).toBe('99 ms');
+    expect(formatMsPlain(99.5)).toBe('0.10 s');
+    expect(formatMsPlain(99.9)).toBe('0.10 s');
+    expect(formatMsPlain(100)).toBe('0.10 s');
+    expect(formatMsPlain(104)).toBe('0.10 s');
+    expect(formatMsPlain(105)).toBe('0.11 s');
+    expect(formatMsPlain(420)).toBe('0.42 s');
+
+    // 1 s border
+    expect(formatMsPlain(994)).toBe('0.99 s');
+    expect(formatMsPlain(994.9)).toBe('0.99 s');
+    expect(formatMsPlain(995)).toBe('1.00 s');
+    expect(formatMsPlain(999)).toBe('1.00 s');
+    expect(formatMsPlain(1_000)).toBe('1.00 s');
+    expect(formatMsPlain(1_004)).toBe('1.00 s');
+    expect(formatMsPlain(1_005)).toBe('1.01 s');
+    expect(formatMsPlain(1_620)).toBe('1.62 s');
+
+    // Symmetric negative formatting
+    expect(formatMsPlain(-10.5)).toBe('-11 ms');
+    expect(formatMsPlain(-99.4)).toBe('-99 ms');
+    expect(formatMsPlain(-99.5)).toBe('-0.10 s');
+    expect(formatMsPlain(-995)).toBe('-1.00 s');
+  });
+
+  it('formats signed deltas symmetrically across negative values, borders, and estimates', () => {
+    expect(formatSignedDeltaPlain(null)).toBe(NOT_AVAILABLE_YET);
+    expect(formatSignedDeltaPlain(undefined)).toBe(NOT_AVAILABLE_YET);
+    expect(formatSignedDeltaPlain(Number.NaN)).toBe(NOT_AVAILABLE_YET);
+    expect(formatSignedDeltaPlain(0)).toBe('0 s');
+    expect(formatSignedDeltaPlain(-0.04)).toBe('0 s');
+    expect(formatSignedDeltaPlain(0, { estimated: true })).toBe('~0 s');
+
+    expect(formatSignedDeltaPlain(-0.05)).toBe('-0.1 ms');
+    expect(formatSignedDeltaPlain(-9.95)).toBe('-10 ms');
+    expect(formatSignedDeltaPlain(-10.5)).toBe('-11 ms');
+    expect(formatSignedDeltaPlain(-99.4)).toBe('-99 ms');
+    expect(formatSignedDeltaPlain(-99.5)).toBe('-0.10 s');
+    expect(formatSignedDeltaPlain(-100)).toBe('-0.10 s');
+    expect(formatSignedDeltaPlain(-994)).toBe('-0.99 s');
+    expect(formatSignedDeltaPlain(-995)).toBe('-1.00 s');
+    expect(formatSignedDeltaPlain(-1_005)).toBe('-1.01 s');
+    expect(formatSignedDeltaPlain(40)).toBe('+40 ms');
+    expect(formatSignedDeltaPlain(310)).toBe('+0.31 s');
+
+    expect(formatMsPlain(420, { estimated: true })).toBe('~0.42 s');
+    expect(formatMsPlain(45, { estimated: true })).toBe('~45 ms');
+    expect(formatMsPlain(0, { estimated: true })).toBe('~0 s');
+    expect(formatReadyTimePlain(420, true)).toBe('~0.42 s');
+    expect(formatReadyTimePlain(420, false)).toBe('0.42 s');
+    expect(formatSignedDeltaPlain(-310, { estimated: true })).toBe('~-0.31 s');
+    expect(formatSignedDeltaPlain(310, { estimated: true })).toBe('~+0.31 s');
+  });
+
+  it('formats chart axis tick labels with consistent decimal precision from stepMs', () => {
+    expect(formatAxisTimePlain(0, 500)).toBe('0 s');
+    expect(formatAxisTimePlain(1_000, 1_000)).toBe('1 s');
+    expect(formatAxisTimePlain(2_000, 1_000)).toBe('2 s');
+    expect(formatAxisTimePlain(500, 500)).toBe('0.5 s');
+    expect(formatAxisTimePlain(1_000, 500)).toBe('1.0 s');
+    expect(formatAxisTimePlain(1_500, 500)).toBe('1.5 s');
+    expect(formatAxisTimePlain(250, 250)).toBe('0.25 s');
+    expect(formatAxisTimePlain(500, 250)).toBe('0.50 s');
+    expect(formatAxisTimePlain(100, 100)).toBe('0.1 s');
+    expect(formatAxisTimePlain(50, 50)).toBe('0.05 s');
+    expect(formatAxisTimePlain(Number.NaN, 500)).toBe(NOT_AVAILABLE_YET);
   });
 });
