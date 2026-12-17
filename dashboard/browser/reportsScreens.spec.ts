@@ -16,11 +16,9 @@ import { handleReportsHttp, handlesReportsPath } from '../../server/src/http/rep
 import { CONTENT_SECURITY_POLICY, applySecurityHeaders } from '../../server/src/http/securityHeaders.ts';
 import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 import { RecordedSessionStore } from '../../server/src/reports/sessionStore.ts';
-import { REPORTS_DARK_TOKENS, REPORTS_LIGHT_TOKENS } from '../src/reports/styles/tokenDefinitions.ts';
 import {
   CATALOG_KEY,
   HELP_KEY,
-  NETWORK_THREAD,
   ORDERS_KEY,
   PROFILE_KEY,
   buildScreensSession,
@@ -132,66 +130,6 @@ async function assertWaterfallLabelsSeparate(page: Page) {
   }
 }
 
-async function countCanvasColor(canvas: Locator, hex: string): Promise<number> {
-  return canvas.evaluate((element, color) => {
-    if (!(element instanceof HTMLCanvasElement)) throw new Error('Expected a canvas');
-    const ctx = element.getContext('2d');
-    if (!ctx) return 0;
-    const r = Number.parseInt(color.slice(1, 3), 16);
-    const g = Number.parseInt(color.slice(3, 5), 16);
-    const b = Number.parseInt(color.slice(5, 7), 16);
-    const data = ctx.getImageData(0, 0, element.width, element.height).data;
-    let matched = 0;
-    for (let i = 0; i < data.length; i += 4) {
-      if (Math.abs(data[i]! - r) <= 2 && Math.abs(data[i + 1]! - g) <= 2 && Math.abs(data[i + 2]! - b) <= 2) {
-        matched += 1;
-      }
-    }
-    return matched;
-  }, hex);
-}
-
-function relativeLuminance(hex: string): number {
-  const channel = (offset: number) => {
-    const value = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
-    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-}
-
-function contrastRatio(a: string, b: string): number {
-  const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
-  return (hi! + 0.05) / (lo! + 0.05);
-}
-
-/** While zoomed into a child, the parent bar keeps its opaque token fill, so AA label and fill contrast hold. */
-async function assertZoomParentContrast(page: Page) {
-  const scheme = await page.evaluate(
-    () =>
-      document.documentElement.getAttribute('data-theme') ??
-      (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
-  );
-  const tokens = scheme === 'dark' ? REPORTS_DARK_TOKENS : REPORTS_LIGHT_TOKENS;
-  const sampled = await page.getByTestId('flame-canvas').evaluate((element) => {
-    const canvas = element as HTMLCanvasElement;
-    const ctx = canvas.getContext('2d')!;
-    const dpr = canvas.width / canvas.clientWidth;
-    // Row 0 (the zoom parent) spans the whole zoomed view; sample right of its label, at the bar's middle.
-    const [r, g, b, a] = ctx.getImageData(
-      Math.round(canvas.clientWidth * 0.9 * dpr),
-      Math.round(37 * dpr),
-      1,
-      1,
-    ).data;
-    const hex = (v: number) => v.toString(16).padStart(2, '0');
-    return { hex: `#${hex(r!)}${hex(g!)}${hex(b!)}`, alpha: a };
-  });
-  expect(sampled.alpha).toBe(255);
-  expect(sampled.hex.toLowerCase()).toBe(tokens['flame-main'].toLowerCase());
-  expect(contrastRatio(tokens['flame-text'], sampled.hex)).toBeGreaterThanOrEqual(4.5);
-  expect(contrastRatio(sampled.hex, tokens.panel)).toBeGreaterThanOrEqual(3);
-}
-
 async function trackPageProblems(page: Page) {
   const problems: string[] = [];
   page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
@@ -284,12 +222,8 @@ test('Screens renders R2 numbers through the real API at every width and theme w
   }
 
   await page.getByRole('button', { name: /Show details/ }).click();
-  const spans = page.getByRole('region', { name: 'Spans recorded for this visit' });
-  await expect(spans).toBeVisible();
-  await expect(spans.locator('tbody tr')).toHaveCount(session.details[0]!.spans.length);
-  await expect(page.locator('.r-detail-notes')).toHaveCSS('list-style-type', 'disc');
-  const canvas = page.getByTestId('flame-canvas');
-  await expect(canvas).toBeVisible();
+  const waterfallTree = page.getByRole('tree');
+  await expect(waterfallTree).toBeVisible();
 
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -297,13 +231,10 @@ test('Screens renders R2 numbers through the real API at every width and theme w
       'background-color',
       scheme === 'light' ? 'rgb(239, 241, 244)' : 'rgb(20, 20, 20)',
     );
-    const tokens = scheme === 'light' ? REPORTS_LIGHT_TOKENS : REPORTS_DARK_TOKENS;
-    await expect.poll(() => countCanvasColor(canvas, tokens['flame-main'])).toBeGreaterThan(200);
-    await expect.poll(() => countCanvasColor(canvas, tokens['flame-other'])).toBeGreaterThan(200);
     await assertNoHorizontalOverflow(page);
     await assertWaterfallLabelsSeparate(page);
-    const canvasBox = await box(canvas);
-    expect(canvasBox.x + canvasBox.width).toBeLessThanOrEqual(viewportWidth + 1);
+    const treeBox = await box(waterfallTree);
+    expect(treeBox.x + treeBox.width).toBeLessThanOrEqual(viewportWidth + 1);
 
     const width = viewportWidth;
     if ((width === 1440 || width === 430) && !info.project.name.startsWith('wide')) {
@@ -342,52 +273,7 @@ test('Screens keeps the selected row in ?screen= across reload and supports the 
   await page.getByRole('button', { name: /Show details/ }).focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: /Hide details/ })).toHaveAttribute('aria-expanded', 'true');
-
-  const surface = page.getByRole('application', { name: /Flame graph, time order/ });
-  await surface.focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(page.locator('.r-flame-readout')).toContainText('OrdersActivity.onCreate');
-  await page.keyboard.press('ArrowDown');
-  await expect(page.locator('.r-flame-readout')).toContainText('inflate activity_orders');
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
-  await assertZoomParentContrast(page);
-  const crumbs = page.getByRole('navigation', { name: /zoom path/ });
-  await expect(crumbs.locator('[aria-current="location"]')).toHaveText('inflate activity_orders');
-  // Only real ancestors of the zoomed frame are zoom parents; a frame beside them on the same row is not.
-  const readout = page.locator('.r-flame-readout');
-  await page.keyboard.press('ArrowUp');
-  await expect(readout).toContainText('OrdersActivity.onCreate');
-  await expect(readout).toContainText('zoom parent');
-  await page.keyboard.press('ArrowRight');
-  await expect(readout).toContainText('OrderDao.recent()');
-  await expect(readout).not.toContainText('zoom parent');
-  await page.keyboard.press('ArrowLeft');
-  await page.keyboard.press('ArrowDown');
-  await expect(readout).toContainText('inflate activity_orders');
-  // Escape zooms out one level at a time, then leaves the graph unzoomed.
-  await page.keyboard.press('Escape');
-  await expect(crumbs.locator('[aria-current="location"]')).toHaveText('OrdersActivity.onCreate');
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveCount(0);
-
-  await page.getByRole('tab', { name: 'Left-heavy' }).click();
-  await expect(page.getByRole('region', { name: 'Functions by own time', exact: true })).toBeVisible();
-
-  // Selecting the network span in the table switches the flame graph to its thread.
-  await page.getByRole('tab', { name: 'Time order' }).click();
-  await page
-    .getByRole('region', { name: 'Spans recorded for this visit' })
-    .getByRole('button', { name: /GET \/v1\/orders/ })
-    .click();
-  await expect(page.locator('.r-flame-meta')).toContainText(`thread ${NETWORK_THREAD}`);
-  const scheme = await page.evaluate(() =>
-    window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
-  );
-  const tokens = scheme === 'dark' ? REPORTS_DARK_TOKENS : REPORTS_LIGHT_TOKENS;
-  await expect
-    .poll(() => countCanvasColor(page.getByTestId('flame-canvas'), tokens['flame-hot']))
-    .toBeGreaterThan(200);
+  await expect(page.getByRole('tree')).toBeVisible();
 });
 
 test('Screens explains missing time to ready, single visits, unknown screens and missing details', async ({
@@ -398,35 +284,16 @@ test('Screens explains missing time to ready, single visits, unknown screens and
     page.getByText(/^Not available yet: none of the 2 visits recorded a time to ready/),
   ).toBeVisible();
   await page.getByRole('button', { name: /Show details/ }).click();
-  await expect(page.getByText(/No details were captured for Help/)).toBeVisible();
+  await expect(page.getByText(/No step-by-step timings were kept for Help/)).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
   await page.goto(screensUrl(PROFILE_KEY));
   await expect(page.getByText(/Only one visit has a time to ready/)).toBeVisible();
   await page.getByRole('button', { name: /Show details/ }).click();
-  await expect(page.getByText(/No details were captured for Profile/)).toBeVisible();
+  await expect(page.getByText(/No step-by-step timings were kept for Profile/)).toBeVisible();
 
   await page.goto(screensUrl('activity:com.example.harbor.GoneActivity:Gone'));
   await expect(page.getByText(/This session has no screen/)).toBeVisible();
   await expect(page.getByRole('heading', { level: 2, name: 'Orders' })).toBeVisible();
   await assertNoHorizontalOverflow(page);
-});
-
-test.describe('HiDPI flame canvas', () => {
-  test.use({ deviceScaleFactor: 2 });
-
-  test('draws the flame graph at device pixel density', async ({ page }) => {
-    await page.goto(screensUrl(ORDERS_KEY));
-    await page.getByRole('button', { name: /Show details/ }).click();
-    const canvas = page.getByTestId('flame-canvas');
-    await expect(canvas).toBeVisible();
-    await expect
-      .poll(() =>
-        canvas.evaluate((el) => {
-          const c = el as HTMLCanvasElement;
-          return { ratio: c.width / c.clientWidth, dpr: window.devicePixelRatio };
-        }),
-      )
-      .toEqual({ ratio: 2, dpr: 2 });
-  });
 });
