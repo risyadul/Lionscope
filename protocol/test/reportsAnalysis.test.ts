@@ -433,6 +433,92 @@ describe('Reports R2 MEASURED vs SUSPECTED labelling and late-frame clustering',
     );
   });
 
+  it('prefixes ~ on parallel claims only when contributing visits had an estimated ready time', () => {
+    const [approxReady] = analyzeScreens(
+      [
+        makeVisit(1, 'activity:com.example.shop.Approx:Approx', {
+          timeToReadyMs: 1_200,
+          timeToReadyConfidence: 'approximate',
+          breakdown: {
+            image: { waitingMs: 0, parallelMs: 950, confidence: 'measured' },
+          },
+        }),
+      ],
+      [],
+    );
+    expect(approxReady?.breakdown.find((b) => b.category === 'image')?.parallelHasEstimatedReadyTime).toBe(
+      true,
+    );
+    expect(approxReady?.claims.find((c) => c.id === 'parallel:image')?.summary).toMatch(
+      /^~0\.95 s ran off the waiting path/,
+    );
+
+    const [omittedConfidence] = analyzeScreens(
+      [
+        makeVisit(2, 'activity:com.example.shop.Omitted:Omitted', {
+          timeToReadyMs: 1_100,
+          timeToReadyConfidence: undefined,
+          breakdown: {
+            db: { waitingMs: 0, parallelMs: 420, confidence: 'measured' },
+          },
+        }),
+      ],
+      [],
+    );
+    expect(omittedConfidence?.breakdown.find((b) => b.category === 'db')?.parallelHasEstimatedReadyTime).toBe(
+      true,
+    );
+    expect(omittedConfidence?.claims.find((c) => c.id === 'parallel:db')?.summary).toMatch(
+      /^~0\.42 s ran off the waiting path/,
+    );
+
+    const [measuredParallel] = analyzeScreens(
+      [
+        makeVisit(3, 'activity:com.example.shop.Measured:Measured', {
+          enterMs: 1_000,
+          timeToReadyMs: 1_650,
+          timeToReadyConfidence: 'measured',
+          breakdown: {
+            db: { waitingMs: 0, parallelMs: 1_400, confidence: 'approximate' },
+          },
+        }),
+        // An estimated visit on the same screen with 0 parallelMs for `db` must not mark `db` estimated.
+        makeVisit(4, 'activity:com.example.shop.Measured:Measured', {
+          enterMs: 3_000,
+          timeToReadyMs: 1_200,
+          timeToReadyConfidence: 'approximate',
+          breakdown: {},
+        }),
+      ],
+      [],
+    );
+    expect(measuredParallel?.breakdown.find((b) => b.category === 'db')?.parallelHasEstimatedReadyTime).toBe(
+      false,
+    );
+    expect(measuredParallel?.claims.find((c) => c.id === 'parallel:db')?.summary).toMatch(
+      /^1\.40 s ran off the waiting path/,
+    );
+
+    const [untimedParallel] = analyzeScreens(
+      [
+        makeVisit(5, 'activity:com.example.shop.Untimed:Untimed', {
+          timeToReadyMs: null,
+          timeToReadyConfidence: undefined,
+          breakdown: {
+            image: { waitingMs: 0, parallelMs: 500, confidence: 'approximate' },
+          },
+        }),
+      ],
+      [],
+    );
+    expect(
+      untimedParallel?.breakdown.find((b) => b.category === 'image')?.parallelHasEstimatedReadyTime,
+    ).toBe(false);
+    expect(untimedParallel?.claims.find((c) => c.id === 'parallel:image')?.summary).toMatch(
+      /^0\.50 s ran off the waiting path/,
+    );
+  });
+
   it('detects late-frame clustering by minute around screen opens as SUSPECTED and ignores uniform jank', () => {
     const screenKey = 'activity:com.example.shop.Checkout:Checkout';
     const buckets: RecordedBucketRecord[] = [
