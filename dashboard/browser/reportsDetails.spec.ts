@@ -377,9 +377,11 @@ test('Show details supports ARIA tree keyboard walk, filters, zoom, visit switch
   const marked = page.getByRole('treeitem', { name: /, marked$/ });
   await expect(marked).toHaveCount(4);
   const firstMarkedInView = await marked.first().evaluate((el) => {
-    const frame = el.closest('.overflow-y-auto')!.getBoundingClientRect();
+    const scroller = el.closest('.overflow-y-auto')!;
+    const frame = scroller.getBoundingClientRect();
+    const header = scroller.firstElementChild!.getBoundingClientRect();
     const b = el.getBoundingClientRect();
-    return b.top >= frame.top - 1 && b.bottom <= frame.bottom + 1;
+    return b.top >= header.bottom - 1 && b.bottom <= frame.bottom + 1;
   });
   expect(firstMarkedInView).toBe(true);
   await page.getByRole('button', { name: 'Clear' }).click();
@@ -403,10 +405,18 @@ test('Show details virtualises the 1,500-step limit cleanly and keeps Time per f
   await expect(tree).toBeVisible();
   await expect(page.getByText('1500 steps')).toBeVisible();
 
-  const expandStarted = performance.now();
+  await page.evaluate(() => {
+    const w = window as unknown as { __r15LongTasks?: number[] };
+    w.__r15LongTasks = [];
+    if (typeof PerformanceObserver !== 'undefined') {
+      const obs = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) w.__r15LongTasks!.push(entry.duration);
+      });
+      obs.observe({ type: 'longtask', buffered: false });
+    }
+  });
+
   await page.getByRole('button', { name: 'Open all branches' }).click();
-  const expandElapsed = performance.now() - expandStarted;
-  expect(expandElapsed).toBeLessThan(2_500);
 
   const initialDomRows = await tree.locator('> [role="treeitem"]').count();
   expect(initialDomRows).toBeGreaterThan(0);
@@ -435,12 +445,19 @@ test('Show details virtualises the 1,500-step limit cleanly and keeps Time per f
   expect(await tree.locator('> [role="treeitem"]').count()).toBeLessThan(60);
 
   const inView = await marked.first().evaluate((el) => {
-    const frame = el.closest('.overflow-y-auto')!.getBoundingClientRect();
+    const scroller = el.closest('.overflow-y-auto')!;
+    const frame = scroller.getBoundingClientRect();
+    const header = scroller.firstElementChild!.getBoundingClientRect();
     const b = el.getBoundingClientRect();
-    return b.top >= frame.top - 1 && b.bottom <= frame.bottom + 1;
+    return b.top >= header.bottom - 1 && b.bottom <= frame.bottom + 1;
   });
   expect(inView).toBe(true);
   await page.getByRole('button', { name: 'Clear' }).click();
+
+  const longTasks = await page.evaluate(
+    () => (window as unknown as { __r15LongTasks?: number[] }).__r15LongTasks ?? [],
+  );
+  expect(longTasks.filter((ms) => ms >= 500)).toEqual([]);
 
   await assertNoHorizontalOverflow(page);
   await assertCleanCspState(page, cspViolations, '1,500-step limit');

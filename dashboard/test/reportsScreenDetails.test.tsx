@@ -165,6 +165,10 @@ describe('Reports Show details (ScreenDetails, VisitWaterfall, StepFacts, Functi
     expect(screen.getByText(/4 steps of 10, 24 ms of their own time/)).toBeTruthy();
     expect(within(tree).getAllByRole('treeitem')).toHaveLength(5); // context parent + 4 matches
 
+    fireEvent.change(search, { target: { value: 'okhttp3' } });
+    expect(screen.getByText(/1 step of 10/)).toBeTruthy();
+    expect(within(screen.getByRole('tree')).getAllByRole('treeitem')).toHaveLength(1);
+
     fireEvent.change(search, { target: { value: 'missing-step-xyz' } });
     expect(screen.getByText(/No step matches\./)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Show all steps' }));

@@ -152,6 +152,14 @@ describe('Reports Show details visit options, tech tiles, and notes', () => {
       { id: 'blocked', label: 'Main thread blocked', value: '0.32 s', subtitle: '1 stall' },
       { id: 'frames', label: 'Late frames', value: '11', subtitle: 'of 96 frames, 1 frozen' },
     ]);
+
+    const calm = { ...medianVisit, stalls: { count: 0, blockedMs: 0 } };
+    expect(buildDetailTechTiles(calm).find((t) => t.id === 'blocked')).toEqual({
+      id: 'blocked',
+      label: 'Main thread blocked',
+      value: '0 s',
+      subtitle: '0 stalls',
+    });
   });
 
   it('never calls an estimated time to ready TTFD and shows Estimated time to ready with ~', () => {
@@ -547,6 +555,52 @@ describe('Reports VisitWaterfall tree, grouping, filtering, and blocks', () => {
       timeToReadyMs: 0,
     });
     expect(zeroReady.tree.roots[0]!.path).toBe('alongside');
+    expect(zeroReady.tree.longestWaitId).toBeNull();
+  });
+
+  it('groups short siblings only when at least 3 share a parent and path (keeps 2 separate)', () => {
+    // readyMs = 2,000 ms => short threshold = 20 ms (1%).
+    const makePair = (countShort: number) => {
+      nextSpanId = 1;
+      const root = makeSpan({ nameIdx: 0, durationMs: 200, selfMs: 100 });
+      const children = Array.from({ length: countShort }, (_, i) =>
+        makeSpan({ nameIdx: i + 1, parent: root.id, startOffsetMs: 10 + i * 10, durationMs: 5 + i }),
+      );
+      return buildModel([root, ...children], ['root', 'short1', 'short2', 'short3'], {
+        timeToReadyMs: 2_000,
+      }).tree;
+    };
+
+    const twoTree = makePair(2);
+    const twoRows = buildWaterfallRows(twoTree, {
+      expandedKeys: allBranchKeys(twoTree),
+      matches: null,
+      isSearching: false,
+      order: 'start',
+    });
+    expect(twoRows.some((r) => r.type === 'group')).toBe(false);
+    expect(twoRows.map((r) => (r.type === 'step' ? r.node.span.name : 'group'))).toEqual([
+      'root',
+      'short1',
+      'short2',
+    ]);
+
+    const threeTree = makePair(3);
+    const threeRows = buildWaterfallRows(threeTree, {
+      expandedKeys: allBranchKeys(threeTree),
+      matches: null,
+      isSearching: false,
+      order: 'start',
+    });
+    expect(threeRows.filter((r) => r.type === 'group')).toHaveLength(1);
+    const groupRow = threeRows.find((r) => r.type === 'group');
+    expect(groupRow?.type === 'group' ? groupRow.nodes : []).toHaveLength(3);
+  });
+
+  it('matches steps by library name even when the step name does not contain the query', () => {
+    const { tree } = buildRichSample();
+    expect(matchSteps(tree, { query: 'okhttp3', thread: 'all', isWaitingOnly: false })).toEqual(new Set([3]));
+    expect(matchSteps(tree, { query: 'ROOM', thread: 'all', isWaitingOnly: false })).toEqual(new Set([4]));
   });
 
   it('subtracts covered intervals cleanly without producing negative fragments', () => {
