@@ -128,7 +128,9 @@ describe('Reports overview data mapping and empty states', () => {
     expect(splitFormattedMetric('Not available yet')).toBeNull();
     expect(splitFormattedMetric('')).toBeNull();
     expect(splitFormattedMetric('2.15 s')).toEqual({ value: '2.15', unit: 's' });
+    expect(splitFormattedMetric('~1.29 s')).toEqual({ value: '~1.29', unit: 's' });
     expect(splitFormattedMetric('−0.42 s')).toEqual({ value: '−0.42', unit: 's' });
+    expect(splitFormattedMetric('~−0.42 s')).toEqual({ value: '~−0.42', unit: 's' });
     expect(splitFormattedMetric('480 ms')).toEqual({ value: '480', unit: 'ms' });
     expect(splitFormattedMetric('7.4%')).toEqual({ value: '7.4', unit: '%' });
   });
@@ -696,6 +698,26 @@ describe('App start tile sparkline uses one source', () => {
       unit: 'of 2',
       tone: 'slow',
       subtitle: '1 sometimes slow',
+    });
+
+    // Approximate slowestScreen keeps "~" and unit "s" cleanly separated in the stat tile
+    const inventoryKey = 'activity:com.example.fieldnotes.Inventory:Inventory';
+    const approxSlowest = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          makeVisit(1, inventoryKey, 10_000, 1_290, {
+            timeToReadyConfidence: 'approximate',
+          }),
+        ],
+      }),
+    );
+    const approxTiles = buildOverviewStatTiles(approxSlowest, null, null);
+    expect(approxTiles[0]).toMatchObject({
+      id: 'slowestScreen',
+      title: 'Slowest screen · Inventory',
+      value: '~1.29',
+      unit: 's',
+      tone: 'a_bit_slow',
     });
   });
 });

@@ -115,11 +115,11 @@ export interface OverviewComparisonStripModel {
   fallbackText: string | null;
 }
 
-/** Splits an R2 formatted value (`"1.62 s"`, `"540 ms"`, `"8.3%"`) into numeric value and unit without rounding. */
+/** Splits an R2 formatted value (`"1.62 s"`, `"~1.29 s"`, `"540 ms"`, `"8.3%"`) into numeric value and unit without rounding. */
 export function splitFormattedMetric(label: string): { value: string; unit?: string } | null {
   const trimmed = label.trim();
   if (!trimmed || trimmed === NOT_AVAILABLE_YET) return null;
-  const match = /^([-\u2212]?\d+(?:\.\d+)?)\s*(ms|s|%)?$/.exec(trimmed);
+  const match = /^(~?[-\u2212]?\d+(?:\.\d+)?)\s*(ms|s|%)?$/.exec(trimmed);
   if (!match?.[1]) return { value: trimmed };
   return match[2] ? { value: match[1], unit: match[2] } : { value: match[1] };
 }
