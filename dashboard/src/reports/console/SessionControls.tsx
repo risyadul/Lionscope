@@ -54,7 +54,7 @@ export function formatSessionShortMeta(
   const parts: string[] = [session.header.app.packageName];
   const device = formatSessionDevice(session);
   if (device) parts.push(device);
-  parts.push(formatSessionDuration(session.durationMs));
+  parts.push(detail?.analysis.metadata.durationLabel ?? formatSessionDuration(session.durationMs));
   if (detail) {
     const visits = detail.analysis.visitTimeline.length;
     parts.push(`${visits} ${visits === 1 ? 'visit' : 'visits'}`);

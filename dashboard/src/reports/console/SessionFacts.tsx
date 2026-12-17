@@ -1,5 +1,6 @@
 import {
   NOT_AVAILABLE_YET,
+  formatMsPlain,
   type RecordedAppInfo,
   type RecordedPrivacyInfo,
 } from '@lionscope/protocol/reports';
@@ -30,7 +31,7 @@ function formatHardware(session: ReportsSessionListItem): string {
 function formatSdkOptions(options: RecordedAppInfo['sdkOptions']): string {
   if (!options) return NOT_AVAILABLE_YET;
   return [
-    `stall >= ${options.stallThresholdMs} ms`,
+    `stall >= ${formatMsPlain(options.stallThresholdMs)}`,
     `StrictMode ${options.strictMode ? 'on' : 'off'}`,
     `inflate ${options.inflateTracking ? 'on' : 'off'}`,
     `RxJava ${options.rxTracking ? 'on' : 'off'}`,
@@ -46,7 +47,7 @@ function formatPrivacy(privacy: RecordedPrivacyInfo): string {
 }
 
 function formatLength(session: ReportsSessionListItem, detail?: ReportsSessionDetailResponse | null): string {
-  const base = formatSessionDuration(session.durationMs);
+  const base = detail?.analysis.metadata.durationLabel ?? formatSessionDuration(session.durationMs);
   if (!detail) return base;
   const count = detail.analysis.visitTimeline.length;
   return `${base}, ${count} ${count === 1 ? 'visit' : 'visits'}`;

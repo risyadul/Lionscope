@@ -1,16 +1,10 @@
 import { REPORT_STATUS_LABELS, type ReportStatus } from '@lionscope/protocol/reports';
 import { cn } from '../lib/cn.ts';
 
-/**
- * Console status extends R2 `ReportStatus` with `sometimes_slow` (for screens whose typical visit
- * is under 1.5 s while at least one visit exceeded 1.5 s).
- */
-export type ConsoleReportStatus = ReportStatus | 'sometimes_slow';
+/** Reuses the single `ReportStatus` union (including `sometimes_slow`) defined in `@lionscope/protocol/reports`. */
+export type ConsoleReportStatus = ReportStatus;
 
-export const CONSOLE_STATUS_LABELS: Readonly<Record<ConsoleReportStatus, string>> = Object.freeze({
-  ...REPORT_STATUS_LABELS,
-  sometimes_slow: 'Sometimes slow',
-});
+export const CONSOLE_STATUS_LABELS: Readonly<Record<ReportStatus, string>> = REPORT_STATUS_LABELS;
 
 const GLYPH_COLOR: Readonly<Record<ConsoleReportStatus, string>> = {
   slow: 'var(--slow)',

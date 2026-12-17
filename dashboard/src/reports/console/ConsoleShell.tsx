@@ -9,6 +9,7 @@ import {
   Smartphone,
   Sun,
 } from 'lucide-react';
+import { REPORT_STATUS_LABELS } from '@lionscope/protocol/reports';
 import type { ReportsRecorderStatus } from '../lib/api.ts';
 import {
   REPORTS_THEME_LABELS,
@@ -58,7 +59,7 @@ const STATUS_LEGEND: readonly LegendRow[] = [
     mark: (
       <span className="flex items-center gap-1.5 text-ink">
         <StatusIcon status="slow" />
-        Slow
+        {REPORT_STATUS_LABELS.slow}
       </span>
     ),
     rule: 'Typical visit over 1.5 s',
@@ -68,7 +69,7 @@ const STATUS_LEGEND: readonly LegendRow[] = [
     mark: (
       <span className="flex items-center gap-1.5 text-ink">
         <StatusIcon status="sometimes_slow" />
-        Sometimes slow
+        {REPORT_STATUS_LABELS.sometimes_slow}
       </span>
     ),
     rule: 'Typical visit is not slow, but at least one is',
@@ -77,7 +78,8 @@ const STATUS_LEGEND: readonly LegendRow[] = [
     key: 'a_bit_slow',
     mark: (
       <span className="flex items-center gap-1.5 text-ink">
-        <StatusIcon status="a_bit_slow" />A bit slow
+        <StatusIcon status="a_bit_slow" />
+        {REPORT_STATUS_LABELS.a_bit_slow}
       </span>
     ),
     rule: 'Typical visit 1.0 to 1.5 s',
@@ -87,7 +89,7 @@ const STATUS_LEGEND: readonly LegendRow[] = [
     mark: (
       <span className="flex items-center gap-1.5 text-ink">
         <StatusIcon status="ok" />
-        OK
+        {REPORT_STATUS_LABELS.ok}
       </span>
     ),
     rule: 'Typical visit under 1.0 s',

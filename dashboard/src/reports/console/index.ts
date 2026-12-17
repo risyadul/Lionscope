@@ -49,3 +49,10 @@ export {
 } from './Status.tsx';
 export { VerdictLabel, type VerdictLabelProps } from './Verdict.tsx';
 export { moveBetweenRows, useSortedRows, type Sort } from './useSortedRows.ts';
+export {
+  formatAxisTimePlain,
+  formatMsPlain,
+  formatReadyTimePlain,
+  formatSignedDeltaPlain,
+  type FormatTimeOptions,
+} from '@lionscope/protocol/reports';

@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   RECORDED_SESSION_SCHEMA_VERSION,
+  REPORT_STATUS_LABELS,
   SCREEN_COMPARISON_VERDICTS,
   analyzeRecordedSession,
   createTruncationMarker,
+  formatMsPlain as protocolFormatMsPlain,
   type RecordedSessionHeader,
   type RecordedSessionV1,
 } from '@lionscope/protocol/reports';
@@ -29,6 +31,7 @@ import {
 } from '../src/reports/primitives/index.ts';
 import {
   BrandMark,
+  CONSOLE_STATUS_LABELS,
   ConsoleShell,
   EmptyView,
   ErrorView,
@@ -46,6 +49,7 @@ import {
   StatusIcon,
   StatusLabel,
   VerdictLabel,
+  formatMsPlain,
   moveBetweenRows,
   segmentFill,
   useSortedRows,
@@ -230,6 +234,8 @@ describe('Reports redesigned shared console components and Base UI primitives', 
     );
 
     expect(screen.getByText('Slow').className).toContain('bg-slow-fill');
+    expect(CONSOLE_STATUS_LABELS).toBe(REPORT_STATUS_LABELS);
+    expect(formatMsPlain).toBe(protocolFormatMsPlain);
     expect(screen.getByText('Sometimes slow')).toBeTruthy();
     const notComparable = screen.getByText('Not comparable');
     expect(notComparable).toBeTruthy();
@@ -322,8 +328,9 @@ describe('Reports redesigned shared console components and Base UI primitives', 
       </ReportsCspProvider>,
     );
 
-    // Null network must show "Not available yet" rather than guessing.
+    // Null network must show "Not available yet" rather than guessing, and SDK options use R12 protocol time format.
     expect(screen.getAllByText('Not available yet').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/stall >= 0\.25 s/)).toBeTruthy();
     expect(screen.getAllByText(/Pixel 8/).length).toBeGreaterThanOrEqual(2);
 
     // Recorder off + Recording + truncation visibility uses neutral ink and accurate CLI/env restart copy.
