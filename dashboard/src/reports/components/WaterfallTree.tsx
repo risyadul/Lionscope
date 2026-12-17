@@ -61,6 +61,7 @@ export function WaterfallTree(props: WaterfallTreeProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   const factsRef = useRef<HTMLDivElement>(null);
+  const pointerFocusRef = useRef(false);
   const lastScrolledHighlightsRef = useRef<ReadonlySet<number> | null>(null);
   const [viewport, setViewport] = useState({ width: 1_000, height: 560, scrollTop: 0 });
   const [isCoarse] = useState(() =>
@@ -177,7 +178,8 @@ export function WaterfallTree(props: WaterfallTreeProps) {
   };
   const closeFacts = () => {
     setOpenKey(null);
-    treeRef.current?.focus();
+    treeRef.current?.focus({ preventScroll: true });
+    reveal(topOf(activeIndex), rowPx);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -246,6 +248,7 @@ export function WaterfallTree(props: WaterfallTreeProps) {
   return (
     <div
       ref={scrollRef}
+      style={{ scrollPaddingTop: HEADER_PX }}
       onScroll={(event) => {
         const { scrollTop } = event.currentTarget;
         setViewport((prev) => ({ ...prev, scrollTop }));
@@ -310,6 +313,16 @@ export function WaterfallTree(props: WaterfallTreeProps) {
           tabIndex={0}
           aria-label={label}
           aria-activedescendant={active ? `${baseId}-${active.key}` : undefined}
+          onPointerDown={() => {
+            if (document.activeElement !== treeRef.current) {
+              pointerFocusRef.current = true;
+            }
+          }}
+          onFocus={() => {
+            const fromPointer = pointerFocusRef.current;
+            pointerFocusRef.current = false;
+            if (!fromPointer) reveal(topOf(activeIndex), rowPx);
+          }}
           onKeyDown={handleKeyDown}
           className="group/tree absolute inset-0 outline-none"
         >

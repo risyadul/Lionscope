@@ -146,6 +146,41 @@ async function box(locator: Locator) {
   return b;
 }
 
+async function assertActiveRowNotObscured(page: Page, phase: string) {
+  const status = await page.evaluate(() => {
+    const treeEl = document.querySelector('[role="tree"]');
+    if (!treeEl) return { ok: false, reason: 'missing [role="tree"]' };
+    const activeId = treeEl.getAttribute('aria-activedescendant');
+    const item = activeId ? document.getElementById(activeId) : null;
+    if (!item) return { ok: false, reason: `missing active treeitem (${activeId})` };
+    const scroller = treeEl.closest('.overflow-y-auto');
+    if (!scroller || !scroller.firstElementChild) return { ok: false, reason: 'missing waterfall scroller' };
+    const headerBox = scroller.firstElementChild.getBoundingClientRect();
+    const frameBox = scroller.getBoundingClientRect();
+    const itemBox = item.getBoundingClientRect();
+    const centerX = itemBox.left + Math.min(itemBox.width / 2, 120);
+    const centerY = itemBox.top + itemBox.height / 2;
+    const hit = document.elementFromPoint(centerX, centerY);
+    return {
+      ok:
+        document.activeElement === treeEl &&
+        itemBox.top >= headerBox.bottom - 1 &&
+        itemBox.bottom <= frameBox.bottom + 1 &&
+        hit !== null &&
+        item.contains(hit),
+      hasFocus: document.activeElement === treeEl,
+      scrollTop: scroller.scrollTop,
+      itemTop: Math.round(itemBox.top),
+      headerBottom: Math.round(headerBox.bottom),
+      itemBottom: Math.round(itemBox.bottom),
+      frameBottom: Math.round(frameBox.bottom),
+      hitTag: hit ? `${hit.tagName}.${hit.className}` : 'null',
+      coveredByItem: hit !== null && item.contains(hit),
+    };
+  });
+  expect(status.ok, `${phase}: ${JSON.stringify(status)}`).toBe(true);
+}
+
 test('Show details renders cleanly at 320, 390, 768, 1024, and 1440 px in light and dark with AA contrast', async ({
   page,
 }, info) => {
@@ -229,6 +264,7 @@ test('Show details supports ARIA tree keyboard walk, filters, zoom, visit switch
       const activeId = treeEl.getAttribute('aria-activedescendant');
       const item = activeId ? document.getElementById(activeId) : null;
       const scroller = treeEl.closest('.overflow-y-auto')!;
+      const headerBox = scroller.firstElementChild!.getBoundingClientRect();
       const itemBox = item?.getBoundingClientRect();
       const frameBox = scroller.getBoundingClientRect();
       const outline = item ? getComputedStyle(item) : null;
@@ -244,7 +280,9 @@ test('Show details supports ARIA tree keyboard walk, filters, zoom, visit switch
         isRingVisible:
           outline !== null && outline.outlineStyle !== 'none' && Number.parseFloat(outline.outlineWidth) >= 2,
         inView:
-          itemBox !== undefined && itemBox.top >= frameBox.top - 1 && itemBox.bottom <= frameBox.bottom + 1,
+          itemBox !== undefined &&
+          itemBox.top >= headerBox.bottom - 1 &&
+          itemBox.bottom <= frameBox.bottom + 1,
       };
     });
 
@@ -450,4 +488,66 @@ test('Show details navigates 40-level deep nesting by keyboard without horizonta
   await assertCleanCspState(page, cspViolations, '40-level nesting');
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+test('Show details keeps the focused tree row clear of the sticky axis on Tab-in and Close at 1440 and 390 px', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'mouse-light', 'Tests explicit 1440 and 390 px viewports once');
+
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto(detailsUrl(MAX_SPANS_SESSION_ID, MAX_SPANS_SCREEN_KEY));
+    await page.evaluate(() => document.fonts.ready);
+
+    await page.getByRole('button', { name: /Show details/ }).click();
+    const tree = page.getByRole('tree');
+    await expect(tree).toBeVisible();
+
+    // 1. Slow branches open (overflowing list): Tab into tree, open facts, click Close.
+    await page.getByRole('button', { name: 'Open all branches' }).focus();
+    await page.keyboard.press('Tab');
+    await assertActiveRowNotObscured(page, `${viewport.width}px slow-branches Tab-in`);
+
+    await page.keyboard.press('Enter');
+    const closeSlow = page.getByRole('button', { name: 'Close' });
+    await expect(closeSlow).toBeVisible();
+    await closeSlow.click();
+    await assertActiveRowNotObscured(page, `${viewport.width}px slow-branches Close`);
+
+    // 2. All branches open: Tab into tree, open facts, click Close.
+    await page.getByRole('button', { name: 'Open all branches' }).click();
+    await page.getByRole('button', { name: 'Open slow branches only' }).focus();
+    await page.keyboard.press('Tab');
+    await assertActiveRowNotObscured(page, `${viewport.width}px all-open Tab-in`);
+
+    await page.keyboard.press('Enter');
+    const closeAll = page.getByRole('button', { name: 'Close' });
+    await expect(closeAll).toBeVisible();
+    await closeAll.click();
+    await assertActiveRowNotObscured(page, `${viewport.width}px all-open Close`);
+
+    // 3. Pointer scroll + click on a scrolled-into row keeps the clicked row (not row 0) focused/opened.
+    const scroller = page.locator('.r-details-root .overflow-y-auto');
+    await scroller.evaluate((el) => {
+      el.scrollTop = 400;
+    });
+    await page.waitForTimeout(50);
+    const midRow = await page.evaluate(() => {
+      const scrollerEl = document.querySelector('.r-details-root .overflow-y-auto')!;
+      const headerBottom = scrollerEl.firstElementChild!.getBoundingClientRect().bottom;
+      const candidate = [...scrollerEl.querySelectorAll('[role="treeitem"]')].find(
+        (el) => el.id.includes('-step:') && el.getBoundingClientRect().top > headerBottom + 40,
+      );
+      return candidate?.id ?? null;
+    });
+    expect(midRow).not.toBeNull();
+    await page.locator(`[id="${midRow}"]`).click();
+    await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
+    const scrollAfterClick = await scroller.evaluate((el) => el.scrollTop);
+    expect(scrollAfterClick).toBeGreaterThan(200);
+  }
 });
