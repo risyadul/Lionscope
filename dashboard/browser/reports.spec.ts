@@ -180,7 +180,68 @@ async function assertNoHorizontalOverflow(page: Page) {
   expect(overflow).toBeLessThanOrEqual(1);
 }
 
-function buildDetailResponse(item: (typeof SYNTHETIC_SESSIONS_RESPONSE.sessions)[number]) {
+interface MockSessionItem {
+  id: string;
+  title: string;
+  status: string;
+  kept: boolean;
+  startedAt: number;
+  endedAt: number;
+  durationMs: number;
+  sizeBytes: number;
+  active: boolean;
+  header: {
+    type: string;
+    id: string;
+    schemaVersion: number;
+    startedAt: number;
+    endedAt: number;
+    status: string;
+    title: string;
+    kept: boolean;
+    app: {
+      packageName: string;
+      versionName: string;
+      versionCode: number;
+      debuggable: boolean;
+      sdkVersion: string;
+      sdkOptions: null;
+    };
+    device: {
+      model: string;
+      apiLevel: number;
+      emulator: boolean;
+      renderer: null;
+      refreshRateHz: number;
+      cores: number;
+    };
+    network: {
+      type: string | null;
+      mocksActive: boolean;
+    };
+    privacy: {
+      storageRead: boolean;
+      networkBodies: boolean;
+    };
+  };
+}
+
+interface MockSessionsResponse {
+  sessions: readonly MockSessionItem[];
+  totalBytes: number;
+  limits: {
+    maxStoredSessions: number;
+    maxStoreBytes: number;
+    maxSessionBytes: number;
+  };
+  recorder: {
+    enabled: boolean;
+    recording: boolean;
+    activeSessionId: string | null;
+  };
+}
+
+function buildDetailResponse(item: MockSessionItem) {
   const session: RecordedSessionV1 = {
     header: item.header as unknown as RecordedSessionHeader,
     visits: [],
@@ -209,7 +270,7 @@ function buildDetailResponse(item: (typeof SYNTHETIC_SESSIONS_RESPONSE.sessions)
   };
 }
 
-async function mockReportsApi(page: Page, response = SYNTHETIC_SESSIONS_RESPONSE) {
+async function mockReportsApi(page: Page, response: MockSessionsResponse = SYNTHETIC_SESSIONS_RESPONSE) {
   await page.route('**/api/reports/**', async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === '/api/reports/sessions') {
@@ -782,10 +843,10 @@ test('Session picker list stays inside short viewports at 568x320 and 320x568 wi
     info.project.name !== 'mouse-light',
     'Short-viewport session picker bounds run once under mouse-light',
   );
-  const template = SYNTHETIC_SESSIONS_RESPONSE.sessions[0]!;
-  const thirtySessions: typeof SYNTHETIC_SESSIONS_RESPONSE = {
+  const template: MockSessionItem = SYNTHETIC_SESSIONS_RESPONSE.sessions[0]!;
+  const thirtySessions: MockSessionsResponse = {
     ...SYNTHETIC_SESSIONS_RESPONSE,
-    sessions: Array.from({ length: 30 }, (_, index) => {
+    sessions: Array.from({ length: 30 }, (_, index): MockSessionItem => {
       const label = `Session ${String(index + 1).padStart(2, '0')}`;
       const id = `ses_short_${String(index + 1).padStart(2, '0')}`;
       return {
