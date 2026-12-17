@@ -204,6 +204,15 @@ describe('Reports Show details (ScreenDetails, VisitWaterfall, StepFacts, Functi
     expect(screen.getByText('0 of 90 calls recorded as steps')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'CountryJsonAdapter.fromJson' })).toBeNull();
 
+    // Semantic recorded steps (API, DB, image, inflate) stay visible and markable alongside methodStats rows.
+    const apiFnButton = await screen.findByRole('button', { name: 'GET /v1/orders' });
+    expect(screen.getByRole('button', { name: 'OrderDao.recent()' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'load avatar' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'inflate activity_orders' })).toBeTruthy();
+    fireEvent.click(apiFnButton);
+    expect(screen.getByText(/1 recorded step, 1\.30 s of their own time/)).toBeTruthy();
+    expect(within(screen.getByRole('tree')).getAllByRole('treeitem', { name: /, marked$/ })).toHaveLength(1);
+
     const fnButton = await screen.findByRole('button', { name: 'ItemAdapter.bind' });
     expect(screen.getByText('4 of 12 calls recorded as steps')).toBeTruthy();
     fireEvent.click(fnButton);
@@ -219,6 +228,36 @@ describe('Reports Show details (ScreenDetails, VisitWaterfall, StepFacts, Functi
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(within(screen.getByRole('tree')).queryAllByRole('treeitem', { name: /, marked$/ })).toEqual([]);
+  });
+
+  it('reconciles visit-boundary disagreements honestly in the table and Marked banner without claiming 4 of 2', async () => {
+    renderScreenDetails(buildDetailsSession(), ORDERS_KEY, {
+      detailOverride: (detail) => ({
+        ...detail,
+        spans: detail.spans.map((s) =>
+          s.id === 10
+            ? { ...s, startOffsetMs: -40, durationMs: 70, selfMs: 70, carriedOver: true as const }
+            : s,
+        ),
+        methodStats: {
+          truncated: false,
+          rows: [{ libIdx: 0, methodIdx: 5, count: 2, totalMs: 12, maxMs: 7 }],
+        },
+      }),
+    });
+    await screen.findByRole('tree');
+    fireEvent.click(screen.getByRole('button', { name: /^Time per function/ }));
+
+    expect(screen.getByText(/Includes steps across visit boundary/)).toBeTruthy();
+    expect(screen.getByText(/Some steps started before or ended after this visit/)).toBeTruthy();
+    expect(screen.queryByText(/4 of 2/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'ItemAdapter.bind' }));
+    expect(
+      screen.getByText(
+        /4 calls \(includes steps across visit boundary\), 88 ms total \(inclusive\), 88 ms own time in recorded steps/,
+      ),
+    ).toBeTruthy();
   });
 
   it('shows honest notes for missing/truncated methodStats and exposes methodStats when zero spans exist', async () => {

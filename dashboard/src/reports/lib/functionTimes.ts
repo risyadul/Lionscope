@@ -1,7 +1,8 @@
 /**
- * Aggregates per-visit function timings from `detail.methodStats` (inclusive calls/totals),
- * joined by `(libIdx, methodIdx)` to recorded spans for marking and step own time, with an
- * honest threshold-qualified fallback to recorded spans when method stats are missing or empty.
+ * Aggregates per-visit function timings from `detail.methodStats` (inclusive calls/totals)
+ * joined by `(libIdx, methodIdx)` to recorded spans, while keeping recorded semantic/uncovered
+ * steps (API, DB, layout, image, lifecycle, etc.) in their own span-derived rows and reconciling
+ * visit-boundary disagreements cleanly.
  */
 import {
   DB_LABEL_HIDDEN,
@@ -19,15 +20,17 @@ export type FunctionTimesSource = 'method_stats' | 'spans';
 
 export interface FunctionTime {
   readonly key: string;
+  readonly rowSource: FunctionTimesSource;
   readonly name: string;
   readonly library: string;
   readonly spanIds: readonly number[];
   readonly calls: number;
-  /** Inclusive total time across all tracked calls from `methodStats`; null in span-only fallback. */
+  /** Inclusive total time across all tracked calls from `methodStats`; null on span-only rows. */
   readonly totalMs: number | null;
   /** Own time across recorded spans only (excludes unrecorded short calls); null when no spans match. */
   readonly ownMs: number | null;
   readonly longestMs: number;
+  readonly boundaryAdjusted: boolean;
   readonly isTruncatedLabel: boolean;
   readonly isHiddenDb: boolean;
   readonly isLibraryAggregate: boolean;
@@ -44,12 +47,15 @@ type DetailForFunctionTimes = Pick<
   'labels' | 'libraries' | 'spansTruncated' | 'methodStats'
 >;
 
-interface MutableSpanGroup {
-  name: string;
-  library: string;
+interface SpanGroupStats {
   spanIds: number[];
   ownMs: number;
   longestMs: number;
+}
+
+interface MutableSpanGroup extends SpanGroupStats {
+  name: string;
+  library: string;
 }
 
 interface MutableMethodStatGroup {
@@ -58,15 +64,113 @@ interface MutableMethodStatGroup {
   calls: number;
   totalMs: number;
   longestMs: number;
-  spanIds: readonly number[];
-  ownMs: number | null;
+  matched: SpanGroupStats | undefined;
 }
 
 function isHiddenDbSpan(span: PreparedDetailSpan): boolean {
   return span.labelHidden || span.name === DB_LABEL_HIDDEN;
 }
 
-/** Builds per-function timing rows from `detail.methodStats` when present, else falls back to spans. */
+function compareFunctionRows(a: FunctionTime, b: FunctionTime): number {
+  const primaryMs = (row: FunctionTime) => row.totalMs ?? row.ownMs ?? 0;
+  return (
+    primaryMs(b) - primaryMs(a) ||
+    b.longestMs - a.longestMs ||
+    b.calls - a.calls ||
+    compareCodePoints(a.name, b.name) ||
+    compareCodePoints(a.library, b.library) ||
+    compareCodePoints(a.key, b.key)
+  );
+}
+
+function appendSpanRows(
+  spans: readonly PreparedDetailSpan[],
+  rows: FunctionTime[],
+): { hasTruncatedLabel: boolean; hasHiddenDb: boolean } {
+  const byKey = new Map<string, MutableSpanGroup>();
+  let hasTruncatedLabel = false;
+  let hasHiddenDb = false;
+
+  for (const span of spans) {
+    if (span.name === LABEL_OVERFLOW_PLACEHOLDER) {
+      hasTruncatedLabel = true;
+      rows.push({
+        key: `span-truncated:${span.id}`,
+        rowSource: 'spans',
+        name: 'Name omitted (label limit)',
+        library: span.library,
+        spanIds: [span.id],
+        calls: 1,
+        totalMs: null,
+        ownMs: span.selfMs,
+        longestMs: span.durationMs,
+        boundaryAdjusted: false,
+        isTruncatedLabel: true,
+        isHiddenDb: false,
+        isLibraryAggregate: false,
+      });
+      continue;
+    }
+
+    if (isHiddenDbSpan(span)) {
+      hasHiddenDb = true;
+      rows.push({
+        key: `span-hidden-db:${span.id}`,
+        rowSource: 'spans',
+        name: 'Hidden database query',
+        library: span.library,
+        spanIds: [span.id],
+        calls: 1,
+        totalMs: null,
+        ownMs: span.selfMs,
+        longestMs: span.durationMs,
+        boundaryAdjusted: false,
+        isTruncatedLabel: false,
+        isHiddenDb: true,
+        isLibraryAggregate: false,
+      });
+      continue;
+    }
+
+    const groupKey = `span:${span.libIdx}:${span.nameIdx}`;
+    const group = byKey.get(groupKey);
+    if (group) {
+      group.spanIds.push(span.id);
+      group.ownMs += span.selfMs;
+      if (span.durationMs > group.longestMs) group.longestMs = span.durationMs;
+    } else {
+      byKey.set(groupKey, {
+        name: span.name,
+        library: span.library,
+        spanIds: [span.id],
+        ownMs: span.selfMs,
+        longestMs: span.durationMs,
+      });
+    }
+  }
+
+  for (const [key, group] of byKey) {
+    rows.push({
+      key,
+      rowSource: 'spans',
+      name: group.name,
+      library: group.library,
+      spanIds: group.spanIds,
+      calls: group.spanIds.length,
+      totalMs: null,
+      ownMs: group.ownMs,
+      longestMs: group.longestMs,
+      boundaryAdjusted: false,
+      isTruncatedLabel: false,
+      isHiddenDb: false,
+      isLibraryAggregate: false,
+    });
+  }
+
+  return { hasTruncatedLabel, hasHiddenDb };
+}
+
+/** Builds per-function timing rows from `detail.methodStats` + uncovered spans, or falls back to spans. */
 export function buildFunctionTimes(
   detail: DetailForFunctionTimes,
   spans: readonly PreparedDetailSpan[],
@@ -83,7 +187,7 @@ function buildFromMethodStats(
   stats: NonNullable<DetailForFunctionTimes['methodStats']>,
   spans: readonly PreparedDetailSpan[],
 ): FunctionTimesSummary {
-  const spansByLabelKey = new Map<string, { spanIds: number[]; ownMs: number }>();
+  const spansByLabelKey = new Map<string, SpanGroupStats>();
   for (const span of spans) {
     if (span.name === LABEL_OVERFLOW_PLACEHOLDER || isHiddenDbSpan(span)) continue;
     const joinKey = `${span.libIdx}:${span.nameIdx}`;
@@ -91,15 +195,22 @@ function buildFromMethodStats(
     if (group) {
       group.spanIds.push(span.id);
       group.ownMs += span.selfMs;
+      if (span.durationMs > group.longestMs) group.longestMs = span.durationMs;
     } else {
-      spansByLabelKey.set(joinKey, { spanIds: [span.id], ownMs: span.selfMs });
+      spansByLabelKey.set(joinKey, {
+        spanIds: [span.id],
+        ownMs: span.selfMs,
+        longestMs: span.durationMs,
+      });
     }
   }
 
   const rows: FunctionTime[] = [];
   const mergedNamed = new Map<string, MutableMethodStatGroup>();
+  const joinedKeys = new Set<string>();
   let hasTruncatedLabel = false;
   let hasHiddenDb = false;
+  let hasBoundaryAdjustment = false;
 
   stats.rows.forEach((row, rowIndex) => {
     const library = detail.libraries[row.libIdx] ?? 'unknown';
@@ -107,13 +218,15 @@ function buildFromMethodStats(
     if (row.methodIdx === undefined) {
       rows.push({
         key: `ms-lib:${rowIndex}:${row.libIdx}`,
+        rowSource: 'method_stats',
         name: `All functions in ${library}`,
         library,
         spanIds: [],
         calls: row.count,
-        totalMs: row.totalMs,
+        totalMs: Math.max(row.totalMs, row.maxMs),
         ownMs: null,
         longestMs: row.maxMs,
+        boundaryAdjusted: false,
         isTruncatedLabel: false,
         isHiddenDb: false,
         isLibraryAggregate: true,
@@ -126,13 +239,15 @@ function buildFromMethodStats(
       hasTruncatedLabel = true;
       rows.push({
         key: `ms-truncated:${rowIndex}`,
+        rowSource: 'method_stats',
         name: 'Name omitted (label limit)',
         library,
         spanIds: [],
         calls: row.count,
-        totalMs: row.totalMs,
+        totalMs: Math.max(row.totalMs, row.maxMs),
         ownMs: null,
         longestMs: row.maxMs,
+        boundaryAdjusted: false,
         isTruncatedLabel: true,
         isHiddenDb: false,
         isLibraryAggregate: false,
@@ -144,13 +259,15 @@ function buildFromMethodStats(
       hasHiddenDb = true;
       rows.push({
         key: `ms-hidden-db:${rowIndex}`,
+        rowSource: 'method_stats',
         name: 'Hidden database query',
         library,
         spanIds: [],
         calls: row.count,
-        totalMs: row.totalMs,
+        totalMs: Math.max(row.totalMs, row.maxMs),
         ownMs: null,
         longestMs: row.maxMs,
+        boundaryAdjusted: false,
         isTruncatedLabel: false,
         isHiddenDb: true,
         isLibraryAggregate: false,
@@ -159,50 +276,69 @@ function buildFromMethodStats(
     }
 
     const joinKey = `${row.libIdx}:${row.methodIdx}`;
+    joinedKeys.add(joinKey);
     const existing = mergedNamed.get(joinKey);
     if (existing) {
       existing.calls += row.count;
       existing.totalMs += row.totalMs;
       if (row.maxMs > existing.longestMs) existing.longestMs = row.maxMs;
     } else {
-      const matched = spansByLabelKey.get(joinKey);
       mergedNamed.set(joinKey, {
         name: rawName,
         library,
         calls: row.count,
         totalMs: row.totalMs,
         longestMs: row.maxMs,
-        spanIds: matched ? matched.spanIds : [],
-        ownMs: matched ? matched.ownMs : null,
+        matched: spansByLabelKey.get(joinKey),
       });
     }
   });
 
   for (const [key, group] of mergedNamed) {
+    const { matched } = group;
+    const stepCount = matched ? matched.spanIds.length : 0;
+    const stepOwnMs = matched ? matched.ownMs : null;
+    const stepLongestMs = matched ? matched.longestMs : 0;
+    const boundaryAdjusted =
+      matched !== undefined &&
+      (stepCount > group.calls || matched.ownMs > group.totalMs || stepLongestMs > group.longestMs);
+    if (boundaryAdjusted) hasBoundaryAdjustment = true;
+
+    const longestMs = Math.max(group.longestMs, stepLongestMs);
+    const totalMs = Math.max(group.totalMs, stepOwnMs ?? 0, longestMs);
+
     rows.push({
       key,
+      rowSource: 'method_stats',
       name: group.name,
       library: group.library,
-      spanIds: group.spanIds,
-      calls: group.calls,
-      totalMs: group.totalMs,
-      ownMs: group.ownMs,
-      longestMs: group.longestMs,
+      spanIds: matched ? matched.spanIds : [],
+      calls: Math.max(group.calls, stepCount),
+      totalMs,
+      ownMs: stepOwnMs,
+      longestMs,
+      boundaryAdjusted,
       isTruncatedLabel: false,
       isHiddenDb: false,
       isLibraryAggregate: false,
     });
   }
 
-  rows.sort(
-    (a, b) =>
-      (b.totalMs ?? 0) - (a.totalMs ?? 0) ||
-      b.longestMs - a.longestMs ||
-      b.calls - a.calls ||
-      compareCodePoints(a.name, b.name) ||
-      compareCodePoints(a.library, b.library) ||
-      compareCodePoints(a.key, b.key),
+  // Retain all recorded spans not covered by a methodStats row (API, DB, inflate, image, etc.).
+  const unjoinedSpans = spans.filter(
+    (span) =>
+      span.name === LABEL_OVERFLOW_PLACEHOLDER ||
+      isHiddenDbSpan(span) ||
+      !joinedKeys.has(`${span.libIdx}:${span.nameIdx}`),
   );
+  const hasSpanOnlyRows = unjoinedSpans.length > 0;
+  if (hasSpanOnlyRows) {
+    const spanFlags = appendSpanRows(unjoinedSpans, rows);
+    if (spanFlags.hasTruncatedLabel) hasTruncatedLabel = true;
+    if (spanFlags.hasHiddenDb) hasHiddenDb = true;
+  }
+
+  rows.sort(compareFunctionRows);
 
   const notes: string[] = [];
   if (stats.truncated) {
@@ -214,6 +350,21 @@ function buildFromMethodStats(
     notes.push(
       `${pluralize(stats.untracked!, 'untracked call')} could not be recorded after the SDK method table filled up.`,
     );
+  }
+  if (hasBoundaryAdjustment) {
+    notes.push(
+      'Some steps started before or ended after this visit, so recorded steps and method statistics disagreed at the visit boundary; the larger count or duration is shown.',
+    );
+  }
+  if (hasSpanOnlyRows) {
+    notes.push(
+      'Rows marked as recorded steps only (such as API, database, layout, or image work) count spans above the SDK thresholds (default 2 ms for app methods, 1 ms for semantic steps) because method statistics cover probed methods only.',
+    );
+    if (detail.spansTruncated) {
+      notes.push(
+        `Recorded steps were capped at the ${MAX_DETAIL_SPANS_PER_VISIT} longest spans, so shorter steps may also be missing.`,
+      );
+    }
   }
   if (hasTruncatedLabel) {
     notes.push(
@@ -232,89 +383,8 @@ function buildFromSpans(
   spans: readonly PreparedDetailSpan[],
 ): FunctionTimesSummary {
   const rows: FunctionTime[] = [];
-  const byKey = new Map<string, MutableSpanGroup>();
-  let hasTruncatedLabel = false;
-  let hasHiddenDb = false;
-
-  for (const span of spans) {
-    if (span.name === LABEL_OVERFLOW_PLACEHOLDER) {
-      hasTruncatedLabel = true;
-      rows.push({
-        key: `span-truncated:${span.id}`,
-        name: 'Name omitted (label limit)',
-        library: span.library,
-        spanIds: [span.id],
-        calls: 1,
-        totalMs: null,
-        ownMs: span.selfMs,
-        longestMs: span.durationMs,
-        isTruncatedLabel: true,
-        isHiddenDb: false,
-        isLibraryAggregate: false,
-      });
-      continue;
-    }
-
-    if (isHiddenDbSpan(span)) {
-      hasHiddenDb = true;
-      rows.push({
-        key: `span-hidden-db:${span.id}`,
-        name: 'Hidden database query',
-        library: span.library,
-        spanIds: [span.id],
-        calls: 1,
-        totalMs: null,
-        ownMs: span.selfMs,
-        longestMs: span.durationMs,
-        isTruncatedLabel: false,
-        isHiddenDb: true,
-        isLibraryAggregate: false,
-      });
-      continue;
-    }
-
-    const key = `${span.libIdx}:${span.nameIdx}`;
-    const group = byKey.get(key);
-    if (group) {
-      group.spanIds.push(span.id);
-      group.ownMs += span.selfMs;
-      if (span.durationMs > group.longestMs) group.longestMs = span.durationMs;
-    } else {
-      byKey.set(key, {
-        name: span.name,
-        library: span.library,
-        spanIds: [span.id],
-        ownMs: span.selfMs,
-        longestMs: span.durationMs,
-      });
-    }
-  }
-
-  for (const [key, group] of byKey) {
-    rows.push({
-      key,
-      name: group.name,
-      library: group.library,
-      spanIds: group.spanIds,
-      calls: group.spanIds.length,
-      totalMs: null,
-      ownMs: group.ownMs,
-      longestMs: group.longestMs,
-      isTruncatedLabel: false,
-      isHiddenDb: false,
-      isLibraryAggregate: false,
-    });
-  }
-
-  rows.sort(
-    (a, b) =>
-      (b.ownMs ?? 0) - (a.ownMs ?? 0) ||
-      b.longestMs - a.longestMs ||
-      b.calls - a.calls ||
-      compareCodePoints(a.name, b.name) ||
-      compareCodePoints(a.library, b.library) ||
-      compareCodePoints(a.key, b.key),
-  );
+  const { hasTruncatedLabel, hasHiddenDb } = appendSpanRows(spans, rows);
+  rows.sort(compareFunctionRows);
 
   const notes: string[] = [
     detail.methodStats === null

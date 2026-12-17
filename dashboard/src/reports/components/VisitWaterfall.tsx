@@ -203,11 +203,13 @@ export function VisitWaterfall({ visit, detail, spans }: VisitWaterfallProps) {
         <p role="status" className="mb-2 flex flex-wrap items-center gap-x-3 text-xs">
           <span className="min-w-0">
             Marked: <span className="font-mono break-all text-ink-strong">{picked.name}</span>,{' '}
-            {fnSummary.source === 'method_stats'
+            {picked.rowSource === 'method_stats'
               ? `${
-                  picked.spanIds.length !== picked.calls
+                  picked.spanIds.length < picked.calls
                     ? `${picked.spanIds.length} of ${pluralize(picked.calls, 'call')} recorded as steps`
-                    : pluralize(picked.calls, 'call')
+                    : picked.boundaryAdjusted
+                      ? `${pluralize(picked.calls, 'call')} (includes steps across visit boundary)`
+                      : pluralize(picked.calls, 'call')
                 }, ${formatMsPlain(picked.totalMs)} total (inclusive)${
                   picked.ownMs !== null ? `, ${formatMsPlain(picked.ownMs)} own time in recorded steps` : ''
                 }`

@@ -36,7 +36,7 @@ export function FunctionTimesTable({
 
   const subtitle = isMethodStats
     ? canMark
-      ? 'All probed calls with inclusive total time (including steps inside). Pick one with recorded steps to mark it above.'
+      ? 'Probed calls (inclusive total) plus recorded steps (own time). Pick one with recorded steps to mark it above.'
       : 'All probed calls with inclusive total time (including steps inside). No recorded steps to mark.'
     : 'Recorded steps only (own time, without steps inside). Pick one to mark it above.';
 
@@ -103,11 +103,25 @@ export function FunctionTimesTable({
             {shown.map((fn) => {
               const isMarkable = canMark && fn.spanIds.length > 0;
               const isPicked = isMarkable && fn.key === pickedKey;
+              const isSpanOnlyInStats = isMethodStats && fn.rowSource === 'spans';
               const stepCountNote =
-                isMethodStats && fn.spanIds.length !== fn.calls
+                isMethodStats && fn.rowSource === 'method_stats' && fn.spanIds.length < fn.calls
                   ? `${fn.spanIds.length} of ${pluralize(fn.calls, 'call')} recorded as steps`
                   : null;
-              const detailNote = stepCountNote ?? (fn.isHiddenDb ? 'Storage read was off' : null);
+              const boundaryNote =
+                isMethodStats && fn.rowSource === 'method_stats' && fn.boundaryAdjusted
+                  ? 'Includes steps across visit boundary'
+                  : null;
+              const spanOnlyLabel = isSpanOnlyInStats
+                ? `${fn.calls === 1 ? 'Recorded step only' : 'Recorded steps only'}${
+                    fn.isHiddenDb ? ' · Storage read was off' : ''
+                  }`
+                : null;
+              const detailNote =
+                spanOnlyLabel ??
+                stepCountNote ??
+                boundaryNote ??
+                (fn.isHiddenDb ? 'Storage read was off' : null);
 
               return (
                 <tr
@@ -138,17 +152,35 @@ export function FunctionTimesTable({
                     ) : (
                       <span className="inline-block py-1 font-mono break-all text-ink-strong">{fn.name}</span>
                     )}
-                    {detailNote && <div className="pb-0.5 text-xs text-ink-muted">{detailNote}</div>}
+                    {detailNote && (
+                      <div className="pb-0.5 text-xs text-ink-muted">
+                        {detailNote}
+                        {isSpanOnlyInStats && fn.ownMs !== null && (
+                          <span className="md:hidden"> · {formatMsPlain(fn.ownMs)} own</span>
+                        )}
+                      </div>
+                    )}
                   </th>
                   <td className="truncate py-1 pl-3 text-ink-muted max-md:hidden">{fn.library}</td>
                   <td className={NUMBER}>{fn.calls}</td>
                   {isMethodStats ? (
                     <>
-                      <td className={`${NUMBER} font-semibold text-ink-strong max-md:pr-2`}>
-                        {formatMsPlain(fn.totalMs)}
+                      <td
+                        className={`${NUMBER} max-md:pr-2 ${
+                          fn.totalMs !== null ? 'font-semibold text-ink-strong' : 'text-ink-muted'
+                        }`}
+                        aria-label={fn.totalMs === null ? 'Inclusive total not recorded' : undefined}
+                      >
+                        {fn.totalMs !== null ? formatMsPlain(fn.totalMs) : '—'}
                       </td>
                       <td
-                        className={`${NUMBER} max-md:hidden ${fn.ownMs !== null ? 'text-ink' : 'text-ink-muted'}`}
+                        className={`${NUMBER} max-md:hidden ${
+                          fn.ownMs !== null
+                            ? fn.totalMs === null
+                              ? 'font-semibold text-ink-strong'
+                              : 'text-ink'
+                            : 'text-ink-muted'
+                        }`}
                         aria-label={fn.ownMs === null ? 'No recorded steps' : undefined}
                       >
                         {fn.ownMs !== null ? formatMsPlain(fn.ownMs) : '—'}

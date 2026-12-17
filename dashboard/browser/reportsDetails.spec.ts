@@ -365,10 +365,12 @@ test('Show details supports ARIA tree keyboard walk, filters, zoom, visit switch
   await page.getByRole('option', { name: /^Slowest visit/ }).click();
   await expect(tree.getByRole('treeitem', { name: /^GET \/v1\/orders, 1\.52 s/ })).toBeVisible();
 
-  // Open Time per function, verify methodStats sub-threshold row, mark ItemAdapter.bind steps, then Clear.
+  // Open Time per function, verify semantic steps + methodStats rows, mark ItemAdapter.bind, then Clear.
   const functionsToggle = page.getByRole('button', { name: /^Time per function/ });
   await expect(functionsToggle).toHaveAttribute('aria-expanded', 'false');
   await functionsToggle.click();
+  await expect(page.getByRole('button', { name: 'GET /v1/orders' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'OrderDao.recent()' })).toBeVisible();
   await expect(page.getByText('CountryJsonAdapter.fromJson')).toBeVisible();
   await expect(page.getByText('0 of 90 calls recorded as steps')).toBeVisible();
   await expect(page.getByText('4 of 12 calls recorded as steps')).toBeVisible();
