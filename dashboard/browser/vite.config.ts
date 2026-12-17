@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
+import { resolveUiTestPort } from './testPort.ts';
 
 /** Serves the standalone Reports fixture HTML on `/?scenario=reports*` without importing Profiler CSS. */
 function routeReportsFixture(): Plugin {
@@ -31,7 +32,7 @@ export default defineConfig({
   plugins: [routeReportsFixture(), react(), tailwindcss()],
   server: {
     host: '127.0.0.1',
-    port: 4178,
+    port: resolveUiTestPort(),
     strictPort: true,
     fs: { allow: [fileURLToPath(new URL('../../', import.meta.url))] },
   },

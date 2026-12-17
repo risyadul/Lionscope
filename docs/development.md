@@ -25,9 +25,11 @@ npm run test:ui -- --project mouse-dark --grep "row drafts"
 npm run test:ui:report
 ```
 
-The suite starts a separate Vite fixture server on `127.0.0.1:4178` and stops it afterward. That port must be
-free. Fixtures render real dashboard components with synthetic Storage responses and metric samples; no ADB,
-SDK, profiling server or private app data is needed. They are outside the production dashboard entry point.
+The suite starts a separate Vite fixture server on `127.0.0.1:4178` by default and stops it afterward. Set
+`LIONSCOPE_UI_TEST_PORT` to another unprivileged port (1024–65535) when running multiple worktrees at the same
+time (for example `LIONSCOPE_UI_TEST_PORT=4188 npm run test:ui`). Fixtures render real dashboard components with
+synthetic Storage responses and metric samples; no ADB, SDK, profiling server or private app data is needed.
+They are outside the production dashboard entry point.
 
 Six Chromium configurations cover light/dark themes, 320/430 px phones, a 768 px touch layout and 1440 px
 mouse/touch layouts. Assertions measure input height, chevron inset, source hierarchy, metric containment and
@@ -35,9 +37,10 @@ mirror visibility. Panel widths are varied independently of viewport width. Scre
 this is a geometry regression suite, not a pixel-baseline comparison. Add cases when changing a component's
 layout or state contract.
 
-The HTML report includes review screenshots; failures also retain a trace and screenshot. Artifacts live in
-ignored `playwright-report/` and `test-results/ui/`. CI runs the suite and uploads these artifacts for seven
-days. Browser emulation checks dashboard rendering and does not establish Android SDK/device compatibility.
+The HTML report includes review screenshots; failures also retain a trace and screenshot. Artifacts stay
+inside each worktree under ignored `playwright-report/` and `test-results/ui/` (no shared paths outside the
+worktree). CI runs the suite and uploads these artifacts for seven days. Browser emulation checks dashboard
+rendering and does not establish Android SDK/device compatibility.
 
 ## Android SDK
 

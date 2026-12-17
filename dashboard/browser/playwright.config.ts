@@ -1,20 +1,24 @@
-import { defineConfig } from '@playwright/test';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { defineConfig } from '@playwright/test';
+import { resolveUiTestPort } from './testPort.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
+const uiTestPort = resolveUiTestPort();
+const baseURL = `http://127.0.0.1:${uiTestPort}`;
 
 export default defineConfig({
   testDir: '.',
   testMatch: '*.spec.ts',
-  outputDir: `${root}test-results/ui`,
+  outputDir: path.join(root, 'test-results', 'ui'),
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
   workers: 2,
   timeout: 30_000,
-  reporter: [['list'], ['html', { outputFolder: `${root}playwright-report`, open: 'never' }]],
+  reporter: [['list'], ['html', { outputFolder: path.join(root, 'playwright-report'), open: 'never' }]],
   use: {
-    baseURL: 'http://127.0.0.1:4178',
+    baseURL,
     browserName: 'chromium',
     reducedMotion: 'reduce',
     locale: 'en-US',
@@ -45,7 +49,8 @@ export default defineConfig({
   webServer: {
     command: 'npx vite --config dashboard/browser/vite.config.ts',
     cwd: root,
-    url: 'http://127.0.0.1:4178',
+    url: baseURL,
+    env: { LIONSCOPE_UI_TEST_PORT: String(uiTestPort) },
     reuseExistingServer: false,
   },
 });
