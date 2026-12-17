@@ -1,6 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { serializeRecordedSessionJsonl, type RecordedSessionV1 } from '@lionscope/protocol/reports';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RecordedSessionStore, SessionStoreError } from '../src/reports/sessionStore.ts';
 import { StoreMutationQueue } from '../src/reports/storeLock.ts';
@@ -165,5 +166,107 @@ describe('RecordedSessionStore import hardening', () => {
     const second = await store.importSession(JSON.stringify(makeSession()));
     expect(second.item.id).toMatch(/^ses_[0-9a-f]{16}$/);
     expect((await store.list()).map((item) => item.id).sort()).toEqual([second.item.id, 'ses_taken'].sort());
+  });
+
+  it('stamps importedAt on import, preserves pre-R16 recordings/exports, and keeps new files readable by old builds', async () => {
+    const legacyHeaderKeys = [
+      'type',
+      'id',
+      'schemaVersion',
+      'startedAt',
+      'endedAt',
+      'status',
+      'title',
+      'kept',
+      'app',
+      'device',
+      'network',
+      'privacy',
+    ];
+    const dir = makeTempDir();
+    let clock = 1_765_630_000_000;
+    const store = new RecordedSessionStore({ dir, now: () => clock });
+
+    // 1. Pre-R16 recording on disk (no `importedAt` in `.jsonl` or `.meta.json`).
+    const legacyRecorded = makeSession({ header: makeHeader({ id: 'ses_legacy_rec' }) });
+    writeFileSync(
+      path.join(dir, 'ses_legacy_rec.jsonl'),
+      serializeRecordedSessionJsonl(legacyRecorded),
+      'utf8',
+    );
+    writeFileSync(
+      path.join(dir, 'ses_legacy_rec.meta.json'),
+      `${JSON.stringify(legacyRecorded.header)}\n`,
+      'utf8',
+    );
+
+    const initialList = await store.list();
+    expect(initialList).toHaveLength(1);
+    expect(initialList[0]?.imported).toBeUndefined();
+    expect(initialList[0]?.importedAt).toBeUndefined();
+
+    const loadedLegacy = await store.read('ses_legacy_rec');
+    expect(loadedLegacy.session.header.importedAt).toBeUndefined();
+
+    await store.updateMetadata('ses_legacy_rec', { title: 'Legacy renamed', kept: true });
+    const legacyExport = await store.exportSession('ses_legacy_rec');
+    const parsedLegacyExport = JSON.parse(legacyExport.rawJson) as RecordedSessionV1;
+    expect(Object.keys(parsedLegacyExport.header)).toEqual(legacyHeaderKeys);
+
+    // 2. Importing a pre-R16 export stamps `imported: true` + `importedAt` and preserves them across rename/keep.
+    const firstImportTime = clock;
+    const imported = await store.importSession(legacyExport.rawJson);
+    expect(imported.item.imported).toBe(true);
+    expect(imported.item.importedAt).toBe(firstImportTime);
+    expect(imported.session.header.importedAt).toBe(firstImportTime);
+
+    const listedImported = (await store.list()).find((item) => item.id === imported.item.id);
+    expect(listedImported?.imported).toBe(true);
+    expect(listedImported?.importedAt).toBe(firstImportTime);
+
+    const readImported = await store.read(imported.item.id);
+    expect(readImported.session.header.importedAt).toBe(firstImportTime);
+
+    const renamedImported = await store.updateMetadata(imported.item.id, {
+      title: 'Renamed copy',
+      kept: false,
+    });
+    expect(renamedImported.imported).toBe(true);
+    expect(renamedImported.importedAt).toBe(firstImportTime);
+
+    // 3. Old-build compatibility on new files: `.jsonl` line 1 and export JSON only carry the 12 legacy keys.
+    const jsonlFirstLine = readFileSync(path.join(dir, `${imported.item.id}.jsonl`), 'utf8').split('\n')[0]!;
+    const diskMeta = JSON.parse(
+      readFileSync(path.join(dir, `${imported.item.id}.meta.json`), 'utf8'),
+    ) as Record<string, unknown>;
+    expect(Object.keys(JSON.parse(jsonlFirstLine) as Record<string, unknown>)).toEqual(legacyHeaderKeys);
+    expect(diskMeta.importedAt).toBe(firstImportTime);
+
+    const reExported = await store.exportSession(imported.item.id);
+    const reExportedHeader = (JSON.parse(reExported.rawJson) as { header: Record<string, unknown> }).header;
+    expect(Object.keys(reExportedHeader)).toEqual(legacyHeaderKeys);
+
+    // Simulate an old build rejecting unknown `.meta.json` keys and falling back to `.jsonl` line 1 + export JSON.
+    const legacyKeySet = new Set(legacyHeaderKeys);
+    const isOldBuildValidHeader = (obj: Record<string, unknown>) =>
+      Object.keys(obj).every((key) => legacyKeySet.has(key));
+    expect(isOldBuildValidHeader(diskMeta)).toBe(false);
+    expect(isOldBuildValidHeader(JSON.parse(jsonlFirstLine) as Record<string, unknown>)).toBe(true);
+    expect(isOldBuildValidHeader(reExportedHeader)).toBe(true);
+
+    // Re-importing the exported copy (or a payload carrying an older `importedAt`) stamps the new local time.
+    clock += 60_000;
+    const reImported = await store.importSession(reExported.rawJson);
+    expect(reImported.item.imported).toBe(true);
+    expect(reImported.item.importedAt).toBe(clock);
+
+    clock += 30_000;
+    const withOlderStamp = {
+      ...(JSON.parse(reExported.rawJson) as RecordedSessionV1),
+      header: { ...reExportedHeader, importedAt: firstImportTime },
+    };
+    const reStamped = await store.importSession(JSON.stringify(withOlderStamp));
+    expect(reStamped.item.imported).toBe(true);
+    expect(reStamped.item.importedAt).toBe(clock);
   });
 });

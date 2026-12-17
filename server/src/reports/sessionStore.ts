@@ -98,6 +98,9 @@ export interface RecordedSessionListItem {
   durationMs: number | null;
   sizeBytes: number;
   active: boolean;
+  /** Present on imported copies so UI/API distinguish them from locally recorded sessions. */
+  imported?: boolean;
+  importedAt?: number | null;
   header: RecordedSessionHeader;
 }
 
@@ -142,6 +145,12 @@ function sortSessionItems(items: readonly RecordedSessionListItem[]): RecordedSe
   return [...items].sort((a, b) => b.startedAt - a.startedAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
 }
 
+function stripImportedMarker(header: RecordedSessionHeader): RecordedSessionHeader {
+  if (header.importedAt === undefined) return header;
+  const { importedAt: _omitted, ...portable } = header;
+  return portable;
+}
+
 function listItemFromHeader(
   header: RecordedSessionHeader,
   sizeBytes: number,
@@ -157,6 +166,7 @@ function listItemFromHeader(
     durationMs: header.endedAt !== null ? Math.max(0, header.endedAt - header.startedAt) : null,
     sizeBytes,
     active,
+    ...(header.importedAt !== undefined ? { imported: true, importedAt: header.importedAt } : {}),
     header,
   };
 }
@@ -448,11 +458,15 @@ export class RecordedSessionStore {
 
   /**
    * Exports one validated session as a single JSON `RecordedSessionV1` string (safe for active sessions), storing each
-   * detail payload once (`compactLatestDetails`).
+   * detail payload once (`compactLatestDetails`) and omitting local-only `importedAt` for old-build portability.
    */
   async exportSession(id: string): Promise<ExportedRecordedSession> {
     const { session } = await this.read(id);
-    const rawJson = JSON.stringify({ ...session, details: compactLatestDetails(session.details) });
+    const portableSession: RecordedSessionV1 = { ...session, header: stripImportedMarker(session.header) };
+    const rawJson = JSON.stringify({
+      ...portableSession,
+      details: compactLatestDetails(portableSession.details),
+    });
     const sizeBytes = Buffer.byteLength(rawJson, 'utf8');
     if (sizeBytes > this.maxSessionBytes) {
       throw new SessionStoreError(
@@ -460,7 +474,7 @@ export class RecordedSessionStore {
         `Exported session exceeds maximum size of ${this.maxSessionBytes} bytes`,
       );
     }
-    return { session, rawJson, sizeBytes };
+    return { session: portableSession, rawJson, sizeBytes };
   }
 
   private async sessionFilesExist(id: string): Promise<boolean> {
@@ -524,7 +538,8 @@ export class RecordedSessionStore {
 
     // Validate with the shortest legal id: the file's own id may be longer than the server id it gets once queued,
     // and only the stored JSONL with that server id decides whether the session fits (serializeWithId).
-    const source = parsed.value.header;
+    // Strip any incoming `importedAt` so line 1 of `.jsonl` stays on the 12 legacy keys for old builds.
+    const source = stripImportedMarker(parsed.value.header);
     const header: RecordedSessionHeader =
       source.status === 'recording'
         ? { ...source, id: PREPARE_SESSION_ID, status: 'interrupted', endedAt: null }
@@ -578,7 +593,12 @@ export class RecordedSessionStore {
     if (!revalidatedHeader.ok) {
       throw new SessionStoreError('invalid_session', revalidatedHeader.error);
     }
-    const canonical: RecordedSessionV1 = { ...prepared.session, header: revalidatedHeader.value };
+    const importedAt = Math.max(1, Math.floor(this.now()));
+    const metaHeaderResult = parseRecordedSessionHeader({ ...revalidatedHeader.value, importedAt });
+    if (!metaHeaderResult.ok) {
+      throw new SessionStoreError('invalid_session', metaHeaderResult.error);
+    }
+    const canonical: RecordedSessionV1 = { ...prepared.session, header: metaHeaderResult.value };
 
     const metaText = `${JSON.stringify(canonical.header)}\n`;
     const metaBytes = Buffer.byteLength(metaText, 'utf8');
