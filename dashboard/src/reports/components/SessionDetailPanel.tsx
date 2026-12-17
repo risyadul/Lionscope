@@ -1,33 +1,35 @@
-import { useEffect, useReducer, useRef, type KeyboardEvent } from 'react';
-import { Download, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, Download, Pencil } from 'lucide-react';
+import { checkSessionHeaderComparability } from '@lionscope/protocol/reports';
+import {
+  CONSOLE_STATUS_LABELS,
+  SessionFacts,
+  SessionPicker,
+  StatusIcon,
+  formatReadyTimePlain,
+} from '../console/index.ts';
 import {
   ReportsMutationError,
-  deleteReportsSession,
   exportReportsSession,
   patchReportsSession,
   saveExportedSession,
   type ReportsSessionDetailResponse,
   type ReportsSessionListItem,
 } from '../lib/api.ts';
-import { findPreviousComparableSession } from '../lib/overviewModel.ts';
+import { describeSessionActionError, type SessionActionKind } from '../lib/sessionMeta.ts';
 import {
-  INITIAL_SESSION_ACTION_STATE,
-  describeActionError,
-  modeForSession,
-  renameDraftTitle,
-  sessionActionReducer,
-  type SessionActionKind,
-} from '../lib/sessionActions.ts';
-import {
-  SESSION_STATUS_LABELS,
-  buildSessionMetadataRows,
-  buildSessionTiles,
-  buildTopSlowest,
+  defaultCompareTarget,
   formatSessionStartTime,
+  getSessionImportedAt,
+  hasImportedMarker,
   isSessionRecording,
-  sessionStatusTone,
 } from '../lib/sessionsModel.ts';
-import { BarGauge, Disclosure, Panel, StatTile, StatusChip } from '../ui/index.ts';
+import { Button, Collapsible, CollapsibleContent, CollapsibleTrigger, Switch } from '../primitives/index.ts';
+import { DeleteSession } from '../pages/sessions/DeleteSession.tsx';
+import { RenameForm } from '../pages/sessions/RenameForm.tsx';
+import { SessionState } from '../pages/sessions/SessionState.tsx';
+
+const SLOWEST_SHOWN = 3;
 
 export interface SessionDetailPanelProps {
   session: ReportsSessionListItem;
@@ -38,361 +40,375 @@ export interface SessionDetailPanelProps {
     data: ReportsSessionDetailResponse | null;
     error: string | null;
   };
+  isDeleting: boolean;
   onSessionsChanged: () => void;
-  /** Called after the server confirmed the delete; the page updates the listing and the selection. */
-  onDeleted: (sessionId: string, title: string) => void;
+  onDelete: (sessionId: string, title: string) => void;
   onRetryDetail: () => void;
   onOpenOverview: (sessionId: string) => void;
   onOpenScreen: (screenKey: string) => void;
   onOpenCompare: (beforeId: string, afterId: string) => void;
 }
 
-const PENDING_LABELS: Readonly<Record<SessionActionKind, string>> = {
-  keep: 'Saving…',
-  rename: 'Renaming…',
-  delete: 'Deleting…',
-  export: 'Exporting…',
-};
+interface ActionMessage {
+  sessionId: string;
+  tone: 'status' | 'error';
+  text: string;
+}
 
-/** Selected-session panel: headline, tiles, slowest screens, actions (keep, rename, export, delete) and details. */
+/** Selected-session detail panel ordered frequent-to-rare with isolated bottom Delete confirmation. */
 export function SessionDetailPanel({
   session,
   sessions,
   detailState,
+  isDeleting,
   onSessionsChanged,
-  onDeleted,
+  onDelete,
   onRetryDetail,
   onOpenOverview,
   onOpenScreen,
   onOpenCompare,
 }: SessionDetailPanelProps) {
-  const [state, dispatch] = useReducer(sessionActionReducer, INITIAL_SESSION_ACTION_STATE);
-  const mode = modeForSession(state.mode, session.id);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [otherId, setOtherId] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<SessionActionKind | null>(null);
+  const [message, setMessage] = useState<ActionMessage | null>(null);
+  const [exportDialogError, setExportDialogError] = useState<string | null>(null);
+
+  const renameRef = useRef<HTMLButtonElement>(null);
+  const wasRenaming = useRef(false);
+  const mountedRef = useRef(true);
+  const sessionIdRef = useRef(session.id);
+
+  useEffect(() => {
+    sessionIdRef.current = session.id;
+  }, [session.id]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (wasRenaming.current && !isRenaming) {
+      renameRef.current?.focus();
+    }
+    wasRenaming.current = isRenaming;
+  }, [isRenaming]);
+
   const recording = isSessionRecording(session);
+  const imported = hasImportedMarker(session);
+  const importedAt = getSessionImportedAt(session);
+  const busy = pendingAction !== null || isDeleting;
   const detail =
     detailState.status === 'ready' && detailState.sessionId === session.id ? detailState.data : null;
   const analysis = detail?.analysis ?? null;
-  const previous = findPreviousComparableSession(session, sessions);
 
-  const renameButtonRef = useRef<HTMLButtonElement>(null);
-  const deleteButtonRef = useRef<HTMLButtonElement>(null);
-  const renameInputRef = useRef<HTMLInputElement>(null);
-  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
-  const previousModeKind = useRef(mode.kind);
+  const others = sessions.filter((candidate) => candidate.id !== session.id);
+  const other =
+    others.find((candidate) => candidate.id === otherId) ?? defaultCompareTarget(session, sessions);
+  const isComparable = (candidate: ReportsSessionListItem) =>
+    checkSessionHeaderComparability(candidate.header, session.header).comparable;
 
-  useEffect(() => {
-    const before = previousModeKind.current;
-    previousModeKind.current = mode.kind;
-    if (mode.kind === 'renaming' && before !== 'renaming') {
-      renameInputRef.current?.focus();
-      renameInputRef.current?.select();
-    } else if (mode.kind === 'confirm-delete' && before !== 'confirm-delete') {
-      cancelDeleteRef.current?.focus();
-    } else if (mode.kind === 'idle' && before === 'renaming') {
-      renameButtonRef.current?.focus();
-    } else if (mode.kind === 'idle' && before === 'confirm-delete') {
-      deleteButtonRef.current?.focus();
-    }
-  }, [mode.kind]);
+  const visibleMessage = message?.sessionId === session.id ? message : null;
 
-  const pendingAction = mode.kind === 'pending' ? mode.action : null;
-  const busy = pendingAction !== null;
-
-  const run = async (action: SessionActionKind, work: () => Promise<string>) => {
+  const handleRenameSave = async (nextTitle: string) => {
+    if (busy || recording) return;
+    const targetId = session.id;
+    setPendingAction('rename');
+    setRenameError(null);
+    setMessage(null);
     try {
-      const text = await work();
-      dispatch({ type: 'succeeded', sessionId: session.id, text });
+      await patchReportsSession(targetId, { title: nextTitle });
+      if (!mountedRef.current || sessionIdRef.current !== targetId) return;
+      setIsRenaming(false);
+      setMessage({ sessionId: targetId, tone: 'status', text: `Renamed to “${nextTitle}”.` });
+      onSessionsChanged();
     } catch (error) {
-      dispatch({ type: 'failed', sessionId: session.id, text: describeActionError(action, error) });
+      if (!mountedRef.current || sessionIdRef.current !== targetId) return;
+      const errText = describeSessionActionError('rename', error);
       if (error instanceof ReportsMutationError && (error.status === 404 || error.status === 409)) {
+        setIsRenaming(false);
+        setMessage({ sessionId: targetId, tone: 'error', text: errText });
         onSessionsChanged();
+      } else {
+        setRenameError(errText);
+      }
+    } finally {
+      if (mountedRef.current && sessionIdRef.current === targetId) {
+        setPendingAction(null);
       }
     }
   };
 
-  const handleKeep = () => {
+  const handleKeepChange = async (nextKept: boolean) => {
     if (busy || recording) return;
-    const nextKept = !session.kept;
-    dispatch({ type: 'start', sessionId: session.id, action: 'keep' });
-    void run('keep', async () => {
-      await patchReportsSession(session.id, { kept: nextKept });
+    const targetId = session.id;
+    setPendingAction('keep');
+    setMessage(null);
+    try {
+      await patchReportsSession(targetId, { kept: nextKept });
+      if (!mountedRef.current || sessionIdRef.current !== targetId) return;
+      setMessage({
+        sessionId: targetId,
+        tone: 'status',
+        text: nextKept
+          ? 'Kept. This session will not be removed automatically when the store fills up.'
+          : 'No longer kept. It can be removed automatically when the store fills up.',
+      });
       onSessionsChanged();
-      return nextKept
-        ? 'Kept. This session will not be removed automatically when the store fills up.'
-        : 'No longer kept. It can be removed automatically when the store fills up.';
-    });
+    } catch (error) {
+      if (!mountedRef.current || sessionIdRef.current !== targetId) return;
+      setMessage({
+        sessionId: targetId,
+        tone: 'error',
+        text: describeSessionActionError('keep', error),
+      });
+      if (error instanceof ReportsMutationError && (error.status === 404 || error.status === 409)) {
+        onSessionsChanged();
+      }
+    } finally {
+      if (mountedRef.current && sessionIdRef.current === targetId) {
+        setPendingAction(null);
+      }
+    }
   };
 
-  const handleRenameSubmit = () => {
-    if (mode.kind !== 'renaming') return;
-    const title = renameDraftTitle(mode.draft);
-    dispatch({ type: 'submit-rename' });
-    if (title === null) return;
-    void run('rename', async () => {
-      await patchReportsSession(session.id, { title });
-      onSessionsChanged();
-      return `Renamed to "${title}".`;
-    });
-  };
-
-  const handleExport = () => {
+  const handleExport = async (fromDeleteDialog = false) => {
     if (busy) return;
-    dispatch({ type: 'start', sessionId: session.id, action: 'export' });
-    void run('export', async () => {
-      const file = await exportReportsSession(session.id);
-      saveExportedSession(file);
-      return `Exported as ${file.filename}.`;
-    });
-  };
-
-  const handleConfirmDelete = async () => {
-    if (busy || recording) return;
-    dispatch({ type: 'start', sessionId: session.id, action: 'delete' });
+    const targetId = session.id;
+    setPendingAction('export');
+    setMessage(null);
+    setExportDialogError(null);
     try {
-      await deleteReportsSession(session.id);
-      onDeleted(session.id, session.title);
+      const exported = await exportReportsSession(targetId);
+      saveExportedSession(exported);
+      if (!mountedRef.current || sessionIdRef.current !== targetId) return;
+      setMessage({ sessionId: targetId, tone: 'status', text: `Exported as ${exported.filename}.` });
     } catch (error) {
-      dispatch({ type: 'failed', sessionId: session.id, text: describeActionError('delete', error) });
-      if (error instanceof ReportsMutationError && (error.status === 404 || error.status === 409)) {
-        onSessionsChanged();
+      if (!mountedRef.current || sessionIdRef.current !== targetId) return;
+      const errText = describeSessionActionError('export', error);
+      if (fromDeleteDialog) {
+        setExportDialogError(errText);
+      }
+      setMessage({ sessionId: targetId, tone: 'error', text: errText });
+    } finally {
+      if (mountedRef.current && sessionIdRef.current === targetId) {
+        setPendingAction(null);
       }
     }
   };
 
-  const handleEscape = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      dispatch({ type: 'cancel' });
-    }
-  };
-
-  const tiles = buildSessionTiles(session, analysis);
-  const topSlowest = analysis ? buildTopSlowest(analysis) : null;
-  const metadataRows = buildSessionMetadataRows(session, detail);
-  const recordingNote = recording
-    ? 'This session is still recording. Stop profiling before you rename, keep or delete it.'
-    : null;
+  const topScreens = analysis
+    ? analysis.screens.filter((screen) => screen.medianTimeToReadyMs !== null).slice(0, SLOWEST_SHOWN)
+    : [];
 
   return (
-    <section className="r-sess-detail" aria-labelledby="r-h-session-detail">
-      <div className="r-sess-detail-head">
-        <h2 id="r-h-session-detail" className="r-sess-detail-title">
-          {session.title}
-        </h2>
-        <span className="r-sess-flags">
-          <StatusChip
-            tone={sessionStatusTone(session.status)}
-            label={SESSION_STATUS_LABELS[session.status]}
-          />
-          {session.kept && (
-            <span className="r-sess-kept">
-              <Pin size={12} aria-hidden="true" />
-              Kept
-            </span>
-          )}
-        </span>
+    <section
+      id="session-panel"
+      aria-labelledby="session-heading"
+      className="rounded-[8px] bg-panel p-4 text-sm xl:sticky xl:top-3"
+    >
+      {isRenaming ? (
+        <RenameForm
+          title={session.title}
+          pending={pendingAction === 'rename'}
+          serverError={renameError}
+          onSave={(title) => void handleRenameSave(title)}
+          onCancel={() => {
+            setRenameError(null);
+            setIsRenaming(false);
+          }}
+          onClearServerError={() => setRenameError(null)}
+        />
+      ) : (
+        <div className="flex items-start justify-between gap-2">
+          <h2 id="session-heading" className="min-w-0 text-lg font-semibold break-words text-ink-strong">
+            {session.title}
+          </h2>
+          <Button
+            ref={renameRef}
+            type="button"
+            variant="ghost"
+            disabled={recording || busy}
+            onClick={() => {
+              setRenameError(null);
+              setIsRenaming(true);
+            }}
+            className="-mr-2 shrink-0 text-xs"
+          >
+            <Pencil className="size-3.5" aria-hidden="true" />
+            Rename
+          </Button>
+        </div>
+      )}
+
+      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-muted">
+        <span>{formatSessionStartTime(session.startedAt)}</span>
+        <SessionState status={session.status} kept={session.kept} imported={imported} />
       </div>
-      <p className="r-sess-detail-started">Started {formatSessionStartTime(session.startedAt)}</p>
+
+      {imported && (
+        <p className="mt-1 text-xs text-ink-muted">
+          {importedAt !== null
+            ? `Imported ${formatSessionStartTime(importedAt)}. It keeps the name and start time of the original.`
+            : 'Imported copy. It keeps the name and start time of the original.'}
+        </p>
+      )}
 
       {detailState.status === 'error' && detailState.sessionId === session.id ? (
-        <p className="r-sess-detail-error" role="alert">
-          {detailState.error ?? 'Could not load this session.'}{' '}
-          <button type="button" className="r-ctl" onClick={onRetryDetail}>
+        <div role="alert" className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slow-text">
+          <span>{detailState.error ?? 'Could not load this session.'}</span>
+          <Button type="button" variant="outline" size="sm" onClick={onRetryDetail}>
             Retry
-          </button>
-        </p>
+          </Button>
+        </div>
+      ) : analysis ? (
+        <>
+          <h3 className="mt-4 font-semibold text-ink-strong">{analysis.headline}</h3>
+          {topScreens.length > 0 && (
+            <ul className="mt-1" aria-label="Slowest screens by median time to ready">
+              {topScreens.map((screen) => (
+                <li key={screen.screenKey}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenScreen(screen.screenKey)}
+                    className="touch-target -mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-[4px] px-2 py-1 text-left hover:bg-raised"
+                  >
+                    <StatusIcon status={screen.status} />
+                    <span className="min-w-0 truncate text-ink-strong">{screen.label}</span>
+                    <span className="shrink-0 text-xs text-ink-muted">
+                      {CONSOLE_STATUS_LABELS[screen.status]}
+                    </span>
+                    <span className="ml-auto shrink-0 font-semibold text-ink-strong">
+                      {formatReadyTimePlain(
+                        screen.medianTimeToReadyMs,
+                        screen.timeToReadyEvidence !== 'MEASURED',
+                      )}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       ) : (
-        <p className="r-sess-headline">{analysis ? analysis.headline : 'Loading this session’s analysis…'}</p>
-      )}
-
-      <div className="r-sess-tiles">
-        {tiles.map((tile) => (
-          <StatTile
-            key={tile.key}
-            title={tile.title}
-            value={tile.value}
-            subtitle={tile.subtitle}
-            className="r-sess-tile"
-          />
-        ))}
-      </div>
-
-      <Panel title="Slowest screens in this session" headingLevel={3} meta="median time to ready">
-        {topSlowest ? (
-          <BarGauge
-            items={topSlowest.items.map((item) => ({ ...item, onSelect: () => onOpenScreen(item.id) }))}
-            max={topSlowest.maxMs}
-            emptyMessage={topSlowest.emptyMessage}
-            ariaLabel="Slowest screens by median time to ready; open one in Screens"
-          />
-        ) : (
-          <p className="r-placeholder-copy">Loading…</p>
-        )}
-      </Panel>
-
-      <div className="r-sess-actions" role="group" aria-label="Session actions">
-        <button type="button" className="r-ctl r-ctl--primary" onClick={() => onOpenOverview(session.id)}>
-          Open its overview
-        </button>
-        {previous && (
-          <button type="button" className="r-ctl" onClick={() => onOpenCompare(previous.id, session.id)}>
-            Compare with {previous.title}
-          </button>
-        )}
-        <button
-          type="button"
-          className="r-ctl"
-          aria-pressed={session.kept}
-          aria-disabled={busy || recording || undefined}
-          aria-describedby={recordingNote ? 'r-sess-recording-note' : undefined}
-          onClick={handleKeep}
-        >
-          {session.kept ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
-          {pendingAction === 'keep' ? PENDING_LABELS.keep : session.kept ? 'Unkeep' : 'Keep'}
-        </button>
-        <button
-          ref={renameButtonRef}
-          type="button"
-          className="r-ctl"
-          aria-disabled={busy || recording || undefined}
-          aria-describedby={recordingNote ? 'r-sess-recording-note' : undefined}
-          onClick={() => {
-            if (!busy && !recording)
-              dispatch({ type: 'start-rename', sessionId: session.id, title: session.title });
-          }}
-        >
-          <Pencil size={14} aria-hidden="true" />
-          {pendingAction === 'rename' ? PENDING_LABELS.rename : 'Rename'}
-        </button>
-        <button type="button" className="r-ctl" aria-disabled={busy || undefined} onClick={handleExport}>
-          <Download size={14} aria-hidden="true" />
-          {pendingAction === 'export' ? PENDING_LABELS.export : 'Export'}
-        </button>
-        <button
-          ref={deleteButtonRef}
-          type="button"
-          className="r-ctl r-ctl--danger"
-          aria-disabled={busy || recording || undefined}
-          aria-describedby={recordingNote ? 'r-sess-recording-note' : undefined}
-          onClick={() => {
-            if (!busy && !recording) dispatch({ type: 'request-delete', sessionId: session.id });
-          }}
-        >
-          <Trash2 size={14} aria-hidden="true" />
-          {pendingAction === 'delete' ? PENDING_LABELS.delete : 'Delete'}
-        </button>
-      </div>
-      {recordingNote && (
-        <p id="r-sess-recording-note" className="r-sess-note">
-          {recordingNote}
+        <p role="status" className="mt-4 text-xs text-ink-muted">
+          Loading this session’s analysis…
         </p>
       )}
 
-      {mode.kind === 'renaming' && (
-        <form
-          className="r-sess-rename"
-          onSubmit={(event) => {
-            event.preventDefault();
-            handleRenameSubmit();
-          }}
-          onKeyDown={handleEscape}
-        >
-          <label className="r-sess-rename-label" htmlFor="r-sess-rename-input">
-            Session name
-          </label>
-          <input
-            ref={renameInputRef}
-            id="r-sess-rename-input"
-            className="r-sess-rename-input"
-            type="text"
-            value={mode.draft}
-            maxLength={200}
-            aria-invalid={mode.error !== null || undefined}
-            aria-describedby={mode.error ? 'r-sess-rename-error' : undefined}
-            onChange={(event) => dispatch({ type: 'edit-draft', draft: event.target.value })}
-          />
-          <div className="r-sess-rename-actions">
-            <button type="submit" className="r-ctl r-ctl--primary">
-              Save name
-            </button>
-            <button type="button" className="r-ctl" onClick={() => dispatch({ type: 'cancel' })}>
-              Cancel
-            </button>
+      <Button type="button" onClick={() => onOpenOverview(session.id)} className="mt-2.5">
+        Open overview
+      </Button>
+
+      {others.length > 0 && (
+        <div className="mt-4 border-t border-divider pt-3">
+          <h3 className="mb-1.5 font-semibold text-ink-strong">Compare with</h3>
+          <div className="flex flex-wrap gap-2">
+            <SessionPicker
+              label="Compare with"
+              value={other}
+              sessions={others}
+              onSelect={setOtherId}
+              describe={(candidate) => (isComparable(candidate) ? '' : 'not comparable')}
+              className="min-w-[140px] flex-1"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!other}
+              aria-label={other ? `Compare with ${other.title}` : 'Compare sessions'}
+              onClick={() => {
+                if (!other) return;
+                const [before, after] =
+                  other.startedAt < session.startedAt ||
+                  (other.startedAt === session.startedAt && other.id < session.id)
+                    ? [other, session]
+                    : [session, other];
+                onOpenCompare(before.id, after.id);
+              }}
+            >
+              Compare
+            </Button>
           </div>
-          {mode.error && (
-            <p id="r-sess-rename-error" className="r-sess-field-error" role="alert">
-              {mode.error}
+          {other && !isComparable(other) && (
+            <p className="mt-1 text-xs text-ink-muted">
+              Recorded on a different setup, so Compare will only show what differs.
             </p>
           )}
-        </form>
+        </div>
       )}
 
-      {mode.kind === 'confirm-delete' && (
-        <div
-          className="r-sess-confirm"
-          role="alertdialog"
-          aria-modal="false"
-          aria-labelledby="r-sess-confirm-title"
-          aria-describedby="r-sess-confirm-body"
-          onKeyDown={handleEscape}
+      <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-divider pt-3">
+        <label className="touch-target flex flex-1 cursor-pointer items-center gap-2.5">
+          <Switch
+            checked={session.kept}
+            disabled={recording || busy}
+            onCheckedChange={(checked) => void handleKeepChange(checked)}
+            aria-label="Keep this session"
+          />
+          <span>
+            <span className="block font-medium text-ink-strong">Keep</span>
+            <span className="block text-xs text-ink-muted">Never removed automatically</span>
+          </span>
+        </label>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void handleExport()}>
+          <Download className="size-4" aria-hidden="true" />
+          {pendingAction === 'export' ? 'Exporting…' : 'Export'}
+        </Button>
+      </div>
+
+      {visibleMessage && (
+        <p
+          role={visibleMessage.tone === 'error' ? 'alert' : 'status'}
+          className={`mt-2 text-xs break-words ${
+            visibleMessage.tone === 'error' ? 'text-slow-text' : 'text-ink-muted'
+          }`}
         >
-          <p id="r-sess-confirm-title" className="r-sess-confirm-title">
-            Delete “{session.title}”?
-          </p>
-          <p id="r-sess-confirm-body" className="r-sess-confirm-body">
-            This removes the recording and its analysis from this computer. It cannot be undone.
-            {session.kept ? ' The session is kept, but deleting it removes it anyway.' : ''} Export it first
-            if you may need it later.
-          </p>
-          <div className="r-sess-confirm-actions">
-            <button type="button" className="r-ctl r-ctl--danger" onClick={() => void handleConfirmDelete()}>
-              Delete session
-            </button>
-            <button
-              ref={cancelDeleteRef}
-              type="button"
-              className="r-ctl"
-              onClick={() => dispatch({ type: 'cancel' })}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
+          {visibleMessage.text}
+        </p>
       )}
 
-      <p
-        className={
-          state.message?.tone === 'error' ? 'r-sess-message r-sess-message--error' : 'r-sess-message'
-        }
-        role={state.message?.tone === 'error' ? 'alert' : 'status'}
-      >
-        {state.message?.sessionId === session.id ? state.message.text : ''}
-      </p>
+      <Collapsible className="mt-3 border-t border-divider pt-1.5">
+        <CollapsibleTrigger
+          render={
+            <button
+              type="button"
+              className="group touch-target -mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-[4px] px-2 py-1.5 text-left font-semibold text-ink-strong hover:bg-raised"
+            />
+          }
+        >
+          <ChevronDown
+            className="size-4 shrink-0 text-ink-muted transition-transform group-data-panel-open:rotate-180"
+            aria-hidden="true"
+          />
+          Everything recorded about it
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pt-1.5 pb-1">
+          <SessionFacts session={session} detail={detail} imported={importedAt ?? (imported ? true : null)} />
+        </CollapsibleContent>
+      </Collapsible>
 
-      <Disclosure
-        label="Show details"
-        openLabel="Hide details"
-        subtitle="device, SDK, privacy and file facts"
-      >
-        <div className="r-table-scroll" role="region" aria-label="Session details" tabIndex={0}>
-          <table className="r-table r-table--width-compact r-sess-meta-table">
-            <thead>
-              <tr>
-                <th scope="col">Property</th>
-                <th scope="col">Value</th>
-              </tr>
-            </thead>
-            <tbody>
-              {metadataRows.map((row) => (
-                <tr key={row.key}>
-                  <th scope="row">{row.label}</th>
-                  <td className="r-mono">{row.value}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Disclosure>
+      <div className="mt-6">
+        <DeleteSession
+          title={session.title}
+          kept={session.kept}
+          isDisabled={recording || busy}
+          isDeleting={isDeleting}
+          isExporting={pendingAction === 'export'}
+          exportError={exportDialogError}
+          onExport={() => void handleExport(true)}
+          onDelete={() => onDelete(session.id, session.title)}
+        />
+        {recording && (
+          <p className="mt-1 text-xs text-ink-muted">
+            Still recording. Stop it in Live Profiler before you rename, keep or delete it.
+          </p>
+        )}
+      </div>
     </section>
   );
 }

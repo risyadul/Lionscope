@@ -229,9 +229,11 @@ test('deleting the compared after session falls back to a real pair, also after 
     await expect(page.getByText('Same recording conditions')).toBeVisible();
     await page.getByRole('button', { name: 'Sessions', exact: true }).click();
     await expect(page.getByRole('heading', { level: 2, name: 'Lantern route check again' })).toBeVisible();
-    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await page.getByRole('button', { name: 'Delete this session…', exact: true }).click();
     await page.getByRole('button', { name: 'Delete session' }).click();
-    await expect(page.getByText('Deleted "Lantern route check again".')).toBeFocused();
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Deleted “Lantern route check again”' }),
+    ).toBeFocused();
     await expect(page).toHaveURL(new RegExp(`session=${BEFORE_ID}`));
     expect(new URL(page.url()).searchParams.get('before')).toBeNull();
 

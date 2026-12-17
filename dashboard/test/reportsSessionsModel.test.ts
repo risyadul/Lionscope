@@ -1,13 +1,13 @@
 import { analyzeRecordedSession, checkSessionHeaderComparability } from '@lionscope/protocol/reports';
 import { describe, expect, it } from 'vitest';
 import {
-  buildComparableBadge,
-  buildSessionMetadataRows,
-  buildSessionTiles,
+  buildComparableSummary,
   buildSessionsTableRows,
   buildStoreUsage,
-  buildTopSlowest,
+  defaultCompareTarget,
   formatSessionDuration,
+  getSessionImportedAt,
+  hasImportedMarker,
   listingWithoutSession,
   neighbourAfterDelete,
   routeAfterDelete,
@@ -17,40 +17,57 @@ import {
   AFTER_ID,
   BEFORE_ID,
   CUT_ID,
+  IMPORTED_ID,
   PHONE_ID,
   buildAfterSession,
   buildAllSessions,
+  buildBeforeSession,
+  buildImportedSession,
   buildPhoneSession,
 } from './reportsSessionsFixtures.ts';
-import { toDetailResponse, toListItem, toListing } from './reportsSessionsHelpers.ts';
+import { toListItem, toListing } from './reportsSessionsHelpers.ts';
 
-const items = buildAllSessions().map((s) => toListItem(s));
+const items = buildAllSessions().map((s) =>
+  toListItem(s, s.header.importedAt !== undefined ? { imported: true, importedAt: s.header.importedAt } : {}),
+);
 const after = items.find((item) => item.id === AFTER_ID)!;
 
-describe('Sessions table rows', () => {
-  it('lists every session with status, kept flag, build facts and R2 comparability against the selected one', () => {
-    const rows = buildSessionsTableRows(items, after);
-    expect(rows.map((row) => row.id)).toEqual([PHONE_ID, AFTER_ID, BEFORE_ID, CUT_ID]);
+describe('Sessions table rows and comparability summary', () => {
+  it('lists every session with build/device summary, kept/imported flags, and short comparability text', () => {
+    const importedRecorded = buildImportedSession(1_765_630_000_000);
+    const importedItem = toListItem(importedRecorded, {
+      imported: true,
+      importedAt: importedRecorded.header.importedAt,
+    });
+    const rows = buildSessionsTableRows([importedItem, ...items], after);
+    expect(rows.map((row) => row.id)).toEqual([IMPORTED_ID, PHONE_ID, AFTER_ID, BEFORE_ID, CUT_ID]);
 
     const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
     expect(byId[AFTER_ID]!.comparable.kind).toBe('selected');
+    expect(byId[AFTER_ID]!.comparable.text).toBe('Selected');
     expect(byId[AFTER_ID]!.kept).toBe(true);
-    expect(byId[AFTER_ID]!.versionText).toBe('2.4.0 (240)');
-    expect(byId[AFTER_ID]!.buildTypeText).toBe('Debug');
+    expect(byId[AFTER_ID]!.imported).toBe(false);
+    expect(byId[AFTER_ID]!.appBuildText).toBe('2.4.0 debug');
+    expect(byId[AFTER_ID]!.deviceShortText).toBe('Pixel 8 emulator');
     expect(byId[AFTER_ID]!.durationText).toBe('12.0 min');
-    expect(byId[BEFORE_ID]!.comparable).toMatchObject({ kind: 'comparable', label: 'Comparable' });
+
+    expect(byId[BEFORE_ID]!.comparable).toMatchObject({ kind: 'comparable', text: 'Yes' });
     expect(byId[CUT_ID]!.statusLabel).toBe('Interrupted');
-    expect(byId[CUT_ID]!.statusTone).toBe('a_bit_slow');
+
+    expect(byId[IMPORTED_ID]!.imported).toBe(true);
+    expect(byId[IMPORTED_ID]!.importedAt).toBe(1_765_630_000_000);
+    expect(byId[IMPORTED_ID]!.comparable).toMatchObject({ kind: 'comparable', text: 'Yes' });
 
     const phone = byId[PHONE_ID]!;
     const expected = checkSessionHeaderComparability(buildPhoneSession().header, after.header);
     expect(phone.comparable.kind).toBe('not_comparable');
     expect(phone.comparable.reasons).toEqual(expected.reasons.map((r) => r.title));
+    expect(phone.comparable.text).toBe('No: different phone or emulator, model, Android, network');
     expect(phone.comparable.description).toContain('Not comparable with Lantern route check again');
-    expect(phone.deviceText).toBe('Field Phone 5 · physical · API 34');
+    expect(phone.deviceShortText).toBe('Field Phone 5 phone');
   });
 
-  it('marks the recording session and shows no badge without a selection', () => {
+  it('marks the recording session and shows a dash without a selection', () => {
     const recording = toListItem(buildAfterSession(), {
       active: true,
       status: 'recording',
@@ -60,26 +77,60 @@ describe('Sessions table rows', () => {
     expect(row!.recording).toBe(true);
     expect(row!.statusLabel).toBe('Recording');
     expect(row!.durationText).toBe('Not available yet');
-    expect(buildComparableBadge(recording, null).kind).toBe('none');
+    expect(buildComparableSummary(recording, null)).toMatchObject({ kind: 'none', text: '—' });
+  });
+
+  it('reads imported metadata from either list-item or header fields', () => {
+    const headerOnly = toListItem(buildImportedSession(1_765_640_000_000));
+    expect(hasImportedMarker(headerOnly)).toBe(true);
+    expect(getSessionImportedAt(headerOnly)).toBe(1_765_640_000_000);
+
+    const boolOnly = toListItem(buildAfterSession(), { imported: true });
+    expect(hasImportedMarker(boolOnly)).toBe(true);
+    expect(getSessionImportedAt(boolOnly)).toBeNull();
   });
 });
 
-describe('Store usage', () => {
-  it('reports total size and limits from the listing', () => {
+describe('Store usage and default Compare target', () => {
+  it('reports count, size, and the oldest unkept non-recording session removed next', () => {
     const usage = buildStoreUsage(toListing(items));
-    expect(usage.summary).toBe('4 recordings · 187.5 KiB of 256.0 MiB used');
     expect(usage.countText).toBe('4 of 30 sessions');
-    expect(usage.warning).toBeNull();
+    expect(usage.sizeText).toBe('187.5 KiB of 256.0 MiB');
+    expect(usage.isFull).toBe(false);
+    expect(usage.nextToRemove?.id).toBe(CUT_ID);
+    expect(usage.protectedSummary).toBeNull();
+    expect(usage.storeFullNotice).toBeNull();
+
+    // If the oldest unkept session becomes active recording, the next oldest unkept session moves up.
+    const withRecordingCut = items.map((item) =>
+      item.id === CUT_ID ? { ...item, active: true, status: 'recording' as const } : item,
+    );
+    expect(buildStoreUsage(toListing(withRecordingCut)).nextToRemove?.id).toBe(BEFORE_ID);
   });
 
-  it('warns when kept sessions fill the store or the recorder reports a notice', () => {
+  it('reports a full-store alert when kept or recording sessions occupy every slot or hit the byte limit', () => {
     const kept = items.map((item) => ({ ...item, kept: true }));
-    const full = {
+    const fullCount = {
       ...toListing(kept),
       limits: { maxStoredSessions: 4, maxStoreBytes: 1e9, maxSessionBytes: 1e6 },
     };
-    expect(buildStoreUsage(full).warning).toMatch(/Every slot holds a kept session/);
-    const notice = {
+    const countUsage = buildStoreUsage(fullCount);
+    expect(countUsage.isFull).toBe(true);
+    expect(countUsage.nextToRemove).toBeNull();
+    expect(countUsage.protectedSummary).toBe('4 sessions kept');
+    expect(countUsage.storeFullNotice).toMatchObject({
+      isProblem: true,
+      title: 'New sessions cannot be saved',
+    });
+
+    const fullBytes = {
+      ...toListing(kept),
+      totalBytes: 1024,
+      limits: { maxStoredSessions: 30, maxStoreBytes: 1024, maxSessionBytes: 512 },
+    };
+    expect(buildStoreUsage(fullBytes).storeFullNotice?.isProblem).toBe(true);
+
+    const recorderNotice = {
       ...toListing(items),
       recorder: {
         enabled: true,
@@ -88,55 +139,40 @@ describe('Store usage', () => {
         notice: { code: 'store_full', message: 'Recording stopped: the store is full.', at: 1 },
       },
     };
-    expect(buildStoreUsage(notice).warning).toBe('Recording stopped: the store is full.');
-  });
-});
-
-describe('Selected session panel models', () => {
-  const analysis = analyzeRecordedSession(buildAfterSession());
-
-  it('builds tiles from the header and R2 metadata without inventing values', () => {
-    const tiles = buildSessionTiles(after, analysis);
-    expect(tiles.map((t) => [t.title, t.value])).toEqual([
-      ['App build', '2.4.0 (debug)'],
-      ['Device', 'Pixel 8'],
-      ['Network', 'Wi-Fi'],
-      ['Recorded', analysis.metadata.durationLabel],
-    ]);
-    expect(tiles[3]!.subtitle).toBe(`${analysis.tiles.typicalTimeToReady.totalVisitCount} visits recorded`);
-    expect(buildSessionTiles(after, null)[2]!.value).toBeNull();
-  });
-
-  it('keeps the three slowest screens in R2 order with R2 statuses', () => {
-    const top = buildTopSlowest(analysis);
-    const expected = analysis.screens.filter((s) => s.medianTimeToReadyMs !== null).slice(0, 3);
-    expect(top.items.map((i) => i.label)).toEqual(expected.map((s) => s.label));
-    expect(top.items.map((i) => i.status)).toEqual(expected.map((s) => s.status));
-  });
-
-  it('lists header and file facts for Show details', () => {
-    const rows = buildSessionMetadataRows(after, toDetailResponse(buildAfterSession()));
-    const map = Object.fromEntries(rows.map((r) => [r.label, r.value]));
-    expect(map['Session ID']).toBe(AFTER_ID);
-    expect(map['Kept']).toBe('Yes');
-    expect(map['Device model']).toBe('Pixel 8');
-    expect(map['Emulator or physical']).toBe('Emulator');
-    expect(map['Recorded with']).toBe('Storage read on · Network bodies on');
-    expect(map['Truncated data']).toBe('None');
-    expect(buildSessionMetadataRows(after, null).find((r) => r.key === 'truncated')!.value).toBe(
-      'Not available yet',
+    expect(buildStoreUsage(recorderNotice).storeFullNotice?.text).toBe(
+      'Recording stopped: the store is full.',
     );
+  });
+
+  it('never picks an imported copy as the default Compare target when a real comparable session exists', () => {
+    const importedClone = toListItem(
+      {
+        ...buildBeforeSession(),
+        header: {
+          ...buildBeforeSession().header,
+          id: IMPORTED_ID,
+          startedAt: after.startedAt - 60_000,
+          endedAt: after.startedAt - 30_000,
+          importedAt: after.startedAt + 1_000,
+        },
+      },
+      { imported: true, importedAt: after.startedAt + 1_000 },
+    );
+    const picked = defaultCompareTarget(after, [
+      after,
+      importedClone,
+      ...items.filter((i) => i.id !== AFTER_ID),
+    ]);
+    expect(picked?.id).toBe(BEFORE_ID);
+    expect(analyzeRecordedSession(buildAfterSession()).sessionId).toBe(AFTER_ID);
   });
 });
 
 describe('Formatting and validation', () => {
-  it('formats durations like R2 metadata', () => {
+  it('formats durations cleanly and mirrors the server title rule', () => {
     expect(formatSessionDuration(720_000)).toBe('12.0 min');
     expect(formatSessionDuration(48_000)).toBe('48.0 s');
     expect(formatSessionDuration(null)).toBe('Not available yet');
-  });
-
-  it('mirrors the server title rule', () => {
     expect(validateSessionTitle('  Checkout run  ')).toEqual({ ok: true, title: 'Checkout run' });
     expect(validateSessionTitle('   ')).toEqual({ ok: false, error: 'Enter a name for the session.' });
     expect(validateSessionTitle('a\nb')).toEqual({ ok: false, error: 'Use a single line for the name.' });
@@ -181,7 +217,6 @@ describe('Deleting the compared after session (fix round 2, finding 1)', () => {
       before: null,
       after: null,
     });
-    // Without a stored after, Compare falls back to the selected session the same way.
     const implicit = { menu: 'compare', session: AFTER_ID, before: BEFORE_ID, after: null };
     expect(routeAfterDelete(implicit, AFTER_ID, BEFORE_ID)).toMatchObject({
       session: BEFORE_ID,

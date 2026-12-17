@@ -89,6 +89,11 @@ start` and `Displayed` written as one row where the Profiler's own association p
     visibility across all pages, `SessionPicker`, `RecordingStatus`, `SessionInfo` dialog, `ExportMenu`, `VerdictLabel`
     with `Not comparable`, `StatusLabel`, `EvidenceLabel`, `Notice`, state views, and sortable table headers), isolated to
     the `/reports` entry without altering the Profiler bundle while keeping unredesigned pages working inside `.r-view`.
+  - **Sessions redesign and imported marker (R16, `#174`)**: moves Sessions onto the Console design (sessions table
+    beside a sticky detail panel with top screens, `Compare with`, `Keep` switch, `Export`, collapsible `Everything
+recorded about it`, and isolated `Delete this session…` confirmation dialog; storage capacity and next-to-remove
+    session plus header `Recorder off` placement and `Import a session`) and adds an optional `importedAt` header marker
+    that preserves compatibility with older recordings, exports, and builds.
 - Default-on method probe scopes, boundary tracing, build-configured thresholds, and session-end hot-package report
   (`#84`, ADR 0005): turns the Gradle plugin's `ProbeClassVisitorFactory` pass on by default in `extended` scope
   (skipping base runtime packages plus `androidx.`, `com.google.android.material.`, `com.google.protobuf.`, and
