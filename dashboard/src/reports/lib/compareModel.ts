@@ -93,6 +93,7 @@ export function defaultAfterFor(
     .filter(
       (item) =>
         item.id !== before.id &&
+        item.status === 'complete' &&
         !isImportedCopy(item) &&
         (item.startedAt > before.startedAt || (item.startedAt === before.startedAt && item.id > before.id)),
     )
@@ -698,7 +699,7 @@ export function buildMissingRecovery(
   }
 
   for (const candidateAfter of sessions) {
-    if (isImportedCopy(candidateAfter)) continue;
+    if (candidateAfter.status !== 'complete' || isImportedCopy(candidateAfter)) continue;
     const candidateBefore = defaultBeforeFor(candidateAfter, sessions);
     if (candidateBefore) {
       return {

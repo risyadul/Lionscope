@@ -15,6 +15,7 @@ import {
   buildSameSetupSummary,
   buildTechnicalRows,
   compareBarScaleMs,
+  defaultAfterFor,
   defaultBeforeFor,
   describeCompareOption,
   findNearestMissingVisits,
@@ -285,6 +286,58 @@ describe('Imported copy exclusion and before/after pair resolution', () => {
       beforeId: BEFORE_ID,
       afterId: AFTER_ID,
     });
+  });
+
+  it('excludes recording and interrupted sessions from defaultAfterFor, missing-After recovery, and fallback pick', () => {
+    const afterBase = buildAfterSession();
+    const recordingNewer = toListItem({
+      ...afterBase,
+      header: {
+        ...afterBase.header,
+        id: 'ses_recording_newer',
+        title: 'Still recording',
+        startedAt: afterBase.header.startedAt + 20_000,
+        endedAt: null,
+        status: 'recording',
+      },
+    });
+    const interruptedNewer = toListItem({
+      ...afterBase,
+      header: {
+        ...afterBase.header,
+        id: 'ses_interrupted_newer',
+        title: 'Interrupted run',
+        startedAt: afterBase.header.startedAt + 15_000,
+        endedAt: afterBase.header.startedAt + 25_000,
+        status: 'interrupted',
+      },
+    });
+
+    const withIncompleteOnly = [recordingNewer, interruptedNewer, byId(BEFORE_ID), byId(CUT_ID)];
+    expect(defaultAfterFor(byId(BEFORE_ID), withIncompleteOnly)).toBeNull();
+    expect(resolveComparePair({ before: BEFORE_ID, after: null, session: null }, withIncompleteOnly)).toEqual(
+      {
+        status: 'pick_after',
+        before: byId(BEFORE_ID),
+      },
+    );
+
+    const withCompleteToo = [recordingNewer, interruptedNewer, ...items];
+    expect(defaultAfterFor(byId(BEFORE_ID), withCompleteToo)?.id).toBe(AFTER_ID);
+
+    const missingAfter = resolveComparePair(
+      { before: BEFORE_ID, after: 'ses_gone', session: 'ses_gone' },
+      withIncompleteOnly,
+    );
+    if (missingAfter.status !== 'missing') throw new Error('expected missing');
+    expect(resolveMissingPairSelection('before', BEFORE_ID, missingAfter, withIncompleteOnly)).toEqual({
+      beforeId: BEFORE_ID,
+      afterId: null,
+    });
+
+    expect(
+      buildMissingRecovery(missingAfter, [recordingNewer, interruptedNewer, byId(BEFORE_ID)]),
+    ).toBeNull();
   });
 
   it('labels picker option comparability cleanly without repeating comparable', () => {
