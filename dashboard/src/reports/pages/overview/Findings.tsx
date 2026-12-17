@@ -7,7 +7,7 @@ import {
 } from '@lionscope/protocol/reports';
 import { EvidenceLabel, StatusIcon } from '../../console/index.ts';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '../../primitives/index.ts';
-import { groupFindingsByEvidence, selectStartupSteps } from './overviewViewModel.ts';
+import { formatFindingsLegend, groupFindingsByEvidence, selectStartupSteps } from './overviewViewModel.ts';
 
 function StartupStepsPopover({
   startups,
@@ -18,9 +18,7 @@ function StartupStepsPopover({
   analysis: SessionReportAnalysis;
   launchType: 'cold' | 'warm' | 'hot' | null;
 }) {
-  const steps = selectStartupSteps(startups, analysis, launchType);
-  const typeSummary = launchType ? analysis.startups.byType[launchType] : analysis.startups.primary;
-  const ttidMs = typeSummary?.medianTtidMs ?? null;
+  const selection = selectStartupSteps(startups, analysis, launchType);
 
   return (
     <Popover>
@@ -29,27 +27,29 @@ function StartupStepsPopover({
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 p-3">
         <PopoverTitle className="font-semibold text-ink-strong">App start, step by step</PopoverTitle>
-        {steps.length > 0 ? (
+        {selection.caption && <p className="mb-2 text-xs text-ink-muted">{selection.caption}</p>}
+        {selection.steps.length > 0 ? (
           <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5 text-sm">
-            {steps.map((step) => (
+            {selection.steps.map((step) => (
               <div key={step.name} className="contents">
                 <dt className="text-ink-muted">{step.name}</dt>
                 <dd className="text-right font-mono text-ink-strong">{formatMsPlain(step.durationMs)}</dd>
               </div>
             ))}
-            {ttidMs !== null && (
+            {selection.totalMs !== null && (
               <div className="contents font-semibold text-ink-strong">
                 <dt>First screen visible</dt>
-                <dd className="text-right font-mono">{formatMsPlain(ttidMs)}</dd>
+                <dd className="text-right font-mono">{formatMsPlain(selection.totalMs)}</dd>
               </div>
             )}
           </dl>
         ) : (
           <div className="space-y-1.5 text-sm">
-            <p className="text-ink-muted">Detailed startup phases were not recorded for this launch.</p>
-            {ttidMs !== null && (
+            <p className="text-ink-muted">Detailed startup phases were not recorded for these launches.</p>
+            {selection.totalMs !== null && (
               <p className="font-semibold text-ink-strong">
-                First screen visible: <span className="font-mono">{formatMsPlain(ttidMs)}</span>
+                {selection.launchCount > 1 ? 'First screen visible (median):' : 'First screen visible:'}{' '}
+                <span className="font-mono">{formatMsPlain(selection.totalMs)}</span>
               </p>
             )}
           </div>
@@ -148,8 +148,9 @@ export interface FindingsProps {
 export function Findings({ analysis, startups, buildScreenHref, onOpenScreen }: FindingsProps) {
   if (analysis.findings.length === 0) return null;
 
-  const { measured, suspected, hasLateFrameCost } = groupFindingsByEvidence(analysis.findings);
+  const { measured, suspected } = groupFindingsByEvidence(analysis.findings);
   const screenLabelByKey = new Map(analysis.screens.map((screen) => [screen.screenKey, screen.label]));
+  const legendText = formatFindingsLegend(analysis.findings);
 
   return (
     <section aria-labelledby="findings-heading">
@@ -157,11 +158,7 @@ export function Findings({ analysis, startups, buildScreenHref, onOpenScreen }: 
         <h2 id="findings-heading" className="text-base font-semibold text-ink-strong">
           What to look at first
         </h2>
-        <p className="text-xs text-ink-muted">
-          {hasLateFrameCost
-            ? 'Extra wait: time past 1.0 s across all visits; late-frame values are estimated costs'
-            : 'Extra wait: time past the limit for OK, all visits added up'}
-        </p>
+        <p className="text-xs text-ink-muted">{legendText}</p>
       </div>
 
       {measured.length > 0 && (

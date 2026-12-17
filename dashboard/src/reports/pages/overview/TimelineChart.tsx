@@ -575,6 +575,8 @@ export function TimelineChart({
                   (bbox.left + bbox.width) / px,
                   range.isSubset,
                   slowestMatch?.visit.visitId ?? null,
+                  bbox.top / px,
+                  (bbox.top + bbox.height) / px,
                 );
                 for (const label of labels) {
                   const lx = label.x * px + (label.isSlowest ? (label.anchor === 'start' ? 4 : -4) * px : 0);

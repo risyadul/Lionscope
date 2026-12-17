@@ -19,6 +19,7 @@ export interface BreakdownSegment {
 
 export interface BreakdownModel {
   readonly averageMs: number;
+  readonly isAverageEstimated: boolean;
   readonly scaleMs: number;
   readonly overlapMs: number;
   readonly layout: 'stacked' | 'overlapping';
@@ -92,6 +93,7 @@ export function buildBreakdown(screen: ScreenAnalysis): BreakdownModel | null {
     const scaleMs = Math.max(screen.meanTimeToReadyMs, ...segments.map((segment) => segment.durationMs));
     return {
       averageMs: screen.meanTimeToReadyMs,
+      isAverageEstimated: screen.timeToReadyEvidence !== 'MEASURED',
       scaleMs,
       overlapMs,
       layout: 'overlapping',
@@ -129,6 +131,7 @@ export function buildBreakdown(screen: ScreenAnalysis): BreakdownModel | null {
 
   return {
     averageMs: screen.meanTimeToReadyMs,
+    isAverageEstimated: screen.timeToReadyEvidence !== 'MEASURED',
     scaleMs: Math.max(screen.meanTimeToReadyMs, cursorMs),
     overlapMs: 0,
     layout: 'stacked',
@@ -168,5 +171,8 @@ export function explainAverage(screen: ScreenAnalysis, model: BreakdownModel): s
 export function formatOverlapCaption(screen: ScreenAnalysis, model: BreakdownModel): string | null {
   if (model.overlapMs <= 0) return null;
   const visitWord = screen.readyVisitCount < screen.visitCount ? 'timed visit' : 'visit';
-  return `Steps overlapped by ${formatMsPlain(model.overlapMs)} on an average ${visitWord}, so each step is shown from 0 s rather than end to end.`;
+  const overlapEstimated =
+    model.isAverageEstimated ||
+    model.segments.some((segment) => segment.kind !== 'unexplained' && segment.isEstimated);
+  return `Steps overlapped by ${formatMsPlain(model.overlapMs, { estimated: overlapEstimated })} on an average ${visitWord}, so each step is shown from 0 s rather than end to end.`;
 }

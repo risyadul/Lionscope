@@ -2,12 +2,14 @@ import { DEFAULT_SDK_OPTIONS } from '@lionscope/protocol';
 import {
   RECORDED_SESSION_SCHEMA_VERSION,
   analyzeRecordedSession,
+  compareRecordedSessions,
   type RecordedSessionHeader,
   type RecordedSessionV1,
 } from '@lionscope/protocol/reports';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
+import { OverviewPage } from '../src/reports/components/OverviewPage.tsx';
 import type {
   ReportsSessionDetailResponse,
   ReportsSessionListItem,
@@ -351,6 +353,11 @@ describe('Redesigned Reports Overview view', () => {
     const findingsSection = screen
       .getByRole('heading', { name: 'What to look at first' })
       .closest('section')!;
+    expect(
+      within(findingsSection).getByText(
+        'Extra wait: time past 1.0 s across visits, or past the app-start limit across launches; late-frame values are estimated costs',
+      ),
+    ).toBeTruthy();
     const measuredHeading = within(findingsSection).getByRole('heading', { name: 'Measured' });
     const suspectedHeading = within(findingsSection).getByRole('heading', { name: 'Suspected — not proven' });
     const measuredList = measuredHeading.closest('div')!;
@@ -421,9 +428,225 @@ describe('Redesigned Reports Overview view', () => {
 
     const fig = container.querySelector('[data-layout="overlapping"]');
     expect(fig).not.toBeNull();
+    expect(fig!.getAttribute('aria-label')).toContain('0.30 s step overlap');
     const rects = Array.from(fig!.querySelectorAll('ol svg rect'));
     expect(rects).toHaveLength(2);
     expect(rects.every((rect) => rect.getAttribute('x') === '0')).toBe(true);
+
+    const estSession: RecordedSessionV1 = {
+      ...session,
+      visits: [
+        {
+          ...session.visits[0]!,
+          timeToReadyConfidence: 'approximate',
+        },
+      ],
+    };
+    const estScreen = analyzeRecordedSession(estSession).screens[0]!;
+    const estModel = buildBreakdown(estScreen)!;
+    const estRender = render(<BreakdownBar model={estModel} screenLabel="Cart" />);
+    const estFig = estRender.container.querySelector('[data-layout="overlapping"]')!;
+    expect(estFig.getAttribute('aria-label')).toContain('Average Cart visit, ~1.20 s; ~0.30 s step overlap');
+  });
+
+  it('shows median-launch steps in See steps and uses startup-specific legend for app-start-only findings', async () => {
+    const header = makeHeader({ id: 'ses_multi_startup' });
+    const session: RecordedSessionV1 = {
+      header,
+      visits: [],
+      startups: [
+        {
+          type: 'startup',
+          atMs: 0,
+          launchType: 'cold',
+          ttidMs: 5_200,
+          ttfdMs: null,
+          source: 'sdk',
+          phases: [
+            { kind: 'process_init', startMs: 0, durationMs: 400 },
+            { kind: 'providers_and_app', startMs: 400, durationMs: 1_200 },
+          ],
+        },
+        {
+          type: 'startup',
+          atMs: 60_000,
+          launchType: 'cold',
+          ttidMs: 5_400,
+          ttfdMs: null,
+          source: 'sdk',
+          phases: [
+            { kind: 'process_init', startMs: 0, durationMs: 500 },
+            { kind: 'providers_and_app', startMs: 500, durationMs: 1_440 },
+          ],
+        },
+        {
+          type: 'startup',
+          atMs: 120_000,
+          launchType: 'cold',
+          ttidMs: 9_000,
+          ttfdMs: null,
+          source: 'sdk',
+          phases: [
+            { kind: 'process_init', startMs: 0, durationMs: 700 },
+            { kind: 'providers_and_app', startMs: 700, durationMs: 6_100 },
+          ],
+        },
+      ],
+      buckets: [],
+      details: [],
+      crashes: [],
+      anrs: [],
+      truncations: [],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      stubReportsApi([makeListItem(header)], new Map([[header.id, toDetailResponse(session)]])),
+    );
+
+    window.history.replaceState(null, '', '/reports?menu=overview');
+    render(<ReportsApp />);
+
+    const findingsSection = (await screen.findByRole('heading', { name: 'What to look at first' })).closest(
+      'section',
+    )!;
+    expect(
+      within(findingsSection).getByText('Extra wait: time past the app-start limit across launches'),
+    ).toBeTruthy();
+    expect(within(findingsSection).queryByText(/1\.0 s/)).toBeNull();
+
+    fireEvent.click(within(findingsSection).getByRole('button', { name: 'See steps' }));
+    const popover = (await screen.findByText('App start, step by step')).closest(
+      '[data-slot="popover-content"]',
+    )!;
+    expect(
+      within(popover as HTMLElement).getByText('Launch #2 of 3 (at 1:00), matching the median'),
+    ).toBeTruthy();
+    expect(within(popover as HTMLElement).getByText('1.44 s')).toBeTruthy();
+    expect(within(popover as HTMLElement).getByText('5.40 s')).toBeTruthy();
+    expect(within(popover as HTMLElement).queryByText('6.10 s')).toBeNull();
+    expect(within(popover as HTMLElement).queryByText('9.00 s')).toBeNull();
+  });
+
+  it('omits comparison link when the previous session is not comparable', async () => {
+    const screenKey = 'activity:com.example.fieldnotes.CheckoutActivity:Checkout';
+    const prevHeader = makeHeader({
+      id: 'ses_incomp_prev',
+      title: 'API 34 run',
+      startedAt: 1_765_690_000_000,
+      endedAt: 1_765_690_420_000,
+      app: {
+        packageName: 'com.example.fieldnotes',
+        versionName: '3.1.0',
+        versionCode: 310,
+        debuggable: true,
+        sdkVersion: '0.14.0',
+        sdkOptions: { ...DEFAULT_SDK_OPTIONS },
+      },
+      device: {
+        model: 'Pixel 8',
+        apiLevel: 34,
+        emulator: true,
+        renderer: 'host',
+        refreshRateHz: 60,
+        cores: 8,
+      },
+    });
+    const currHeader = makeHeader({
+      id: 'ses_incomp_curr',
+      title: 'API 35 run',
+      startedAt: 1_765_700_000_000,
+      endedAt: 1_765_700_420_000,
+      device: {
+        model: 'Pixel 8',
+        apiLevel: 35,
+        emulator: true,
+        renderer: 'host',
+        refreshRateHz: 60,
+        cores: 8,
+      },
+    });
+    const makeRun = (header: RecordedSessionHeader, readyMs: number): RecordedSessionV1 => ({
+      header,
+      visits: [1, 2, 3].map((i) => ({
+        type: 'visit',
+        visitId: i,
+        screenKey,
+        label: 'Checkout',
+        enterMs: i * 15_000,
+        exitMs: i * 15_000 + readyMs,
+        timeToReadyMs: readyMs,
+        timeToReadyConfidence: 'measured',
+        durationMs: readyMs,
+        ongoing: false,
+        frames: { total: 60, late: 1, frozen: 0 },
+        stalls: { count: 0, blockedMs: 0 },
+        breakdown: {},
+      })),
+      startups: [],
+      buckets: [],
+      details: [],
+      crashes: [],
+      anrs: [],
+      truncations: [],
+    });
+
+    const prevSession = makeRun(prevHeader, 1_100);
+    const currSession = makeRun(currHeader, 1_900);
+
+    vi.stubGlobal(
+      'fetch',
+      stubReportsApi(
+        [makeListItem(currHeader), makeListItem(prevHeader)],
+        new Map([
+          [currHeader.id, toDetailResponse(currSession)],
+          [prevHeader.id, toDetailResponse(prevSession)],
+        ]),
+      ),
+    );
+
+    window.history.replaceState(null, '', '/reports?menu=overview');
+    render(<ReportsApp />);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Checkout is slow on every visit' }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /than|since|compare/i })).toBeNull();
+
+    cleanup();
+
+    // Also pin direct OverviewPage behaviour when findPreviousComparable returned a session whose detailed comparison is incomparable.
+    const comparison = compareRecordedSessions(prevSession, currSession);
+    expect(comparison.comparability.comparable).toBe(false);
+    render(
+      <OverviewPage
+        route={{ menu: 'overview', session: currHeader.id, screen: null, before: null, after: null }}
+        resolvedTheme="light"
+        sessionsState={{
+          status: 'ready',
+          data: {
+            sessions: [makeListItem(currHeader), makeListItem(prevHeader)],
+            totalBytes: 440_000,
+            limits: { maxStoredSessions: 30, maxStoreBytes: 268_435_456, maxSessionBytes: 8_388_608 },
+          },
+          error: null,
+        }}
+        activeSession={makeListItem(currHeader)}
+        detailState={{
+          status: 'ready',
+          sessionId: currHeader.id,
+          data: toDetailResponse(currSession),
+          error: null,
+        }}
+        previousComparable={makeListItem(prevHeader)}
+        comparison={comparison}
+        onRetryDetail={() => {}}
+        onRefresh={() => {}}
+        onOpenScreen={() => {}}
+        onOpenCompare={() => {}}
+      />,
+    );
+    expect(screen.queryByRole('link', { name: /than|since|compare/i })).toBeNull();
   });
 
   it('pages Visits table in batches of 200 for a 10,000-visit session and expands on demand', async () => {

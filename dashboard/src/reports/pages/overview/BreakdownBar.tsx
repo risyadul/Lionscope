@@ -42,8 +42,14 @@ export function BreakdownBar({ model, screenLabel }: BreakdownBarProps) {
         `${segment.label} ${formatMsPlain(segment.durationMs, { estimated: segment.isEstimated })}`,
     )
     .join(', ');
-  const overlapNote = model.overlapMs > 0 ? `; ${formatMsPlain(model.overlapMs)} step overlap` : '';
-  const visitPhrase = `${formatMsPlain(model.averageMs)}${overlapNote}`;
+  const overlapEstimated =
+    model.isAverageEstimated ||
+    model.segments.some((segment) => segment.kind !== 'unexplained' && segment.isEstimated);
+  const overlapNote =
+    model.overlapMs > 0
+      ? `; ${formatMsPlain(model.overlapMs, { estimated: overlapEstimated })} step overlap`
+      : '';
+  const visitPhrase = `${formatMsPlain(model.averageMs, { estimated: model.isAverageEstimated })}${overlapNote}`;
 
   if (model.layout === 'overlapping') {
     return (

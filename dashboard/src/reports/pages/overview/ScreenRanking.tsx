@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import {
   NOT_AVAILABLE_YET,
   TIME_TO_READY_OK_MAX_MS,
@@ -8,6 +9,21 @@ import {
   type ScreenAnalysis,
 } from '@lionscope/protocol/reports';
 import { NoValue, StatusGlyph, StatusLabel } from '../../console/index.ts';
+
+const MIN_THRESHOLD_LABEL_GAP_PX = 34;
+
+/** Picks scale labels so `"1.0 s"` and `"1.5 s"` never collide inside the ranking bar track. */
+export function pickRankingThresholdMarks(scaleMs: number, trackWidthPx: number | null): readonly number[] {
+  const spanFraction = (TIME_TO_READY_SLOW_THRESHOLD_MS - TIME_TO_READY_OK_MAX_MS) / scaleMs;
+  if (trackWidthPx !== null && trackWidthPx > 0) {
+    return spanFraction * trackWidthPx >= MIN_THRESHOLD_LABEL_GAP_PX
+      ? [TIME_TO_READY_OK_MAX_MS, TIME_TO_READY_SLOW_THRESHOLD_MS]
+      : [TIME_TO_READY_SLOW_THRESHOLD_MS];
+  }
+  return spanFraction * 100 >= 14
+    ? [TIME_TO_READY_OK_MAX_MS, TIME_TO_READY_SLOW_THRESHOLD_MS]
+    : [TIME_TO_READY_SLOW_THRESHOLD_MS];
+}
 
 const BAR_FILL: Readonly<Record<ReportStatus, string>> = {
   slow: 'var(--slow)',
@@ -51,15 +67,28 @@ export interface ScreenRankingProps {
 
 /** Screens ranked slowest first: typical-visit bar plus whisker out to the slowest visit. */
 export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: ScreenRankingProps) {
+  const scaleSvgRef = useRef<SVGSVGElement>(null);
+  const [trackWidthPx, setTrackWidthPx] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const svg = scaleSvgRef.current;
+    if (!svg || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const next = Math.round(svg.getBoundingClientRect().width || svg.clientWidth);
+      if (next > 0) setTrackWidthPx((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, [screens.length]);
+
   const maxSlowest = screens.reduce(
     (max, item) => Math.max(max, item.slowestTimeToReadyMs ?? item.medianTimeToReadyMs ?? 0),
     0,
   );
   const scaleMs = Math.max(TIME_TO_READY_SLOW_THRESHOLD_MS, maxSlowest) * 1.03;
-  const thresholdMarks =
-    ((TIME_TO_READY_SLOW_THRESHOLD_MS - TIME_TO_READY_OK_MAX_MS) / scaleMs) * 100 >= 14
-      ? [TIME_TO_READY_OK_MAX_MS, TIME_TO_READY_SLOW_THRESHOLD_MS]
-      : [TIME_TO_READY_SLOW_THRESHOLD_MS];
+  const thresholdMarks = pickRankingThresholdMarks(scaleMs, trackWidthPx);
 
   return (
     <section aria-labelledby="ranking-heading" className="min-w-0 pt-3">
@@ -77,7 +106,7 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
             className="mt-2 grid grid-cols-[104px_minmax(0,1fr)_62px] gap-3 text-xs text-ink-muted sm:grid-cols-[112px_minmax(0,1fr)_62px]"
             aria-hidden="true"
           >
-            <svg width="100%" height="16" className="col-start-2 block overflow-visible">
+            <svg ref={scaleSvgRef} width="100%" height="16" className="col-start-2 block overflow-visible">
               {thresholdMarks.map((ms) => (
                 <text
                   key={ms}

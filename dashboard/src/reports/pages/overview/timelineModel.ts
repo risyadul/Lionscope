@@ -355,6 +355,8 @@ export function placeSlowVisitLabels(
   plotRight: number,
   isZoomed: boolean,
   slowestVisitId: number | null,
+  plotTop = 10,
+  plotBottom = 212,
 ): TimelinePointLabel[] {
   const candidates: ProjectedVisit[] = [];
   for (const point of points) {
@@ -391,16 +393,17 @@ export function placeSlowVisitLabels(
     const text = `${visit.label} ${formatReadyTimePlain(visit.timeToReadyMs, visit.evidence === 'SUSPECTED')}`;
     const width = text.length * LABEL_CHAR_PX;
     const gap = isSlowest ? LABEL_GAP_PX + 4 : LABEL_GAP_PX;
-    const options = [
-      { anchor: 'start' as const, left: x + gap },
-      { anchor: 'end' as const, left: x - gap - width },
+    const horizontalOptions = [
+      { anchor: 'start' as const, left: x + gap, labelY: y },
+      { anchor: 'end' as const, left: x - gap - width, labelY: y },
     ];
-    for (const { anchor, left } of options) {
+    let placed = false;
+    for (const { anchor, left, labelY } of horizontalOptions) {
       const box: Box = {
         left,
         right: left + width,
-        top: y - LABEL_HEIGHT_PX / 2,
-        bottom: y + LABEL_HEIGHT_PX / 2,
+        top: labelY - LABEL_HEIGHT_PX / 2,
+        bottom: labelY + LABEL_HEIGHT_PX / 2,
       };
       if (box.left < plotLeft || box.right > plotRight || taken.some((other) => boxesOverlap(other, box))) {
         continue;
@@ -409,12 +412,45 @@ export function placeSlowVisitLabels(
         visitId: visit.visitId,
         text,
         x: anchor === 'start' ? left : left + width,
-        y,
+        y: labelY,
         anchor,
         isSlowest,
       });
       taken.push(box);
+      placed = true;
       break;
+    }
+
+    if (!placed && isSlowest) {
+      const verticalOffset = LABEL_HEIGHT_PX + 2;
+      const centeredLeft = Math.max(plotLeft + 2, Math.min(x - width / 2, plotRight - width - 6));
+      for (const labelY of [y - verticalOffset, y + verticalOffset]) {
+        const box: Box = {
+          left: centeredLeft,
+          right: centeredLeft + width,
+          top: labelY - LABEL_HEIGHT_PX / 2,
+          bottom: labelY + LABEL_HEIGHT_PX / 2,
+        };
+        if (
+          box.top < plotTop + 2 ||
+          box.bottom > plotBottom - 2 ||
+          box.left < plotLeft ||
+          box.right > plotRight - 4 ||
+          taken.some((other) => boxesOverlap(other, box))
+        ) {
+          continue;
+        }
+        labels.push({
+          visitId: visit.visitId,
+          text,
+          x: centeredLeft - 4,
+          y: labelY,
+          anchor: 'start',
+          isSlowest,
+        });
+        taken.push(box);
+        break;
+      }
     }
   }
 

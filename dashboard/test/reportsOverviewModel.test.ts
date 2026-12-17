@@ -32,10 +32,12 @@ import {
 import {
   buildOtherScreenCounts,
   buildSlowestChangeLink,
+  formatFindingsLegend,
   formatVisitCountPhrase,
   groupFindingsByEvidence,
   selectStartupSteps,
 } from '../src/reports/pages/overview/overviewViewModel.ts';
+import { pickRankingThresholdMarks } from '../src/reports/pages/overview/ScreenRanking.tsx';
 import {
   buildNamedTimeRanges,
   computeLateFramesYMax,
@@ -1079,10 +1081,17 @@ describe('R13 Overview view models', () => {
     ]);
 
     // Single-source startup steps (ignores adb rows when sdk is present)
-    expect(selectStartupSteps(currSession.startups, currAnalysis, 'cold')).toEqual([
-      { name: 'Process init', durationMs: 420 },
-      { name: 'Providers + Application.onCreate', durationMs: 1_960 },
-    ]);
+    expect(selectStartupSteps(currSession.startups, currAnalysis, 'cold')).toEqual({
+      steps: [
+        { name: 'Process init', durationMs: 420 },
+        { name: 'Providers + Application.onCreate', durationMs: 1_960 },
+      ],
+      totalMs: 5_180,
+      launchIndex: 1,
+      launchCount: 1,
+      atMs: 0,
+      caption: null,
+    });
 
     // Findings separated into Measured and Suspected with typed impact
     const grouped = groupFindingsByEvidence(currAnalysis.findings);
@@ -1094,5 +1103,235 @@ describe('R13 Overview view models', () => {
 
     expect(formatVisitCountPhrase(2, 3)).toBe('2 timed visits');
     expect(formatVisitCountPhrase(3, 3)).toBe('3 visits');
+  });
+
+  it('selectStartupSteps pairs phases and total from the single launch closest to the median TTID', () => {
+    const launches: RecordedStartupRecord[] = [
+      {
+        type: 'startup',
+        atMs: 0,
+        launchType: 'cold',
+        ttidMs: 5_200,
+        ttfdMs: null,
+        source: 'sdk',
+        phases: [
+          { kind: 'process_init', startMs: 0, durationMs: 400 },
+          { kind: 'providers_and_app', startMs: 400, durationMs: 1_200 },
+        ],
+      },
+      {
+        type: 'startup',
+        atMs: 60_000,
+        launchType: 'cold',
+        ttidMs: 5_400,
+        ttfdMs: null,
+        source: 'sdk',
+        phases: [
+          { kind: 'process_init', startMs: 0, durationMs: 500 },
+          { kind: 'providers_and_app', startMs: 500, durationMs: 1_800 },
+        ],
+      },
+      {
+        type: 'startup',
+        atMs: 120_000,
+        launchType: 'cold',
+        ttidMs: 9_000,
+        ttfdMs: null,
+        source: 'sdk',
+        phases: [
+          { kind: 'process_init', startMs: 0, durationMs: 700 },
+          { kind: 'providers_and_app', startMs: 700, durationMs: 6_100 },
+        ],
+      },
+    ];
+    const analysis = analyzeRecordedSession(makeSession({ startups: launches }));
+    expect(analysis.startups.primary?.medianTtidMs).toBe(5_400);
+
+    const picked = selectStartupSteps(launches, analysis, 'cold');
+    expect(picked.launchIndex).toBe(2);
+    expect(picked.launchCount).toBe(3);
+    expect(picked.totalMs).toBe(5_400);
+    expect(picked.steps).toEqual([
+      { name: 'Process init', durationMs: 500 },
+      { name: 'Providers + Application.onCreate', durationMs: 1_800 },
+    ]);
+    expect(picked.caption).toBe('Launch #2 of 3 (at 1:00), matching the median');
+
+    // When the median launch itself has no recorded phases, both steps and totalMs come from Launch #1.
+    const partialPhases: RecordedStartupRecord[] = [
+      launches[0]!,
+      { ...launches[1]!, phases: [] },
+      launches[2]!,
+    ];
+    const pickedPartial = selectStartupSteps(partialPhases, analysis, 'cold');
+    expect(pickedPartial.launchIndex).toBe(1);
+    expect(pickedPartial.totalMs).toBe(5_200);
+    expect(pickedPartial.caption).toBe('Launch #1 of 3 (at 0:00), closest to median 5.40 s');
+  });
+
+  it('formatFindingsLegend describes startup, screen, and late-frame limits accurately', () => {
+    const startupOnly = analyzeRecordedSession(
+      makeSession({
+        startups: [
+          {
+            type: 'startup',
+            atMs: 0,
+            launchType: 'cold',
+            ttidMs: 5_400,
+            ttfdMs: null,
+            source: 'sdk',
+            phases: [],
+          },
+        ],
+      }),
+    );
+    const startupLegend = formatFindingsLegend(startupOnly.findings);
+    expect(startupLegend).toBe('Extra wait: time past the app-start limit across launches');
+    expect(startupLegend).not.toContain('1.0 s');
+    expect(startupLegend).not.toContain('visits');
+
+    const homeKey = 'activity:com.example.fieldnotes.HomeActivity:Home';
+    const combined = analyzeRecordedSession(
+      makeSession({
+        visits: [makeVisit(1, homeKey, 10_000, 1_900)],
+        startups: [
+          {
+            type: 'startup',
+            atMs: 0,
+            launchType: 'cold',
+            ttidMs: 5_400,
+            ttfdMs: null,
+            source: 'sdk',
+            phases: [],
+          },
+        ],
+        buckets: [
+          {
+            type: 'bucket',
+            atMs: 10_000,
+            frames: { total: 300, late: 28, frozen: 0 },
+            cpuPercent: { mean: 20, max: 40 },
+            memoryPssKbMax: 150_000,
+            stallCount: 0,
+            screen: homeKey,
+          },
+          {
+            type: 'bucket',
+            atMs: 70_000,
+            frames: { total: 300, late: 1, frozen: 0 },
+            cpuPercent: { mean: 10, max: 20 },
+            memoryPssKbMax: 140_000,
+            stallCount: 0,
+            screen: null,
+          },
+        ],
+      }),
+    );
+    expect(formatFindingsLegend(combined.findings)).toBe(
+      'Extra wait: time past 1.0 s across visits, or past the app-start limit across launches; late-frame values are estimated costs',
+    );
+  });
+
+  it('pickRankingThresholdMarks hides 1.0 s on narrow 320 px tracks and shows both on wider tracks', () => {
+    expect(pickRankingThresholdMarks(2_451, 106)).toEqual([1_500]);
+    expect(pickRankingThresholdMarks(2_451, 176)).toEqual([1_000, 1_500]);
+  });
+
+  it('buildSlowestChangeLink returns null whenever sessions are not comparable', () => {
+    const screenKey = 'activity:com.example.fieldnotes.CheckoutActivity:Checkout';
+    const prevHeader = makeHeader({
+      id: 'ses_prev_api34',
+      device: {
+        model: 'Pixel 8',
+        apiLevel: 34,
+        emulator: true,
+        renderer: 'host',
+        refreshRateHz: 60,
+        cores: 8,
+      },
+    });
+    const currHeader = makeHeader({
+      id: 'ses_curr_api35',
+      device: {
+        model: 'Pixel 8',
+        apiLevel: 35,
+        emulator: true,
+        renderer: 'host',
+        refreshRateHz: 60,
+        cores: 8,
+      },
+    });
+    const prevSession = makeSession({
+      header: prevHeader,
+      visits: [1, 2, 3].map((i) => makeVisit(i, screenKey, i * 10_000, 1_200)),
+    });
+    const currSession = makeSession({
+      header: currHeader,
+      visits: [1, 2, 3].map((i) => makeVisit(i, screenKey, i * 10_000, 1_900)),
+    });
+    const comparison = compareRecordedSessions(prevSession, currSession);
+    expect(comparison.comparability.comparable).toBe(false);
+
+    const currAnalysis = analyzeRecordedSession(currSession);
+    expect(
+      buildSlowestChangeLink(
+        currAnalysis.screens[0]!,
+        makeListItem(currHeader),
+        makeListItem(prevHeader),
+        comparison,
+      ),
+    ).toBeNull();
+
+    // Pin comparability guard even if a screen row itself contains a numeric delta/verdict.
+    const sameDeviceComp = compareRecordedSessions(
+      makeSession({ header: currHeader, visits: prevSession.visits }),
+      currSession,
+    );
+    expect(sameDeviceComp.comparability.comparable).toBe(true);
+    expect(
+      buildSlowestChangeLink(currAnalysis.screens[0]!, makeListItem(currHeader), makeListItem(prevHeader), {
+        ...sameDeviceComp,
+        comparability: comparison.comparability,
+      }),
+    ).toBeNull();
+  });
+
+  it('keeps ~ on estimated overlap captions and preserves slowest visit label on narrow widths', () => {
+    const cartKey = 'activity:com.example.fieldnotes.CartActivity:Cart';
+    const estScreen = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          makeVisit(1, cartKey, 10_000, 1_200, {
+            timeToReadyConfidence: 'approximate',
+            breakdown: {
+              api: { waitingMs: 900, parallelMs: 0, confidence: 'approximate' },
+              db: { waitingMs: 600, parallelMs: 0, confidence: 'approximate' },
+            },
+          }),
+        ],
+      }),
+    ).screens[0]!;
+    const model = buildBreakdown(estScreen)!;
+    expect(formatOverlapCaption(estScreen, model)).toContain('~0.30 s');
+
+    const slowestKey = 'activity:com.example.fieldnotes.InvoiceActivity:Invoice';
+    const otherKey = 'activity:com.example.fieldnotes.ReceiptActivity:Receipt';
+    const narrowAnalysis = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          makeVisit(1, slowestKey, 10_000, 2_240),
+          makeVisit(2, slowestKey, 30_000, 2_380),
+          makeVisit(3, otherKey, 42_000, 1_650),
+        ],
+      }),
+    );
+    const pts = narrowAnalysis.visitTimeline.map((visit) => ({
+      visit,
+      x: visit.visitId === 1 ? 105 : visit.visitId === 2 ? 195 : 220,
+      y: visit.visitId === 3 ? 110 : 52,
+      isMatch: true,
+    }));
+    const labels = placeSlowVisitLabels(pts, 48, 250, false, 2, 10, 212);
+    expect(labels.some((l) => l.visitId === 2 && l.text === 'Invoice 2.38 s')).toBe(true);
   });
 });
