@@ -8,6 +8,7 @@ import '@fontsource/ibm-plex-mono/latin-500.css';
 import '../styles/tokens.css';
 import './styles/tokens.css';
 import './styles/base.css';
+import './styles/tailwind.css';
 import { ReportsApp } from './ReportsApp.tsx';
 import { ReportsErrorBoundary } from './components/ReportsErrorBoundary.tsx';
 import { initReportsTheme } from './lib/theme.ts';

@@ -23,7 +23,7 @@ import {
   buildAllSessions,
   buildBeforeSession,
   buildPhoneSession,
-} from './reportsSessionsFixtures.ts';
+} from './reportsCompareFixtures.ts';
 import { toListItem } from './reportsSessionsHelpers.ts';
 
 const items = buildAllSessions().map((s) => toListItem(s));

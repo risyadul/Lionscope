@@ -52,6 +52,16 @@
   align-items: center;
 }
 
+.r-kit-input {
+  max-width: 20rem;
+}
+
+.r-kit-alert-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 @media (max-width: 480px) {
   .r-kit-page {
     padding: 12px 10px 36px;

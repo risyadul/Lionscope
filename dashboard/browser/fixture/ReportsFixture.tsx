@@ -1,9 +1,21 @@
 import { useEffect, useState } from 'react';
 import '../../src/reports/styles/tokens.css';
 import '../../src/reports/styles/base.css';
+import '../../src/reports/styles/tailwind.css';
 import './reportsFixture.css';
 import { ReportsApp } from '../../src/reports/ReportsApp.tsx';
+import { EvidenceLabel } from '../../src/reports/console/index.ts';
 import { initReportsTheme, useReportsTheme } from '../../src/reports/lib/theme.ts';
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+  Button,
+  Input,
+} from '../../src/reports/primitives/index.ts';
 import {
   BarGauge,
   DataTable,
@@ -213,6 +225,44 @@ function ReportsKitFixture() {
                   Tooltip trigger
                 </button>
               </ReportsTooltip>
+              <Input
+                aria-label="Filter screens (kit)"
+                placeholder="Search screens…"
+                className="r-kit-input"
+              />
+              <Button type="button" variant="default">
+                Primary action
+              </Button>
+              <Button type="button" variant="secondary">
+                Secondary action
+              </Button>
+              <Button type="button" size="sm">
+                Compact action
+              </Button>
+              <EvidenceLabel level="MEASURED" />
+              <AlertDialog>
+                <AlertDialogTrigger render={<Button type="button" variant="outline" />}>
+                  Open tall alert
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogTitle>Confirm removing older sessions</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Synthetic long confirmation text to verify viewport clamping and internal scroll on 320 px
+                    screens.
+                  </AlertDialogDescription>
+                  <div className="r-kit-alert-copy">
+                    {Array.from({ length: 12 }, (_, idx) => (
+                      <p key={idx}>
+                        Synthetic detail paragraph {idx + 1}: deleting this copy frees storage without
+                        touching active recordings.
+                      </p>
+                    ))}
+                  </div>
+                  <AlertDialogClose render={<Button type="button" variant="secondary" />}>
+                    Done reading
+                  </AlertDialogClose>
+                </AlertDialogContent>
+              </AlertDialog>
             </div>
           </Panel>
 

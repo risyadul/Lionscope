@@ -2,14 +2,14 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { compareRecordedSessions, formatMsPlain, formatSignedDeltaPlain } from '@lionscope/protocol/reports';
-import { AFTER_ID, BEFORE_ID, CUT_ID, PHONE_ID } from '../test/reportsSessionsFixtures.ts';
+import { AFTER_ID, BEFORE_ID, CUT_ID, PHONE_ID } from '../test/reportsCompareFixtures.ts';
 import {
   buildAfterSession,
   buildAllSessions,
   buildBeforeSession,
   buildComparableTrio,
   buildPhoneSession,
-} from '../test/reportsSessionsFixtures.ts';
+} from '../test/reportsCompareFixtures.ts';
 import {
   assertNoHorizontalOverflow,
   buildDashboardDist,
@@ -48,11 +48,9 @@ test('Compare renders the R2 comparison of a comparable pair at every width and 
   await page.evaluate(() => document.fonts.ready);
 
   await expect(page.getByRole('heading', { level: 1, name: 'Compare build 2.3.0 → 2.4.0' })).toBeVisible();
-  // A shared compare link selects its "after" session, so the header describes what is compared.
+  // A shared compare link selects its "after" session in the URL while Compare owns its own pickers.
   await expect(page).toHaveURL(new RegExp(`session=${AFTER_ID}`));
-  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toContainText(
-    'Lantern route check again',
-  );
+  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toHaveCount(0);
   await expect(page.getByText('Same recording conditions')).toBeVisible();
   await expect(page.getByText(comparable.verdict.headline)).toBeVisible();
   for (const notice of comparable.comparability.notices) {
@@ -174,7 +172,8 @@ test('the Compare menu picks up the session selected in Sessions as after', asyn
 /** Clicks the header Export and returns the session id inside the downloaded file. */
 async function exportedSessionId(page: Page): Promise<string> {
   const downloadPromise = page.waitForEvent('download');
-  await page.getByRole('button', { name: /^Export .* as a session file$/ }).click();
+  await page.getByRole('button', { name: 'Export' }).click();
+  await page.getByRole('menuitem', { name: 'Download this session' }).click();
   const download = await downloadPromise;
   const saved = path.join(makeTempDir('lionscope-compare-download-'), download.suggestedFilename());
   await download.saveAs(saved);
@@ -188,8 +187,8 @@ test('the header, Export and the pair follow one after session, also across relo
   await page.reload();
   await expect(page.getByText('Same recording conditions')).toBeVisible();
 
-  // A header pick on Compare becomes the after session; nothing points at an unrelated third session.
-  await page.getByRole('combobox', { name: 'Recorded session' }).click();
+  // Picking After session updates ?after= and ?session=; Compare omits the single-session SessionHeader.
+  await page.getByRole('combobox', { name: 'After session' }).click();
   await page.getByRole('option', { name: /Lantern on a field phone/ }).click();
   await expect(page).toHaveURL(new RegExp(`after=${PHONE_ID}`));
   await expect(page).toHaveURL(new RegExp(`session=${PHONE_ID}`));
@@ -198,13 +197,12 @@ test('the header, Export and the pair follow one after session, also across relo
     'Lantern on a field phone',
   );
   await expect(page.locator('.r-cmp-side').nth(1)).toContainText('Lantern on a field phone');
-  await expect(page.getByText('Field Phone 5 · physical · API 34')).toBeVisible();
-  expect(await exportedSessionId(page)).toBe(PHONE_ID);
 
   await page.reload();
   await expect(page.getByRole('combobox', { name: 'After session' })).toContainText(
     'Lantern on a field phone',
   );
+  await page.getByRole('button', { name: 'Overview' }).click();
   await expect(page.getByRole('combobox', { name: 'Recorded session' })).toContainText(
     'Lantern on a field phone',
   );
@@ -214,6 +212,7 @@ test('the header, Export and the pair follow one after session, also across relo
   await page.goto(url(shared!, `menu=compare&before=${BEFORE_ID}&after=${AFTER_ID}&session=${PHONE_ID}`));
   await expect(page).toHaveURL(new RegExp(`session=${AFTER_ID}`));
   await expect(page.locator('.r-cmp-side').nth(1)).toContainText('Lantern route check again');
+  await page.getByRole('button', { name: 'Overview' }).click();
   await expect(page.getByRole('combobox', { name: 'Recorded session' })).toContainText(
     'Lantern route check again',
   );

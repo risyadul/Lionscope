@@ -195,28 +195,22 @@ describe('Reports Screens view', () => {
     expect(screen.getByText(/1 async main-thread span does not block the thread/)).toBeTruthy();
   });
 
-  it('shows Whole session on Screens without losing the Overview time range', async () => {
+  it('renders compact SessionHeader on Screens without header time range and keeps URL session state', async () => {
     stubApi();
     window.history.replaceState(null, '', '/reports?menu=overview');
     render(<ReportsApp />);
-    fireEvent.click(await screen.findByRole('button', { name: /Time range: Whole session · 10 min/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Last 5 min/ }));
-    expect(screen.getByRole('button', { name: /Time range: Last 5 min/ })).toBeTruthy();
+    await screen.findByRole('combobox', { name: 'Recorded session' });
+    expect(screen.queryByRole('button', { name: /Time range:/ })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Screens' }));
     await screen.findByRole('region', { name: 'Screens and actions in this session' });
-    const locked = screen.getByRole('button', {
-      name: /Time range: Whole session · 10 min/,
-    }) as HTMLButtonElement;
-    expect(locked.disabled).toBe(true);
-    expect(locked.getAttribute('aria-label')).toContain('This view always covers the whole session.');
-    expect(locked.title).toBe('This view always covers the whole session.');
-    // The lock reason must not make the locked picker another button named like the Screens menu item.
-    expect(screen.getAllByRole('button', { name: /Screens/ })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /Time range:/ })).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Recorded session' })).toBeTruthy();
+    expect(new URLSearchParams(window.location.search).get('menu')).toBe('screens');
 
     fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
-    const restored = screen.getByRole('button', { name: /Time range: Last 5 min/ }) as HTMLButtonElement;
-    expect(restored.disabled).toBe(false);
+    await screen.findByRole('combobox', { name: 'Recorded session' });
+    expect(new URLSearchParams(window.location.search).get('menu')).toBe('overview');
   });
 
   it('says so when the server has no detail payload for the visit', async () => {

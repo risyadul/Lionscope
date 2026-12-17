@@ -21,6 +21,9 @@ export interface ReportsSessionListItem {
   durationMs: number | null;
   sizeBytes: number;
   active: boolean;
+  /** Optional import markers populated by R16 when a session was imported from a file. */
+  imported?: boolean;
+  importedAt?: number | null;
   header: RecordedSessionHeader;
 }
 

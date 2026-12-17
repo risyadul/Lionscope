@@ -177,7 +177,7 @@ describe('ReportsApp shell and R4 session loader', () => {
         sessions: [first, second],
         totalBytes: 400_000,
         limits: { maxStoredSessions: 30, maxStoreBytes: 256 * 1024 * 1024, maxSessionBytes: 8 * 1024 * 1024 },
-        recorder: { enabled: true, recording: false, activeSessionId: null },
+        recorder: { enabled: false, recording: false, activeSessionId: null },
       }),
     );
 
@@ -186,40 +186,64 @@ describe('ReportsApp shell and R4 session loader', () => {
     render(<ReportsApp />);
 
     await waitFor(() => {
-      expect(screen.getByText('2.1.0 (debug)')).toBeTruthy();
+      expect(screen.getByText(/com\.example\.shop · Pixel 8 · emulator · API 35/)).toBeTruthy();
     });
     expect(window.location.search).toBe('?menu=overview&session=ses_alpha_01');
     expect(replaceSpy).toHaveBeenCalledWith(null, '', '/reports?menu=overview&session=ses_alpha_01');
-    expect(screen.getByText('Pixel 8 · emulator · API 35')).toBeTruthy();
-    expect(screen.getByText('Wi-Fi')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Recorder off' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Session info' }));
+    expect(await screen.findByText('2.1.0 (debug)')).toBeTruthy();
+    expect(screen.getAllByText('Wi-Fi').length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Recorded session' }));
-    const secondOpt = screen.getByRole('option', { name: /Afternoon run/ });
+    const secondOpt = await screen.findByRole('option', { name: /Afternoon run/ });
     fireEvent.pointerDown(secondOpt);
     fireEvent.click(secondOpt);
 
     expect(window.location.search).toBe('?menu=overview&session=ses_beta_02');
-    expect(screen.getByText('3.0.1 (release)')).toBeTruthy();
-    expect(screen.getByText('Galaxy S24 · physical · API 34')).toBeTruthy();
+    expect(screen.getByText(/com\.example\.notes · Galaxy S24 · physical · API 34/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Session info' }));
+    expect(await screen.findByText('3.0.1 (release)')).toBeTruthy();
     expect(screen.getAllByText('Not available yet').length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    const nav = screen.getByRole('navigation', { name: 'Reports menu' });
+    const profilerLink = nav.querySelector('a[href="/"]');
+    expect(profilerLink?.textContent).toContain('Live Profiler');
 
     fireEvent.click(screen.getByRole('button', { name: 'Screens' }));
     expect(window.location.search).toBe('?menu=screens&session=ses_beta_02');
     expect(screen.getByRole('button', { name: 'Screens' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', { name: 'Recorder off' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
-    expect(
-      await screen.findByText('2 recordings · 390.6 KiB of 256.0 MiB used · Recorder ready'),
-    ).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Recorded sessions' })).toBeTruthy();
+    expect(window.location.search).toBe('?menu=sessions&session=ses_beta_02');
+    expect(screen.getByRole('button', { name: 'Sessions' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByRole('combobox', { name: 'Recorded session' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Recorder off' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(window.location.search).toBe('?menu=compare&session=ses_beta_02');
+    expect(screen.getByRole('button', { name: 'Compare' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByRole('combobox', { name: 'Recorded session' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Recorder off' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recorder off' }));
+    expect(await screen.findByText(/--allow-session-recording/)).toBeTruthy();
+    expect(screen.getByText(/LIONSCOPE_RECORD_SESSIONS=1/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Color theme:/ }));
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     fireEvent.click(screen.getByRole('button', { name: /Color theme:/ }));
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
 
-    const exportButton = screen.getByRole('button', { name: /^Export .* as a session file$/ });
-    expect(exportButton.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
+    const exportButton = screen.getByRole('button', { name: 'Export' }) as HTMLButtonElement;
+    expect(exportButton.disabled).toBe(false);
   });
 
   it('shows honest empty placeholder when there are no recorded sessions', async () => {
@@ -236,8 +260,16 @@ describe('ReportsApp shell and R4 session loader', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'No recorded sessions yet' })).toBeTruthy();
     });
-    expect(screen.getAllByText('Not available yet').length).toBeGreaterThanOrEqual(4);
-    expect((screen.getByRole('button', { name: /Time range/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('combobox', { name: 'Recorded session' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(
+      (screen.getByRole('button', { name: 'Session info: no session selected' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Export: no session selected' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it('shows an error alert and retries loading when /api/reports/sessions fails', async () => {
@@ -283,7 +315,7 @@ describe('ReportsApp shell and R4 session loader', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => {
-      expect(screen.getByText('2.1.0 (debug)')).toBeTruthy();
+      expect(screen.getByText(/com\.example\.shop · Pixel 8/)).toBeTruthy();
     });
     expect(sessionListCalls).toBe(2);
   });
@@ -308,18 +340,20 @@ describe('ReportsApp shell and R4 session loader', () => {
       expect(screen.getByRole('heading', { name: 'Session not found' })).toBeTruthy();
     });
     expect(screen.getByRole('status').textContent).toContain('ses_missing_99');
-    expect(screen.queryByText('2.1.0 (debug)')).toBeNull();
-    expect(screen.getAllByText('Not available yet').length).toBeGreaterThanOrEqual(4);
+    expect(screen.queryByText(/Pixel 8/)).toBeNull();
     expect(window.location.search).toBe('?menu=overview&session=ses_missing_99');
     expect((screen.getByRole('combobox', { name: 'Recorded session' }) as HTMLButtonElement).disabled).toBe(
       false,
     );
+    expect(
+      (screen.getByRole('button', { name: 'Export: no session selected' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open latest session' }));
     await waitFor(() => {
       expect(screen.queryByRole('heading', { name: 'Session not found' })).toBeNull();
     });
-    expect(screen.getByText('2.1.0 (debug)')).toBeTruthy();
+    expect(screen.getByText(/com\.example\.shop · Pixel 8/)).toBeTruthy();
     expect(window.location.search).toBe('?menu=overview&session=ses_alpha_01');
   });
 
@@ -344,5 +378,30 @@ describe('ReportsApp shell and R4 session loader', () => {
       expect(screen.getByRole('heading', { name: 'No recorded sessions yet' })).toBeTruthy();
     });
     expect(window.location.search).toBe('?menu=overview');
+  });
+
+  it('tailors Session not found recovery text when opened on Sessions or Compare', async () => {
+    const first = makeSessionItem({ id: 'ses_alpha_01', title: 'Morning baseline' });
+    vi.stubGlobal(
+      'fetch',
+      mockFetchRoutes({
+        sessions: [first],
+        totalBytes: 245_760,
+        limits: { maxStoredSessions: 30, maxStoreBytes: 256 * 1024 * 1024, maxSessionBytes: 8 * 1024 * 1024 },
+      }),
+    );
+
+    window.history.replaceState(null, '', '/reports?menu=sessions&session=ses_missing_sessions');
+    render(<ReportsApp />);
+    const sessionsNotice = await screen.findByText(/from the sessions list below/);
+    expect(sessionsNotice.getAttribute('role')).toBe('status');
+    expect(screen.queryByText(/Session selector above/)).toBeNull();
+    cleanup();
+
+    window.history.replaceState(null, '', '/reports?menu=compare&session=ses_missing_compare');
+    render(<ReportsApp />);
+    const compareNotice = await screen.findByText(/in Before or After below/);
+    expect(compareNotice.getAttribute('role')).toBe('status');
+    expect(screen.queryByText(/Session selector above/)).toBeNull();
   });
 });

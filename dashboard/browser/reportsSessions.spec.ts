@@ -88,7 +88,7 @@ test('Sessions lists the real store with R2 facts at every width and theme witho
     await page.emulateMedia({ colorScheme: scheme });
     await expect(page.locator('body')).toHaveCSS(
       'background-color',
-      scheme === 'light' ? 'rgb(243, 245, 248)' : 'rgb(14, 16, 20)',
+      scheme === 'light' ? 'rgb(239, 241, 244)' : 'rgb(20, 20, 20)',
     );
     await assertNoHorizontalOverflow(page);
     expect(
@@ -115,6 +115,12 @@ test('the keyboard reaches row selection, the delete confirm and Escape with foc
   await expect(page).toHaveURL(new RegExp(`session=${CUT_ID}`));
   await expect(page.getByRole('heading', { level: 2, name: 'Lantern stopped early' })).toBeVisible();
   await expect(page.locator('.r-sess-detail-head .r-status-chip')).toHaveText('Interrupted');
+
+  const detailsToggle = page.getByRole('button', { name: /Show details/ });
+  await detailsToggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('region', { name: 'Session details' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Hide details/ })).toBeVisible();
 
   const deleteButton = page.getByRole('button', { name: 'Delete', exact: true });
   await deleteButton.focus();

@@ -1,0 +1,185 @@
+@import 'tailwindcss' source(none);
+@import 'tw-animate-css';
+@source '../';
+@import './palette.css';
+
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme='light']), :root:not([data-theme='light']) *) {
+      @slot;
+    }
+  }
+
+  &:where([data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-overlay: var(--overlay);
+  --color-divider: var(--divider);
+  --color-control-line: var(--control-line);
+  --color-ink-strong: var(--ink-strong);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  /* Interaction blue (`link`/`link-ink`/`wash`) stays distinct from shadcn `accent` hover (`--hover`). */
+  --color-link: var(--accent);
+  --color-link-ink: var(--accent-ink);
+  --color-wash: var(--accent-wash);
+  --color-slow: var(--slow);
+  --color-slow-text: var(--slow-text);
+  --color-slow-fill: var(--slow-fill);
+  --color-slow-fill-ink: var(--slow-fill-ink);
+  --color-slow-zone: var(--slow-zone);
+  --color-mid: var(--mid);
+  --color-mid-text: var(--mid-text);
+  --color-ok: var(--ok);
+  --color-ok-text: var(--ok-text);
+  --color-none: var(--none);
+  --color-data-1: var(--data-1);
+  --color-data-2: var(--data-2);
+  --color-data-line: var(--data-line);
+  --color-track: var(--track);
+  --color-grid: var(--grid);
+
+  /* shadcn/ui semantic tokens mapped onto Reports role palette */
+  --color-background: var(--canvas);
+  --color-foreground: var(--ink);
+  --color-popover: var(--overlay);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--accent-ink);
+  --color-secondary: var(--raised);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--raised);
+  --color-muted-foreground: var(--ink-muted);
+  /* shadcn hover/selected menu surface (`bg-accent`), never interaction blue (`bg-link`). */
+  --color-accent: var(--hover);
+  --color-accent-foreground: var(--ink-strong);
+  --color-destructive: var(--slow-text);
+  --color-border: var(--divider);
+  --color-input: var(--control-line);
+  --color-ring: var(--accent);
+
+  --radius-sm: 3px;
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-control);
+  --radius-xl: var(--radius-panel);
+
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-code);
+
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.2rem;
+  --text-base: 0.9375rem;
+  --text-base--line-height: 1.35rem;
+  --text-lg: 1.375rem;
+  --text-lg--line-height: 1.7rem;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    border-color: var(--divider);
+  }
+
+  html,
+  body {
+    margin: 0;
+    min-height: 100%;
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 100%;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  #root {
+    min-height: 100dvh;
+  }
+
+  button:not(:disabled):not([aria-disabled='true']),
+  a[href],
+  [role='tab'],
+  [role='option'],
+  [role='menuitem'],
+  [role='combobox'] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  button[aria-disabled='true'] {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Needed when Base UI runs inside <CSPProvider disableStyleElements>. */
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* The one oversized number on the page. */
+.figure-hero {
+  font-size: 4rem;
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+  font-weight: 600;
+}
+
+.link {
+  color: var(--accent);
+  font-weight: 500;
+  text-underline-offset: 3px;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+/* Work that added no waiting: striped, so it differs from the solid waiting path without colour. */
+.bar-striped {
+  background: repeating-linear-gradient(135deg, var(--data-line) 0 2px, transparent 2px 6px);
+  box-shadow: inset 0 0 0 1px var(--data-line);
+}
+
+@media (max-width: 640px), (any-pointer: coarse) {
+  .touch-target {
+    min-height: 44px;
+  }
+
+  .touch-target-icon {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
