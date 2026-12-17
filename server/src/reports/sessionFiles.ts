@@ -10,6 +10,7 @@ import {
   type RecordedSessionHeader,
 } from '@lionscope/protocol/reports';
 import { errorMessage, log } from '../log.ts';
+import { IMPORT_MARKER_SUFFIX, cleanupOrphanImportMarkers } from './importMarker.ts';
 
 const NOFOLLOW_FLAG = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
 const MAX_SMALL_META_BYTES = 64 * 1024;
@@ -18,6 +19,7 @@ const MAX_HEADER_LINE_BYTES = 16 * 1024;
 export interface RecoverInterruptedResult {
   recoveredIds: string[];
   removedTempFiles: number;
+  removedOrphanImportMarkers: number;
 }
 
 export interface StoredSessionEntry {
@@ -118,12 +120,17 @@ export async function loadSessionHeader(
 ): Promise<{ header: RecordedSessionHeader | null; sizeBytes: number }> {
   const metaPath = path.join(dir, `${id}.meta.json`);
   const jsonlPath = path.join(dir, `${id}.jsonl`);
+  const importPath = path.join(dir, `${id}${IMPORT_MARKER_SUFFIX}`);
 
-  const [metaStat, jsonlStat] = await Promise.all([
+  const [metaStat, jsonlStat, importStat] = await Promise.all([
     stat(metaPath).catch(() => null),
     stat(jsonlPath).catch(() => null),
+    lstat(importPath).catch(() => null),
   ]);
-  const sizeBytes = (metaStat?.isFile() ? metaStat.size : 0) + (jsonlStat?.isFile() ? jsonlStat.size : 0);
+  const sizeBytes =
+    (metaStat?.isFile() ? metaStat.size : 0) +
+    (jsonlStat?.isFile() ? jsonlStat.size : 0) +
+    (importStat && !importStat.isSymbolicLink() && importStat.isFile() ? importStat.size : 0);
 
   const metaRaw = await readSmallRegularFile(metaPath, MAX_SMALL_META_BYTES);
   if (metaRaw !== null) {
@@ -151,7 +158,9 @@ export async function recoverInterruptedSessions(dir: string): Promise<RecoverIn
   try {
     dirStat = await lstat(dir);
   } catch (error) {
-    if (isMissingError(error)) return { recoveredIds, removedTempFiles };
+    if (isMissingError(error)) {
+      return { recoveredIds, removedTempFiles, removedOrphanImportMarkers: 0 };
+    }
     throw error;
   }
   if (!dirStat.isDirectory()) {
@@ -176,12 +185,15 @@ export async function recoverInterruptedSessions(dir: string): Promise<RecoverIn
     }
   }
 
+  const removedOrphanImportMarkers = await cleanupOrphanImportMarkers(dir, sessionIds, entries);
+
   for (const id of [...sessionIds].sort()) {
     try {
       const { header } = await loadSessionHeader(dir, id);
       if (!header || header.status !== 'recording') continue;
+      const { importedAt: _omitted, ...legacyHeader } = header;
       const interrupted: RecordedSessionHeader = {
-        ...header,
+        ...legacyHeader,
         status: 'interrupted',
         endedAt: null,
       };
@@ -193,7 +205,7 @@ export async function recoverInterruptedSessions(dir: string): Promise<RecoverIn
     }
   }
 
-  return { recoveredIds, removedTempFiles };
+  return { recoveredIds, removedTempFiles, removedOrphanImportMarkers };
 }
 
 export async function scanStoredSessions(
