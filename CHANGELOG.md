@@ -82,6 +82,13 @@ start` and `Displayed` written as one row where the Profiler's own association p
     view keeps its state in the URL, fits 320–1440 px and passes AA contrast in both themes under the production
     CSP; a **Live Profiler** link goes back. Under `npm run dev`, `/reports` serves the Reports entry like the
     server does.
+  - **Console framework, tokens, and shell (R11, `#169`)**: adds Tailwind CSS v4, `shadcn/ui` Base UI (`base-nova`)
+    primitives under strict `CSPProvider`, final Neutral Dark (`#141414`) and Light (`#EFF1F4`) named-role palette
+    tokens (keeping interaction `--color-link` separate from shadcn hover `--color-accent`), and the shared page-neutral
+    `ConsoleShell` and compact `SessionHeader` (navigation with **Live Profiler** at every width, `"Recorder off"`
+    visibility across all pages, `SessionPicker`, `RecordingStatus`, `SessionInfo` dialog, `ExportMenu`, `VerdictLabel`
+    with `Not comparable`, `StatusLabel`, `EvidenceLabel`, `Notice`, state views, and sortable table headers), isolated to
+    the `/reports` entry without altering the Profiler bundle while keeping unredesigned pages working inside `.r-view`.
 - Default-on method probe scopes, boundary tracing, build-configured thresholds, and session-end hot-package report
   (`#84`, ADR 0005): turns the Gradle plugin's `ProbeClassVisitorFactory` pass on by default in `extended` scope
   (skipping base runtime packages plus `androidx.`, `com.google.android.material.`, `com.google.protobuf.`, and
