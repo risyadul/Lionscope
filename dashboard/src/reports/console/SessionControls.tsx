@@ -114,7 +114,7 @@ export function SessionPicker(props: SessionPickerProps) {
       <SelectContent
         align="start"
         alignItemWithTrigger={false}
-        className="max-h-96 w-80 max-w-[calc(100vw-2rem)]"
+        className="max-h-[min(24rem,var(--available-height))] w-80 max-w-[calc(100vw-2rem)]"
       >
         {sessions.map((item) => {
           const importedLabel = (isImported ? isImported(item) : isSessionImported(item))

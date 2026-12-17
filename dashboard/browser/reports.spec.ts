@@ -209,21 +209,21 @@ function buildDetailResponse(item: (typeof SYNTHETIC_SESSIONS_RESPONSE.sessions)
   };
 }
 
-async function mockReportsApi(page: Page) {
+async function mockReportsApi(page: Page, response = SYNTHETIC_SESSIONS_RESPONSE) {
   await page.route('**/api/reports/**', async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === '/api/reports/sessions') {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(SYNTHETIC_SESSIONS_RESPONSE),
+        body: JSON.stringify(response),
       });
       return;
     }
     const match = /^\/api\/reports\/sessions\/([^/]+)$/.exec(pathname);
     if (match?.[1]) {
       const id = decodeURIComponent(match[1]);
-      const item = SYNTHETIC_SESSIONS_RESPONSE.sessions.find((s) => s.id === id);
+      const item = response.sessions.find((s) => s.id === id);
       if (item) {
         await route.fulfill({
           status: 200,
@@ -299,7 +299,7 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   );
   if (isTouchOrNarrow) {
     for (const control of [
-      page.getByRole('button', { name: 'Overview' }),
+      page.getByRole('button', { name: 'Overview', exact: true }),
       page.getByRole('button', { name: /Color theme:/ }),
       page.getByRole('button', { name: 'Session info' }),
       page.getByRole('button', { name: 'Export' }),
@@ -350,13 +350,16 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Screens' }).click();
+  await page.getByRole('button', { name: 'Screens', exact: true }).click();
   await expect(page).toHaveURL(/menu=screens/);
   await expect(page).toHaveURL(/session=ses_fixture_02/);
 
   await page.reload();
   await page.evaluate(() => document.fonts.ready);
-  await expect(page.getByRole('button', { name: 'Screens' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: 'Screens', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   await page.getByRole('button', { name: 'Session info' }).click();
   await expect(page.getByRole('dialog').getByText('2.0.0 (release)')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -423,13 +426,13 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   await page.keyboard.press('Enter');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
-  const screensNav = page.getByRole('button', { name: 'Screens' });
+  const screensNav = page.getByRole('button', { name: 'Screens', exact: true });
   await tabUntilFocused(page, screensNav, 'backward');
   await page.keyboard.press('Enter');
   await expect(screensNav).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/menu=screens/);
 
-  const sessionsNav = page.getByRole('button', { name: 'Sessions' });
+  const sessionsNav = page.getByRole('button', { name: 'Sessions', exact: true });
   await tabUntilFocused(page, sessionsNav);
   await page.keyboard.press('Enter');
   await expect(sessionsNav).toHaveAttribute('aria-current', 'page');
@@ -443,7 +446,7 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   await expect(page).toHaveURL(/menu=compare/);
   await expect(page.getByRole('combobox', { name: 'Recorded session' })).toHaveCount(0);
 
-  const overviewNav = page.getByRole('button', { name: 'Overview' });
+  const overviewNav = page.getByRole('button', { name: 'Overview', exact: true });
   await tabUntilFocused(page, overviewNav, 'backward');
   await page.keyboard.press('Enter');
   await expect(overviewNav).toHaveAttribute('aria-current', 'page');
@@ -769,6 +772,78 @@ test('export errors, copy feedback, session switches, and tall Session info dial
     await expect(sessionIdValue).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
+  }
+});
+
+test('Session picker list stays inside short viewports at 568x320 and 320x568 with 30 sessions', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'mouse-light',
+    'Short-viewport session picker bounds run once under mouse-light',
+  );
+  const template = SYNTHETIC_SESSIONS_RESPONSE.sessions[0]!;
+  const thirtySessions: typeof SYNTHETIC_SESSIONS_RESPONSE = {
+    ...SYNTHETIC_SESSIONS_RESPONSE,
+    sessions: Array.from({ length: 30 }, (_, index) => {
+      const label = `Session ${String(index + 1).padStart(2, '0')}`;
+      const id = `ses_short_${String(index + 1).padStart(2, '0')}`;
+      return {
+        ...template,
+        id,
+        title: label,
+        startedAt: template.startedAt - index * 60_000,
+        endedAt: template.endedAt - index * 60_000,
+        header: {
+          ...template.header,
+          id,
+          title: label,
+          startedAt: template.startedAt - index * 60_000,
+          endedAt: template.endedAt - index * 60_000,
+        },
+      };
+    }),
+  };
+  await mockReportsApi(page, thirtySessions);
+
+  for (const viewport of [
+    { width: 568, height: 320 },
+    { width: 320, height: 568 },
+  ] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto('/?scenario=reports&menu=overview');
+    await page.evaluate(() => document.fonts.ready);
+
+    await page.getByRole('combobox', { name: 'Recorded session' }).click();
+    const popup = page.locator('[data-slot="select-content"]');
+    await expect(popup).toBeVisible();
+
+    await expect
+      .poll(async () => {
+        const box = await bounds(popup);
+        return box.y >= 0 && box.y + box.height <= viewport.height + 1;
+      })
+      .toBe(true);
+
+    const popupBox = await bounds(popup);
+    expect(popupBox.y).toBeGreaterThanOrEqual(0);
+    expect(popupBox.y + popupBox.height).toBeLessThanOrEqual(viewport.height + 1);
+    expect(await popup.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+
+    const firstOption = page.getByRole('option', { name: /Session 01/ });
+    const firstBox = await bounds(firstOption);
+    expect(firstBox.y).toBeGreaterThanOrEqual(0);
+    expect(firstBox.y + firstBox.height).toBeLessThanOrEqual(viewport.height + 1);
+
+    const lastOption = page.getByRole('option', { name: /Session 30/ });
+    await lastOption.scrollIntoViewIfNeeded();
+    await expect(lastOption).toBeVisible();
+    const lastBox = await bounds(lastOption);
+    expect(lastBox.y).toBeGreaterThanOrEqual(0);
+    expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(viewport.height + 1);
+
+    await page.keyboard.press('Escape');
+    await expect(popup).not.toBeVisible();
   }
 });
 
