@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeRecordedSession, formatMsPlain } from '@lionscope/protocol/reports';
 import {
-  STATUS_SORT_RANK,
   buildScreenBreakdown,
   buildScreenClaimPanels,
   buildScreenParallelOnly,
   buildScreensTableRows,
+  describeEstimatedTimeToReady,
   describeMissingTimeToReady,
   describeSingleVisit,
   filterScreensTableRows,
@@ -47,7 +47,6 @@ describe('Reports Screens table mapping and filtering', () => {
     expect(orders.slowestText).toBe('2.61 s');
     expect(orders.visitCount).toBe(3);
     expect(orders.status).toBe('slow');
-    expect(orders.statusRank).toBe(STATUS_SORT_RANK.slow);
     expect(orders.biggestCostLabel).toBe(ordersScreen.biggestTimeCost!.label);
     expect(orders.biggestCostAvgText).toBe(formatMsPlain(ordersScreen.biggestTimeCost!.meanWaitingMs));
 
@@ -65,7 +64,6 @@ describe('Reports Screens table mapping and filtering', () => {
     expect(help.slowestText).toBeNull();
     expect(help.biggestCostLabel).toBeNull();
     expect(help.biggestCostAvgText).toBeNull();
-    expect(help.statusRank).toBe(0);
     expect(help.visitsAriaLabel).toBe('No time to ready recorded for any of 2 visits');
     expect(help.visitsSampledNote).toBeNull();
   });
@@ -172,8 +170,30 @@ describe('Reports selected-screen breakdown, overlap, unexplained time, and clai
       model.segments[0]!.durationMs + model.segments[1]!.durationMs,
     );
     expect(model.parallel).toEqual([
+      { id: 'db', label: 'Database queries', durationMs: 480, durationText: '~0.48 s' },
+    ]);
+  });
+
+  it('omits ~ on parallel rows only when contributing parallel steps and ready times are measured', () => {
+    const measuredOnly = analyzeRecordedSession({
+      ...session,
+      visits: [
+        {
+          ...session.visits[0]!,
+          breakdown: {
+            api: { waitingMs: 1_240, parallelMs: 0, confidence: 'measured' },
+            db: { waitingMs: 0, parallelMs: 480, confidence: 'measured' },
+          },
+        },
+      ],
+      details: [],
+    }).screens[0]!;
+    expect(buildScreenBreakdown(measuredOnly)!.parallel).toEqual([
       { id: 'db', label: 'Database queries', durationMs: 480, durationText: '0.48 s' },
     ]);
+    expect(buildScreenClaimPanels(measuredOnly).suspected[0]!.summary).toMatch(
+      /^0\.48 s ran off the waiting path/,
+    );
   });
 
   it('prefixes ~ on estimated breakdown values and notes unordered steps on Catalog', () => {
@@ -293,5 +313,24 @@ describe('Reports selected-screen breakdown, overlap, unexplained time, and clai
 
     const product = edgeScreenOf(EDGE_PRODUCT_KEY);
     expect(product.status).toBe('sometimes_slow');
+  });
+
+  it('explains full vs partial estimated time-to-ready notes accurately', () => {
+    expect(describeEstimatedTimeToReady(analysis, screenOf(ORDERS_KEY))).toBeNull();
+    expect(describeEstimatedTimeToReady(analysis, screenOf(CATALOG_KEY))).toBe(
+      '~ marks an estimate. The app did not report when Catalog was ready.',
+    );
+
+    const mixedReady = analyzeRecordedSession({
+      ...session,
+      visits: [
+        session.visits[5]!,
+        { ...session.visits[5]!, visitId: 998, enterMs: 320_000, timeToReadyConfidence: 'approximate' },
+      ],
+      details: [],
+    });
+    expect(describeEstimatedTimeToReady(mixedReady, mixedReady.screens[0]!)).toBe(
+      '~ marks an estimate. 1 of 2 timed visits did not report when Profile was ready.',
+    );
   });
 });

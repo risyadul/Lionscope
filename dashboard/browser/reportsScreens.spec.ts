@@ -12,8 +12,12 @@ import {
   HELP_KEY,
   ORDERS_KEY,
   PROFILE_KEY,
+  STRESS_LONG_LABEL,
+  STRESS_MEDIUM_LABEL,
+  STRESS_SESSION_ID,
   buildScreensEdgeCasesSession,
   buildScreensSession,
+  buildScreensStressSession,
 } from '../test/reportsScreensFixtures.ts';
 import {
   CONTENT_SECURITY_POLICY,
@@ -35,13 +39,14 @@ const SWEEP_VIEWPORTS = [
 
 const session = buildScreensSession();
 const edgeSession = buildScreensEdgeCasesSession();
+const stressSession = buildScreensStressSession();
 const analysis = analyzeRecordedSession(session);
 const sessionId = session.header.id;
 
 let cspServer: CspServerHandle | null = null;
 
 test.beforeAll(async () => {
-  cspServer = await startCspServer([session, edgeSession], {
+  cspServer = await startCspServer([session, edgeSession, stressSession], {
     recorder: { enabled: true, recording: false, activeSessionId: null, notice: null },
   });
 });
@@ -233,6 +238,9 @@ test('Screens renders R2/R12 data verbatim and supports search, sort, keyboard s
     if (viewportWidth >= 768) {
       if (screen.readyVisitCount > 0) {
         await expect(cells.nth(5).locator('svg')).toBeVisible();
+        await expect(cells.nth(5).locator('svg [data-visit-id]')).toHaveCount(
+          Math.min(screen.visitCount, 12),
+        );
       } else {
         await expect(cells.nth(5).locator('.sr-only')).toHaveText('Not available yet');
       }
@@ -245,19 +253,35 @@ test('Screens renders R2/R12 data verbatim and supports search, sort, keyboard s
     }
   }
 
-  // Orders detail panel content
+  // Orders detail panel content & every claim summary
+  const orders = analysis.screens.find((s) => s.screenKey === ORDERS_KEY)!;
   await expect(page.getByRole('heading', { level: 2, name: 'Orders' })).toBeVisible();
   await expect(
     page.getByRole('heading', { level: 3, name: /Where the time goes.*average of 3 visits/ }),
   ).toBeVisible();
   await expect(page.getByText('No step recorded')).toBeVisible();
   await expect(page.getByRole('heading', { level: 3, name: 'Why' })).toBeVisible();
+  for (const claim of orders.claims) {
+    await expect(page.getByText(claim.summary, { exact: false })).toBeVisible();
+  }
   await expect(page.getByRole('button', { name: /^Measured:/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Suspected:/ })).toBeVisible();
   await expect(page.getByRole('heading', { level: 3, name: 'What to try' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Show details/ })).toContainText(
     'Every step of one visit, on one time axis',
   );
+
+  // Restore 44 px touch-target assertions on narrow viewports and coarse-pointer devices (tablet-touch, wide-touch)
+  const isTouch = await page.evaluate(
+    () => window.innerWidth <= 640 || window.matchMedia('(any-pointer: coarse)').matches,
+  );
+  if (isTouch) {
+    expect((await box(page.getByRole('searchbox', { name: 'Find a screen' }))).height).toBeGreaterThanOrEqual(
+      44,
+    );
+    expect((await box(page.getByRole('button', { name: 'Catalog' }))).height).toBeGreaterThanOrEqual(44);
+    expect((await box(page.getByRole('button', { name: /Show details/ }))).height).toBeGreaterThanOrEqual(44);
+  }
 
   // Search filtering and reset
   const search = page.getByRole('searchbox', { name: 'Find a screen' });
@@ -377,4 +401,47 @@ test('Screens renders Sometimes slow, overlapping steps, timed-visit counts, est
   await expect(page.getByText(/This session has no screen/)).toBeVisible();
   await expect(page.getByRole('heading', { level: 2, name: 'Orders' })).toBeVisible();
   await assertNoHorizontalOverflow(page);
+});
+
+test('Screens renders 60 screens with long unbroken labels and untimed NoValue rows at 320 px without page overflow', async ({
+  page,
+}, info) => {
+  await page.goto(screensUrl(undefined, STRESS_SESSION_ID));
+  await page.evaluate(() => document.fonts.ready);
+
+  const tableRegion = page.getByRole('region', { name: 'Screens and actions in this session' });
+  await expect(tableRegion.locator('tbody tr')).toHaveCount(60);
+  await expect(page.getByRole('heading', { level: 2, name: STRESS_LONG_LABEL })).toBeVisible();
+
+  const viewportWidth = page.viewportSize()!.width;
+  if (viewportWidth >= 768) {
+    const highTrafficRow = tableRegion.getByRole('button', { name: 'HighTrafficFeed' }).locator('../..');
+    await expect(highTrafficRow.locator('svg [data-visit-id]')).toHaveCount(12);
+    await expect(highTrafficRow).toContainText('12 of 40');
+  }
+  await assertNoHorizontalOverflow(page);
+
+  if (info.project.name === 'mouse-light') {
+    await page.setViewportSize({ width: 320, height: 740 });
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.reload();
+      await page.evaluate(() => document.fonts.ready);
+      await expect(tableRegion.locator('tbody tr')).toHaveCount(60);
+      await expect(tableRegion.getByRole('button', { name: STRESS_MEDIUM_LABEL })).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+
+      const headingBox = await box(page.getByRole('heading', { level: 2, name: STRESS_LONG_LABEL }));
+      expect(headingBox.x + headingBox.width).toBeLessThanOrEqual(321);
+
+      const escapedSrOnly = await page.evaluate(() => {
+        const region = document.querySelector('[aria-label="Screens and actions in this session"]')!;
+        const regionRect = region.getBoundingClientRect();
+        return [...region.querySelectorAll('.sr-only')]
+          .map((el) => el.getBoundingClientRect())
+          .filter((r) => r.right > regionRect.right + 1 || r.right > window.innerWidth + 1).length;
+      });
+      expect(escapedSrOnly).toBe(0);
+    }
+  }
 });

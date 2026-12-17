@@ -4,6 +4,7 @@ import { VisitStrip } from './VisitStrip.tsx';
 
 type SortKey = 'label' | 'medianMs' | 'slowestMs' | 'visitCount';
 
+const LABEL_CELL = 'relative border-t border-divider px-3 py-0 text-left font-normal';
 const CELL = 'border-t border-divider px-3 py-0 whitespace-nowrap';
 
 const valueOf = (row: ScreensTableRow, key: SortKey) => row[key];
@@ -25,7 +26,7 @@ export function ScreensTable({ rows, scaleMs, selectedKey, onSelect }: ScreensTa
   const sorting = { sort, onSort: setSort };
 
   return (
-    <div role="region" aria-label="Screens and actions in this session" className="overflow-x-auto">
+    <div role="region" aria-label="Screens and actions in this session" className="relative overflow-x-auto">
       <table className="w-full border-collapse text-sm">
         <thead className="text-xs">
           <tr>
@@ -53,7 +54,7 @@ export function ScreensTable({ rows, scaleMs, selectedKey, onSelect }: ScreensTa
                 onClick={() => onSelect(row.screenKey)}
                 className={`h-8 cursor-pointer ${isSelected ? 'bg-raised' : 'hover:bg-raised'}`}
               >
-                <th scope="row" className={`${CELL} relative text-left font-normal`}>
+                <th scope="row" className={LABEL_CELL}>
                   {isSelected && (
                     <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-link" />
                   )}
@@ -65,7 +66,7 @@ export function ScreensTable({ rows, scaleMs, selectedKey, onSelect }: ScreensTa
                       event.stopPropagation();
                       onSelect(row.screenKey);
                     }}
-                    className={`touch-target min-h-8 text-left focus-visible:outline-offset-[-2px] ${isSelected ? 'font-semibold' : 'font-medium'} text-ink-strong`}
+                    className={`touch-target min-h-8 max-w-[8.5rem] py-1 text-left [overflow-wrap:anywhere] focus-visible:outline-offset-[-2px] sm:max-w-[14rem] lg:max-w-xs ${isSelected ? 'font-semibold' : 'font-medium'} text-ink-strong`}
                   >
                     {row.label}
                   </button>

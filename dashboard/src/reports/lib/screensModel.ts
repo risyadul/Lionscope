@@ -23,15 +23,6 @@ import type { HatchSegmentKind } from '../console/index.ts';
 
 const MAX_VISIT_STRIP_POINTS = 12;
 
-/** Sort rank for the status column: slowest verdicts first when sorted descending. */
-export const STATUS_SORT_RANK: Readonly<Record<ReportStatus, number>> = Object.freeze({
-  slow: 4,
-  sometimes_slow: 3,
-  a_bit_slow: 2,
-  ok: 1,
-  unavailable: 0,
-});
-
 export interface VisitStripPoint {
   readonly visitId: number;
   readonly timeToReadyMs: number | null;
@@ -49,7 +40,6 @@ export interface ScreensTableRow {
   readonly readyVisitCount: number;
   readonly status: ReportStatus;
   readonly statusLabel: string;
-  readonly statusRank: number;
   readonly isEstimated: boolean;
   readonly medianText: string | null;
   readonly slowestText: string | null;
@@ -137,7 +127,6 @@ export function buildScreensTableRows(analysis: SessionReportAnalysis): ScreensT
       readyVisitCount: screen.readyVisitCount,
       status: screen.status,
       statusLabel: screen.statusLabel,
-      statusRank: STATUS_SORT_RANK[screen.status],
       isEstimated,
       medianText:
         screen.medianTimeToReadyMs === null
@@ -218,7 +207,7 @@ export interface ScreenBreakdownModel {
 
 /** Builds off-path parallel rows using R12's estimated ready-time tracking so `~` matches the claim. */
 export function buildScreenParallelOnly(screen: ScreenAnalysis): ScreenParallelSegment[] {
-  const fallbackEstimated = screen.timeToReadyEvidence === 'SUSPECTED';
+  const fallbackEstimated = screen.timeToReadyEvidence !== 'MEASURED';
   return screen.breakdown
     .filter((item) => item.meanParallelMs > 0)
     .map((item) => ({
@@ -390,4 +379,18 @@ export function describeSingleVisit(screen: ScreenAnalysis): string | null {
     return 'Only 1 visit was recorded, so typical, fastest and slowest are the same.';
   }
   return `Only 1 of ${screen.visitCount} visits had a ready time, so typical, fastest and slowest are the same.`;
+}
+
+/** Explains `~` when all or only some timed visits for `screen` used estimated ready times. */
+export function describeEstimatedTimeToReady(
+  analysis: SessionReportAnalysis,
+  screen: ScreenAnalysis,
+): string | null {
+  if (screen.timeToReadyEvidence !== 'SUSPECTED') return null;
+  const timed = screenVisitPoints(analysis, screen.screenKey).filter((point) => point.timeToReadyMs !== null);
+  const estimatedCount = timed.filter((point) => point.evidence !== 'MEASURED').length;
+  if (timed.length === 0 || estimatedCount >= timed.length) {
+    return `~ marks an estimate. The app did not report when ${screen.label} was ready.`;
+  }
+  return `~ marks an estimate. ${estimatedCount} of ${timed.length} timed visits did not report when ${screen.label} was ready.`;
 }

@@ -12,6 +12,7 @@ import {
   buildScreenBreakdown,
   buildScreenClaimPanels,
   buildScreenParallelOnly,
+  describeEstimatedTimeToReady,
   describeMissingTimeToReady,
   describeSingleVisit,
 } from '../lib/screensModel.ts';
@@ -34,10 +35,12 @@ function ClaimsGroup({ claims, level }: { claims: readonly ScreenClaim[]; level:
       <ul className="mt-1.5 space-y-2">
         {claims.map((claim) => (
           <li key={claim.id} className="min-w-0">
-            <p className="font-medium break-words text-ink-strong">{claim.title}</p>
-            <p className="break-words text-ink">{claim.summary}</p>
+            <p className="font-medium [overflow-wrap:anywhere] text-ink-strong">{claim.title}</p>
+            <p className="[overflow-wrap:anywhere] text-ink">{claim.summary}</p>
             {claim.confirmNote && (
-              <p className="mt-0.5 text-xs break-words text-ink-muted">To confirm: {claim.confirmNote}</p>
+              <p className="mt-0.5 text-xs [overflow-wrap:anywhere] text-ink-muted">
+                To confirm: {claim.confirmNote}
+              </p>
             )}
           </li>
         ))}
@@ -63,6 +66,7 @@ export function ScreenDetail({ sessionId, analysis, screen, resolvedTheme }: Scr
   const parallelOnlyScale = Math.max(1, ...parallelOnly.map((p) => p.durationMs));
   const panels = buildScreenClaimPanels(screen);
   const missingReady = describeMissingTimeToReady(screen);
+  const estimatedNote = describeEstimatedTimeToReady(analysis, screen);
   const singleVisit = describeSingleVisit(screen);
 
   const timingFacts = [
@@ -73,10 +77,13 @@ export function ScreenDetail({ sessionId, analysis, screen, resolvedTheme }: Scr
 
   return (
     <section aria-labelledby="screen-heading" className="rounded-[8px] bg-panel p-4 text-sm">
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 id="screen-heading" className="text-lg font-semibold break-words text-ink-strong">
+      <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0 max-w-full">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <h2
+              id="screen-heading"
+              className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere] text-ink-strong"
+            >
               {screen.label}
             </h2>
             <StatusLabel status={screen.status} isLoud />
@@ -117,24 +124,24 @@ export function ScreenDetail({ sessionId, analysis, screen, resolvedTheme }: Scr
             </>
           ) : (
             <>
-              <p className="mt-1 text-ink">{missingReady}</p>
+              <p className="mt-1 [overflow-wrap:anywhere] text-ink">{missingReady}</p>
               <ParallelRows parallel={parallelOnly} scaleMs={parallelOnlyScale} />
             </>
           )}
 
-          {isEstimated && (
-            <p className="mt-3 text-xs text-ink-muted">
-              ~ marks an estimate. The app did not report when {screen.label} was ready.
-            </p>
+          {estimatedNote && (
+            <p className="mt-3 text-xs [overflow-wrap:anywhere] text-ink-muted">{estimatedNote}</p>
           )}
-          {singleVisit && <p className="mt-3 text-xs text-ink-muted">{singleVisit}</p>}
+          {singleVisit && (
+            <p className="mt-3 text-xs [overflow-wrap:anywhere] text-ink-muted">{singleVisit}</p>
+          )}
 
           {panels.advice.length > 0 && (
             <div className="mt-5">
               <h3 className={SECTION_HEADING}>What to try</h3>
               <ul className="mt-1 list-disc space-y-0.5 pl-4 text-ink">
                 {panels.advice.map((item) => (
-                  <li key={item} className="break-words">
+                  <li key={item} className="[overflow-wrap:anywhere]">
                     {item}
                   </li>
                 ))}

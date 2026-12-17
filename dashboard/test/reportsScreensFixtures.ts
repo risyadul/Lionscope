@@ -299,3 +299,78 @@ export function buildScreensEdgeCasesSession(): RecordedSessionV1 {
     truncations: [],
   };
 }
+
+export const STRESS_SESSION_ID = 'ses_harbor_stress_60';
+export const STRESS_LONG_LABEL = 'ShipmentTrackingDetailBottomSheet';
+export const STRESS_LONG_LABEL_KEY = `activity:${SCREENS_PKG}.${STRESS_LONG_LABEL}Activity:${STRESS_LONG_LABEL}`;
+export const STRESS_MEDIUM_LABEL = 'PaymentMethodSelection';
+export const STRESS_MEDIUM_LABEL_KEY = `activity:${SCREENS_PKG}.${STRESS_MEDIUM_LABEL}Activity:${STRESS_MEDIUM_LABEL}`;
+export const STRESS_UNTIMED_KEY = `activity:${SCREENS_PKG}.UnreportedHelpCenterActivity:UnreportedHelpCenter`;
+export const STRESS_FORTY_VISITS_KEY = `activity:${SCREENS_PKG}.HighTrafficFeedActivity:HighTrafficFeed`;
+
+/**
+ * 60-screen stress session with a 33-character unbroken slowest screen label, a 22-character label,
+ * an untimed NoValue screen, and a 40-visit screen capped to 12 strip glyphs.
+ */
+export function buildScreensStressSession(): RecordedSessionV1 {
+  const visits: RecordedVisitRecord[] = [];
+  let nextId = 1_000;
+  let enterMs = 5_000;
+
+  // 1. 33-char unbroken slowest screen (selected by default)
+  visits.push(
+    visit(nextId++, STRESS_LONG_LABEL_KEY, STRESS_LONG_LABEL, enterMs, 2_400, {
+      breakdown: { api: { waitingMs: 1_500, parallelMs: 0, confidence: 'measured' } },
+    }),
+  );
+  enterMs += 5_000;
+
+  // 2. 22-char unbroken label
+  visits.push(
+    visit(nextId++, STRESS_MEDIUM_LABEL_KEY, STRESS_MEDIUM_LABEL, enterMs, 1_200, {
+      breakdown: { db: { waitingMs: 500, parallelMs: 0, confidence: 'measured' } },
+    }),
+  );
+  enterMs += 5_000;
+
+  // 3. Untimed screen producing NoValue `.sr-only` spans
+  visits.push(visit(nextId++, STRESS_UNTIMED_KEY, 'UnreportedHelpCenter', enterMs, null));
+  enterMs += 5_000;
+
+  // 4. 40-visit screen (39 OK + 1 slow outlier -> Sometimes slow, capped at 12 strip points)
+  for (let i = 0; i < 40; i++) {
+    visits.push(
+      visit(nextId++, STRESS_FORTY_VISITS_KEY, 'HighTrafficFeed', enterMs, i === 39 ? 1_900 : 600, {
+        breakdown: { inflate: { waitingMs: 180, parallelMs: 0, confidence: 'measured' } },
+      }),
+    );
+    enterMs += 2_000;
+  }
+
+  // 56 more screens -> 60 screens total
+  for (let i = 5; i <= 60; i++) {
+    const num = String(i).padStart(2, '0');
+    const name = `Screen${num}`;
+    const readyMs = 300 + (i % 10) * 70;
+    visits.push(
+      visit(nextId++, `activity:${SCREENS_PKG}.${name}Activity:${name}`, name, enterMs, readyMs, {
+        breakdown: { inflate: { waitingMs: 120, parallelMs: 0, confidence: 'measured' } },
+      }),
+    );
+    enterMs += 2_000;
+  }
+
+  return {
+    header: makeScreensHeader({
+      id: STRESS_SESSION_ID,
+      title: '60-screen stress run',
+    }),
+    visits,
+    startups: [],
+    buckets: [],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+}

@@ -33,13 +33,14 @@ export function VisitStrip({ visits, readyVisitCount, scaleMs, ariaLabel, sample
           strokeDasharray="2 3"
         />
         {visits.map((visit, index) => (
-          <StatusGlyph
-            key={visit.visitId}
-            status={visit.status}
-            cx={index * STEP_PX + STEP_PX / 2}
-            cy={yOf(visit.timeToReadyMs ?? 0)}
-            r={visit.status === 'ok' ? 3.25 : 3.75}
-          />
+          <g key={visit.visitId} data-visit-id={visit.visitId}>
+            <StatusGlyph
+              status={visit.status}
+              cx={index * STEP_PX + STEP_PX / 2}
+              cy={yOf(visit.timeToReadyMs ?? 0)}
+              r={visit.status === 'ok' ? 3.25 : 3.75}
+            />
+          </g>
         ))}
       </svg>
       {sampledNote && (

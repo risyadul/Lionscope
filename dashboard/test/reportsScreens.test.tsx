@@ -139,6 +139,8 @@ describe('Reports Screens redesigned view', () => {
     expect(screen.getByText('No step recorded')).toBeTruthy();
     expect(screen.getByText('Average visit')).toBeTruthy();
     expect(screen.getByText('Ran at the same time, so it added no waiting')).toBeTruthy();
+    expect(screen.getByText('~0.48 s')).toBeTruthy();
+    expect(screen.getByText(/^~1\.44 s ran off the waiting path/)).toBeTruthy();
 
     // Why: Measured and Suspected apart
     expect(screen.getByRole('heading', { level: 3, name: 'Why' })).toBeTruthy();
@@ -363,5 +365,28 @@ describe('Reports Screens redesigned view', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Could not load screens' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('heading', { level: 2, name: 'No screen visits recorded' })).toBeTruthy();
+  });
+
+  it('notes partial estimated visits when only some timed visits lack reportFullyDrawn()', async () => {
+    const mixedSession: RecordedSessionV1 = {
+      ...session,
+      visits: [
+        session.visits[5]!,
+        {
+          ...session.visits[5]!,
+          visitId: 998,
+          enterMs: 320_000,
+          timeToReadyConfidence: 'approximate',
+        },
+      ],
+      details: [],
+    };
+    stubApi(mixedSession);
+    window.history.replaceState(null, '', '/reports?menu=screens');
+    render(<ReportsApp />);
+    await screen.findByRole('heading', { level: 2, name: 'Profile' });
+    expect(
+      screen.getByText('~ marks an estimate. 1 of 2 timed visits did not report when Profile was ready.'),
+    ).toBeTruthy();
   });
 });

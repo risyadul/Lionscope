@@ -146,7 +146,7 @@ function ScreensLoadedView({
           onSelect={onSelectScreen}
         />
       ) : (
-        <p className="text-sm text-ink" role="status">
+        <p className="text-sm [overflow-wrap:anywhere] text-ink" role="status">
           No screen is called “{trimmedQuery}”.{' '}
           <button type="button" onClick={() => setQuery('')} className="link touch-target">
             Show all screens
