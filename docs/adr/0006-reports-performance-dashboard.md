@@ -12,6 +12,11 @@ workspace in the Profiler view switch), builds on the per-screen visits, spans, 
 settings of [ADR 0004](0004-enable-permissions-by-default-with-live-settings.md) (Storage read and Network
 bodies).
 
+Amended 2026-12-17 (epic #177, issues #168–#176): Reports moves to `shadcn/ui` on Base UI with Tailwind CSS,
+adopts the Console layout with Neutral dark and light palettes, replaces the flame graph with a virtualised visit
+waterfall and Time per function table, and updates the analysis rules (R12) plus an optional imported-session
+marker (R16). See [Amendment 2026-12-17: Console UI and analysis updates](#amendment-2026-12-17-console-ui-and-analysis-updates).
+
 Mockup (illustrative data): `https://claude.ai/artifact/9zHhxQjYk3ZUDkHG3xDPi4`
 
 Terms used throughout: a **recorded session** is one profiling session written incrementally to disk
@@ -69,6 +74,10 @@ storage model, and UI are redesigned.
 | Snapshot the live window on "Save report" (#143)                            | No. Loses data after 10 minutes, and Sessions/Compare stay empty unless the user remembers to save.      |
 | **Record each session incrementally to disk, derive insights at read time** | **Chosen.** Whole-session coverage, cheap files, and analysis can improve without migrating saved files. |
 | Embed Grafana, or a full UI kit (MUI, Ant, Tremor)                          | No. Heavy, generic look, CSP friction; Tremor needs Tailwind, which the repo does not use.               |
+
+> **Superseded in part (2026-12-17):** The "no full UI kit / no Tailwind" verdict in row 4 is reversed for Reports
+> (`shadcn/ui` on Base UI with Tailwind CSS); see
+> [Amendment 2026-12-17: Console UI and analysis updates](#amendment-2026-12-17-console-ui-and-analysis-updates).
 
 ## Architecture
 
@@ -147,6 +156,10 @@ until the first SDK report.
   - Store: 30 sessions or 256 MiB. Oldest **unkept** sessions are removed first; kept sessions are never
     auto-removed. A full store of kept sessions stops recording with a visible notice, never silently.
 
+> **Amended (2026-12-17):** R16 (`#174`) adds an optional imported marker (whether and when a session was imported)
+> while keeping all existing recordings and exports readable and round-tripping; see
+> [Amendment 2026-12-17: Console UI and analysis updates](#amendment-2026-12-17-console-ui-and-analysis-updates).
+
 ## Analysis
 
 `protocol/src/reports/analysis/` is pure TypeScript, with no I/O, and is fixture-tested:
@@ -181,6 +194,12 @@ until the first SDK report.
     launches but one session is measured by the SDK and the other by adb, app start is "Not comparable" (different
     measurement source).
 
+> **Amended (2026-12-17):** R12 (`#170`) updates statuses ("Sometimes slow"), finding ranking (total extra wait),
+> comparison causes (same direction only, with opposite steps returned separately), late-frame comparison sample
+> minimums (at least 1,000 frames per side), breakdown fields (average visit, unexplained time, and step order),
+> and plain comparison wording; see
+> [Amendment 2026-12-17: Console UI and analysis updates](#amendment-2026-12-17-console-ui-and-analysis-updates).
+
 ## Server
 
 - `server/src/reports/sessionRecorder.ts`: subscribes to the existing stores (`ScreenVisitStore`, `SpanStore`,
@@ -197,6 +216,12 @@ until the first SDK report.
   layer is shaped so they are thin wrappers.
 
 ## Dashboard
+
+> **Superseded in part (2026-12-17):** The plain-CSS `--r-*` kit, Grafana/Kibana-style multi-card layout, and
+> `FlameCanvas` flame graph below are superseded by the 2026-12-17 Console UI amendment (epic `#177`, issues
+> `#168`–`#176`). The separate Vite entry, shareable URL state, Profiler ↔ Reports links, canvas time-series
+> rendering, and honest empty/partial states remain. See
+> [Amendment 2026-12-17: Console UI and analysis updates](#amendment-2026-12-17-console-ui-and-analysis-updates).
 
 - **Separate entry:** `dashboard/reports.html` + `dashboard/src/reports/main.tsx` as a second Vite input. The
   Profiler bundle does not grow; Reports does not load Profiler state. The Profiler top bar gets a "Reports"
@@ -264,6 +289,11 @@ R2 ∥ R3 and R7 ∥ R8 can run in parallel. Implementation by Antigravity worke
 worker, at most 2 fix rounds before it comes back to the owner. Release #91 (Timeline 21) is held until Reports
 (#147) ships.
 
+> **Status (2026-12-17):** R0–R9 (`#148`–`#157`) were implemented in PRs `#158`–`#167`. Before Reports ships,
+> the redesign stack R10–R18 (`#168`–`#176`, epic `#177`) stacks on `#167` so both stacks merge together in order
+> once approved; release `#91` stays on hold. See
+> [Redesign delivery plan (epic #177)](#redesign-delivery-plan-epic-177).
+
 ## Verification
 
 - Every PR: `npm run typecheck`, `lint`, `format:check`, `docs:check`, `npm test` run directly with real exit
@@ -288,6 +318,143 @@ worker, at most 2 fix rounds before it comes back to the owner. Release #91 (Tim
   available yet" rather than a guessed number.
 - **CSP.** Base UI style injection must stay off; covered by a test that loads `/reports` with the production
   headers.
+
+## Amendment 2026-12-17: Console UI and analysis updates
+
+Tracked under epic #177 (issues #168–#176), redesigning Reports before it ships for the first time. The original
+stack (PRs #158–#167, epic #147) and this redesign stack (#168–#176) stay stacked and merge together in order once
+the redesign is complete and the owner approves. Release #91 (Timeline 21) stays on hold until then.
+
+### Owner decisions (2026-12-17)
+
+1. **Component framework (`shadcn/ui` on Base UI with Tailwind CSS):** Reports moves to `shadcn/ui` built on
+   Base UI with Tailwind CSS, strictly scoped to the Reports Vite entry (`dashboard/reports.html`). This reverses
+   the 2026-12-11 "no full UI kit" and "no Tailwind" choice. Exact package versions are selected in R11 (#169); the
+   architectural rule is static build-time CSS compatible with `style-src 'self'`, generated primitive source owned
+   directly in this repository, Base UI wrapped in `<CSPProvider disableStyleElements>`, `SelectContent` configured
+   with `alignItemWithTrigger={false}`, and self-hosted fonts. The Profiler entry, stylesheets, and bundle remain
+   untouched; the Profiler may adopt the same framework later in its own scope.
+2. **Console layout and Neutral palette:** Reports adopts the Console layout with a Neutral dark palette (no hue
+   in surfaces or neutral measured data) and a designed light theme. Each page uses **one raised panel** (`--panel`)
+   while surrounding content sits directly on `--canvas`. Strong colour is reserved strictly for problems and links,
+   with separate token roles for interaction (`--accent*`), status (`--slow*`, `--mid*`, `--ok*`, `--none`), and
+   measured data (`--data-*`), plus `--brand-dot` reserved exclusively for the logo mark. Every status is shown by
+   both a shape and a word; evidence labels (`Measured` vs `Suspected`) use word and solid vs dashed outline with
+   no status hue; and Reports uses one unified time format (`0.10 s` and above in seconds with two decimal places,
+   below `0.10 s` in milliseconds, `0 s` for zero, and seconds on axis labels). Full token values, density, status
+   vocabulary, time format, and component rules are specified in [DESIGN.md](../../DESIGN.md).
+3. **Visit waterfall and Time per function replacing the flame graph (R15, #173):** Inside **Show details** on
+   Screens, one virtualised multi-thread waterfall replaces both `FlameCanvas` (ported from closed PR #144) and the
+   separate span table: one row per step across all threads on one sticky time axis, nested expand/collapse with
+   short steps grouped, text search, thread filter, start-time or longest-first ordering, waiting-path-only filter,
+   inline step facts, zoom to a step, and full ARIA tree keyboard semantics. A collapsible **Time per function**
+   table sits closed by default below the waterfall (calls, total own time, longest call; picking a function marks
+   its steps in the waterfall and scrolls to the first match). `FlameCanvas` and `flameGraph.ts` are removed once
+   nothing uses them.
+4. **Analysis updates (R12, #170) and optional imported marker (R16, #174):**
+   - New screen status **Sometimes slow**: the typical (median) visit is not slow (`<= 1.5 s`), but at least one
+     visit exceeded `1.5 s`. Existing thresholds (`1.0 s` / `1.5 s`, Android vitals startup limits, `5 %` / `10 %`
+     late frames) stay unchanged.
+   - Rank Overview findings by the **total extra wait across every visit** (`sum of max(0, timeToReady - 1.0 s)`),
+     not only the typical visit, so screens with slow outliers are surfaced instead of ranking at zero.
+   - In Compare, offer a waiting-path step as a **cause** only when it moved in the **same direction** as the
+     screen; return opposite-direction steps separately as offsets instead of mixing both directions.
+   - Judge late-frame comparisons only when **each side has at least 1,000 frames** (a practical sample-size floor
+     chosen during the redesign, replacing the unfloored comparison); otherwise report **Not enough data**.
+   - Return the **average (mean) visit**, the **unexplained time with no recorded step**, and the **step order**
+     when a kept detail visit establishes it, so "Where the time goes" accounts for the whole average visit.
+   - Plain comparison sentences that name the main changed screen (and qualify estimated times with "probably" or
+     "about") so the Compare headline, Overview link, and slowest-screen story tell one consistent story; "Not
+     enough data" and "Not comparable" views never use "slower" or "faster". Audit all other readers of changed
+     texts and fields across server, CLI, and agent tools (including `formatMsPlain` and `formatSignedDeltaPlain`).
+   - Add an **optional imported marker** (whether and when a session was imported) in R16 (#174) while keeping
+     older recordings and exports readable and round-tripping; never pick an imported copy as the default "before"
+     session in Compare or Overview (R17, #175).
+5. **What stays unchanged:** Incremental JSONL recording, per-session and store bounds, privacy/redaction rules,
+   loopback `/api/reports/*` API and mutation header, separate Vite entry (`dashboard/reports.html`), URL state
+   (`?menu=&session=&screen=&before=&after=`), canvas time-series rendering on Overview (verified up to 10,000
+   visits), and Profiler ↔ Reports navigation links.
+
+### Why
+
+- **Component framework:** Reports already depended on Base UI, TanStack Table, and `lucide-react`, so `shadcn/ui`
+  on Base UI adds a consistent styling and composition layer over primitives already in use rather than an opaque
+  all-in-one suite like MUI or Ant. Tailwind compiles to static CSS compatible with `style-src 'self'` (zero
+  injected `<style>` tags when Base UI runs inside `<CSPProvider disableStyleElements>` and `SelectContent` sets
+  `alignItemWithTrigger={false}`), and keeping generated component source in-repo lets maintainers audit markup,
+  accessibility, and token bindings directly. Validating the stack inside the isolated Reports entry lets the
+  Profiler adopt the same framework later without risking Profiler regressions now.
+- **Console layout and Neutral palette:** The earlier Grafana/Kibana-style grid filled every page with bordered
+  cards, stat tiles, and saturated "OK" badges that competed visually with real regressions. Restricting each page
+  to one raised panel on a hue-free Neutral surface keeps attention on actual slowdowns and links, separates
+  interaction, status, and neutral data roles cleanly, and ensures colour-vision-deficient readers always have shape
+  and text cues. Putting session pickers, storage status, and compare controls in page-specific headers removes
+  redundant global controls on Sessions and Compare.
+- **Visit waterfall and Time per function:** Flame graphs drop cross-thread wall-clock ordering, hide accumulated
+  overhead from repeated short calls, and push keyboard users into a separate span table. One virtualised
+  multi-thread waterfall preserves timeline order, nesting, and ARIA tree keyboard navigation in a single view, while
+  Time per function aggregates short calls by function and links back to their steps.
+- **Analysis and metadata fixes:** Verifying the Console design against `protocol/src/reports/analysis/` surfaced
+  cases where the initial analysis misled readers: screens with slow outlier visits read "OK" and ranked at zero
+  extra wait; `buildScreenWhyChanged` mixed offsetting steps into causes; sessions with tiny frame counts (for
+  example 140 frames) were judged on equal footing with 36,000-frame sessions; imported copies shared their
+  original's start time and could be selected arbitrarily as default "before"; and aggregate headlines such as
+  "2 screens got slower" obscured which screen drove the change and whether times were estimated.
+
+### What this replaces
+
+- Plain-CSS `--r-*` tokens (`dashboard/src/reports/styles/tokens.css`) and bespoke kit (`Panel`, `StatTile`,
+  `BarGauge`, `ThresholdBand`, `EvidenceChip`, `DataTable`, `VariableBar`, `TimeRangePicker`, `Waterfall`,
+  `Sparkline`), scheduled for removal in R18 (#176) once all four pages migrate.
+- Multi-card Grafana/Kibana layout, Overview 5-tile stat strip, and global session header on Sessions/Compare.
+- `FlameCanvas` and `flameGraph.ts` (ported from closed PR #144) plus the separate span table in Show details,
+  replaced by the virtualised `VisitWaterfall` and collapsed `FunctionTimesTable` (removed in R15, #173).
+- Median-only finding ranking, mixed-direction causes, unfloored late-frame comparison, and generic multi-screen
+  Compare headlines, replaced by the R12 (#170) analysis updates.
+- Mixed `ms`/`s` display formatting, replaced by the single Reports time format.
+
+### Costs and trade-offs
+
+- **Two styling systems in `dashboard/`** (plain CSS for Profiler, Tailwind + `shadcn/ui` for Reports) until the
+  Profiler migrates in a later scope. Mitigated by isolating Tailwind to the Reports Vite entry and comparing both
+  Profiler and Reports bundle sizes before and after in R11 (#169) and R18 (#176).
+- **Temporary dual-kit coexistence (R11–R17):** Unredesigned pages keep working inside the new shell during the
+  stack; R18 (#176) deletes all unused legacy components, stylesheets, and dependencies.
+- **In-repo primitive maintenance and CSP vigilance:** Primitives include small local adaptations (transparent inputs
+  without dark tint, `--overlay` popups, darker non-blurred dialog backdrop, `alignItemWithTrigger={false}`,
+  `<CSPProvider disableStyleElements>`), and every UI PR must pass checks for zero CSP violations and zero
+  `<style>` elements under the production CSP.
+- **Virtualised waterfall engineering:** Fixed-height virtualised tree rendering must measure inline step facts
+  dynamically, group short steps, maintain ARIA tree invariants, and stay responsive up to the 1,500-step protocol
+  detail limit (verified by a browser test at 1,500 steps in R15, #173).
+- **Canvas chart requirement in production:** The design prototype used SVG charts for illustrative samples, whereas
+  production Overview (R13, #171) keeps its timeline chart on canvas and tests it with 10,000 visits.
+- **Cross-package analysis and formatting impact:** R12 (#170) changes shared analysis outputs and plain formatters,
+  requiring verification across server, CLI, agent tools, and tests while remaining compatible with recordings made
+  before the redesign.
+- **Production error and store states beyond the prototype:** R16 (#174) and R17 (#175) must wire real error handling
+  for failed rename/keep/delete/export, a visible place for "Recorder off" in Sessions, deleted-session Compare links,
+  and broader accessibility testing beyond the prototype's Chromium pass.
+- **Delivery overhead:** Nine stacked PRs (R10–R18, #168–#176) before Reports merges and release #91 resumes.
+
+### Redesign delivery plan (epic #177)
+
+| #   | Issue | PR                                                                                                                                                                                | Depends on          |
+| --- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| R10 | #168  | docs: ADR 0006 amendment and `DESIGN.md` for the Reports redesign                                                                                                                 | #167                |
+| R11 | #169  | dashboard: component framework (`shadcn/ui` on Base UI, Tailwind), tokens, primitives, time format, and Console shell (Reports entry only; unredesigned pages keep working)       | #167                |
+| R12 | #170  | protocol: analysis updates ("Sometimes slow", total extra-wait finding ranking, same-direction causes + offsets, 1,000-frame minimum, average/unexplained/order, plain sentences) | #167                |
+| R13 | #171  | dashboard: Reports Overview redesign (slowest screen first, canvas visits + late-frames chart tested with 10,000 visits, screen ranking, findings)                                | R11 (#169), #170    |
+| R14 | #172  | dashboard: Reports Screens redesign (sortable/searchable screen table, selected screen detail with unexplained time, Measured/Suspected apart, advice)                            | R11 (#169), #170    |
+| R15 | #173  | dashboard: virtualised visit waterfall and Time per function in Show details (1,500-step browser test; remove old flame graph code)                                               | R11 (#169), #170    |
+| R16 | #174  | dashboard + server: Reports Sessions redesign, storage use / next-to-remove / recorder-off, and optional imported marker with backward-compatible export/import                   | R11 (#169)          |
+| R17 | #175  | dashboard: Reports Compare redesign (pickers/swap, single-answer outcomes, never default-picking imported copy, deleted-session link handling)                                    | R11 (#169), #170    |
+| R18 | #176  | dashboard + docs: remove old Reports kit/styles/unused deps with before/after bundle sizes, update `docs/features/reports.md`, screenshots, glossary, CHANGELOG, and E2E check    | R13–R17 (#171–#175) |
+
+R10 ∥ R11 ∥ R12 run in parallel, then R13 ∥ R14 ∥ R15 ∥ R16 ∥ R17, with R18 last. Redesign UI PRs add `npm run test:ui`
+verification across `390 / 768 / 1024 / 1440 px` in both dark and light themes: keyboard traversal with visible focus,
+WCAG AA contrast, zero horizontal page overflow, zero CSP violations and zero `<style>` elements under the production
+CSP, and before/after synthetic screenshots.
 
 ## Future work
 
