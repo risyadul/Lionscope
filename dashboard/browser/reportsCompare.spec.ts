@@ -221,6 +221,15 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
         for (const reason of notComparable.comparability.reasons) {
           await expect(diffTable).toContainText(reason.title);
         }
+        const diffMetrics = await diffTable.evaluate((el) => {
+          const right = el.getBoundingClientRect().right + 1;
+          const clipped = Array.from(el.querySelectorAll('th, td')).some(
+            (cell) => cell.getBoundingClientRect().right > right,
+          );
+          return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, clipped };
+        });
+        expect(diffMetrics.scrollWidth).toBeLessThanOrEqual(diffMetrics.clientWidth + 1);
+        expect(diffMetrics.clipped).toBe(false);
         await expect(page.getByRole('region', { name: 'Per-screen comparison' })).toHaveCount(0);
         await expect(page.getByRole('heading', { name: 'What probably drove it' })).toHaveCount(0);
         await assertNoDirectionWordsInCompareUi(page);
@@ -282,6 +291,18 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
       await assertNoDirectionWordsInCompareUi(page);
       await assertNoHorizontalOverflow(page);
     }
+    await page.getByRole('combobox', { name: 'After session' }).click();
+    await page.getByRole('option', { name: /Lantern stopped early/ }).click();
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Pick a session to compare with' }),
+    ).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Session not found' })).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.get('before')).toBeNull();
+    await expect(page).toHaveURL(new RegExp(`after=${CUT_ID}`));
+
+    await page.goto(url(shared!, `menu=compare&before=ses_deleted&after=${AFTER_ID}`));
+    await expect(page.getByRole('heading', { level: 1, name: 'Session not found' })).toBeVisible();
     await page.getByRole('button', { name: 'Compare with Lantern route check · 2.3.0' }).click();
     await expect(page.getByRole('region', { name: 'Per-screen comparison' })).toBeVisible();
 
@@ -370,6 +391,18 @@ test('keyboard traversal reaches pickers, swap, details disclosure, and Open scr
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/menu=screens/);
   await expect(page).toHaveURL(new RegExp(`screen=${encodeURIComponent(CHECKOUT_KEY)}`));
+  await expect(page.getByRole('heading', { level: 1, name: 'Screens' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Checkout' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Per-screen comparison' })).toHaveCount(0);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/menu=compare/);
+  await expect(page).toHaveURL(new RegExp(`before=${AFTER_ID}&after=${BEFORE_ID}`));
+  await expect(page.getByRole('region', { name: 'Per-screen comparison' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Before session' })).toContainText(
+    'Lantern route check again',
+  );
+  await expect(page.getByRole('combobox', { name: 'After session' })).toContainText('Lantern route check');
 });
 
 test('Compare explains same session twice, fewer than two sessions, and is reachable from Sessions by keyboard', async ({

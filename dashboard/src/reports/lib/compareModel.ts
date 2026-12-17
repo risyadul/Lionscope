@@ -130,6 +130,40 @@ export function resolveComparePair(
 }
 
 /**
+ * Resolves the next `(beforeId, afterId)` pair when the user picks either side from a
+ * `missing` (deleted-session) state, dropping the stale deleted ID so recovery happens immediately.
+ */
+export function resolveMissingPairSelection(
+  side: 'before' | 'after',
+  pickedId: string,
+  resolution: Extract<ComparePairResolution, { status: 'missing' }>,
+  routeSessionId: string | null,
+  sessions: readonly ReportsSessionListItem[],
+): { beforeId: string | null; afterId: string | null } {
+  if (side === 'after') {
+    return { beforeId: resolution.beforeId, afterId: pickedId };
+  }
+  if (resolution.afterId !== null) {
+    return { beforeId: pickedId, afterId: resolution.afterId };
+  }
+  const existingSession = byId(sessions, routeSessionId);
+  if (existingSession && existingSession.id !== pickedId) {
+    return { beforeId: pickedId, afterId: null };
+  }
+  const picked = byId(sessions, pickedId);
+  const comparableAfter = picked
+    ? sessions.find(
+        (item) =>
+          item.id !== pickedId &&
+          !isImportedCopy(item) &&
+          checkSessionHeaderComparability(picked.header, item.header).comparable,
+      )
+    : undefined;
+  const fallbackAfter = comparableAfter ?? sessions.find((item) => item.id !== pickedId) ?? null;
+  return { beforeId: pickedId, afterId: fallbackAfter?.id ?? null };
+}
+
+/**
  * The session the header describes: on Compare it tracks the resolved "after" session so Export and
  * header state elsewhere always stay aligned with the compared pair.
  */

@@ -265,26 +265,123 @@ describe('Reports Compare view', () => {
     expect(screen.getByRole('button', { name: 'Open Sessions' })).toBeTruthy();
   });
 
-  it('opens the target screen in Screens when clicking a screen row or Open screen', async () => {
+  it('leaves Session not found when picking either Before or After on a deleted-session link', async () => {
+    fakeApi();
+    openCompare(`&before=ses_deleted_99&after=${AFTER_ID}`);
+    await screen.findByRole('heading', { level: 1, name: 'Session not found' });
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'After session' }));
+    const cutOpt = await screen.findByRole('option', { name: /Lantern stopped early/ });
+    fireEvent.pointerDown(cutOpt);
+    fireEvent.click(cutOpt);
+
+    await screen.findByRole('heading', { level: 1, name: 'Pick a session to compare with' });
+    expect(screen.queryByRole('heading', { level: 1, name: 'Session not found' })).toBeNull();
+    const afterPickParams = new URLSearchParams(window.location.search);
+    expect([
+      afterPickParams.get('before'),
+      afterPickParams.get('after'),
+      afterPickParams.get('session'),
+    ]).toEqual([null, CUT_ID, CUT_ID]);
+
+    cleanup();
+    vi.unstubAllGlobals();
+
+    fakeApi();
+    openCompare(`&before=ses_deleted_99&after=${CUT_ID}`);
+    await screen.findByRole('heading', { level: 1, name: 'Session not found' });
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'After session' }));
+    const afterOpt = await screen.findByRole('option', { name: /Lantern route check again/ });
+    fireEvent.pointerDown(afterOpt);
+    fireEvent.click(afterOpt);
+
+    await screen.findByRole('region', { name: 'Per-screen comparison' });
+    expect(screen.queryByRole('heading', { level: 1, name: 'Session not found' })).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Before session' }).textContent).toContain(
+      'Lantern route check',
+    );
+    const healedParams = new URLSearchParams(window.location.search);
+    expect([healedParams.get('before'), healedParams.get('after'), healedParams.get('session')]).toEqual([
+      null,
+      AFTER_ID,
+      AFTER_ID,
+    ]);
+
+    cleanup();
+    vi.unstubAllGlobals();
+
+    fakeApi();
+    openCompare(`&before=${BEFORE_ID}&after=ses_deleted_99&session=ses_deleted_99`);
+    await screen.findByRole('heading', { level: 1, name: 'Compared session not found' });
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Before session' }));
+    const beforeCutOpt = await screen.findByRole('option', { name: /Lantern stopped early/ });
+    fireEvent.pointerDown(beforeCutOpt);
+    fireEvent.click(beforeCutOpt);
+
+    await screen.findByRole('region', { name: 'Per-screen comparison' });
+    expect(screen.queryByRole('heading', { level: 1, name: 'Compared session not found' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Session not found' })).toBeNull();
+    const beforePickParams = new URLSearchParams(window.location.search);
+    expect([
+      beforePickParams.get('before'),
+      beforePickParams.get('after'),
+      beforePickParams.get('session'),
+    ]).toEqual([CUT_ID, AFTER_ID, AFTER_ID]);
+  });
+
+  it('opens the target screen in Screens when clicking a screen row or Open screen and returns cleanly on Back', async () => {
     fakeApi();
     openCompare(`&before=${BEFORE_ID}&after=${AFTER_ID}`);
     const table = await screen.findByRole('region', { name: 'Per-screen comparison' });
     fireEvent.click(within(table).getByRole('button', { name: 'Help' }));
-    await waitFor(() => {
-      const params = new URLSearchParams(window.location.search);
-      expect(params.get('menu')).toBe('screens');
-      expect(params.get('screen')).toBe(HELP_KEY);
-      expect(params.get('session')).toBe(BEFORE_ID);
-    });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Screens' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Help' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Per-screen comparison' })).toBeNull();
+    const helpParams = new URLSearchParams(window.location.search);
+    expect([helpParams.get('menu'), helpParams.get('screen'), helpParams.get('session')]).toEqual([
+      'screens',
+      HELP_KEY,
+      BEFORE_ID,
+    ]);
 
-    openCompare(`&before=${BEFORE_ID}&after=${AFTER_ID}`);
+    window.history.back();
+    await screen.findByRole('region', { name: 'Per-screen comparison' });
+    await waitFor(() => {
+      const backParams = new URLSearchParams(window.location.search);
+      expect([backParams.get('menu'), backParams.get('before'), backParams.get('after')]).toEqual([
+        'compare',
+        BEFORE_ID,
+        AFTER_ID,
+      ]);
+    });
+    expect(screen.getByRole('combobox', { name: 'Before session' }).textContent).toContain(
+      'Lantern route check',
+    );
+    expect(screen.getByRole('combobox', { name: 'After session' }).textContent).toContain(
+      'Lantern route check again',
+    );
+
     const openBtns = await screen.findAllByRole('button', { name: 'Open screen' });
     fireEvent.click(openBtns[1]!);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Screens' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Checkout' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Per-screen comparison' })).toBeNull();
+    const checkoutParams = new URLSearchParams(window.location.search);
+    expect([checkoutParams.get('menu'), checkoutParams.get('screen'), checkoutParams.get('session')]).toEqual(
+      ['screens', CHECKOUT_KEY, AFTER_ID],
+    );
+
+    window.history.back();
+    await screen.findByRole('region', { name: 'Per-screen comparison' });
     await waitFor(() => {
-      const params = new URLSearchParams(window.location.search);
-      expect(params.get('menu')).toBe('screens');
-      expect(params.get('screen')).toBe(CHECKOUT_KEY);
-      expect(params.get('session')).toBe(AFTER_ID);
+      const backParams2 = new URLSearchParams(window.location.search);
+      expect([backParams2.get('menu'), backParams2.get('before'), backParams2.get('after')]).toEqual([
+        'compare',
+        BEFORE_ID,
+        AFTER_ID,
+      ]);
     });
   });
 

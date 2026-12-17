@@ -23,6 +23,7 @@ import {
   reconcileCompareSession,
   resolveComparePair,
   resolveHeaderSession,
+  resolveMissingPairSelection,
   routeForSelectedSession,
   sideName,
 } from '../src/reports/lib/compareModel.ts';
@@ -162,6 +163,66 @@ describe('Imported copy exclusion and before/after pair resolution', () => {
     expect(resolveComparePair({ before: AFTER_ID, after: AFTER_ID, session: null }, items)).toMatchObject({
       status: 'same',
       beforeId: AFTER_ID,
+    });
+  });
+
+  it('clears deleted ids when picking either Before or After on a missing-session link', () => {
+    const missingBefore = resolveComparePair(
+      { before: 'ses_gone', after: AFTER_ID, session: AFTER_ID },
+      items,
+    );
+    if (missingBefore.status !== 'missing') throw new Error('expected missing');
+    expect(resolveMissingPairSelection('after', CUT_ID, missingBefore, AFTER_ID, items)).toEqual({
+      beforeId: null,
+      afterId: CUT_ID,
+    });
+    expect(resolveMissingPairSelection('before', BEFORE_ID, missingBefore, AFTER_ID, items)).toEqual({
+      beforeId: BEFORE_ID,
+      afterId: AFTER_ID,
+    });
+
+    const missingAfterWithSession = resolveComparePair(
+      { before: BEFORE_ID, after: 'ses_gone', session: AFTER_ID },
+      items,
+    );
+    if (missingAfterWithSession.status !== 'missing') throw new Error('expected missing');
+    expect(resolveMissingPairSelection('before', CUT_ID, missingAfterWithSession, AFTER_ID, items)).toEqual({
+      beforeId: CUT_ID,
+      afterId: null,
+    });
+    expect(resolveMissingPairSelection('before', AFTER_ID, missingAfterWithSession, AFTER_ID, items)).toEqual(
+      {
+        beforeId: AFTER_ID,
+        afterId: BEFORE_ID,
+      },
+    );
+    expect(resolveMissingPairSelection('after', CUT_ID, missingAfterWithSession, AFTER_ID, items)).toEqual({
+      beforeId: BEFORE_ID,
+      afterId: CUT_ID,
+    });
+
+    const missingAfterAndSession = resolveComparePair(
+      { before: BEFORE_ID, after: 'ses_gone', session: 'ses_gone' },
+      items,
+    );
+    if (missingAfterAndSession.status !== 'missing') throw new Error('expected missing');
+    expect(resolveMissingPairSelection('before', CUT_ID, missingAfterAndSession, 'ses_gone', items)).toEqual({
+      beforeId: CUT_ID,
+      afterId: AFTER_ID,
+    });
+
+    const missingBoth = resolveComparePair(
+      { before: 'ses_gone_1', after: 'ses_gone_2', session: 'ses_gone_2' },
+      items,
+    );
+    if (missingBoth.status !== 'missing') throw new Error('expected missing');
+    expect(resolveMissingPairSelection('after', AFTER_ID, missingBoth, 'ses_gone_2', items)).toEqual({
+      beforeId: null,
+      afterId: AFTER_ID,
+    });
+    expect(resolveMissingPairSelection('before', BEFORE_ID, missingBoth, 'ses_gone_2', items)).toEqual({
+      beforeId: BEFORE_ID,
+      afterId: AFTER_ID,
     });
   });
 

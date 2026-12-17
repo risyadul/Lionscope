@@ -25,16 +25,21 @@ export function NotComparable({ comparison, after, sessions, onPickBefore }: Not
         about the app, so no times are compared.
       </p>
 
-      <div className="mt-4 rounded-[8px] bg-panel px-4 pt-3 pb-2">
+      <div className="mt-4 rounded-[8px] bg-panel px-3 pt-3 pb-2 sm:px-4">
         <h2 className="text-base font-semibold text-ink-strong">What is different</h2>
-        <div className="mt-1.5 overflow-x-auto" role="region" aria-label="What is different" tabIndex={0}>
-          <table className="w-full min-w-[360px] border-collapse text-sm sm:min-w-0">
+        <div className="mt-1.5 overflow-x-auto" role="region" aria-label="What is different">
+          <table className="w-full table-fixed border-collapse text-sm sm:table-auto">
+            <colgroup>
+              <col className="w-[44%] sm:w-auto" />
+              <col className="w-[28%] sm:w-auto" />
+              <col className="w-[28%] sm:w-auto" />
+            </colgroup>
             <thead className="text-left text-xs text-ink-muted">
               <tr>
-                <th scope="col" className="py-1 pr-3 font-normal">
+                <th scope="col" className="py-1 pr-2 font-normal sm:pr-3">
                   Setup
                 </th>
-                <th scope="col" className="py-1 pr-3 font-normal">
+                <th scope="col" className="py-1 pr-2 font-normal sm:pr-3">
                   Before
                 </th>
                 <th scope="col" className="py-1 font-normal">
@@ -45,14 +50,19 @@ export function NotComparable({ comparison, after, sessions, onPickBefore }: Not
             <tbody>
               {reasons.map((reason) => (
                 <tr key={reason.code} className="border-t border-divider">
-                  <th scope="row" className="py-2 pr-3 text-left align-top font-medium text-ink-strong">
+                  <th
+                    scope="row"
+                    className="py-2 pr-2 text-left align-top font-medium break-words text-ink-strong [overflow-wrap:anywhere] sm:pr-3"
+                  >
                     {reason.title}
                     <span className="mt-0.5 block text-xs font-normal text-ink-muted">{reason.message}</span>
                   </th>
-                  <td className="py-2 pr-3 align-top break-words">
+                  <td className="py-2 pr-2 align-top break-words [overflow-wrap:anywhere] sm:pr-3">
                     {reason.beforeValue ?? NOT_AVAILABLE_YET}
                   </td>
-                  <td className="py-2 align-top break-words">{reason.afterValue ?? NOT_AVAILABLE_YET}</td>
+                  <td className="py-2 align-top break-words [overflow-wrap:anywhere]">
+                    {reason.afterValue ?? NOT_AVAILABLE_YET}
+                  </td>
                 </tr>
               ))}
             </tbody>
