@@ -17,6 +17,7 @@ import {
   classifyTimeToReadyStatus,
   COMPARABLE_LABEL,
   COMPARABILITY_REASON_CODES,
+  COMPARISON_MIN_FRAMES_PER_SIDE,
   compareRecordedSessions,
   computeMedian,
   computeMetricDelta,
@@ -2285,5 +2286,351 @@ describe('Reports R12 single-session analysis (sometimes slow, total wait, step 
       }),
     );
     expect(slowStartupReport.headline).toBe('Hot startup reached the 1.50 s Android vitals limit.');
+  });
+});
+
+describe('Reports R12 comparison causes, frame floor, and plain verdicts', () => {
+  it('offers only same-direction breakdown steps as causes and separates offsetting steps', () => {
+    const slowerKey = 'activity:com.example.shop.Slower:Slower';
+    const fasterKey = 'activity:com.example.shop.Faster:Faster';
+    const allOppositeKey = 'activity:com.example.shop.Opposite:Opposite';
+    const unchangedKey = 'activity:com.example.shop.Unchanged:Unchanged';
+
+    const before = makeSession({
+      visits: [
+        // Slower screen (+400 ms): api goes +550 (same way -> cause), db goes -150 (other way -> offset)
+        ...makeVisitsForMedians(slowerKey, [1_000, 1_000, 1_000], 1, {
+          breakdown: {
+            api: { waitingMs: 300, parallelMs: 0, confidence: 'measured' },
+            db: { waitingMs: 400, parallelMs: 0, confidence: 'measured' },
+          },
+        }),
+        // Faster screen (-500 ms): api goes -700 (same way -> cause), inflate goes +200 (other way -> offset)
+        ...makeVisitsForMedians(fasterKey, [1_500, 1_500, 1_500], 10, {
+          breakdown: {
+            api: { waitingMs: 1_000, parallelMs: 0, confidence: 'measured' },
+            inflate: { waitingMs: 100, parallelMs: 0, confidence: 'measured' },
+          },
+        }),
+        // Slower screen (+300 ms) where every recorded step actually got faster
+        ...makeVisitsForMedians(allOppositeKey, [1_000, 1_000, 1_000], 20, {
+          breakdown: {
+            api: { waitingMs: 250, parallelMs: 0, confidence: 'measured' },
+            db: { waitingMs: 120, parallelMs: 0, confidence: 'approximate' },
+          },
+        }),
+        // Unchanged screen (+20 ms) with moving steps -> neither causes nor offsets
+        ...makeVisitsForMedians(unchangedKey, [1_000, 1_000, 1_000], 30, {
+          breakdown: {
+            api: { waitingMs: 200, parallelMs: 0, confidence: 'measured' },
+          },
+        }),
+      ],
+    });
+
+    const after = makeSession({
+      visits: [
+        ...makeVisitsForMedians(slowerKey, [1_400, 1_400, 1_400], 1, {
+          breakdown: {
+            api: { waitingMs: 850, parallelMs: 0, confidence: 'measured' },
+            db: { waitingMs: 250, parallelMs: 0, confidence: 'measured' },
+          },
+        }),
+        ...makeVisitsForMedians(fasterKey, [1_000, 1_000, 1_000], 10, {
+          breakdown: {
+            api: { waitingMs: 300, parallelMs: 0, confidence: 'measured' },
+            inflate: { waitingMs: 300, parallelMs: 0, confidence: 'measured' },
+          },
+        }),
+        ...makeVisitsForMedians(allOppositeKey, [1_300, 1_300, 1_300], 20, {
+          breakdown: {
+            api: { waitingMs: 200, parallelMs: 0, confidence: 'measured' },
+            db: { waitingMs: 100, parallelMs: 0, confidence: 'approximate' },
+          },
+        }),
+        ...makeVisitsForMedians(unchangedKey, [1_020, 1_020, 1_020], 30, {
+          breakdown: {
+            api: { waitingMs: 500, parallelMs: 0, confidence: 'measured' },
+          },
+        }),
+      ],
+    });
+
+    const cmp = compareRecordedSessions(before, after);
+    const byKey = new Map(cmp.screens.map((s) => [s.screenKey, s]));
+
+    const slowerRow = byKey.get(slowerKey)!;
+    expect(slowerRow.whyChanged.map((d) => [d.category, d.deltaWaitingMs])).toEqual([['api', 550]]);
+    expect(slowerRow.offsettingChanges.map((d) => [d.category, d.deltaWaitingMs])).toEqual([['db', -150]]);
+
+    const fasterRow = byKey.get(fasterKey)!;
+    expect(fasterRow.whyChanged.map((d) => [d.category, d.deltaWaitingMs])).toEqual([['api', -700]]);
+    expect(fasterRow.offsettingChanges.map((d) => [d.category, d.deltaWaitingMs])).toEqual([
+      ['inflate', 200],
+    ]);
+
+    const oppositeRow = byKey.get(allOppositeKey)!;
+    expect(oppositeRow.whyChanged).toEqual([]);
+    expect(oppositeRow.offsettingChanges.map((d) => [d.category, d.deltaWaitingMs])).toEqual([
+      ['api', -50],
+      ['db', -20],
+    ]);
+
+    const unchangedRow = byKey.get(unchangedKey)!;
+    expect(unchangedRow.whyChanged).toEqual([]);
+    expect(unchangedRow.offsettingChanges).toEqual([]);
+
+    expect(cmp.measuredDrivers.map((d) => [d.screenKey, d.category])).toEqual([
+      [fasterKey, 'api'],
+      [slowerKey, 'api'],
+    ]);
+    expect(cmp.suspectedDrivers).toEqual([]);
+    expect(cmp.offsettingDrivers.map((d) => [d.screenKey, d.category, d.deltaWaitingMs])).toEqual([
+      [fasterKey, 'inflate', 200],
+      [slowerKey, 'db', -150],
+      [allOppositeKey, 'api', -50],
+      [allOppositeKey, 'db', -20],
+    ]);
+  });
+
+  it('requires at least 1,000 frames per side before judging late frames (999 vs 1,000 boundaries)', () => {
+    expect(COMPARISON_MIN_FRAMES_PER_SIDE).toBe(1_000);
+    expect(REPORT_THRESHOLDS.comparisonMinFramesPerSide).toBe(1_000);
+
+    const withFrames = (total: number, late: number) =>
+      makeSession({
+        buckets: [makeBucket(0, { frames: { total, late, frozen: 0 } })],
+      });
+
+    // Before has 999 frames (2.0% late), after has 1,000 frames (12.0% late) -> not_enough_data
+    const beforeShort = compareRecordedSessions(withFrames(999, 20), withFrames(1_000, 120));
+    expect(beforeShort.lateFramePercentDelta).toMatchObject({
+      delta: null,
+      deltaPercent: null,
+      direction: 'not_enough_data',
+    });
+    expect(beforeShort.lateFramePercentDelta.before).toBeCloseTo((20 * 100) / 999, 4);
+    expect(beforeShort.lateFramePercentDelta.after).toBe(12);
+
+    // After has 999 frames -> not_enough_data
+    const afterShort = compareRecordedSessions(withFrames(1_000, 20), withFrames(999, 120));
+    expect(afterShort.lateFramePercentDelta).toMatchObject({
+      delta: null,
+      deltaPercent: null,
+      direction: 'not_enough_data',
+    });
+
+    // Both have 999 frames -> not_enough_data
+    const bothShort = compareRecordedSessions(withFrames(999, 20), withFrames(999, 120));
+    expect(bothShort.lateFramePercentDelta.direction).toBe('not_enough_data');
+
+    // Both have exact 1,000 frames (2.0% -> 12.0%) -> judged with existing METRIC_DEADBANDS.percent -> regressed
+    const exact1000Regressed = compareRecordedSessions(withFrames(1_000, 20), withFrames(1_000, 120));
+    expect(exact1000Regressed.lateFramePercentDelta).toMatchObject({
+      before: 2,
+      after: 12,
+      delta: 10,
+      direction: 'regressed',
+    });
+
+    // Both have 1,000 frames with +0.3 pp delta -> unchanged via existing METRIC_DEADBANDS.percent
+    const exact1000Unchanged = compareRecordedSessions(withFrames(1_000, 20), withFrames(1_000, 23));
+    expect(exact1000Unchanged.lateFramePercentDelta.direction).toBe('unchanged');
+
+    // Zero frames -> unavailable
+    const zeroFrames = compareRecordedSessions(withFrames(0, 0), withFrames(1_000, 20));
+    expect(zeroFrames.lateFramePercentDelta.direction).toBe('unavailable');
+
+    // Not comparable with 999 frames -> unavailable
+    const incompatible = compareRecordedSessions(
+      withFrames(999, 20),
+      makeSession({
+        header: makeHeader({ network: { type: 'cellular', mocksActive: false } }),
+        buckets: [makeBucket(0, { frames: { total: 1_000, late: 120, frozen: 0 } })],
+      }),
+    );
+    expect(incompatible.lateFramePercentDelta.direction).toBe('unavailable');
+  });
+
+  it('produces plain Compare verdicts naming the main screen and softens estimates with "probably"', () => {
+    const checkoutKey = 'activity:com.example.shop.Checkout:Checkout';
+    const searchKey = 'activity:com.example.shop.Search:Search';
+    const homeKey = 'activity:com.example.shop.Home:Home';
+    const settingsKey = 'fragment:com.example.shop.Settings:Settings';
+    const missingKey = 'activity:com.example.shop.Missing:Missing';
+    const helpKey = 'activity:com.example.shop.Help:Help';
+    const profileKey = 'activity:com.example.shop.Profile:Profile';
+
+    // 1. Measured single slowdown -> "Checkout got 0.31 s slower."
+    const measuredSlower = compareRecordedSessions(
+      makeSession({
+        visits: makeVisitsForMedians(checkoutKey, [1_200, 1_200, 1_200], 1, {
+          timeToReadyConfidence: 'measured',
+        }),
+      }),
+      makeSession({
+        visits: makeVisitsForMedians(checkoutKey, [1_510, 1_510, 1_510], 1, {
+          timeToReadyConfidence: 'measured',
+        }),
+      }),
+    );
+    expect(measuredSlower.screens[0]).toMatchObject({
+      isEstimated: false,
+      verdict: 'slower',
+      verdictLabel: 'Slower',
+    });
+    expect(measuredSlower.verdict).toEqual({
+      outcome: 'slower',
+      label: 'Slower',
+      headline: 'Checkout got 0.31 s slower.',
+      mainScreenKey: checkoutKey,
+      details: [],
+    });
+
+    // 2. Measured single speedup -> "Checkout got 0.31 s faster."
+    const measuredFaster = compareRecordedSessions(
+      makeSession({
+        visits: makeVisitsForMedians(checkoutKey, [1_510, 1_510, 1_510], 1, {
+          timeToReadyConfidence: 'measured',
+        }),
+      }),
+      makeSession({
+        visits: makeVisitsForMedians(checkoutKey, [1_200, 1_200, 1_200], 1, {
+          timeToReadyConfidence: 'measured',
+        }),
+      }),
+    );
+    expect(measuredFaster.screens[0]).toMatchObject({
+      isEstimated: false,
+      verdict: 'faster',
+      verdictLabel: 'Faster',
+    });
+    expect(measuredFaster.verdict).toEqual({
+      outcome: 'faster',
+      label: 'Faster',
+      headline: 'Checkout got 0.31 s faster.',
+      mainScreenKey: checkoutKey,
+      details: [],
+    });
+
+    // 3. Estimated slowdown & speedup -> "Probably slower" / "Probably faster" and "probably ... about ..."
+    const estimatedSlower = compareRecordedSessions(
+      makeSession({
+        visits: makeVisitsForMedians(searchKey, [910, 910, 910], 1, {
+          timeToReadyConfidence: 'approximate',
+        }),
+      }),
+      makeSession({
+        visits: makeVisitsForMedians(searchKey, [1_310, 1_310, 1_310], 1, {
+          timeToReadyConfidence: 'approximate',
+        }),
+      }),
+    );
+    expect(estimatedSlower.screens[0]).toMatchObject({
+      isEstimated: true,
+      verdict: 'slower',
+      verdictLabel: 'Probably slower',
+    });
+    expect(estimatedSlower.verdict).toEqual({
+      outcome: 'slower',
+      label: 'Probably slower',
+      headline: 'Search probably got about 0.40 s slower.',
+      mainScreenKey: searchKey,
+      details: [],
+    });
+
+    const estimatedFaster = compareRecordedSessions(
+      makeSession({
+        visits: makeVisitsForMedians(searchKey, [1_310, 1_310, 1_310], 1, {
+          timeToReadyConfidence: 'approximate',
+        }),
+      }),
+      makeSession({
+        visits: makeVisitsForMedians(searchKey, [910, 910, 910], 1, {
+          timeToReadyConfidence: 'measured',
+        }),
+      }),
+    );
+    expect(estimatedFaster.screens[0]).toMatchObject({
+      isEstimated: true,
+      verdict: 'faster',
+      verdictLabel: 'Probably faster',
+    });
+    expect(estimatedFaster.verdict).toEqual({
+      outcome: 'faster',
+      label: 'Probably faster',
+      headline: 'Search probably got about 0.40 s faster.',
+      mainScreenKey: searchKey,
+      details: [],
+    });
+
+    // 4. Two faster screens pick the largest speedup first
+    const twoFaster = compareRecordedSessions(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(checkoutKey, [1_000, 1_000, 1_000], 1),
+          ...makeVisitsForMedians(searchKey, [1_700, 1_700, 1_700], 10),
+        ],
+      }),
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(checkoutKey, [800, 800, 800], 1), // -200 ms
+          ...makeVisitsForMedians(searchKey, [1_000, 1_000, 1_000], 10), // -700 ms (main!)
+        ],
+      }),
+    );
+    expect(twoFaster.verdict.mainScreenKey).toBe(searchKey);
+    expect(twoFaster.verdict.headline).toBe('Search got 0.70 s faster.');
+    expect(twoFaster.verdict.details).toEqual(['Checkout got faster too, by 0.20 s.']);
+
+    // 5. Mixed pair with every verdict kind -> names largest slowdown first, then plain details
+    const mixed = compareRecordedSessions(
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(searchKey, [900, 900, 900], 1, { timeToReadyConfidence: 'approximate' }),
+          ...makeVisitsForMedians(checkoutKey, [2_400, 2_400, 2_400], 10),
+          ...makeVisitsForMedians(homeKey, [600, 600, 600], 20),
+          ...makeVisitsForMedians(settingsKey, [500, 500], 30),
+          ...makeVisitsForMedians(missingKey, [null, null, null], 40),
+          ...makeVisitsForMedians(helpKey, [700, 700, 700], 50),
+        ],
+      }),
+      makeSession({
+        visits: [
+          ...makeVisitsForMedians(searchKey, [1_300, 1_300, 1_300], 1, {
+            timeToReadyConfidence: 'approximate',
+          }),
+          ...makeVisitsForMedians(checkoutKey, [1_700, 1_700, 1_700], 10),
+          ...makeVisitsForMedians(homeKey, [640, 640, 640], 20),
+          ...makeVisitsForMedians(settingsKey, [520, 520], 30),
+          ...makeVisitsForMedians(missingKey, [700, 700, 700], 40),
+          ...makeVisitsForMedians(profileKey, [470, 470, 470], 60),
+        ],
+      }),
+    );
+    expect(mixed.verdict).toEqual({
+      outcome: 'mixed',
+      label: 'Mixed',
+      headline: 'Search probably got about 0.40 s slower.',
+      mainScreenKey: searchKey,
+      details: [
+        'Checkout got faster, by 0.70 s.',
+        'Home did not really change.',
+        'Settings had too few visits to judge.',
+        'Missing had no recorded time to ready.',
+        'Profile only opened in the after session.',
+        'Help only opened in the before session.',
+      ],
+    });
+
+    // 6. Not enough data and not comparable headlines avoid direction words
+    const notEnough = compareRecordedSessions(
+      makeSession({ visits: makeVisitsForMedians(homeKey, [500, 600], 1) }),
+      makeSession({ visits: makeVisitsForMedians(homeKey, [900, 950], 1) }),
+    );
+    expect(notEnough.verdict.outcome).toBe('not_enough_data');
+    expect(notEnough.verdict.headline.toLowerCase()).not.toContain('slower');
+    expect(notEnough.verdict.headline.toLowerCase()).not.toContain('faster');
+    expect(notEnough.verdict.mainScreenKey).toBeNull();
   });
 });

@@ -70,6 +70,9 @@ export const MAX_OVERVIEW_FINDINGS = 3;
 /** Minimum ready visits required on both before and after sides for per-screen comparison. */
 export const COMPARISON_MIN_VISITS_PER_SIDE = 3;
 
+/** Minimum total recorded frames required on both before and after sides before judging late frames. */
+export const COMPARISON_MIN_FRAMES_PER_SIDE = 1_000;
+
 /** Minimum absolute Δmedian time-to-ready (ms) required before calling a real change. */
 export const COMPARISON_TIME_TO_READY_ABS_DEADBAND_MS = 100;
 
@@ -109,6 +112,7 @@ export const REPORT_THRESHOLDS = Object.freeze({
   lateFramesSlowThresholdPercent: LATE_FRAMES_SLOW_THRESHOLD_PERCENT,
   maxOverviewFindings: MAX_OVERVIEW_FINDINGS,
   comparisonMinVisitsPerSide: COMPARISON_MIN_VISITS_PER_SIDE,
+  comparisonMinFramesPerSide: COMPARISON_MIN_FRAMES_PER_SIDE,
   comparisonTimeToReadyAbsDeadbandMs: COMPARISON_TIME_TO_READY_ABS_DEADBAND_MS,
   comparisonTimeToReadyRelDeadbandPercent: COMPARISON_TIME_TO_READY_REL_DEADBAND_PERCENT,
   minuteMs: MINUTE_MS,
@@ -124,8 +128,8 @@ export const REPORT_THRESHOLDS = Object.freeze({
 // ---------------------------------------------------------------------------
 
 /**
- * `not_enough_data` and `not_comparable` are used only by app start deltas: fewer than 3 launches with a TTID on a
- * side, and sessions that measured app start with different sources (SDK vs adb).
+ * `not_enough_data` is used by app start deltas (< 3 launches with a TTID on a side) and late-frame
+ * deltas (< 1,000 frames on a side). `not_comparable` is used when app start sources differ (SDK vs adb).
  */
 export const METRIC_DIRECTIONS = [
   'improved',
