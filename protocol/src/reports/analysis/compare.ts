@@ -316,6 +316,12 @@ function buildScreenStepChanges(
           COMPARISON_APPROXIMATE_DRIVER_CONFIRM_NOTE);
     const label = BREAKDOWN_CATEGORY_LABELS[category];
 
+    const visitNoun =
+      beforeScreen.readyVisitCount < beforeScreen.visitCount ||
+      afterScreen.readyVisitCount < afterScreen.visitCount
+        ? 'timed visit'
+        : 'visit';
+
     const driver: ComparisonDriver = {
       screenKey: afterScreen.screenKey,
       screenLabel: afterScreen.label,
@@ -326,7 +332,7 @@ function buildScreenStepChanges(
       deltaWaitingMs,
       evidence,
       confirmNote,
-      summary: `${afterScreen.label}: ${label} shifted ${formatSignedDeltaPlain(deltaWaitingMs)} per visit (${formatMsPlain(beforeWaitingMs)} → ${formatMsPlain(afterWaitingMs)}).`,
+      summary: `${afterScreen.label}: ${label} shifted ${formatSignedDeltaPlain(deltaWaitingMs)} per ${visitNoun} (${formatMsPlain(beforeWaitingMs)} → ${formatMsPlain(afterWaitingMs)}).`,
     };
 
     if (Math.sign(deltaWaitingMs) === targetSign) {
@@ -381,6 +387,12 @@ function formatChangeAmount(row: ScreenComparisonRow): string {
   return row.isEstimated ? `about ${formatted}` : formatted;
 }
 
+function hasUntimedVisits(row: Pick<ScreenComparisonRow, 'before' | 'after'>): boolean {
+  const beforeHasUntimed = row.before !== null && row.before.readyVisitCount < row.before.visitCount;
+  const afterHasUntimed = row.after !== null && row.after.readyVisitCount < row.after.visitCount;
+  return beforeHasUntimed || afterHasUntimed;
+}
+
 function buildOtherScreenDetails(
   screens: readonly ScreenComparisonRow[],
   mainRow: ScreenComparisonRow | null,
@@ -392,23 +404,34 @@ function buildOtherScreenDetails(
     if (row.verdict === 'slower' || row.verdict === 'faster') {
       const verb = row.isEstimated ? 'probably got' : 'got';
       const too = mainRow !== null && row.verdict === mainRow.verdict ? ' too' : '';
-      details.push(`${row.label} ${verb} ${row.verdict}${too}, by ${formatChangeAmount(row)}.`);
+      const timedQualifier = hasUntimedVisits(row) ? ' on timed visits' : '';
+      details.push(
+        `${row.label} ${verb} ${row.verdict}${too}${timedQualifier}, by ${formatChangeAmount(row)}.`,
+      );
     }
   }
-  const collectLabels = (verdict: ScreenComparisonVerdict) =>
-    screens.filter((s) => s !== mainRow && s.verdict === verdict).map((s) => s.label);
+  const collectRows = (verdict: ScreenComparisonVerdict) =>
+    screens.filter((s) => s !== mainRow && s.verdict === verdict);
 
   if (includeUnchanged) {
-    const unchanged = collectLabels('no_real_change');
-    if (unchanged.length > 0) details.push(`${joinPlainNames(unchanged)} did not really change.`);
+    const unchangedRows = collectRows('no_real_change');
+    if (unchangedRows.length > 0) {
+      const unchanged = unchangedRows.map((s) => s.label);
+      const timedQualifier = unchangedRows.some(hasUntimedVisits) ? ' across timed visits' : '';
+      details.push(`${joinPlainNames(unchanged)} did not really change${timedQualifier}.`);
+    }
   }
-  const tooFew = collectLabels('not_enough_data');
-  if (tooFew.length > 0) details.push(`${joinPlainNames(tooFew)} had too few visits to judge.`);
-  const notAvailable = collectLabels('not_available');
+  const tooFewRows = collectRows('not_enough_data');
+  if (tooFewRows.length > 0) {
+    const tooFew = tooFewRows.map((s) => s.label);
+    const visitTerm = tooFewRows.some(hasUntimedVisits) ? 'timed visits' : 'visits';
+    details.push(`${joinPlainNames(tooFew)} had too few ${visitTerm} to judge.`);
+  }
+  const notAvailable = collectRows('not_available').map((s) => s.label);
   if (notAvailable.length > 0) details.push(`${joinPlainNames(notAvailable)} had no recorded time to ready.`);
-  const afterOnly = collectLabels('after_only');
+  const afterOnly = collectRows('after_only').map((s) => s.label);
   if (afterOnly.length > 0) details.push(`${joinPlainNames(afterOnly)} only opened in the after session.`);
-  const beforeOnly = collectLabels('before_only');
+  const beforeOnly = collectRows('before_only').map((s) => s.label);
   if (beforeOnly.length > 0) details.push(`${joinPlainNames(beforeOnly)} only opened in the before session.`);
   return details;
 }
@@ -439,10 +462,11 @@ function buildTopVerdict(
           : 'faster';
     const dirWord = mainMoved.verdict === 'slower' ? 'slower' : 'faster';
     const verb = mainMoved.isEstimated ? 'probably got' : 'got';
+    const timedQualifier = hasUntimedVisits(mainMoved) ? ' on timed visits' : '';
     return {
       outcome,
       label: outcome === 'mixed' ? 'Mixed' : mainMoved.verdictLabel,
-      headline: `${mainMoved.label} ${verb} ${formatChangeAmount(mainMoved)} ${dirWord}.`,
+      headline: `${mainMoved.label} ${verb} ${formatChangeAmount(mainMoved)} ${dirWord}${timedQualifier}.`,
       mainScreenKey: mainMoved.screenKey,
       details: buildOtherScreenDetails(screens, mainMoved, true),
     };
@@ -450,19 +474,24 @@ function buildTopVerdict(
 
   if (summary.noRealChangeCount > 0) {
     const mainUnchanged = screens.find((s) => s.verdict === 'no_real_change') ?? null;
+    const noRealChangeUntimed = screens.some((s) => s.verdict === 'no_real_change' && hasUntimedVisits(s));
     return {
       outcome: 'no_real_change',
       label: NO_REAL_CHANGE,
-      headline: `${NO_REAL_CHANGE} across ${summary.noRealChangeCount} comparable screen${summary.noRealChangeCount === 1 ? '' : 's'}.`,
+      headline: noRealChangeUntimed
+        ? `${NO_REAL_CHANGE} across timed visits on ${summary.noRealChangeCount} comparable screen${summary.noRealChangeCount === 1 ? '' : 's'}.`
+        : `${NO_REAL_CHANGE} across ${summary.noRealChangeCount} comparable screen${summary.noRealChangeCount === 1 ? '' : 's'}.`,
       mainScreenKey: mainUnchanged?.screenKey ?? null,
       details: buildOtherScreenDetails(screens, null, false),
     };
   }
   if (summary.notEnoughDataCount > 0) {
+    const notEnoughUntimed = screens.some((s) => s.verdict === 'not_enough_data' && hasUntimedVisits(s));
+    const visitTerm = notEnoughUntimed ? 'timed visits' : 'ready visits';
     return {
       outcome: 'not_enough_data',
       label: NOT_ENOUGH_DATA,
-      headline: `${NOT_ENOUGH_DATA}: comparable screens need at least ${COMPARISON_MIN_VISITS_PER_SIDE} ready visits on each side.`,
+      headline: `${NOT_ENOUGH_DATA}: comparable screens need at least ${COMPARISON_MIN_VISITS_PER_SIDE} ${visitTerm} on each side.`,
       mainScreenKey: null,
       details: buildOtherScreenDetails(screens, null, false),
     };

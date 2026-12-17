@@ -66,6 +66,8 @@ export interface ReportFinding {
   summary: string;
   confirmNote: string | null;
   timeLostMs: number;
+  extraWaitMs: number;
+  extraWaitLabel: string;
   screenKey: string | null;
   launchType: 'cold' | 'warm' | 'hot' | null;
 }
@@ -275,19 +277,25 @@ export function buildOverviewFindings(
         ? null
         : (biggest?.confirmNote ?? screen.timeToReadyConfirmNote ?? NO_BREAKDOWN_CONFIRM_NOTE);
 
+    const untimedCount = Math.max(0, screen.visitCount - screen.readyVisitCount);
+    const hasUntimed = untimedCount > 0;
+    const visitUnit = hasUntimed ? 'timed visit' : 'visit';
+    const visitsUnit = hasUntimed ? 'timed visits' : 'visits';
+    const readyCountLabel = `${screen.readyVisitCount} ${screen.readyVisitCount === 1 ? visitUnit : visitsUnit}`;
+
     const causeText =
       biggest !== null
-        ? `Biggest waiting-path cost: ${biggest.label} (${formatMsPlain(biggest.meanWaitingMs)} avg per visit).`
+        ? `Biggest waiting-path cost: ${biggest.label} (${formatMsPlain(biggest.meanWaitingMs)} avg per ${visitUnit}).`
         : 'No measured causal waiting-path breakdown was recorded.';
 
     const title =
       screen.status === 'sometimes_slow'
-        ? `${screen.label} is slow on ${screen.slowVisitCount} of ${screen.readyVisitCount} visits`
+        ? `${screen.label} is slow on ${screen.slowVisitCount} of ${readyCountLabel}`
         : `${screen.label} is ${screen.status === 'slow' ? 'slow' : 'a bit slow'} to become ready`;
     const summary =
       screen.status === 'sometimes_slow'
-        ? `Slow on ${screen.slowVisitCount} of ${screen.readyVisitCount} visits (median ${formatMsPlain(screen.medianTimeToReadyMs)}, slowest ${formatMsPlain(screen.slowestTimeToReadyMs)}). ${causeText}`
-        : `Median ${formatMsPlain(screen.medianTimeToReadyMs)} across ${screen.readyVisitCount} visit${screen.readyVisitCount === 1 ? '' : 's'}. ${causeText}`;
+        ? `Slow on ${screen.slowVisitCount} of ${readyCountLabel} (median ${formatMsPlain(screen.medianTimeToReadyMs)}, slowest ${formatMsPlain(screen.slowestTimeToReadyMs)}${hasUntimed ? `, ${untimedCount} had no ready time` : ''}). ${causeText}`
+        : `Median ${formatMsPlain(screen.medianTimeToReadyMs)} across ${readyCountLabel}${hasUntimed ? ` (${untimedCount} had no ready time)` : ''}. ${causeText}`;
 
     candidates.push({
       id: `slow_screen:${screen.screenKey}`,
@@ -299,6 +307,10 @@ export function buildOverviewFindings(
       summary,
       confirmNote,
       timeLostMs: screen.userTimeLostMs,
+      extraWaitMs: screen.userTimeLostMs,
+      extraWaitLabel: formatMsPlain(screen.userTimeLostMs, {
+        estimated: screen.timeToReadyEvidence !== 'MEASURED',
+      }),
       screenKey: screen.screenKey,
       launchType: null,
     });
@@ -320,6 +332,8 @@ export function buildOverviewFindings(
       summary: `${typeSummary.slowCount} of ${typeSummary.measuredTtidCount} ${launchType} launch${typeSummary.measuredTtidCount === 1 ? '' : 'es'} took ${formatMsPlain(typeSummary.vitalsLimitMs)} or more${typeSummary.medianTtidMs !== null ? ` (median ${formatMsPlain(typeSummary.medianTtidMs)})` : ''}.`,
       confirmNote: null,
       timeLostMs: typeSummary.timeLostMs,
+      extraWaitMs: typeSummary.timeLostMs,
+      extraWaitLabel: formatMsPlain(typeSummary.timeLostMs),
       screenKey: null,
       launchType,
     });
@@ -336,6 +350,8 @@ export function buildOverviewFindings(
       summary: `${cluster.openLateFrames} late frames occurred across ${cluster.openMinuteCount} minute${cluster.openMinuteCount === 1 ? '' : 's'} with ${cluster.label} opens (${cluster.openRatePerMin.toFixed(1)}/min vs ${cluster.baselineRatePerMin.toFixed(1)}/min otherwise).`,
       confirmNote: cluster.confirmNote,
       timeLostMs: cluster.estimatedTimeLostMs,
+      extraWaitMs: cluster.estimatedTimeLostMs,
+      extraWaitLabel: formatMsPlain(cluster.estimatedTimeLostMs, { estimated: true }),
       screenKey: cluster.screenKey,
       launchType: null,
     });
