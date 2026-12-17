@@ -18,7 +18,7 @@ import { findPreviousComparableSession } from './lib/overviewModel.ts';
 import { listingWithoutSession, neighbourAfterDelete, routeAfterDelete } from './lib/sessionsModel.ts';
 import { useReportsTheme } from './lib/theme.ts';
 import { useReportsUrlState, type ReportsMenu } from './lib/urlState.ts';
-import { ReportsCspProvider, ReportsTooltipProvider, type TimeRangePreset } from './ui/index.ts';
+import { ReportsCspProvider, TooltipProvider } from './primitives/index.ts';
 
 interface SessionsLoadState {
   status: 'loading' | 'ready' | 'error';
@@ -37,10 +37,6 @@ export interface SessionDetailLoadState {
 export function ReportsApp() {
   const { route, updateRoute } = useReportsUrlState();
   const { mode: themeMode, resolved: resolvedTheme, cycleTheme } = useReportsTheme();
-  const [timeRangeState, setTimeRangeState] = useState<{
-    sessionId: string | null;
-    preset: TimeRangePreset;
-  }>({ sessionId: null, preset: 'whole' });
   const [reloadCount, setReloadCount] = useState(0);
   const [detailReloadCount, setDetailReloadCount] = useState(0);
   const [sessionsState, setSessionsState] = useState<SessionsLoadState>({
@@ -110,15 +106,6 @@ export function ReportsApp() {
 
   const activeSessionId = activeSession?.id ?? null;
   const detailKey = activeSessionId ? `${activeSessionId}:${detailReloadCount}` : null;
-  const timeRange: TimeRangePreset =
-    timeRangeState.sessionId === activeSessionId ? timeRangeState.preset : 'whole';
-
-  const handleTimeRangeChange = useCallback(
-    (preset: TimeRangePreset) => {
-      setTimeRangeState({ sessionId: activeSessionId, preset });
-    },
-    [activeSessionId],
-  );
 
   useEffect(() => {
     if (!activeSessionId || !detailKey) return;
@@ -294,14 +281,12 @@ export function ReportsApp() {
 
   return (
     <ReportsCspProvider>
-      <ReportsTooltipProvider>
+      <TooltipProvider>
         <ReportsShell
           route={route}
           onSelectMenu={handleSelectMenu}
           onSelectSession={handleSelectSession}
           onClearSession={handleClearSession}
-          timeRange={timeRange}
-          onTimeRangeChange={handleTimeRangeChange}
           themeMode={themeMode}
           resolvedTheme={resolvedTheme}
           onCycleTheme={cycleTheme}
@@ -323,7 +308,7 @@ export function ReportsApp() {
           onOpenOverview={handleOpenOverview}
           onChangeComparePair={handleChangeComparePair}
         />
-      </ReportsTooltipProvider>
+      </TooltipProvider>
     </ReportsCspProvider>
   );
 }

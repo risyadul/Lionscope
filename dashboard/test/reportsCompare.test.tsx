@@ -63,7 +63,7 @@ describe('Reports Compare view', () => {
       expect(within(banner).getByText(`${reason}.`)).toBeTruthy();
     }
     expect(screen.queryByRole('region', { name: 'Per-screen comparison' })).toBeNull();
-    expect(screen.queryByText('Faster')).toBeNull();
+    expect(within(screen.getByRole('main')).queryByText('Faster')).toBeNull();
     expect(screen.queryByText(/Why it changed/)).toBeNull();
   });
 
@@ -105,7 +105,7 @@ describe('Reports Compare view', () => {
     expect(screen.queryByLabelText('Biggest changes')).toBeNull();
   });
 
-  it('normalizes a conflicting link so the header and Export follow the shown after session (review finding 1)', async () => {
+  it('normalizes a conflicting link to the shown after session so Overview header and Export follow it', async () => {
     const api = fakeApi();
     vi.stubGlobal(
       'URL',
@@ -115,13 +115,15 @@ describe('Reports Compare view', () => {
     openCompare(`&before=${BEFORE_ID}&after=${AFTER_ID}&session=${PHONE_ID}`);
     await screen.findByRole('region', { name: 'Per-screen comparison' });
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('session')).toBe(AFTER_ID));
-    expect(screen.getByRole('combobox', { name: 'Recorded session' }).textContent).toContain(
+    // Compare omits the single-session SessionHeader (pickers and Export live on Overview/Screens/Sessions).
+    expect(screen.queryByRole('combobox', { name: 'Recorded session' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
+    expect((await screen.findByRole('combobox', { name: 'Recorded session' })).textContent).toContain(
       'Lantern route check again',
     );
-    expect(screen.getByText('2.4.0 (debug)')).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole('button', { name: /^Export Lantern route check again as a session file$/ }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Download this session' }));
     await waitFor(() => expect(mutations(api.calls)).toHaveLength(1));
     expect(mutations(api.calls)[0]!.url).toBe(`/api/reports/sessions/${AFTER_ID}/export`);
   });
@@ -140,9 +142,7 @@ describe('Reports Compare view', () => {
         'Lantern stopped early',
       ),
     );
-    expect(screen.getByRole('combobox', { name: 'Recorded session' }).textContent).toContain(
-      'Lantern stopped early',
-    );
+    expect(new URLSearchParams(window.location.search).get('session')).toBe(CUT_ID);
   });
 
   it('deleting the compared after session never leaves one session on both sides (fix round 2, finding 1)', async () => {

@@ -244,7 +244,8 @@ test('Screens renders R2 numbers through the real API at every width and theme w
   await expect(
     page.getByText(/^4 screens and actions · 1 slow, 1 a bit slow, 1 OK · 1 without a time to ready/),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: /Time range: Whole session/ })).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Time range:/ })).toHaveCount(0);
 
   const orders = analysis.screens.find((s) => s.screenKey === ORDERS_KEY)!;
   const tiles = page.getByLabel('Timings for Orders');
@@ -293,7 +294,7 @@ test('Screens renders R2 numbers through the real API at every width and theme w
     await page.emulateMedia({ colorScheme: scheme });
     await expect(page.locator('body')).toHaveCSS(
       'background-color',
-      scheme === 'light' ? 'rgb(243, 245, 248)' : 'rgb(14, 16, 20)',
+      scheme === 'light' ? 'rgb(239, 241, 244)' : 'rgb(20, 20, 20)',
     );
     const tokens = scheme === 'light' ? REPORTS_LIGHT_TOKENS : REPORTS_DARK_TOKENS;
     await expect.poll(() => countCanvasColor(canvas, tokens['flame-main'])).toBeGreaterThan(200);

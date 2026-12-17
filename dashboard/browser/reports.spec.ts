@@ -267,17 +267,22 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/?scenario=reports&menu=overview');
   await page.evaluate(() => document.fonts.ready);
-  await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toContainText('Checkout benchmark');
   await expect(page).toHaveURL(/session=ses_fixture_01/);
   await assertNoHorizontalOverflow(page);
 
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(243, 245, 248)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(239, 241, 244)');
 
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(14, 16, 20)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(20, 20, 20)');
   await assertNoHorizontalOverflow(page);
 
-  for (const locator of [page.locator('.r-header'), page.locator('.r-sidebar'), page.locator('.r-main')]) {
+  for (const locator of [
+    page.locator('aside'),
+    page.getByRole('navigation', { name: 'Reports menu' }),
+    page.getByRole('banner'),
+    page.locator('#reports-main'),
+  ]) {
     const box = await bounds(locator);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(viewportWidth + 1);
@@ -287,51 +292,57 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
     () => window.innerWidth <= 640 || window.matchMedia('(any-pointer: coarse)').matches,
   );
   if (isTouchOrNarrow) {
-    const navBox = await bounds(page.getByRole('button', { name: 'Overview' }));
-    expect(navBox.height).toBeGreaterThanOrEqual(44);
-    const themeBox = await bounds(page.getByRole('button', { name: /Color theme:/ }));
-    expect(themeBox.height).toBeGreaterThanOrEqual(44);
+    for (const control of [
+      page.getByRole('button', { name: 'Overview' }),
+      page.getByRole('button', { name: /Color theme:/ }),
+      page.getByRole('button', { name: 'Session info' }),
+      page.getByRole('button', { name: 'Export' }),
+    ]) {
+      const box = await bounds(control);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
   }
 
   // Manual theme toggle pins Light even while OS colorScheme is dark.
   const themeButton = page.getByRole('button', { name: /Color theme:/ });
   await themeButton.click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(243, 245, 248)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(239, 241, 244)');
   await themeButton.click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(14, 16, 20)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(20, 20, 20)');
   await themeButton.click();
   expect(await page.evaluate(() => document.documentElement.hasAttribute('data-theme'))).toBe(false);
 
-  // Switch session and verify unselected options stay aligned in column 2, null network renders honestly, and URL state survives reload.
+  // Switch session, verify single-line options stay aligned, SessionInfo reports null network honestly, and URL state survives reload.
   await page.getByRole('combobox', { name: 'Recorded session' }).click();
   const options = page.getByRole('option');
   await expect(options).toHaveCount(3);
 
-  const optionBodyLefts: number[] = [];
+  const optionLefts: number[] = [];
   for (let i = 0; i < 3; i++) {
     const option = options.nth(i);
     const optionBox = await bounds(option);
-    const bodyBox = await bounds(option.locator('.r-select-item-body'));
-    const labelBox = await bounds(option.locator('.r-select-item-label'));
+    const labelBox = await bounds(option.locator('span').nth(1));
 
     expect(optionBox.x).toBeGreaterThanOrEqual(0);
     expect(optionBox.x + optionBox.width).toBeLessThanOrEqual(viewportWidth + 1);
     expect(optionBox.width).toBeGreaterThanOrEqual(200);
-    expect(optionBox.height).toBeLessThanOrEqual(72);
-    expect(bodyBox.width).toBeGreaterThanOrEqual(160);
+    expect(optionBox.height).toBeLessThanOrEqual(80);
     expect(labelBox.height).toBeLessThanOrEqual(28);
-    optionBodyLefts.push(bodyBox.x);
+    optionLefts.push(labelBox.x);
   }
-  for (const leftX of optionBodyLefts) {
-    expect(Math.abs(leftX - optionBodyLefts[0]!)).toBeLessThanOrEqual(1);
+  for (const leftX of optionLefts) {
+    expect(Math.abs(leftX - optionLefts[0]!)).toBeLessThanOrEqual(1);
   }
 
   await page.getByRole('option', { name: /Offline smoke run/ }).click();
-  await expect(
-    page.getByRole('region', { name: 'Session context variables' }).getByText('Not available yet'),
-  ).toBeVisible();
+  await page.getByRole('button', { name: 'Session info' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('Not available yet').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
   await page.getByRole('button', { name: 'Screens' }).click();
   await expect(page).toHaveURL(/menu=screens/);
   await expect(page).toHaveURL(/session=ses_fixture_02/);
@@ -339,7 +350,9 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   await page.reload();
   await page.evaluate(() => document.fonts.ready);
   await expect(page.getByRole('button', { name: 'Screens' })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByText('2.0.0 (release)')).toBeVisible();
+  await page.getByRole('button', { name: 'Session info' }).click();
+  await expect(page.getByRole('dialog').getByText('2.0.0 (release)')).toBeVisible();
+  await page.keyboard.press('Escape');
   await assertNoHorizontalOverflow(page);
 });
 
@@ -351,12 +364,13 @@ test('resolves unknown session ids to a not-found state with recovery', async ({
   await expect(page.getByRole('heading', { name: 'Session not found' })).toBeVisible();
   await expect(page.getByRole('status')).toContainText('ses_unknown_404');
   await expect(page.getByText('1.4.0 (debug)')).toHaveCount(0);
-  await expect(page.getByText('Not available yet').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Session info: no session selected' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Export: no session selected' })).toBeDisabled();
   await assertNoHorizontalOverflow(page);
 
   await page.getByRole('button', { name: 'Open latest session' }).click();
   await expect(page.getByRole('heading', { name: 'Session not found' })).toHaveCount(0);
-  await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toContainText('Checkout benchmark');
   await expect(page).toHaveURL(/session=ses_fixture_01/);
   await assertNoHorizontalOverflow(page);
 });
@@ -379,23 +393,30 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   await mockReportsApi(page);
   await page.goto('/?scenario=reports&menu=overview');
   await page.evaluate(() => document.fonts.ready);
-  await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toBeVisible();
 
-  const timeButton = page.getByRole('button', { name: /Time range:/ });
-  await tabUntilFocused(page, timeButton);
+  const infoButton = page.getByRole('button', { name: 'Session info' });
+  await tabUntilFocused(page, infoButton);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).not.toBeVisible();
-  await expect(timeButton).toBeFocused();
+  await expect(infoButton).toBeFocused();
+
+  const exportButton = page.getByRole('button', { name: 'Export' });
+  await tabUntilFocused(page, exportButton);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).not.toBeVisible();
 
   const themeButton = page.getByRole('button', { name: /Color theme:/ });
-  await tabUntilFocused(page, themeButton);
+  await tabUntilFocused(page, themeButton, 'backward');
   await page.keyboard.press('Enter');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
   const screensNav = page.getByRole('button', { name: 'Screens' });
-  await tabUntilFocused(page, screensNav);
+  await tabUntilFocused(page, screensNav, 'backward');
   await page.keyboard.press('Enter');
   await expect(screensNav).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/menu=screens/);
@@ -423,6 +444,133 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   await page.keyboard.press('Enter');
   await expect(overviewNav).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/menu=overview/);
+});
+
+test('passes 320, 390, 768, 1024, and 1440 px layout, Recorder off, 16 px input, and AA contrast in light and dark', async ({
+  page,
+}, info) => {
+  // Run the full width matrix once from the mouse-light project so every R10/R11 breakpoint is verified.
+  test.skip(info.project.name !== 'mouse-light', 'Full breakpoint matrix runs once under mouse-light');
+
+  await page.route('**/api/reports/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/api/reports/sessions') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...SYNTHETIC_SESSIONS_RESPONSE,
+          recorder: { enabled: false, recording: false, activeSessionId: null },
+        }),
+      });
+      return;
+    }
+    const match = /^\/api\/reports\/sessions\/([^/]+)$/.exec(pathname);
+    if (match?.[1]) {
+      const id = decodeURIComponent(match[1]);
+      const item = SYNTHETIC_SESSIONS_RESPONSE.sessions.find((s) => s.id === id);
+      if (item) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(buildDetailResponse(item)),
+        });
+        return;
+      }
+    }
+    await route.continue();
+  });
+
+  const measureContrast = () =>
+    page.evaluate(() => {
+      const parseRgb = (css: string): [number, number, number, number] => {
+        const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(css);
+        if (!m) return [0, 0, 0, 0];
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      };
+      const lum = (r: number, g: number, b: number) => {
+        const f = (c: number) => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      const ratio = (fg: [number, number, number], bg: [number, number, number]) => {
+        const l1 = lum(fg[0], fg[1], fg[2]);
+        const l2 = lum(bg[0], bg[1], bg[2]);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      const bgOf = (el: Element): [number, number, number] => {
+        let cur: Element | null = el;
+        while (cur) {
+          const [r, g, b, a] = parseRgb(getComputedStyle(cur).backgroundColor);
+          if (a > 0.9) return [r, g, b];
+          cur = cur.parentElement;
+        }
+        const [r, g, b] = parseRgb(getComputedStyle(document.body).backgroundColor);
+        return [r, g, b];
+      };
+
+      const selectors = [
+        'aside nav button',
+        'aside nav a',
+        '[data-slot="recorder-status"]',
+        'header:not(.r-panel-header) [role="combobox"]',
+        'header:not(.r-panel-header) button',
+      ];
+      const failures: string[] = [];
+      for (const sel of selectors) {
+        for (const el of document.querySelectorAll(sel)) {
+          const style = getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') continue;
+          const [r, g, b] = parseRgb(style.color);
+          const bg = bgOf(el);
+          const c = ratio([r, g, b], bg);
+          if (c < 4.5) {
+            failures.push(`${sel} "${(el.textContent ?? '').trim()}" contrast=${c.toFixed(2)}:1`);
+          }
+        }
+      }
+      return failures;
+    });
+
+  for (const width of [320, 390, 768, 1024, 1440] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto('/?scenario=reports&menu=overview');
+      await page.evaluate(() => document.fonts.ready);
+      await expect(page.getByRole('combobox', { name: 'Recorded session' })).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+
+      const profiler = page
+        .getByRole('navigation', { name: 'Reports menu' })
+        .getByRole('link', { name: 'Live Profiler' });
+      await expect(profiler).toBeVisible();
+      await expect(profiler).toHaveAttribute('href', '/');
+      await expect(page.getByRole('button', { name: 'Recorder off' })).toBeVisible();
+
+      expect(await measureContrast()).toEqual([]);
+
+      // Also check Compare & Sessions omit SessionHeader and still overflow zero px while Recorder off stays visible.
+      await page.getByRole('button', { name: 'Compare', exact: true }).click();
+      await expect(page.getByRole('combobox', { name: 'Recorded session' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Recorder off' })).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+    }
+  }
+
+  // Phone Inputs use 16 px font and 44 px height at 320 and 390 px.
+  for (const width of [320, 390] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/?scenario=reports-kit');
+    await page.evaluate(() => document.fonts.ready);
+    const input = page.getByRole('textbox', { name: 'Filter screens (kit)' });
+    await expect(input).toBeVisible();
+    await expect(input).toHaveCSS('font-size', '16px');
+    expect((await bounds(input)).height).toBeGreaterThanOrEqual(44);
+    await assertNoHorizontalOverflow(page);
+  }
 });
 
 test('UI kit prevents horizontal page scroll and label overlap on phones in both themes', async ({

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import '../../src/reports/styles/tokens.css';
 import '../../src/reports/styles/base.css';
+import '../../src/reports/styles/tailwind.css';
 import './reportsFixture.css';
 import { ReportsApp } from '../../src/reports/ReportsApp.tsx';
 import { initReportsTheme, useReportsTheme } from '../../src/reports/lib/theme.ts';
+import { Input } from '../../src/reports/primitives/index.ts';
 import {
   BarGauge,
   DataTable,
@@ -213,6 +215,7 @@ function ReportsKitFixture() {
                   Tooltip trigger
                 </button>
               </ReportsTooltip>
+              <Input aria-label="Filter screens (kit)" placeholder="Search screens…" className="max-w-xs" />
             </div>
           </Panel>
 

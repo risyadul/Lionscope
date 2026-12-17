@@ -329,25 +329,26 @@ test('loads built /reports under production CSP headers without violations acros
   expect(tempDistDir).not.toBe(staleDistDir);
 
   await page.evaluate(() => document.fonts.ready);
-  await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toContainText('1.4.0');
   await expect(page.locator('.r-chart-host--scatter canvas')).toBeVisible();
   await expect(page.locator('.r-chart-host--bars canvas')).toBeVisible();
   await assertCleanCspState('initial /reports load');
 
-  // Exercise Select (session picker), Popover (TimeRangePicker), Export, Sessions (table, delete confirm, Disclosure), and Theme toggle.
+  // Exercise Select (session picker), Dialog (Session info + Export privacy), DropdownMenu (Export), Sessions (Delete AlertDialog, Disclosure), and Theme toggle.
   await page.getByRole('combobox', { name: 'Recorded session' }).click();
   await page.getByRole('option', { name: /CSP secondary run/ }).click();
+  await page.getByRole('button', { name: 'Session info' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByText('2.1.0 (release)')).toBeVisible();
   await expect(page.getByText('Cellular (mocked)')).toBeVisible();
-
-  const timeTrigger = page.getByRole('button', { name: /Time range:/ });
-  await timeTrigger.click();
-  await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 
-  const exportBtn = page.getByRole('button', { name: /^Export .* as a session file$/ });
-  await exportBtn.focus();
+  await page.getByRole('button', { name: 'Export' }).click();
+  await page.getByRole('menuitem', { name: 'See what is included' }).click();
+  await expect(page.getByRole('dialog', { name: 'What an export contains' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Sessions' }).click();
   await expect(page.getByRole('region', { name: 'Recorded sessions' })).toBeVisible();
@@ -384,7 +385,7 @@ test('loads built /reports under production CSP headers without violations acros
 test('records CSP violations triggered on initial load when inline style is injected', async ({ page }) => {
   const cspViolations = await attachCspViolationTracker(page);
   await page.goto(`${baseUrl}/reports?menu=overview`);
-  await expect(page.getByText('1.4.0 (debug)')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Recorded session' })).toBeVisible();
   expect(cspViolations).toEqual([]);
 
   await page.evaluate(() => {

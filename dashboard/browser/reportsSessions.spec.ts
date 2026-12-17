@@ -88,7 +88,7 @@ test('Sessions lists the real store with R2 facts at every width and theme witho
     await page.emulateMedia({ colorScheme: scheme });
     await expect(page.locator('body')).toHaveCSS(
       'background-color',
-      scheme === 'light' ? 'rgb(243, 245, 248)' : 'rgb(14, 16, 20)',
+      scheme === 'light' ? 'rgb(239, 241, 244)' : 'rgb(20, 20, 20)',
     );
     await assertNoHorizontalOverflow(page);
     expect(
