@@ -1,38 +1,67 @@
-import { compareRecordedSessions, formatMsPlain, formatSignedDeltaPlain } from '@lionscope/protocol/reports';
+import {
+  COMPARISON_MIN_FRAMES_PER_SIDE,
+  COMPARISON_MIN_VISITS_PER_SIDE,
+  compareRecordedSessions,
+  formatMsPlain,
+  formatSignedDeltaPlain,
+} from '@lionscope/protocol/reports';
 import { describe, expect, it } from 'vitest';
 import {
-  buildComparabilityBanner,
-  buildCompareOptions,
+  buildAppStartSummary,
+  buildCauseGroups,
   buildCompareRows,
-  buildDeltaTiles,
-  buildDriverPanels,
-  buildExcludedSessions,
+  buildLateFramesSummary,
+  buildMissingRecovery,
+  buildSameSetupSummary,
   buildTechnicalRows,
   compareBarScaleMs,
+  defaultBeforeFor,
+  describeCompareOption,
+  findNearestMissingVisits,
+  isImportedCopy,
+  metricDirectionToVerdict,
   reconcileCompareSession,
   resolveComparePair,
   resolveHeaderSession,
   routeForSelectedSession,
+  sideName,
 } from '../src/reports/lib/compareModel.ts';
 import {
   AFTER_ID,
   BEFORE_ID,
   CUT_ID,
+  EARLY_ID,
+  IMPORTED_BEFORE_ID,
   PHONE_ID,
   buildAfterSession,
   buildAllSessions,
   buildBeforeSession,
+  buildComparableTrio,
+  buildImportedBeforeSession,
+  buildNoChangePair,
+  buildNotAvailablePair,
+  buildNotEnoughDataPair,
+  buildOffsettingCausePair,
   buildPhoneSession,
+  buildSdkVsAdbStartPair,
 } from './reportsCompareFixtures.ts';
 import { toListItem } from './reportsSessionsHelpers.ts';
 
-const items = buildAllSessions().map((s) => toListItem(s));
-const byId = (id: string) => items.find((item) => item.id === id)!;
+const baseRecordings = buildAllSessions();
+const items = baseRecordings.map((s) => toListItem(s));
+const byId = (id: string, list = items) => list.find((item) => item.id === id)!;
 const comparable = compareRecordedSessions(buildBeforeSession(), buildAfterSession());
 const notComparable = compareRecordedSessions(buildAfterSession(), buildPhoneSession());
 
-describe('Before/after pair from the URL', () => {
-  it('needs two sessions', () => {
+describe('Imported copy exclusion and before/after pair resolution', () => {
+  it('detects imported copies from list-item flags or header timestamps', () => {
+    expect(isImportedCopy(byId(BEFORE_ID))).toBe(false);
+    expect(isImportedCopy(toListItem(buildBeforeSession(), { imported: true }))).toBe(true);
+    expect(isImportedCopy(toListItem(buildBeforeSession(), { importedAt: 1_765_500_000_000 }))).toBe(true);
+    expect(isImportedCopy(toListItem(buildImportedBeforeSession()))).toBe(true);
+  });
+
+  it('needs two sessions when no missing id is linked', () => {
     expect(resolveComparePair({ before: null, after: null, session: null }, null)).toEqual({
       status: 'loading',
     });
@@ -40,183 +69,301 @@ describe('Before/after pair from the URL', () => {
       status: 'too_few',
       sessionCount: 1,
     });
+    expect(resolveComparePair({ before: null, after: null, session: null }, [])).toEqual({
+      status: 'too_few',
+      sessionCount: 0,
+    });
   });
 
-  it('defaults to the selected session as after and its previous comparable session as before', () => {
+  it('defaults to the selected session as after and its latest non-imported comparable session as before', () => {
     const pair = resolveComparePair({ before: null, after: null, session: AFTER_ID }, items);
     expect(pair).toMatchObject({ status: 'ready', defaulted: true });
     if (pair.status !== 'ready') throw new Error('expected ready');
     expect([pair.before.id, pair.after.id]).toEqual([BEFORE_ID, AFTER_ID]);
   });
 
-  it('uses explicit ids, reports unknown ones and the same session twice', () => {
-    const explicit = resolveComparePair({ before: PHONE_ID, after: AFTER_ID, session: null }, items);
-    expect(explicit).toMatchObject({ status: 'ready', defaulted: false });
-    expect(resolveComparePair({ before: 'ses_gone', after: AFTER_ID, session: null }, items)).toEqual({
+  it('never picks an imported copy as default before, even when newer than the real baseline', () => {
+    const after = buildAfterSession();
+    const before = buildBeforeSession();
+    const newerImported = buildImportedBeforeSession(after.header.startedAt + 10_000, {
+      startedAt: after.header.startedAt - 60_000,
+    });
+    const listWithImported = [after, newerImported, before].map((s) =>
+      toListItem(s, s.header.importedAt ? { imported: true, importedAt: s.header.importedAt } : {}),
+    );
+    expect(defaultBeforeFor(listWithImported[0]!, listWithImported)?.id).toBe(BEFORE_ID);
+
+    const onlyImportedPair = [after, newerImported].map((s) =>
+      toListItem(s, s.header.importedAt ? { imported: true, importedAt: s.header.importedAt } : {}),
+    );
+    expect(defaultBeforeFor(onlyImportedPair[0]!, onlyImportedPair)).toBeNull();
+    expect(resolveComparePair({ before: null, after: null, session: AFTER_ID }, onlyImportedPair)).toEqual({
+      status: 'pick_before',
+      after: onlyImportedPair[0]!,
+    });
+
+    // Explicitly picking an imported copy via ?before= still works.
+    const explicitImported = resolveComparePair(
+      { before: IMPORTED_BEFORE_ID, after: AFTER_ID, session: null },
+      onlyImportedPair,
+    );
+    expect(explicitImported).toMatchObject({ status: 'ready', defaulted: false });
+  });
+
+  it('returns pick_before when no earlier comparable non-imported session exists', () => {
+    expect(resolveComparePair({ before: null, after: null, session: PHONE_ID }, items)).toEqual({
+      status: 'pick_before',
+      after: byId(PHONE_ID),
+    });
+  });
+
+  it('reports missing sessions in links, same-session picks, and recovery pairs', () => {
+    const missingBefore = resolveComparePair({ before: 'ses_gone', after: AFTER_ID, session: null }, items);
+    expect(missingBefore).toEqual({
       status: 'missing',
       beforeId: null,
       afterId: AFTER_ID,
       missingBefore: 'ses_gone',
       missingAfter: null,
     });
+    if (missingBefore.status !== 'missing') throw new Error('expected missing');
+    expect(buildMissingRecovery(missingBefore, items)).toEqual({
+      label: 'Compare with Lantern route check · 2.3.0',
+      beforeId: BEFORE_ID,
+      afterId: AFTER_ID,
+    });
+
+    const missingAfter = resolveComparePair(
+      { before: BEFORE_ID, after: 'ses_gone', session: 'ses_gone' },
+      items,
+    );
+    expect(missingAfter).toEqual({
+      status: 'missing',
+      beforeId: BEFORE_ID,
+      afterId: null,
+      missingBefore: null,
+      missingAfter: 'ses_gone',
+    });
+    if (missingAfter.status !== 'missing') throw new Error('expected missing');
+    expect(buildMissingRecovery(missingAfter, items)).toEqual({
+      label: 'Compare with Lantern route check again · 2.4.0',
+      beforeId: BEFORE_ID,
+      afterId: AFTER_ID,
+    });
+
+    expect(resolveComparePair({ before: null, after: null, session: 'ses_gone' }, items)).toEqual({
+      status: 'missing',
+      beforeId: null,
+      afterId: null,
+      missingBefore: null,
+      missingAfter: 'ses_gone',
+    });
+
     expect(resolveComparePair({ before: AFTER_ID, after: AFTER_ID, session: null }, items)).toMatchObject({
       status: 'same',
       beforeId: AFTER_ID,
     });
   });
 
-  it('labels picker options with their R2 relation to the other side', () => {
-    const options = buildCompareOptions(items, byId(AFTER_ID));
-    expect(options.find((o) => o.value === PHONE_ID)!.description).toMatch(/Not comparable$/);
-    expect(options.find((o) => o.value === BEFORE_ID)!.description).toMatch(/Complete · Comparable$/);
-    expect(options.find((o) => o.value === AFTER_ID)!.description).not.toMatch(/omparable/);
+  it('labels picker option comparability cleanly without repeating comparable', () => {
+    expect(describeCompareOption(byId(PHONE_ID), byId(AFTER_ID))).toBe('Not comparable');
+    expect(describeCompareOption(byId(BEFORE_ID), byId(AFTER_ID))).toBe('');
+    expect(describeCompareOption(byId(AFTER_ID), byId(AFTER_ID))).toBe('');
+    expect(describeCompareOption(byId(AFTER_ID), null)).toBe('');
+  });
+
+  it('formats side names using version when distinct and title when matching', () => {
+    expect(sideName(byId(BEFORE_ID), byId(AFTER_ID))).toBe('2.3.0');
+    expect(sideName(byId(AFTER_ID), byId(BEFORE_ID))).toBe('2.4.0');
+    const trio = buildComparableTrio().map((s) => toListItem(s));
+    expect(sideName(byId(BEFORE_ID, trio), byId(EARLY_ID, trio))).toBe('“Lantern route check”');
   });
 });
 
-describe('Comparability banner', () => {
-  it('lists every R2 reason when not comparable', () => {
-    const banner = buildComparabilityBanner(notComparable);
-    expect(banner.comparable).toBe(false);
-    expect(banner.statusLabel).toBe('Not comparable');
-    expect(banner.reasons.map((r) => r.title)).toEqual(
-      notComparable.comparability.reasons.map((r) => r.title),
-    );
-    expect(banner.reasons.length).toBe(4);
-    expect(banner.reasons[0]!.values).toMatch(/^Before: .* · After: /);
-    expect(banner.conditions).toBeNull();
-  });
+describe('App start, late frames, rows, causes, and technical details', () => {
+  it('computes app start summaries for decided, under-3-launch, and SDK vs adb cases', () => {
+    expect(buildAppStartSummary(comparable)).toEqual({
+      label: 'App start',
+      value: '1.90 s',
+      hasValue: true,
+      verdict: 'slower',
+      verdictLabel: 'Slower',
+      note: '1.40 s before (+0.50 s). From 3 and 3 cold starts.',
+    });
 
-  it('describes the shared conditions and notices when comparable', () => {
-    const banner = buildComparabilityBanner(comparable);
-    expect(banner.comparable).toBe(true);
-    expect(banner.conditions).toBe('Pixel 8 (emulator) · API 35 · Wi-Fi network · debuggable build');
-    expect(banner.notices.map((n) => n.title)).toEqual(['Different app versions']);
-  });
-});
-
-describe('Comparable details', () => {
-  it('shows no tiles, rows verdicts or drivers for a not-comparable pair', () => {
-    expect(buildDeltaTiles(notComparable)).toEqual([]);
-    expect(buildDriverPanels(notComparable)).toEqual({ measured: [], suspected: [] });
-  });
-
-  it('builds delta tiles from R2 screen rows, app start and late frames', () => {
-    const tiles = buildDeltaTiles(comparable);
-    expect(tiles.map((t) => [t.title, t.deltaText, t.verdictLabel])).toEqual([
-      ['Search', '+0.40 s', 'Probably slower'],
-      ['Checkout', '−0.70 s', 'Faster'],
-      ['Home', '+40 ms', 'No real change'],
-      ['App start (cold)', '+0.50 s', 'Slower'],
-      ['Late frames', '+2.0 pp', 'More late frames'],
-    ]);
-    expect(tiles[0]!.fromToText).toBe('0.91 s → 1.31 s');
-    expect(tiles.map((t) => t.chipTone)).toEqual(['slow', 'good', 'ok', 'slow', 'slow']);
-  });
-
-  it('shows Not enough data, with no change value, for one app launch on each side', () => {
-    const before = buildBeforeSession();
-    const after = buildAfterSession();
-    const oneLaunch = compareRecordedSessions(
-      { ...before, startups: before.startups.slice(0, 1) },
-      { ...after, startups: after.startups.slice(0, 1) },
-    );
-    const tile = buildDeltaTiles(oneLaunch).find((t) => t.key === 'startup')!;
-    expect(tile).toMatchObject({
-      deltaText: null,
-      fromToText: '1.40 s → 1.90 s',
+    const [ncAfter, ncBefore] = buildNoChangePair();
+    const oneLaunch = compareRecordedSessions(ncBefore, ncAfter);
+    expect(buildAppStartSummary(oneLaunch)).toEqual({
+      label: 'App start',
+      value: '4.76 s',
+      hasValue: true,
+      verdict: 'not_enough_data',
       verdictLabel: 'Not enough data',
-      chipTone: 'unavailable',
+      note: `4.78 s before. 1 cold start in each, needs ${COMPARISON_MIN_VISITS_PER_SIDE}.`,
     });
-    const row = buildTechnicalRows(oneLaunch).find((r) => r.key === 'startup:cold')!;
-    expect(row.delta).toBe('—');
-  });
 
-  it('shows Not comparable, with the reason, when one session measured app start by the SDK and the other by adb', () => {
-    const before = buildBeforeSession();
-    const after = buildAfterSession();
-    const mixed = compareRecordedSessions(before, {
-      ...after,
-      startups: after.startups.map((startup) => ({ ...startup, source: 'adb' as const })),
-    });
-    const tile = buildDeltaTiles(mixed).find((t) => t.key === 'startup')!;
-    expect(tile).toMatchObject({
-      deltaText: null,
+    const [adbAfter, sdkBefore] = buildSdkVsAdbStartPair();
+    const mixedSources = compareRecordedSessions(sdkBefore, adbAfter);
+    expect(buildAppStartSummary(mixedSources)).toEqual({
+      label: 'App start',
+      value: '1.90 s',
+      hasValue: true,
+      verdict: 'not_comparable',
       verdictLabel: 'Not comparable',
-      note: 'Different measurement source: app start was measured by the Lionscope SDK in the before session and by adb in the after session.',
+      note: '1.40 s before. Different measurement source: app start was measured by the Lionscope SDK in the before session and by adb in the after session.',
     });
-    expect(buildTechnicalRows(mixed).find((r) => r.key === 'startup:cold')!.delta).toBe('—');
   });
 
-  it('keeps R2 order and labels in the per-screen table, with no change shown without a verdict', () => {
-    const rows = buildCompareRows(comparable);
+  it('enforces the 1,000-frame minimum and formats late frame summaries', () => {
+    expect(buildLateFramesSummary(comparable)).toEqual({
+      label: 'Late frames',
+      value: '5.0%',
+      hasValue: true,
+      verdict: 'slower',
+      verdictLabel: 'More',
+      note: '3.0% before (+2.0 pp). From 1,200 and 1,200 frames.',
+    });
+
+    const [fewAfter, fewBefore] = buildNotEnoughDataPair();
+    const shortFrames = compareRecordedSessions(fewBefore, fewAfter);
+    expect(buildLateFramesSummary(shortFrames)).toEqual({
+      label: 'Late frames',
+      value: '6.5%',
+      hasValue: true,
+      verdict: 'not_enough_data',
+      verdictLabel: 'Not enough data',
+      note: `3.5% before. Only 400 frames on one side, needs ${COMPARISON_MIN_FRAMES_PER_SIDE.toLocaleString('en')}.`,
+    });
+
+    const [ncAfter, ncBefore] = buildNoChangePair();
+    const steady = compareRecordedSessions(ncBefore, ncAfter);
+    expect(buildLateFramesSummary(steady)).toEqual({
+      label: 'Late frames',
+      value: '3.5%',
+      hasValue: true,
+      verdict: 'no_real_change',
+      verdictLabel: 'No real change',
+      note: '3.5% before (0.0 pp). From 1,200 and 1,200 frames.',
+    });
+  });
+
+  it('builds shared setup summary without repeating unavailable labels carelessly', () => {
+    expect(buildSameSetupSummary(comparable)).toBe('Pixel 8 (emulator), API 35, Wi-Fi, debuggable build');
+  });
+
+  it('keeps R2 screen order and hides deltas whenever no verdict is allowed', () => {
+    const rows = buildCompareRows(comparable, byId(BEFORE_ID), byId(AFTER_ID));
     expect(rows.map((r) => [r.label, r.verdictLabel])).toEqual(
       comparable.screens.map((s) => [s.label, s.verdictLabel]),
     );
+
     const search = rows.find((r) => r.label === 'Search')!;
-    const r2 = comparable.screens.find((s) => s.label === 'Search')!;
-    expect(search.deltaText).toBe(formatSignedDeltaPlain(r2.deltaMedianMs));
-    expect(search.afterText).toBe(formatMsPlain(r2.after!.medianTimeToReadyMs));
+    expect(search.beforeText).toBe('~0.91 s');
+    expect(search.afterText).toBe('~1.31 s');
+    expect(search.deltaText).toBe('~+0.40 s');
+    expect(search.note).toBe('Its times are estimates');
+
+    const home = rows.find((r) => r.label === 'Home')!;
+    expect(home.deltaText).toBe('+40 ms');
+    expect(home.note).toBe('Under 0.10 s is normal here');
+
     const settings = rows.find((r) => r.label === 'Settings')!;
     expect(settings.verdictLabel).toBe('Not enough data');
     expect(settings.deltaText).toBeNull();
-    expect(settings.note).toBe('2 and 2 visits with a time to ready; needs 3 on each side');
-    expect(rows.find((r) => r.label === 'Help')!.afterText).toBe('not opened');
-    expect(compareBarScaleMs(rows)).toBe(2_425);
+    expect(settings.note).toBe('2 and 2 visits, needs 3 each');
+
+    const profile = rows.find((r) => r.label === 'Profile')!;
+    expect(profile.beforeOpened).toBe(false);
+    expect(profile.beforeText).toBeNull();
+    expect(profile.note).toBe('Not opened in 2.3.0');
+
+    const help = rows.find((r) => r.label === 'Help')!;
+    expect(help.afterOpened).toBe(false);
+    expect(help.afterText).toBeNull();
+    expect(help.note).toBe('Not opened in 2.4.0');
+
+    expect(compareBarScaleMs(rows)).toBe(2_425 * 1.04);
+
+    // No-ready-time pair never contains "slower" or "faster".
+    const [nrAfter, nrBefore] = buildNotAvailablePair();
+    const nrCmp = compareRecordedSessions(nrBefore, nrAfter);
+    const nrRows = buildCompareRows(nrCmp, toListItem(nrBefore), toListItem(nrAfter));
+    expect(nrRows[0]!.deltaText).toBeNull();
+    expect(nrRows[0]!.note).toBe('No time to ready recorded');
   });
 
-  it('splits drivers exactly as R2 labels them', () => {
-    const drivers = buildDriverPanels(comparable);
-    expect(drivers.measured).toEqual([
+  it('returns only same-direction causes and keeps opposite-direction steps in offsets', () => {
+    const groups = buildCauseGroups(comparable);
+    expect(groups.map((g) => [g.label, g.evidence, g.causes.map((c) => c.label)])).toEqual([
+      ['Search', 'SUSPECTED', ['Database queries']],
+      ['Checkout', 'MEASURED', ['API requests']],
+    ]);
+
+    const [offAfter, offBefore] = buildOffsettingCausePair();
+    const offsetCmp = compareRecordedSessions(offBefore, offAfter);
+    const offsetGroups = buildCauseGroups(offsetCmp);
+    expect(offsetGroups).toHaveLength(1);
+    expect(offsetGroups[0]!.causes.map((c) => [c.label, c.deltaWaitingMs])).toEqual([['API requests', 550]]);
+    expect(offsetGroups[0]!.offsets.map((c) => [c.label, c.deltaWaitingMs])).toEqual([
+      ['Layout inflation', -150],
+    ]);
+    expect(offsetGroups[0]!.averageDeltaMs).toBe(400);
+    expect(offsetGroups[0]!.deltaMedianMs).toBe(400);
+  });
+
+  it('finds nearest missing-visit screen and clears technical deltas when undecided', () => {
+    const [fewAfter, fewBefore] = buildNotEnoughDataPair();
+    const fewCmp = compareRecordedSessions(fewBefore, fewAfter);
+    expect(findNearestMissingVisits(fewCmp)).toEqual([
       {
-        key: expect.stringContaining('Checkout'),
-        heading: 'Checkout got faster',
-        summary: comparable.measuredDrivers[0]!.summary.replace(/^Checkout: /, ''),
-        confirmNote: null,
+        screenKey: fewCmp.screens.find((s) => s.label === 'Home')!.screenKey,
+        label: 'Home',
+        missingBefore: 0,
+        missingAfter: 1,
+        totalMissing: 1,
+      },
+      {
+        screenKey: fewCmp.screens.find((s) => s.label === 'Checkout')!.screenKey,
+        label: 'Checkout',
+        missingBefore: 0,
+        missingAfter: 2,
+        totalMissing: 2,
       },
     ]);
-    expect(drivers.suspected.map((d) => [d.heading, d.confirmNote])).toEqual([
-      ['Search probably got slower', comparable.suspectedDrivers[0]!.confirmNote],
-    ]);
 
-    const swapped = compareRecordedSessions(buildAfterSession(), buildBeforeSession());
-    const swappedTiles = buildDeltaTiles(swapped);
-    expect(swappedTiles.find((t) => t.key === 'late-frames')?.deltaText).toBe('−2.0 pp');
-    expect(buildTechnicalRows(swapped).find((r) => r.key === 'late-frames')?.delta).toBe('−2.0 pp');
-    expect(buildDriverPanels(swapped).suspected.map((d) => d.heading)).toEqual([
-      'Search probably got faster',
-    ]);
+    const techFew = buildTechnicalRows(fewCmp);
+    const mapFew = Object.fromEntries(techFew.map((r) => [r.metric, r]));
+    expect(mapFew['Checkout · typical (median)']!.delta).toBeNull();
+    expect(mapFew['App start, cold (TTID)']!.delta).toBeNull();
+    expect(mapFew['Late frames']!.delta).toBeNull();
+
+    const techComparable = buildTechnicalRows(comparable);
+    const mapComp = Object.fromEntries(techComparable.map((r) => [r.metric, r]));
+    expect(mapComp['Checkout · typical (median)']!.delta).toBe('−0.70 s');
+    expect(mapComp['Search · typical (median)']!.before).toBe('~0.91 s');
+    expect(mapComp['Search · typical (median)']!.delta).toBe('~+0.40 s');
+    expect(mapComp['Late frames']).toMatchObject({
+      before: '36 of 1,200',
+      after: '60 of 1,200',
+      delta: '+2.0 pp',
+    });
+    expect(mapComp['Crashes']).toMatchObject({ before: '0', after: '0', delta: '0' });
+
+    expect(notComparable.comparability.comparable).toBe(false);
+    expect(buildCauseGroups(notComparable)).toEqual([]);
   });
 
-  it('notes sessions not offered as a fair before', () => {
-    const excluded = buildExcludedSessions(items, byId(BEFORE_ID), byId(AFTER_ID));
-    expect(excluded.map((e) => e.id)).toEqual([PHONE_ID, CUT_ID]);
-    expect(excluded[0]!.reason).toMatch(
-      /^not comparable: Emulator vs physical device; Different or unknown device models/,
-    );
-    expect(excluded[1]!.reason).toBe('interrupted, so its data is incomplete');
-  });
-
-  it('lists technical values with R2 deltas only where R2 computed one', () => {
-    const rows = buildTechnicalRows(comparable);
-    const checkoutR2 = comparable.screens.find((s) => s.label === 'Checkout')!;
-    const map = Object.fromEntries(rows.map((r) => [r.metric, r]));
-    expect(map['Checkout · median time to ready']).toMatchObject({
-      before: formatMsPlain(checkoutR2.before!.medianTimeToReadyMs),
-      after: formatMsPlain(checkoutR2.after!.medianTimeToReadyMs),
-      delta: '−0.70 s',
-    });
-    expect(map['Checkout · p90 time to ready']!.delta).toBe('—');
-    expect(map['App start (cold) · median TTID']).toMatchObject({
-      before: '1.40 s',
-      after: '1.90 s',
-      delta: '+0.50 s',
-    });
-    expect(map['Late frames']).toMatchObject({ before: '3.0%', after: '5.0%', delta: '+2.0 pp' });
-    expect(map['Crashes']).toMatchObject({ before: '0', after: '0', delta: '0' });
+  it('maps metric directions cleanly to verdict shapes', () => {
+    expect(metricDirectionToVerdict('improved')).toBe('faster');
+    expect(metricDirectionToVerdict('regressed')).toBe('slower');
+    expect(metricDirectionToVerdict('unchanged')).toBe('no_real_change');
+    expect(metricDirectionToVerdict('not_enough_data')).toBe('not_enough_data');
+    expect(metricDirectionToVerdict('not_comparable')).toBe('not_comparable');
+    expect(metricDirectionToVerdict('unavailable')).toBe('not_available');
   });
 });
 
-describe('One effective after session drives the header and Export (review finding 1)', () => {
+describe('One effective after session drives the header and Export (DESIGN.md)', () => {
   const route = (
     overrides: Partial<{
       menu: 'compare' | 'sessions';
@@ -265,5 +412,7 @@ describe('One effective after session drives the header and Export (review findi
       after: null,
       before: BEFORE_ID,
     });
+    expect(formatMsPlain(null)).toBe('Not available yet');
+    expect(formatSignedDeltaPlain(0)).toBe('0 s');
   });
 });

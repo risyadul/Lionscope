@@ -1,40 +1,43 @@
 /**
- * Pure mapping from R2 `compareRecordedSessions` output to the Reports Compare view (ADR 0006 §7, #156).
+ * Pure mapping from R12 `compareRecordedSessions` output to the Reports Compare Console view
+ * (ADR 0006 §5/§7, issue #175).
  *
- * Verdicts, deltas, deadbands, comparability reasons and drivers all come from R2. This module resolves
- * which two sessions are compared, then selects, orders and formats R2 values. It never decides a verdict.
+ * Verdicts, deltas, deadbands, comparability reasons, and drivers all come from `@lionscope/protocol/reports`.
+ * This module resolves the compared pair (never auto-picking an imported copy as default `before`),
+ * builds display view-models, and never invents or recomputes verdicts.
  */
 import {
+  COMPARISON_MIN_FRAMES_PER_SIDE,
   COMPARISON_MIN_VISITS_PER_SIDE,
   NOT_AVAILABLE_YET,
   NOT_COMPARABLE,
   NOT_ENOUGH_DATA,
   NO_REAL_CHANGE,
+  TIME_TO_READY_APPROXIMATE_CONFIRM_NOTE,
+  TIME_TO_READY_SLOW_THRESHOLD_MS,
   checkSessionHeaderComparability,
   formatMsPlain,
+  formatReadyTimePlain,
   formatSignedDeltaPlain,
   type ComparisonDriver,
+  type EvidenceLevel,
   type MetricDelta,
+  type MetricDirection,
   type ScreenComparisonRow,
   type ScreenComparisonSide,
   type ScreenComparisonVerdict,
   type SessionComparisonAnalysis,
 } from '@lionscope/protocol/reports';
-import type { ReportsSelectOption, StatTileTone, StatusChipTone } from '../ui/index.ts';
-import type { ReportsSessionListItem } from './api.ts';
+import { formatSessionOptionLabel, type ReportsSessionListItem } from './api.ts';
 import {
-  SESSION_STATUS_LABELS,
   findPreviousComparableSession,
-  formatSessionDuration,
-  formatSessionStartTime,
+  isSessionImported,
   reconcileCompareSession,
   routeForSelectedSession,
 } from './sessionMeta.ts';
 import type { ReportsRouteState } from './urlState.ts';
 
 export { reconcileCompareSession, routeForSelectedSession };
-
-const MAX_SCREEN_DELTA_TILES = 3;
 
 export type ComparePairResolution =
   | { status: 'loading' }
@@ -46,12 +49,13 @@ export type ComparePairResolution =
       missingBefore: string | null;
       missingAfter: string | null;
     }
+  | { status: 'pick_before'; after: ReportsSessionListItem }
   | { status: 'same'; beforeId: string; afterId: string; session: ReportsSessionListItem }
   | {
       status: 'ready';
       before: ReportsSessionListItem;
       after: ReportsSessionListItem;
-      /** True when the pair came from defaults rather than `?before=&after=`. */
+      /** True when the pair came from defaults rather than explicit `?before=&after=`. */
       defaulted: boolean;
     };
 
@@ -60,32 +64,50 @@ function byId(sessions: readonly ReportsSessionListItem[], id: string | null): R
   return sessions.find((item) => item.id === id) ?? null;
 }
 
-/** The default "before" for an "after": the latest earlier comparable complete session, else the next older one. */
+/** Whether `item` is an imported copy, reading both list-item and header markers. */
+export function isImportedCopy(item: ReportsSessionListItem): boolean {
+  return (
+    isSessionImported(item) ||
+    (typeof item.header.importedAt === 'number' && Number.isFinite(item.header.importedAt))
+  );
+}
+
+/**
+ * The default "before" for an "after": the latest earlier complete comparable session that is NOT
+ * an imported copy, or `null` when none exists (never falling back to an imported or unfair pair).
+ */
 export function defaultBeforeFor(
   after: ReportsSessionListItem,
   sessions: readonly ReportsSessionListItem[],
 ): ReportsSessionListItem | null {
-  const comparable = findPreviousComparableSession(after, sessions);
-  if (comparable) return comparable;
-  const others = sessions.filter((item) => item.id !== after.id);
-  return others.find((item) => item.startedAt <= after.startedAt) ?? others[0] ?? null;
+  const nonImported = sessions.filter((item) => item.id !== after.id && !isImportedCopy(item));
+  return findPreviousComparableSession(after, nonImported);
 }
 
 /**
- * Resolves the before/after pair from `?before=&after=`, falling back to the selected session as "after" and
- * its previous comparable session as "before". Unknown ids in the link are reported, never silently replaced.
+ * Resolves the before/after pair from `?before=&after=`, falling back to the selected session as "after"
+ * and its latest earlier comparable non-imported session as "before". Deleted/unknown IDs in the link
+ * are surfaced explicitly rather than silently replaced.
  */
 export function resolveComparePair(
   route: Pick<ReportsRouteState, 'before' | 'after' | 'session'>,
   sessions: readonly ReportsSessionListItem[] | null,
 ): ComparePairResolution {
   if (sessions === null) return { status: 'loading' };
-  if (sessions.length < 2) return { status: 'too_few', sessionCount: sessions.length };
 
   const explicitAfter = byId(sessions, route.after);
   const explicitBefore = byId(sessions, route.before);
-  const missingAfter = route.after !== null && explicitAfter === null ? route.after : null;
   const missingBefore = route.before !== null && explicitBefore === null ? route.before : null;
+  const missingAfterFromRoute = route.after !== null && explicitAfter === null ? route.after : null;
+  const missingSessionAsAfter =
+    route.after === null &&
+    route.session !== null &&
+    byId(sessions, route.session) === null &&
+    sessions.length >= 2
+      ? route.session
+      : null;
+  const missingAfter = missingAfterFromRoute ?? missingSessionAsAfter;
+
   if (missingAfter !== null || missingBefore !== null) {
     return {
       status: 'missing',
@@ -96,9 +118,11 @@ export function resolveComparePair(
     };
   }
 
+  if (sessions.length < 2) return { status: 'too_few', sessionCount: sessions.length };
+
   const after = explicitAfter ?? byId(sessions, route.session) ?? sessions[0]!;
   const before = explicitBefore ?? defaultBeforeFor(after, sessions);
-  if (!before) return { status: 'too_few', sessionCount: sessions.length };
+  if (!before) return { status: 'pick_before', after };
   if (before.id === after.id) {
     return { status: 'same', beforeId: before.id, afterId: after.id, session: after };
   }
@@ -106,8 +130,8 @@ export function resolveComparePair(
 }
 
 /**
- * The session the header (picker, variable bar, Export) describes. On Compare it is the resolved "after"
- * session, so Export and the header always match the pair on the page; elsewhere it is the selected session.
+ * The session the header describes: on Compare it tracks the resolved "after" session so Export and
+ * header state elsewhere always stay aligned with the compared pair.
  */
 export function resolveHeaderSession(
   route: Pick<ReportsRouteState, 'menu' | 'before' | 'after' | 'session'>,
@@ -116,175 +140,73 @@ export function resolveHeaderSession(
 ): ReportsSessionListItem | null {
   if (route.menu !== 'compare') return selected;
   const pair = resolveComparePair(route, sessions);
-  if (pair.status === 'ready') return pair.after;
+  if (pair.status === 'ready' || pair.status === 'pick_before') return pair.after;
   if (pair.status === 'same') return pair.session;
   return selected;
 }
 
-function shortSessionLabel(item: ReportsSessionListItem): string {
-  const version = item.header.app.versionName?.trim();
-  return version ? `${item.title} · ${version}` : item.title;
-}
-
-/** Picker options; each says when it was recorded and how it relates to the other side, per R2. */
-export function buildCompareOptions(
-  sessions: readonly ReportsSessionListItem[],
+/** Short option note in Before/After pickers flagging sessions that are not comparable to the other side. */
+export function describeCompareOption(
+  session: ReportsSessionListItem,
   other: ReportsSessionListItem | null,
-): ReportsSelectOption[] {
-  return sessions.map((item) => {
-    const parts = [formatSessionStartTime(item.startedAt), SESSION_STATUS_LABELS[item.status]];
-    if (other && other.id !== item.id) {
-      parts.push(checkSessionHeaderComparability(item.header, other.header).statusLabel);
-    }
-    return {
-      value: item.id,
-      label: item.active ? `${shortSessionLabel(item)} (recording)` : shortSessionLabel(item),
-      description: parts.join(' · '),
-    };
-  });
+): string {
+  if (!other || session.id === other.id) return '';
+  const result = checkSessionHeaderComparability(session.header, other.header);
+  return result.comparable ? '' : result.statusLabel;
 }
 
-export interface ComparePairCard {
-  role: 'Before' | 'After';
-  title: string;
-  meta: string;
-  started: string;
+/** Builds a short session name for prose: app version when it tells the pair apart, otherwise title. */
+export function sideName(session: ReportsSessionListItem, other: ReportsSessionListItem): string {
+  const version = session.header.app.versionName?.trim();
+  const otherVersion = other.header.app.versionName?.trim();
+  if (version && version !== otherVersion) return version;
+  return `“${session.title}”`;
 }
 
-/** One side of the before/after header: title, start time, build and length. */
-export function buildPairCard(role: 'Before' | 'After', item: ReportsSessionListItem): ComparePairCard {
-  const version = item.header.app.versionName?.trim();
-  const meta = [
-    version ? `build ${version}` : null,
-    formatSessionDuration(item.durationMs),
-    item.status === 'complete' ? null : SESSION_STATUS_LABELS[item.status].toLowerCase(),
-  ]
-    .filter((part): part is string => part !== null)
-    .join(' · ');
-  return { role, title: item.title, meta, started: formatSessionStartTime(item.startedAt) };
+/** Maps a protocol `MetricDirection` into the unified `ScreenComparisonVerdict` shape for `VerdictLabel`. */
+export function metricDirectionToVerdict(direction: MetricDirection): ScreenComparisonVerdict {
+  switch (direction) {
+    case 'improved':
+      return 'faster';
+    case 'regressed':
+      return 'slower';
+    case 'unchanged':
+      return 'no_real_change';
+    case 'not_enough_data':
+      return 'not_enough_data';
+    case 'not_comparable':
+      return 'not_comparable';
+    case 'unavailable':
+      return 'not_available';
+  }
 }
 
-export interface ComparabilityLine {
-  key: string;
-  title: string;
-  message: string;
-  values: string | null;
-}
-
-export interface ComparabilityBannerModel {
-  comparable: boolean;
-  statusLabel: string;
-  heading: string;
-  conditions: string | null;
-  reasons: ComparabilityLine[];
-  notices: ComparabilityLine[];
-}
-
-function formatValues(before: string | null, after: string | null): string | null {
-  if (before === null && after === null) return null;
-  return `Before: ${before ?? NOT_AVAILABLE_YET} · After: ${after ?? NOT_AVAILABLE_YET}`;
-}
-
-/** The comparability banner: R2's status label with every reason and notice, in R2 order. */
-export function buildComparabilityBanner(comparison: SessionComparisonAnalysis): ComparabilityBannerModel {
-  const { comparability, after } = comparison;
-  const meta = after.metadata;
-  return {
-    comparable: comparability.comparable,
-    statusLabel: comparability.statusLabel,
-    heading: comparability.comparable
-      ? 'Same recording conditions'
-      : 'These sessions were recorded differently',
-    conditions: comparability.comparable
-      ? [
-          `${meta.deviceModelLabel} (${meta.environmentLabel.toLowerCase()})`,
-          meta.apiLevelLabel,
-          `${meta.networkTypeLabel} network`,
-          `${meta.buildTypeLabel.toLowerCase()} build`,
-        ].join(' · ')
-      : null,
-    reasons: comparability.reasons.map((reason) => ({
-      key: reason.code,
-      title: reason.title,
-      message: reason.message,
-      values: formatValues(reason.beforeValue, reason.afterValue),
-    })),
-    notices: comparability.notices.map((notice) => ({
-      key: notice.code,
-      title: notice.title,
-      message: notice.message,
-      values: formatValues(notice.beforeValue, notice.afterValue),
-    })),
-  };
-}
-
-const VERDICT_CHIP_TONES: Readonly<Record<ScreenComparisonVerdict, StatusChipTone>> = Object.freeze({
-  faster: 'good',
-  slower: 'slow',
-  no_real_change: 'ok',
-  not_enough_data: 'unavailable',
-  not_available: 'unavailable',
-  not_comparable: 'unavailable',
-  before_only: 'unavailable',
-  after_only: 'unavailable',
-});
-
-export function verdictChipTone(verdict: ScreenComparisonVerdict): StatusChipTone {
-  return VERDICT_CHIP_TONES[verdict];
-}
-
-function verdictValueTone(verdict: ScreenComparisonVerdict): StatTileTone {
-  if (verdict === 'faster') return 'good';
-  if (verdict === 'slower') return 'bad';
-  return 'default';
-}
-
-export interface DeltaTileModel {
-  key: string;
-  title: string;
-  deltaText: string | null;
-  fromToText: string;
+export interface CompareMetricSummary {
+  label: string;
+  value: string;
+  hasValue: boolean;
+  verdict: ScreenComparisonVerdict;
   verdictLabel: string;
-  chipTone: StatusChipTone;
-  valueTone: StatTileTone;
-  /** Plain reason shown under a verdict without a value (e.g. app start measured by different sources). */
-  note?: string;
+  note: string;
 }
 
-const DIRECTION_LABELS_TIME = {
+const DIRECTION_LABELS_TIME: Readonly<Record<MetricDirection, string>> = {
   improved: 'Faster',
   regressed: 'Slower',
   unchanged: NO_REAL_CHANGE,
   unavailable: NOT_AVAILABLE_YET,
   not_enough_data: NOT_ENOUGH_DATA,
   not_comparable: NOT_COMPARABLE,
-} as const;
+};
 
-const DIRECTION_LABELS_LATE = {
-  improved: 'Fewer late frames',
-  regressed: 'More late frames',
+const DIRECTION_LABELS_LATE: Readonly<Record<MetricDirection, string>> = {
+  improved: 'Fewer',
+  regressed: 'More',
   unchanged: NO_REAL_CHANGE,
   unavailable: NOT_AVAILABLE_YET,
   not_enough_data: NOT_ENOUGH_DATA,
   not_comparable: NOT_COMPARABLE,
-} as const;
-
-function directionChipTone(delta: MetricDelta): StatusChipTone {
-  if (delta.direction === 'improved') return 'good';
-  if (delta.direction === 'regressed') return 'slow';
-  if (delta.direction === 'unchanged') return 'ok';
-  return 'unavailable';
-}
-
-function directionValueTone(delta: MetricDelta): StatTileTone {
-  if (delta.direction === 'improved') return 'good';
-  if (delta.direction === 'regressed') return 'bad';
-  return 'default';
-}
-
-function formatPercent(value: number | null): string {
-  return value === null || !Number.isFinite(value) ? NOT_AVAILABLE_YET : `${value.toFixed(1)}%`;
-}
+};
 
 function formatSignedPoints(value: number | null): string | null {
   if (value === null || !Number.isFinite(value)) return null;
@@ -292,204 +214,278 @@ function formatSignedPoints(value: number | null): string | null {
   return `${value > 0 ? '+' : '\u2212'}${Math.abs(value).toFixed(1)} pp`;
 }
 
-function screenTile(row: ScreenComparisonRow): DeltaTileModel {
+function formatCount(value: number): string {
+  return value.toLocaleString('en');
+}
+
+/** App start summary for CompareAnswer's right-hand `<dl>`, obeying 3-launch and SDK-vs-adb rules. */
+export function buildAppStartSummary(comparison: SessionComparisonAnalysis): CompareMetricSummary {
+  const afterType = comparison.after.startups.primary?.launchType;
+  const beforeType = comparison.before.startups.primary?.launchType;
+  const launchType: 'cold' | 'warm' | 'hot' =
+    afterType === 'cold' || afterType === 'warm' || afterType === 'hot'
+      ? afterType
+      : beforeType === 'cold' || beforeType === 'warm' || beforeType === 'hot'
+        ? beforeType
+        : 'cold';
+
+  const delta = comparison.startupDeltas[launchType];
+  const beforeCount = comparison.before.startups.byType[launchType].measuredTtidCount;
+  const afterCount = comparison.after.startups.byType[launchType].measuredTtidCount;
+  const hasValue = delta.after !== null && Number.isFinite(delta.after);
+  const value = hasValue ? formatMsPlain(delta.after) : NOT_AVAILABLE_YET;
+
+  let note: string;
+  if (delta.direction === 'not_comparable') {
+    const beforePrefix = delta.before !== null ? `${formatMsPlain(delta.before)} before. ` : '';
+    note = `${beforePrefix}${comparison.startupSourceReason ?? 'Measured by different sources.'}`;
+  } else if (delta.direction === 'not_enough_data') {
+    const counts =
+      beforeCount === afterCount
+        ? `${beforeCount} ${launchType} start${beforeCount === 1 ? '' : 's'} in each`
+        : `${beforeCount} and ${afterCount} ${launchType} starts`;
+    note = `${formatMsPlain(delta.before)} before. ${counts}, needs ${COMPARISON_MIN_VISITS_PER_SIDE}.`;
+  } else if (delta.direction === 'unavailable') {
+    if (delta.before === null && delta.after === null) {
+      note = 'No launches with a time to initial display recorded.';
+    } else if (delta.before === null) {
+      note = 'No launches with a time to initial display in the before session.';
+    } else {
+      note = `${formatMsPlain(delta.before)} before. No launches with a time to initial display in the after session.`;
+    }
+  } else {
+    note = `${formatMsPlain(delta.before)} before (${formatSignedDeltaPlain(delta.delta)}). From ${beforeCount} and ${afterCount} ${launchType} starts.`;
+  }
+
   return {
-    key: `screen:${row.screenKey}`,
-    title: row.label,
-    deltaText: formatSignedDeltaPlain(row.deltaMedianMs),
-    fromToText: `${formatMsPlain(row.before?.medianTimeToReadyMs ?? null)} → ${formatMsPlain(row.after?.medianTimeToReadyMs ?? null)}`,
-    verdictLabel: row.verdictLabel,
-    chipTone: verdictChipTone(row.verdict),
-    valueTone: verdictValueTone(row.verdict),
+    label: 'App start',
+    value,
+    hasValue,
+    verdict: metricDirectionToVerdict(delta.direction),
+    verdictLabel: DIRECTION_LABELS_TIME[delta.direction],
+    note,
   };
 }
 
-/**
- * Delta tiles for a comparable pair: up to three screens with an R2 verdict, in R2 order (slower, then faster,
- * then no real change; not ranked by size), then app start (the after session's primary launch type) and late frames.
- */
-export function buildDeltaTiles(comparison: SessionComparisonAnalysis): DeltaTileModel[] {
-  if (!comparison.comparability.comparable) return [];
-  const tiles = comparison.screens
-    .filter(
-      (row) =>
-        (row.verdict === 'faster' || row.verdict === 'slower' || row.verdict === 'no_real_change') &&
-        row.deltaMedianMs !== null,
-    )
-    .slice(0, MAX_SCREEN_DELTA_TILES)
-    .map(screenTile);
-
-  const launchType = comparison.after.startups.primary?.launchType;
-  if (launchType === 'cold' || launchType === 'warm' || launchType === 'hot') {
-    const delta = comparison.startupDeltas[launchType];
-    tiles.push({
-      key: 'startup',
-      title: `App start (${launchType})`,
-      deltaText: delta.delta === null ? null : formatSignedDeltaPlain(delta.delta),
-      fromToText: `${formatMsPlain(delta.before)} → ${formatMsPlain(delta.after)}`,
-      verdictLabel: DIRECTION_LABELS_TIME[delta.direction],
-      chipTone: directionChipTone(delta),
-      valueTone: directionValueTone(delta),
-      ...(delta.direction === 'not_comparable' && comparison.startupSourceReason
-        ? { note: comparison.startupSourceReason }
-        : {}),
-    });
-  }
-
+/** Late frames summary for CompareAnswer's right-hand `<dl>`, obeying the 1,000-frame minimum. */
+export function buildLateFramesSummary(comparison: SessionComparisonAnalysis): CompareMetricSummary {
   const late = comparison.lateFramePercentDelta;
-  if (late.before !== null || late.after !== null) {
-    tiles.push({
-      key: 'late-frames',
-      title: 'Late frames',
-      deltaText: formatSignedPoints(late.delta),
-      fromToText: `${formatPercent(late.before)} → ${formatPercent(late.after)}`,
-      verdictLabel: DIRECTION_LABELS_LATE[late.direction],
-      chipTone: directionChipTone(late),
-      valueTone: directionValueTone(late),
-    });
+  const beforeFrames = comparison.before.tiles.lateFrames.totalFrames;
+  const afterFrames = comparison.after.tiles.lateFrames.totalFrames;
+  const hasValue = late.after !== null && Number.isFinite(late.after);
+  const value = hasValue ? `${late.after!.toFixed(1)}%` : NOT_AVAILABLE_YET;
+
+  let note: string;
+  if (late.direction === 'not_enough_data') {
+    const fewest = Math.min(beforeFrames, afterFrames);
+    const beforePrefix =
+      late.before !== null && Number.isFinite(late.before) ? `${late.before.toFixed(1)}% before. ` : '';
+    note = `${beforePrefix}Only ${formatCount(fewest)} frames on one side, needs ${formatCount(COMPARISON_MIN_FRAMES_PER_SIDE)}.`;
+  } else if (late.direction === 'unavailable') {
+    if (late.before === null && late.after === null) {
+      note = 'No frame timings recorded in either session.';
+    } else if (late.before === null) {
+      note = 'No frame timings recorded in the before session.';
+    } else {
+      note = `${late.before.toFixed(1)}% before. No frame timings recorded in the after session.`;
+    }
+  } else {
+    note = `${late.before!.toFixed(1)}% before (${formatSignedPoints(late.delta)}). From ${formatCount(beforeFrames)} and ${formatCount(afterFrames)} frames.`;
   }
-  return tiles;
+
+  return {
+    label: 'Late frames',
+    value,
+    hasValue,
+    verdict: metricDirectionToVerdict(late.direction),
+    verdictLabel: DIRECTION_LABELS_LATE[late.direction],
+    note,
+  };
+}
+
+/** Single-line summary of the shared recording setup for a comparable pair. */
+export function buildSameSetupSummary(comparison: SessionComparisonAnalysis): string {
+  const meta = comparison.after.metadata;
+  const buildLabel =
+    meta.buildType === 'unknown' ? 'unknown build type' : `${meta.buildTypeLabel.toLowerCase()} build`;
+  return [
+    `${meta.deviceModelLabel} (${meta.environmentLabel.toLowerCase()})`,
+    meta.apiLevelLabel,
+    meta.networkTypeLabel,
+    buildLabel,
+  ].join(', ');
 }
 
 export interface CompareTableRow {
   screenKey: string;
   label: string;
+  isEstimated: boolean;
   beforeMs: number | null;
   afterMs: number | null;
-  beforeText: string;
-  afterText: string;
-  /** Change column; `null` when R2 gives no verdict on the change, so none is shown. */
+  beforeText: string | null;
+  afterText: string | null;
+  beforeOpened: boolean;
+  afterOpened: boolean;
+  /** Change column; `null` when R12 does not allow a verdict (`not_enough_data`, `not_available`, `*_only`). */
   deltaText: string | null;
-  deltaTone: 'good' | 'bad' | 'neutral';
+  deltaTone: 'slow' | 'faster' | 'neutral';
   verdict: ScreenComparisonVerdict;
   verdictLabel: string;
-  chipTone: StatusChipTone;
   note: string | null;
   barsAriaLabel: string;
 }
 
-function sideText(side: ScreenComparisonSide | null): string {
-  if (!side) return 'not opened';
-  return formatMsPlain(side.medianTimeToReadyMs);
+function formatSideText(side: ScreenComparisonSide | null): string | null {
+  if (!side || side.medianTimeToReadyMs === null) return null;
+  return formatReadyTimePlain(side.medianTimeToReadyMs, side.timeToReadyEvidence === 'SUSPECTED');
 }
 
-function rowNote(row: ScreenComparisonRow): string | null {
-  if (row.verdict === 'not_enough_data') {
-    const b = row.before?.readyVisitCount ?? 0;
-    const a = row.after?.readyVisitCount ?? 0;
-    return `${b} and ${a} visits with a time to ready; needs ${COMPARISON_MIN_VISITS_PER_SIDE} on each side`;
+function rowNote(
+  row: ScreenComparisonRow,
+  before: ReportsSessionListItem,
+  after: ReportsSessionListItem,
+): string | null {
+  switch (row.verdict) {
+    case 'not_enough_data': {
+      const b = row.before?.readyVisitCount ?? 0;
+      const a = row.after?.readyVisitCount ?? 0;
+      return `${b} and ${a} visits, needs ${COMPARISON_MIN_VISITS_PER_SIDE} each`;
+    }
+    case 'no_real_change':
+      return row.deadbandMs !== null ? `Under ${formatMsPlain(row.deadbandMs)} is normal here` : null;
+    case 'not_available':
+      return 'No time to ready recorded';
+    case 'after_only':
+      return `Not opened in ${sideName(before, after)}`;
+    case 'before_only':
+      return `Not opened in ${sideName(after, before)}`;
+    case 'slower':
+    case 'faster':
+      return row.isEstimated ? 'Its times are estimates' : null;
+    case 'not_comparable':
+      return null;
   }
-  if (row.verdict === 'not_available') return 'No time to ready on at least one side';
-  if (row.verdict === 'before_only') return 'Opened only in the before session';
-  if (row.verdict === 'after_only') return 'Opened only in the after session';
-  return null;
 }
 
-/** Per-screen rows in R2 order with bar values and R2 verdict labels. */
-export function buildCompareRows(comparison: SessionComparisonAnalysis): CompareTableRow[] {
+/** Per-screen comparison rows in R12 order, hiding deltas whenever no verdict is allowed. */
+export function buildCompareRows(
+  comparison: SessionComparisonAnalysis,
+  before: ReportsSessionListItem,
+  after: ReportsSessionListItem,
+): CompareTableRow[] {
   return comparison.screens.map((row) => {
     const decided = row.verdict === 'faster' || row.verdict === 'slower' || row.verdict === 'no_real_change';
-    const beforeText = sideText(row.before);
-    const afterText = sideText(row.after);
+    const beforeText = formatSideText(row.before);
+    const afterText = formatSideText(row.after);
+    const beforeAria = row.before ? (beforeText ?? NOT_AVAILABLE_YET) : 'not opened';
+    const afterAria = row.after ? (afterText ?? NOT_AVAILABLE_YET) : 'not opened';
+
     return {
       screenKey: row.screenKey,
       label: row.label,
+      isEstimated: row.isEstimated,
       beforeMs: row.before?.medianTimeToReadyMs ?? null,
       afterMs: row.after?.medianTimeToReadyMs ?? null,
       beforeText,
       afterText,
-      deltaText: decided ? formatSignedDeltaPlain(row.deltaMedianMs) : null,
-      deltaTone: row.verdict === 'faster' ? 'good' : row.verdict === 'slower' ? 'bad' : 'neutral',
+      beforeOpened: row.before !== null,
+      afterOpened: row.after !== null,
+      deltaText: decided ? formatSignedDeltaPlain(row.deltaMedianMs, { estimated: row.isEstimated }) : null,
+      deltaTone: row.verdict === 'slower' ? 'slow' : row.verdict === 'faster' ? 'faster' : 'neutral',
       verdict: row.verdict,
       verdictLabel: row.verdictLabel,
-      chipTone: verdictChipTone(row.verdict),
-      note: rowNote(row),
-      barsAriaLabel: `${row.label}: median before ${beforeText}, after ${afterText}`,
+      note: rowNote(row, before, after),
+      barsAriaLabel: `${row.label}: typical before ${beforeAria}, after ${afterAria}`,
     };
   });
 }
 
-/** Shared bar scale so before and after bars of every row are comparable by length. */
+/** Shared bar scale so every row's before/after bars compare on one consistent time axis. */
 export function compareBarScaleMs(rows: readonly CompareTableRow[]): number {
-  const values = rows.flatMap((row) => [row.beforeMs ?? 0, row.afterMs ?? 0]);
-  const max = Math.max(0, ...values);
-  return max > 0 ? max : 1;
+  const times = rows.flatMap((row) => [row.beforeMs ?? 0, row.afterMs ?? 0]);
+  return Math.max(TIME_TO_READY_SLOW_THRESHOLD_MS, ...times) * 1.04;
 }
 
-export interface DriverModel {
-  key: string;
-  heading: string;
-  summary: string;
+export interface MissingVisitsTarget {
+  screenKey: string;
+  label: string;
+  missingBefore: number;
+  missingAfter: number;
+  totalMissing: number;
+}
+
+/** Screens under the 3-visit minimum sorted by fewest additional visits needed across both sides. */
+export function findNearestMissingVisits(comparison: SessionComparisonAnalysis): MissingVisitsTarget[] {
+  return comparison.screens
+    .filter((row) => row.verdict === 'not_enough_data')
+    .map((row) => {
+      const missingBefore = Math.max(0, COMPARISON_MIN_VISITS_PER_SIDE - (row.before?.readyVisitCount ?? 0));
+      const missingAfter = Math.max(0, COMPARISON_MIN_VISITS_PER_SIDE - (row.after?.readyVisitCount ?? 0));
+      return {
+        screenKey: row.screenKey,
+        label: row.label,
+        missingBefore,
+        missingAfter,
+        totalMissing: missingBefore + missingAfter,
+      };
+    })
+    .sort((a, b) => a.totalMissing - b.totalMissing);
+}
+
+export interface CompareCauseGroup {
+  screenKey: string;
+  label: string;
+  verdict: 'slower' | 'faster';
+  isEstimated: boolean;
+  evidence: EvidenceLevel;
+  deltaMedianMs: number | null;
+  averageDeltaMs: number | null;
   confirmNote: string | null;
+  /** Steps moving in the same direction as the screen change. */
+  causes: ComparisonDriver[];
+  /** Steps moving in the opposite direction that hid part of the change. */
+  offsets: ComparisonDriver[];
 }
 
-function driverHeading(driver: ComparisonDriver, rows: readonly ScreenComparisonRow[]): string {
-  const row = rows.find((candidate) => candidate.screenKey === driver.screenKey);
-  if (row?.verdict === 'faster' || row?.verdict === 'slower') {
-    const verb = row.isEstimated ? 'probably got' : 'got';
-    return `${driver.screenLabel} ${verb} ${row.verdict}`;
+/** Groups same-direction causes and opposite-direction offsets per changed screen from R12 analysis. */
+export function buildCauseGroups(comparison: SessionComparisonAnalysis): CompareCauseGroup[] {
+  if (!comparison.comparability.comparable) return [];
+  const beforeByKey = new Map(comparison.before.screens.map((s) => [s.screenKey, s]));
+  const afterByKey = new Map(comparison.after.screens.map((s) => [s.screenKey, s]));
+  const groups: CompareCauseGroup[] = [];
+
+  for (const row of comparison.screens) {
+    if (row.verdict !== 'slower' && row.verdict !== 'faster') continue;
+    const beforeScreen = beforeByKey.get(row.screenKey);
+    const afterScreen = afterByKey.get(row.screenKey);
+    const averageDeltaMs =
+      beforeScreen?.meanTimeToReadyMs != null && afterScreen?.meanTimeToReadyMs != null
+        ? afterScreen.meanTimeToReadyMs - beforeScreen.meanTimeToReadyMs
+        : null;
+    const isSuspected = row.isEstimated || row.whyChanged.some((driver) => driver.evidence === 'SUSPECTED');
+    const evidence: EvidenceLevel = isSuspected ? 'SUSPECTED' : 'MEASURED';
+    const confirmNote =
+      evidence === 'SUSPECTED'
+        ? (row.whyChanged.find((driver) => driver.confirmNote)?.confirmNote ??
+          afterScreen?.timeToReadyConfirmNote ??
+          beforeScreen?.timeToReadyConfirmNote ??
+          TIME_TO_READY_APPROXIMATE_CONFIRM_NOTE)
+        : null;
+
+    groups.push({
+      screenKey: row.screenKey,
+      label: row.label,
+      verdict: row.verdict,
+      isEstimated: row.isEstimated,
+      evidence,
+      deltaMedianMs: row.deltaMedianMs,
+      averageDeltaMs,
+      confirmNote,
+      causes: row.whyChanged,
+      offsets: row.offsettingChanges,
+    });
   }
-  return driver.screenLabel;
-}
-
-function toDriverModel(driver: ComparisonDriver, rows: readonly ScreenComparisonRow[]): DriverModel {
-  return {
-    key: `${driver.screenKey}:${driver.category}`,
-    heading: driverHeading(driver, rows),
-    // R2 prefixes its summary with the screen name, which the heading already gives.
-    summary: driver.summary.startsWith(`${driver.screenLabel}: `)
-      ? driver.summary.slice(driver.screenLabel.length + 2)
-      : driver.summary,
-    confirmNote: driver.confirmNote,
-  };
-}
-
-/** "Why it changed" (R2 MEASURED drivers) and SUSPECTED drivers with what would confirm them. */
-export function buildDriverPanels(comparison: SessionComparisonAnalysis): {
-  measured: DriverModel[];
-  suspected: DriverModel[];
-} {
-  if (!comparison.comparability.comparable) return { measured: [], suspected: [] };
-  return {
-    measured: comparison.measuredDrivers.map((driver) => toDriverModel(driver, comparison.screens)),
-    suspected: comparison.suspectedDrivers.map((driver) => toDriverModel(driver, comparison.screens)),
-  };
-}
-
-export interface ExcludedSession {
-  id: string;
-  title: string;
-  reason: string;
-}
-
-/**
- * Sessions not offered as a fair "before" for the chosen "after": not comparable per R2 (with its reasons), or
- * not complete. The chosen pair itself is never listed.
- */
-export function buildExcludedSessions(
-  sessions: readonly ReportsSessionListItem[],
-  before: ReportsSessionListItem,
-  after: ReportsSessionListItem,
-): ExcludedSession[] {
-  const excluded: ExcludedSession[] = [];
-  for (const item of sessions) {
-    if (item.id === before.id || item.id === after.id) continue;
-    const result = checkSessionHeaderComparability(item.header, after.header);
-    if (!result.comparable) {
-      excluded.push({
-        id: item.id,
-        title: item.title,
-        reason: `${result.statusLabel.toLowerCase()}: ${result.reasons.map((r) => r.title).join('; ')}`,
-      });
-    } else if (item.status !== 'complete') {
-      excluded.push({
-        id: item.id,
-        title: item.title,
-        reason: item.status === 'recording' ? 'still recording' : 'interrupted, so its data is incomplete',
-      });
-    }
-  }
-  return excluded;
+  return groups;
 }
 
 export interface TechnicalRow {
@@ -497,10 +493,22 @@ export interface TechnicalRow {
   metric: string;
   before: string;
   after: string;
-  delta: string;
+  delta: string | null;
 }
 
-const NO_DELTA = '—';
+function isDecidedDirection(direction: MetricDirection): boolean {
+  return direction === 'improved' || direction === 'regressed' || direction === 'unchanged';
+}
+
+function formatNullableCount(value: number | null): string {
+  return value === null ? NOT_AVAILABLE_YET : formatCount(value);
+}
+
+function formatSignedCount(value: number | null): string | null {
+  if (value === null) return null;
+  if (value === 0) return '0';
+  return `${value > 0 ? '+' : '\u2212'}${formatCount(Math.abs(value))}`;
+}
 
 function metricRow(
   key: string,
@@ -514,71 +522,140 @@ function metricRow(
     metric,
     before: format(delta.before),
     after: format(delta.after),
-    delta: delta.delta === null ? NO_DELTA : (formatDelta(delta.delta) ?? NO_DELTA),
+    delta: isDecidedDirection(delta.direction) && delta.delta !== null ? formatDelta(delta.delta) : null,
   };
 }
 
-function formatCount(value: number | null): string {
-  return value === null ? NOT_AVAILABLE_YET : String(value);
-}
-
-function formatSignedCount(value: number | null): string | null {
-  if (value === null) return null;
-  return value > 0 ? `+${value}` : String(value);
-}
-
-/** The "Show details" table: R2 per-screen medians, p90s and visit counts, startups, frames and stability. */
+/** Side-by-side numbers for `CompareDetails`, keeping `delta: null` whenever no verdict is allowed. */
 export function buildTechnicalRows(comparison: SessionComparisonAnalysis): TechnicalRow[] {
   const rows: TechnicalRow[] = [];
+
   for (const row of comparison.screens) {
+    const decided = row.verdict === 'faster' || row.verdict === 'slower' || row.verdict === 'no_real_change';
+    const bEst = row.before?.timeToReadyEvidence === 'SUSPECTED';
+    const aEst = row.after?.timeToReadyEvidence === 'SUSPECTED';
+
     rows.push({
       key: `${row.screenKey}:median`,
-      metric: `${row.label} · median time to ready`,
-      before: formatMsPlain(row.before?.medianTimeToReadyMs ?? null),
-      after: formatMsPlain(row.after?.medianTimeToReadyMs ?? null),
-      delta: row.deltaMedianMs === null ? NO_DELTA : formatSignedDeltaPlain(row.deltaMedianMs),
+      metric: `${row.label} · typical (median)`,
+      before: row.before ? formatReadyTimePlain(row.before.medianTimeToReadyMs, bEst) : 'not opened',
+      after: row.after ? formatReadyTimePlain(row.after.medianTimeToReadyMs, aEst) : 'not opened',
+      delta: decided ? formatSignedDeltaPlain(row.deltaMedianMs, { estimated: row.isEstimated }) : null,
     });
     rows.push({
       key: `${row.screenKey}:p90`,
-      metric: `${row.label} · p90 time to ready`,
-      before: formatMsPlain(row.before?.p90TimeToReadyMs ?? null),
-      after: formatMsPlain(row.after?.p90TimeToReadyMs ?? null),
-      delta: NO_DELTA,
+      metric: `${row.label} · slowest 10% (p90)`,
+      before: row.before ? formatReadyTimePlain(row.before.p90TimeToReadyMs, bEst) : 'not opened',
+      after: row.after ? formatReadyTimePlain(row.after.p90TimeToReadyMs, aEst) : 'not opened',
+      delta: null,
     });
     rows.push({
       key: `${row.screenKey}:visits`,
-      metric: `${row.label} · visits (with time to ready)`,
+      metric: `${row.label} · visits (timed)`,
       before: row.before ? `${row.before.visitCount} (${row.before.readyVisitCount})` : '0',
       after: row.after ? `${row.after.visitCount} (${row.after.readyVisitCount})` : '0',
-      delta: NO_DELTA,
+      delta: null,
     });
   }
+
   for (const type of ['cold', 'warm', 'hot'] as const) {
     const delta = comparison.startupDeltas[type];
     if (delta.before === null && delta.after === null) continue;
     rows.push(
-      metricRow(
-        `startup:${type}`,
-        `App start (${type}) · median TTID`,
-        delta,
-        formatMsPlain,
-        formatSignedDeltaPlain,
-      ),
+      metricRow(`startup:${type}`, `App start, ${type} (TTID)`, delta, formatMsPlain, formatSignedDeltaPlain),
     );
   }
+
+  const beforeFrames = comparison.before.tiles.lateFrames;
+  const afterFrames = comparison.after.tiles.lateFrames;
+  const late = comparison.lateFramePercentDelta;
+  rows.push({
+    key: 'late-frames',
+    metric: 'Late frames',
+    before: `${formatCount(beforeFrames.lateFrames)} of ${formatCount(beforeFrames.totalFrames)}`,
+    after: `${formatCount(afterFrames.lateFrames)} of ${formatCount(afterFrames.totalFrames)}`,
+    delta: isDecidedDirection(late.direction) ? formatSignedPoints(late.delta) : null,
+  });
+
   rows.push(
     metricRow(
-      'late-frames',
-      'Late frames',
-      comparison.lateFramePercentDelta,
-      formatPercent,
-      formatSignedPoints,
+      'stalls',
+      'Main thread stalls',
+      comparison.stallCountDelta,
+      formatNullableCount,
+      formatSignedCount,
     ),
   );
   rows.push(
-    metricRow('stalls', 'Main-thread stalls', comparison.stallCountDelta, formatCount, formatSignedCount),
+    metricRow('crashes', 'Crashes', comparison.crashCountDelta, formatNullableCount, formatSignedCount),
   );
-  rows.push(metricRow('crashes', 'Crashes', comparison.crashCountDelta, formatCount, formatSignedCount));
-  rows.push(metricRow('anrs', 'ANRs', comparison.anrCountDelta, formatCount, formatSignedCount));
+  rows.push(
+    metricRow(
+      'anrs',
+      'App not responding (ANR)',
+      comparison.anrCountDelta,
+      formatNullableCount,
+      formatSignedCount,
+    ),
+  );
+
   return rows;
+}
+
+export interface MissingRecoveryAction {
+  label: string;
+  beforeId: string | null;
+  afterId: string | null;
+}
+
+/** Suggests a valid comparable pair when a linked before or after session has been deleted. */
+export function buildMissingRecovery(
+  resolution: Extract<ComparePairResolution, { status: 'missing' }>,
+  sessions: readonly ReportsSessionListItem[],
+): MissingRecoveryAction | null {
+  if (sessions.length < 2) return null;
+
+  if (resolution.afterId !== null && resolution.beforeId === null) {
+    const after = byId(sessions, resolution.afterId);
+    if (after) {
+      const alt = defaultBeforeFor(after, sessions);
+      if (alt) {
+        return {
+          label: `Compare with ${formatSessionOptionLabel(alt)}`,
+          beforeId: alt.id,
+          afterId: after.id,
+        };
+      }
+    }
+  }
+
+  if (resolution.beforeId !== null && resolution.afterId === null) {
+    const before = byId(sessions, resolution.beforeId);
+    if (before) {
+      const latestAfter = sessions.find(
+        (item) =>
+          item.id !== before.id &&
+          !isImportedCopy(item) &&
+          checkSessionHeaderComparability(before.header, item.header).comparable,
+      );
+      if (latestAfter) {
+        return {
+          label: `Compare with ${formatSessionOptionLabel(latestAfter)}`,
+          beforeId: before.id,
+          afterId: latestAfter.id,
+        };
+      }
+    }
+  }
+
+  const preferredAfter = sessions.find((item) => !isImportedCopy(item)) ?? sessions[0]!;
+  const preferredBefore = defaultBeforeFor(preferredAfter, sessions);
+  if (preferredBefore) {
+    return {
+      label: 'Open latest comparable pair',
+      beforeId: preferredBefore.id,
+      afterId: preferredAfter.id,
+    };
+  }
+  return null;
 }
