@@ -588,6 +588,26 @@ async function assertNoHorizontalOverflow(page: Page) {
   expect(overflow).toBeLessThanOrEqual(1);
 }
 
+async function assertRankingScaleLabelsDoNotOverlap(page: Page): Promise<string[]> {
+  const labels = await page
+    .locator('section[aria-labelledby="ranking-heading"] svg[height="16"] text')
+    .evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const rect = node.getBoundingClientRect();
+        return {
+          text: (node.textContent ?? '').trim(),
+          left: rect.left,
+          right: rect.right,
+        };
+      }),
+    );
+  expect(labels.length).toBeGreaterThanOrEqual(1);
+  for (let i = 0; i < labels.length - 1; i += 1) {
+    expect(labels[i + 1]!.left).toBeGreaterThanOrEqual(labels[i]!.right + 2);
+  }
+  return labels.map((item) => item.text);
+}
+
 async function bounds(locator: Locator) {
   const box = await locator.boundingBox();
   if (!box) throw new Error(`Expected visible bounding box for ${locator}`);
@@ -905,10 +925,17 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
     mkdirSync(shotsDir, { recursive: true });
     for (const width of SCREENSHOT_WIDTHS) {
       await page.setViewportSize({ width, height: width < 640 ? 844 : 900 });
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
       for (const scheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: scheme });
         await expect(visitsCanvas).toBeVisible();
         await assertNoHorizontalOverflow(page);
+        await expect
+          .poll(() => assertRankingScaleLabelsDoNotOverlap(page))
+          .toEqual(width <= 320 ? ['1.5 s'] : ['1.0 s', '1.5 s']);
         await page.screenshot({
           path: path.join(shotsDir, `overview-${scheme}-${width}.png`),
           fullPage: true,
@@ -916,8 +943,14 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
       }
     }
     await page.setViewportSize({ width: viewportWidth, height: info.project.use.viewport!.height });
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
     await page.emulateMedia({ colorScheme: 'light' });
   }
+
+  await assertRankingScaleLabelsDoNotOverlap(page);
 
   // 7. Touch target sizes on narrow / coarse-pointer viewports
   const isTouchOrNarrow = await page.evaluate(
@@ -933,7 +966,27 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
     ).toBeGreaterThanOrEqual(44);
   }
 
-  // 8. Keyboard navigation to Compare and Screens
+  // 8. Chart keyboard navigation (Home / ArrowRight / End / ArrowLeft / Enter) + Compare & Screens links
+  const timelineGroup = visitsSection.getByRole('group', { name: /^Visits over time\./ });
+  await timelineGroup.focus();
+  await expect(timelineGroup).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(timelineGroup).toContainText('Dashboard');
+  await expect(timelineGroup).toContainText('At 0:15');
+  await page.keyboard.press('ArrowRight');
+  await expect(timelineGroup).toContainText('Search');
+  await expect(timelineGroup).toContainText('At 0:45');
+  await page.keyboard.press('End');
+  await expect(timelineGroup).toContainText('Receipt');
+  await expect(timelineGroup).toContainText('At 11:40');
+  await page.keyboard.press('ArrowLeft');
+  await expect(timelineGroup).toContainText('Search');
+  await expect(timelineGroup).toContainText('At 11:20');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/menu=screens/);
+  await expect(page).toHaveURL(new RegExp(encodeURIComponent(SEARCH_KEY)));
+  await page.goBack();
+
   await compareLink.focus();
   await expect(compareLink).toBeFocused();
   await page.keyboard.press('Enter');
@@ -1176,10 +1229,15 @@ test('Overview timeline canvas stays usable with 10,000 visits across range swit
     await page.getByRole('option', { name: 'All screens' }).click();
     await expect(visitsSection).toContainText('9,800 timed visits, 200 more without a time');
 
-    // 4. Pointer sweep across the 10k canvas stays interactive and updates the synchronized readout
-    await page.mouse.move(visitsBox.x + 140, visitsBox.y + 80);
-    await page.mouse.move(visitsBox.x + visitsBox.width * 0.5, visitsBox.y + 80, { steps: 6 });
-    await expect(visitsSection.getByText(/^At \d+:\d+$/)).toBeVisible();
+    // 4. Pointer sweep across the 10k canvas stays interactive and picks an actual plotted visit
+    await page.mouse.move(visitsBox.x + 140, visitsBox.y + 76);
+    await page.mouse.move(visitsBox.x + 180, visitsBox.y + 76, { steps: 6 });
+    const hoverCard = visitsSection.locator('.bg-overlay');
+    await expect(hoverCard).toBeVisible();
+    await expect(hoverCard).toContainText(/Invoice|Inventory|Receipt|Search/);
+    await expect(hoverCard).toContainText(/\d+\.\d+\s*s/);
+    await expect(hoverCard).toContainText(/Slow|A bit slow|OK/);
+    await expect(hoverCard).toContainText(/At \d+:\d+/);
 
     // 5. Accessible table paginates at 200 DOM rows rather than rendering 10,000 rows at once
     await visitsSection.getByRole('button', { name: 'Show table' }).click();
@@ -1192,7 +1250,7 @@ test('Overview timeline canvas stays usable with 10,000 visits across range swit
     await expect(visitsCanvas).toBeVisible();
 
     const interactionMs = Date.now() - startMs;
-    expect(interactionMs).toBeLessThan(12_000);
+    expect(interactionMs).toBeLessThan(5_000);
     await assertNoHorizontalOverflow(page);
 
     expect(cspViolations).toEqual([]);
