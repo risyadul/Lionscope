@@ -108,9 +108,10 @@ because navigation, the emulator and a row editor are visible together.
   Optional** card on API 29+ (with Capture/Stop) or **System trace · Unavailable** on API 28 and below (capture
   and export hidden).
 - **Reports standalone page (`/reports`, [ADR 0006](docs/adr/0006-reports-performance-dashboard.md)):** separate
-  Vite entry (`dashboard/reports.html` + `dashboard/src/reports/main.tsx`) with its own Console layout, Neutral dark
-  and light token roles, density, status vocabulary, time format, and component framework rules; see
-  [Reports](#reports). The sidebar links back to `/` (**Live Profiler**, `44 px` below `640 px` or on coarse
+  Vite entry (`dashboard/reports.html` + `dashboard/src/reports/main.tsx`). Its approved Console target (R11–R18,
+  epic `#177`) is defined in [Reports](#reports); until each page moves, the existing `--r-*` implementation and
+  browser specs remain the reference (pre-redesign contract at `cd89480`). The **Live Profiler** link (`/`) stays
+  in the Reports shell at every width (below `1024 px` it may sit in a menu; `44 px` below `640 px` or on coarse
   pointers).
 
 ## Themes and interaction
@@ -126,24 +127,24 @@ Retain native semantics, visible focus, pointer/disabled affordances and keyboar
 with Escape and restore a useful focus target. New motion must serve state feedback and respect reduced
 motion. A visually complete component includes its working actions and failure states.
 
-For `/reports`, theme follows OS preference by default and supports manual **System / Light / Dark** switching via
-`:root[data-theme]` (persisting manual overrides in `localStorage` under `lionscope.reports.theme` and syncing
-`<meta name="theme-color">`), keeping WCAG AA text (`>= 4.5:1`), graphical (`>= 3:1`), and colour-vision
-separation contracts across the Neutral dark and light tokens defined in [Reports](#reports). Base UI primitives run
-inside `<CSPProvider disableStyleElements>` with static Tailwind CSS so `style-src 'self'` remains unbroken.
+For `/reports`, theme tokens, contrast/colour-vision rules, and CSP constraints live in [Reports](#reports).
 
 ## Reports
 
+> **Status:** Approved redesign target (epic `#177`, issues `#168`–`#176`). R11–R18 build it; until a page moves,
+> its existing `--r-*` implementation and browser specs remain the reference (pre-redesign contract at `cd89480`).
+
 Reports (`/reports`) is Lionscope's standalone post-session Console workbench ([ADR 0006](docs/adr/0006-reports-performance-dashboard.md),
 epic `#177`, issues `#168`–`#176`). It uses a separate Vite entry (`dashboard/reports.html` +
-`dashboard/src/reports/main.tsx`) so the Profiler bundle and styles never load Reports code. URL state
-(`?menu=overview|screens|sessions|compare&session=&screen=&before=&after=`) stays shareable and reload-safe. Across
-the redesign stack (R11–R18, `#169`–`#176`), unredesigned pages continue working inside the Console shell until their
-migration PR lands and R18 (`#176`) removes the legacy `--r-*` styles and `FlameCanvas`.
+`dashboard/src/reports/main.tsx`) so the Profiler bundle and styles never load Reports code, and keeps shareable,
+reload-safe URL state (`?menu=overview|screens|sessions|compare&session=&screen=&before=&after=`). During the
+redesign stack (R11–R17), unredesigned pages continue working inside the new shell until R18 (`#176`) removes the
+legacy `--r-*` styles and `FlameCanvas`.
 
 - **Console shell and navigation:** sticky `176 px` left sidebar at `1024 px` and above (reticle brand mark, four
-  views — Overview, Screens, Sessions, Compare — contextual Status or Compare Verdict legend, and the **Live Profiler**
-  link back to `/`); collapses into a compact top bar below `1024 px`.
+  views — Overview, Screens, Sessions, Compare — contextual Status or Compare Verdict legend); collapses into a compact
+  top bar below `1024 px`. The **Live Profiler** link (`/`) stays in the shell at every width (below `1024 px` it may
+  sit in a menu; `44 px` below `640 px` or on coarse pointers).
 - **Page-specific headers:** Overview and Screens carry the session picker, compact app/device/length/visit summary,
   recording status, Session info, and Export; Sessions carries storage use, next-to-remove session, visible
   recorder-off notice when off, and Import; Compare carries Before/After pickers and Swap. Sessions and Compare omit
@@ -152,9 +153,9 @@ migration PR lands and R18 (`#176`) removes the legacy `--r-*` styles and `Flame
   `--canvas`, leaving surrounding summaries and headings unboxed rather than using multi-card grids:
   - **Overview:** slowest screen first (hero figure, breakdown bar including time with no recorded step, and link to the
     previous comparable build when available), compact App start / Late frames / Other screens summary, the visits +
-    late-frames chart panel (`VisitsPanel`, kept on canvas in production and tested up to `10,000` visits, with named
-    time ranges, legend status filters, and an accessible table alternative), screen ranking, and Measured / Suspected
-    findings kept apart.
+    late-frames chart panel (`VisitsPanel`, kept on canvas in production and to be tested with `10,000` visits in R13
+    `#171`, with named time ranges, legend status filters, and an accessible table alternative), screen ranking, and
+    Measured / Suspected findings kept apart.
   - **Screens:** sortable and searchable screen table (`ScreensTable`) above one `ScreenDetail` panel showing "Where the
     time goes" (including unexplained time), Measured and Suspected claims apart, "What to try" advice, and collapsible
     **Show details** with the virtualised `VisitWaterfall` and collapsed-by-default `FunctionTimesTable`.
@@ -181,6 +182,10 @@ Each token role has one job, and the three roles never share a token:
   that are not a verdict. Off-waiting-path and unexplained work use diagonal `--data-line` stripes (`.bar-striped`) so
   they stay distinct from solid waiting-path bars without colour.
 - **Brand dot (`--brand-dot`):** belongs exclusively to the reticle logo mark and encodes nothing.
+
+In shadcn/ui's Tailwind theme mapping, `accent` and `accent-foreground` map to hover surfaces (`--hover` /
+`--ink-strong`), while the interactive `--accent` role maps to `link`, `primary`, and `ring`; never use Tailwind's
+`accent` utilities for links or focus rings.
 
 Theme follows OS preference by default and switches via `:root[data-theme]` (**System / Light / Dark**, persisted in
 `localStorage` under `lionscope.reports.theme` with `<meta name="theme-color">` synced).
@@ -231,21 +236,23 @@ headings, brand), `22 px` (`1.375rem`, page/screen headings and detail figures),
 used once per page for the primary answer). Corner radii are `3 px` (badges and bars), `4 px` (controls and active
 navigation items), and `8 px` (panels and dialogs).
 
-| Element                                                  | Desktop mouse                                      | Narrow (`< 640 px`) or coarse pointer                                          | Purpose                                                 |
-| -------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------- |
-| Console sidebar / top bar                                | `176 px` sticky rail (`>= 1024 px`), `32 px` items | Top bar (`< 1024 px`), `44 px` touch items                                     | Compact navigation without stealing table width         |
-| Primary buttons, default selects, inputs, screen rows    | `32 px`                                            | `44 px` min-height (`.touch-target`); base `Input` text `15 px` below `768 px` | Dense desktop alignment with accessible touch targets   |
-| Compact toolbar buttons, small selects, waterfall search | `28 px`                                            | `44 px` min-height (`.touch-target`)                                           | High-density detail toolbars                            |
-| Visit waterfall rows                                     | `28 px` wide mouse / `44 px` wide coarse           | `52 px` narrow (`< 640 px` container, bar under name); `28 px` sticky axis     | Multi-thread timeline alignment and readable phone rows |
+| Element                                                  | Desktop mouse                                      | Narrow (`< 640 px`) or coarse pointer                                      | Purpose                                                 |
+| -------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Console sidebar / top bar                                | `176 px` sticky rail (`>= 1024 px`), `32 px` items | Top bar (`< 1024 px`), `44 px` touch items                                 | Compact navigation without stealing table width         |
+| Primary buttons, default selects, inputs, screen rows    | `32 px`                                            | `44 px` min-height (`.touch-target`), `16 px` input text below `640 px`    | Dense desktop alignment with accessible touch targets   |
+| Compact toolbar buttons, small selects, waterfall search | `28 px`                                            | `44 px` min-height (`.touch-target`)                                       | High-density detail toolbars                            |
+| Visit waterfall rows                                     | `28 px` wide mouse / `44 px` wide coarse           | `52 px` narrow (`< 640 px` container, bar under name); `28 px` sticky axis | Multi-thread timeline alignment and readable phone rows |
 
-On phones (`390 px`), the primary hero figure finishes above the fold without scrolling. Horizontal page overflow stays
-at `0` across `390`, `768`, `1024`, and `1440 px`: wide tables scroll internally inside their containers. Reduced-motion
-preferences (`prefers-reduced-motion: reduce`) collapse transitions and animations.
+Reports stays supported at `320`, `390`, `768`, `1024`, and `1440 px` (`390 px` replaces `430 px` for Reports only;
+Profiler widths do not change), with zero horizontal page overflow (wide tables scroll internally inside their
+containers) and the primary hero figure above the fold at `390 px`. Reduced-motion preferences
+(`prefers-reduced-motion: reduce`) collapse transitions and animations.
 
 ### Status, verdict and evidence vocabulary
 
 Reports never conveys status or verdict by colour alone. Every status uses its `12 × 12` geometric glyph plus one fixed
-word:
+word. When a measurement exists, evaluate rows top to bottom; the first matching row wins (`Slow` overrides all, and
+`Sometimes slow` overrides `A bit slow` and `OK`):
 
 | Status           | Word                  | Rule                                                                                         | `12 × 12` Shape        | Tokens                                                                 |
 | ---------------- | --------------------- | -------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------- |
@@ -257,14 +264,23 @@ word:
 
 Compare verdicts pair a fixed `12 × 12` path with plain text:
 
-- **Slower** (**Probably slower** when estimated; **More** for late frames): upward triangle in `--slow` /
-  `--slow-text` (or `--slow-fill` + `--slow-fill-ink` for the main slowdown) when change reaches `>= max(0.10 s, 10 %)`.
-- **Faster** (**Probably faster** when estimated; **Fewer** for late frames): downward triangle in neutral
-  `--ink-strong` (no green status colour).
-- **No real change**: double horizontal bars in `--ink-muted` when change is below `max(0.10 s, 10 %)`.
-- **Not enough data**: three horizontal dots in `--ink-muted` (`< 3` timed visits or startups per side, or `< 1,000`
-  frames per side for late frames).
-- **Not available yet**: three horizontal dots in `--ink-muted`.
+- **Screens and app start (TTID):** requires `>= 3` timed visits or launches per side (otherwise **Not enough data**),
+  using the `max(0.10 s, 10 %)` deadband:
+  - **Slower** (**Probably slower** when estimated): upward triangle in `--slow` / `--slow-text` (or `--slow-fill` +
+    `--slow-fill-ink` for the main slowdown) when increase is `>= max(0.10 s, 10 %)`.
+  - **Faster** (**Probably faster** when estimated): downward triangle in neutral `--ink-strong` (no green status
+    colour) when decrease is `>= max(0.10 s, 10 %)`.
+  - **No real change**: double horizontal bars in `--ink-muted` when change is below `max(0.10 s, 10 %)`.
+  - **Not comparable** (app start inside a comparable pair when one session used the SDK and the other used adb;
+    see [compare.ts](protocol/src/reports/analysis/compare.ts)): not-equal mark (`≠`) in neutral `--ink-muted`, paired
+    with the reason (`different measurement source: SDK vs adb`).
+- **Late frames (percentage):** requires at least `1,000` frames per side (otherwise **Not enough data**), using
+  `METRIC_DEADBANDS.percent` in [constants.ts](protocol/src/reports/analysis/constants.ts) (`< 0.5` percentage points,
+  or `< 5 %` relative while `< 2.0` percentage points):
+  - **More**: upward triangle in `--slow` / `--slow-text`.
+  - **Fewer**: downward triangle in neutral `--ink-strong`.
+  - **No real change**: double horizontal bars in `--ink-muted`.
+- **Not enough data** / **Not available yet**: three horizontal dots in `--ink-muted`.
 - **Only before** / **Only after**: horizontal dash in `--ink-muted`.
 - **Honesty rule:** **Not enough data** and **Not comparable** views must never contain the words "slower" or "faster".
 
@@ -275,8 +291,8 @@ confirm:" guidance. Estimated time-to-ready figures carry a `~` prefix. Session 
 
 ### Time format
 
-All Reports views use one shared time format so millisecond noise never competes with user-noticeable slowdowns (the
-`0.10 s` boundary matches Compare's minimum real-change threshold):
+The single Reports time format and comparison sentences live in `protocol/` (R12, `#170`); the dashboard only renders
+them:
 
 - `0` → `0 s`.
 - Rounded duration `>= 100 ms` (`>= 0.1 s`) → seconds with two decimal places (`0.10 s`, `0.31 s`, `1.92 s`).
@@ -285,14 +301,15 @@ All Reports views use one shared time format so millisecond noise never competes
 - Signed deltas use `+` and the minus sign `−` (`+0.31 s`, `−0.31 s`, `0 s`).
 - Chart and waterfall axis ticks always use seconds (`0 s`, `0.5 s`, `1 s`) with only as many decimal places as the
   tick step requires.
-- Missing measurements always read `Not available yet` (never `0 s`); estimates prefix `~`; session clock positions use
-  `m:ss`.
+- Missing measurements read `Not available yet` (never `0 s`), except in table cells where the row already states why
+  (for example its status column reads `Not available yet`), where a visual dash (`–`) may be shown while screen readers
+  still hear `Not available yet` (`NoValue`); estimates prefix `~`; session clock positions use `m:ss`.
 
 ### Component framework: stock, adapted and own
 
 Reports uses `shadcn/ui` built on Base UI with Tailwind CSS, isolated to the Reports entry (`dashboard/reports.html`).
 Exact package versions are decided in R11 (`#169`); the contract is static build-time CSS compatible with
-`style-src 'self'`, component source owned in this repository, and Role tokens mapped through Tailwind's `@theme inline`
+`style-src 'self'`, component source owned in this repository, and role tokens mapped through Tailwind's `@theme inline`
 block.
 
 - **Stock:** generated `shadcn/ui` primitives on Base UI styled solely with Reports role tokens. Use stock primitives
@@ -303,9 +320,9 @@ block.
   `SelectContent`, and wrap the app root in `<CSPProvider disableStyleElements>` with `.base-ui-disable-scrollbar` CSS
   so Base UI never injects `<style>` elements under CSP.
 - **Our own:** domain-specific Console views, waterfall, canvas charts, tables, status/verdict/evidence indicators, and
-  workflows built on top of stock/adapted primitives. Keep pure model and formatting logic (`waterfallModel`,
-  `functionTimes`, `timelineModel`, `breakdownModel`, `compareText`, `useSortedRows`, `formatTime`) separate from React
-  components, while authoritative session analysis and comparisons remain in `protocol/src/reports/analysis/`.
+  workflows built on top of stock/adapted primitives. Keep pure UI view-model helpers (`waterfallModel`, `functionTimes`,
+  `timelineModel`, `breakdownModel`, `useSortedRows`) separate from React components, while session analysis,
+  comparisons, comparison sentences, and time formatting remain in `protocol/src/reports/analysis/`.
 
 | Scope        | Stock                                           | Adapted                  | Our own                                                                                                                             |
 | ------------ | ----------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -337,39 +354,37 @@ For changes to the components below, keep the matching browser checks meaningful
   Perfetto overlays across API 31+ (FrameTimeline, GC, Main state with non-red IO wait), API 29–30 (CPU frames
   and FrameMetrics note), no-trace optional card, API 28 SDK-only card (capture/export hidden), approximate/
   truncated styling, and Export `.pftrace`.
-- **Profiler ↔ Reports links:** the top-bar Reports link and the Reports sidebar's Live Profiler link at every
-  viewport: inside the viewport, not overlapping the brand, Permissions or server link, touch-sized where required,
-  keyboard-reachable and opening their page with Enter.
-- **Reports shell & UI kit (R11, `#169`):** real `/reports` entry at `390`, `768`, `1024`, and `1440 px` in dark and
-  light themes under production `CONTENT_SECURITY_POLICY` (`0` CSP violations and `0` `<style>` elements): Profiler
-  bundle and styles unchanged, manual System/Light/Dark override, `?menu=&session=&screen=&before=&after=` reload
-  survival, unknown-session recovery, `alignItemWithTrigger={false}` selects and popups under CSP, self-hosted fonts,
-  unified time format, keyboard Tab traversal with visible focus, WCAG AA contrast, zero horizontal page overflow, and
-  legacy unredesigned pages working inside the new shell.
-- **Reports Overview (R13, `#171`):** real R4 `/api/reports/*` server across `390`, `768`, `1024`, and `1440 px` in
-  dark and light themes under production CSP: exact fidelity to R12 analysis output, slowest screen first with the hero
-  figure visible above the fold at `390 px`, breakdown bar with unexplained time, previous comparable build link,
-  compact App start / Late frames / Other screens summary, canvas visits + late-frames chart tested with `10,000`
-  visits plus named time ranges, legend status filters, and accessible table alternative, slowest-first screen ranking,
-  Measured and Suspected findings kept apart, and empty / recording / partial states.
-- **Reports Screens & Show details (R14 `#172`, R15 `#173`):** the same server, widths, and themes under production CSP:
-  sortable and searchable screen table with keyboard row selection and `?screen=` reload survival, selected screen
-  detail with unexplained time / Measured & Suspected claims apart / advice, and collapsible **Show details** with the
-  virtualised multi-thread `VisitWaterfall` (sticky time axis, nested expand/collapse, grouped short steps, search,
-  thread/order/waiting-path filters, inline step facts, zoom, full ARIA tree keyboard navigation, tested with a
-  synthetic visit at the `1,500`-step limit) and collapsed-by-default `FunctionTimesTable` (picking a function marks its
-  steps and scrolls to the first match).
-- **Reports Sessions (R16, `#174`):** the same server, widths, and themes under production CSP: session table + sticky
-  detail panel, storage use and next-to-remove session, visible recorder-off state, keyboard row selection, inline
-  Rename, Keep switch, Export, Import validation errors, isolated Delete opening `alertdialog` with focus on Cancel and
-  moving focus to the outcome notice after deletion, plus recording, interrupted, kept, imported (optional marker
-  round-tripping with older recordings and exports), storage full, empty, and failed rename/keep/delete/export states.
-- **Reports Compare (R17, `#175`):** the same server, widths, and themes under production CSP: Before/After pickers and
-  Swap, plain single-answer headline, per-screen table, App start and late frames (requiring at least `1,000` frames
-  per side), same-direction step causes, all outcomes (real change, no real change, not enough data, not comparable —
-  never saying "slower" or "faster" on not-enough-data or not-comparable), never auto-picking an imported copy as
-  default `before`, and handling a link to a deleted session.
+- **Profiler ↔ Reports links:** the top-bar Reports link and the Reports shell's Live Profiler link at every
+  viewport: inside the viewport (below `1024 px` Live Profiler may sit in a menu), not overlapping the brand,
+  Permissions or server link, touch-sized where required, keyboard-reachable and opening their page with Enter.
+- **Reports shared checks (R11–R17, `#169`–`#175`):** verified at `320`, `390`, `768`, `1024`, and `1440 px` (`320 px`
+  stays supported; `390 px` replaces `430 px` for Reports only) in dark and light themes under production
+  `CONTENT_SECURITY_POLICY`: `0` CSP violations, `0` `<style>` elements, keyboard traversal with visible focus, WCAG AA
+  contrast, and zero horizontal page overflow (wide tables scroll internally).
+- **Reports shell & UI kit (R11, `#169`):** Profiler bundle and styles unchanged, System/Light/Dark override,
+  `?menu=&session=&screen=&before=&after=` reload survival, unknown-session recovery, popups/selects under CSP,
+  self-hosted fonts, Live Profiler reachable at every width, and legacy pages working inside the new shell.
+- **Reports Overview (R13, `#171`):** exact fidelity to R12 output, slowest-screen hero above the fold at `390 px`,
+  previous comparable build link, canvas chart tested with `10,000` visits plus named time ranges, legend filters, and
+  accessible table, Measured and Suspected findings apart, and empty/recording/partial states.
+- **Reports Screens & Show details (R14 `#172`, R15 `#173`):** table sort/search, keyboard row selection, `?screen=`
+  reload survival, unexplained time / Measured vs Suspected / advice, virtualised `VisitWaterfall` tested at the
+  `1,500`-step limit (ARIA tree keyboard walk, filters, search, inline facts, zoom), and `FunctionTimesTable` marking
+  steps and scrolling to first match.
+- **Reports Sessions (R16, `#174`):** storage use / next-to-remove / recorder-off, keyboard row selection, inline
+  Rename, Keep switch, Export, Import validation errors, Delete `alertdialog` focus path (Cancel focused, focus back to
+  Delete on cancel, focus to outcome notice on delete), deleting the last session (clears `?session=` and shows empty
+  state across reload), a late `DELETE` response never overriding a newer selection, optional imported marker
+  round-tripping with older recordings and exports, and recording/interrupted/kept/imported/full/empty/failed-action
+  states.
+- **Reports Compare (R17, `#175`):** Before/After pickers and Swap, all outcomes (real change, no real change, not
+  enough data, not comparable — never saying "slower" or "faster" on not-enough-data or not-comparable), app start
+  **Not comparable** (SDK vs adb) with reason, late frames `< 1,000` frames as **Not enough data**, fewer than two
+  sessions, the same session picked twice, Sessions selection becoming `after` with header pick / conflicting link /
+  reload / Export all following one effective `after` session, never auto-picking an imported copy as default
+  `before`, and handling a link to a deleted session.
 
-Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
-screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.
-Add a focused case when changing a component's sizing/state contract, and document intentional exceptions.
+Cover both themes, 320/430 px narrow layouts for the Profiler workbench (320, 390, 768, 1024, and 1440 px for Reports),
+a 768 px touch layout and 1440 px mouse/touch layouts. Browser screenshots support review; geometric assertions enforce
+the bounds independently of OS font rasterization. Add a focused case when changing a component's sizing/state
+contract, and document intentional exceptions.
