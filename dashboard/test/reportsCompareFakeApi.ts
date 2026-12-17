@@ -19,12 +19,22 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
   });
 }
 
+function withImportedMeta(
+  session: RecordedSessionV1,
+  overrides: Partial<ReportsSessionListItem> = {},
+): ReportsSessionListItem {
+  const importedOverrides =
+    session.header.importedAt !== undefined ? { imported: true, importedAt: session.header.importedAt } : {};
+  return toListItem(session, { ...importedOverrides, ...overrides });
+}
+
 /** In-memory R4 API for Compare view component tests. */
 export function fakeCompareApi(
   options: {
     recordings?: RecordedSessionV1[];
     activeId?: string;
     deleteGate?: Promise<void>;
+    importedAt?: number;
   } = {},
 ) {
   const recorded = new Map<string, RecordedSessionV1>();
@@ -33,7 +43,7 @@ export function fakeCompareApi(
     recorded.set(session.header.id, session);
     items.set(
       session.header.id,
-      toListItem(
+      withImportedMeta(
         session,
         session.header.id === options.activeId ? { active: true, status: 'recording' } : {},
       ),
@@ -54,12 +64,19 @@ export function fakeCompareApi(
       const parsed = JSON.parse(String(init.body)) as { header?: { title?: string } };
       if (!parsed.header?.title) return json(422, { error: 'header.title: expected string' });
       const source = buildAfterSession();
+      const stamp = options.importedAt ?? 1_765_630_000_000;
       const session: RecordedSessionV1 = {
         ...source,
-        header: { ...source.header, id: 'ses_imported', title: parsed.header.title, kept: false },
+        header: {
+          ...source.header,
+          id: 'ses_imported',
+          title: parsed.header.title,
+          kept: false,
+          importedAt: stamp,
+        },
       };
       recorded.set('ses_imported', session);
-      items.set('ses_imported', toListItem(session));
+      items.set('ses_imported', withImportedMeta(session));
       return json(201, { session: items.get('ses_imported') });
     }
     const exportMatch = /^\/api\/reports\/sessions\/([^/]+)\/export$/.exec(url);

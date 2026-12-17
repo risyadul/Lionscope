@@ -1,18 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { compareRecordedSessions, type SessionComparisonAnalysis } from '@lionscope/protocol/reports';
-import { ArrowLeftRight } from 'lucide-react';
+import { ErrorView, LoadingView } from '../console/index.ts';
 import {
   fetchReportsSession,
   toRecordedSessionV1,
   type ReportsSessionDetailResponse,
-  type ReportsSessionListItem,
   type ReportsSessionListResponse,
 } from '../lib/api.ts';
-import { buildCompareOptions, resolveComparePair, type ComparePairResolution } from '../lib/compareModel.ts';
-import type { ReportsRouteState } from '../lib/urlState.ts';
-import { Panel, ReportsSelect } from '../ui/index.ts';
+import { buildMissingRecovery, resolveComparePair, type ComparePairResolution } from '../lib/compareModel.ts';
+import { serializeReportsUrlState, type ReportsRouteState } from '../lib/urlState.ts';
+import { Button } from '../primitives/index.ts';
 import { ComparisonResult } from './ComparisonResult.tsx';
-import './comparePage.css';
 
 export interface ComparePageProps {
   route: Pick<ReportsRouteState, 'before' | 'after' | 'session'>;
@@ -23,6 +21,7 @@ export interface ComparePageProps {
   };
   onChangePair: (beforeId: string | null, afterId: string | null) => void;
   onOpenSessions: () => void;
+  onOpenScreen?: (screenKey: string, sessionId: string) => void;
 }
 
 type PairLoad =
@@ -64,20 +63,99 @@ function usePairDetails(beforeId: string | null, afterId: string | null, reload:
   return load && load.key === key ? load : null;
 }
 
-function pairIds(resolution: ComparePairResolution): { beforeId: string | null; afterId: string | null } {
-  switch (resolution.status) {
-    case 'ready':
-      return { beforeId: resolution.before.id, afterId: resolution.after.id };
-    case 'same':
-    case 'missing':
-      return { beforeId: resolution.beforeId, afterId: resolution.afterId };
-    default:
-      return { beforeId: null, afterId: null };
+function defaultOpenScreen(
+  screenKey: string,
+  sessionId: string,
+  route: Pick<ReportsRouteState, 'before' | 'after'>,
+) {
+  if (typeof window === 'undefined') return;
+  const nextSearch = serializeReportsUrlState(
+    {
+      menu: 'screens',
+      session: sessionId,
+      screen: screenKey,
+      before: route.before,
+      after: route.after,
+    },
+    window.location.search,
+  );
+  if (window.location.search !== nextSearch) {
+    window.history.pushState(null, '', `${window.location.pathname}${nextSearch}${window.location.hash}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
   }
 }
 
-/** Reports Compare page: before/after pickers, comparability banner and the R2 comparison. */
-export function ComparePage({ route, sessionsState, onChangePair, onOpenSessions }: ComparePageProps) {
+function MissingSessionView({
+  resolution,
+  route,
+  sessions,
+  onChangePair,
+  onOpenSessions,
+}: {
+  resolution: Extract<ComparePairResolution, { status: 'missing' }>;
+  route: Pick<ReportsRouteState, 'before' | 'after' | 'session'>;
+  sessions: NonNullable<ComparePageProps['sessionsState']['data']>['sessions'];
+  onChangePair: (beforeId: string | null, afterId: string | null) => void;
+  onOpenSessions: () => void;
+}) {
+  // When only `?session=` is missing with no `?before=`/`?after=`, `ReportsShell` renders `Session not found`.
+  if (
+    resolution.missingBefore === null &&
+    route.after === null &&
+    route.session !== null &&
+    resolution.missingAfter === route.session
+  ) {
+    return null;
+  }
+
+  const shellAlsoShowsNotFound =
+    route.session !== null && !sessions.some((item) => item.id === route.session);
+  const recovery = buildMissingRecovery(resolution, sessions);
+  const details = [
+    resolution.missingBefore !== null
+      ? `The before session “${resolution.missingBefore}” is not in the local store.`
+      : null,
+    resolution.missingAfter !== null
+      ? `The after session “${resolution.missingAfter}” is not in the local store.`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const guidance =
+    sessions.length >= 2
+      ? 'Pick another recording in Before or After above, or open a comparable pair below.'
+      : 'Open Sessions to record or import another session.';
+
+  return (
+    <section aria-labelledby="compare-missing-heading" className="max-w-2xl space-y-3 text-sm">
+      <h1 id="compare-missing-heading" className="text-lg font-semibold text-ink-strong">
+        {shellAlsoShowsNotFound ? 'Compared session not found' : 'Session not found'}
+      </h1>
+      <p role="status" className="break-words text-ink">
+        {details} {guidance}
+      </p>
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        {recovery ? (
+          <Button type="button" onClick={() => onChangePair(recovery.beforeId, recovery.afterId)}>
+            {recovery.label}
+          </Button>
+        ) : null}
+        <Button type="button" variant={recovery ? 'outline' : 'default'} onClick={onOpenSessions}>
+          Open Sessions
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/** Reports Compare page: Console answer-first comparison, screens table, causes, and technical details. */
+export function ComparePage({
+  route,
+  sessionsState,
+  onChangePair,
+  onOpenSessions,
+  onOpenScreen,
+}: ComparePageProps) {
   const sessions = useMemo(
     () => (sessionsState.status === 'ready' ? (sessionsState.data?.sessions ?? []) : null),
     [sessionsState.status, sessionsState.data],
@@ -95,140 +173,115 @@ export function ComparePage({ route, sessionsState, onChangePair, onOpenSessions
     );
   }, [load]);
 
-  const { beforeId, afterId } = pairIds(resolution);
-  const list = sessions ?? [];
-  const beforeItem = list.find((item) => item.id === beforeId) ?? null;
-  const afterItem = list.find((item) => item.id === afterId) ?? null;
-
-  return (
-    <>
-      <div className="r-view-head">
-        <h1 id="r-h-compare" className="r-view-title">
-          {ready ? compareTitle(ready.before, ready.after) : 'Compare sessions'}
-        </h1>
-        <span className="r-view-sub">
-          Differences under 100 ms or 10 %, whichever is larger, count as no real change
-        </span>
-      </div>
-
-      {resolution.status === 'loading' && (
-        <Panel title="Loading sessions">
-          <p className="r-placeholder-copy">Loading recorded sessions from the local store.</p>
-        </Panel>
-      )}
-
-      {resolution.status === 'too_few' && (
-        <Panel
-          title="Compare needs two recorded sessions"
-          actions={
-            <button type="button" className="r-ctl" onClick={onOpenSessions}>
-              Open Sessions
-            </button>
-          }
-        >
-          <p className="r-placeholder-copy">
-            {resolution.sessionCount === 0
-              ? 'There are no recorded sessions yet.'
-              : 'There is only one recorded session.'}{' '}
-            Record another session of the same app on the same device, or import one, then compare them here.
-          </p>
-        </Panel>
-      )}
-
-      {sessions !== null && sessions.length >= 2 && (
-        <Panel padding="compact" className="r-cmp-pickers-panel" aria-label="Sessions to compare">
-          <div className="r-cmp-pickers">
-            <ReportsSelect
-              value={beforeId}
-              onValueChange={(value) => onChangePair(value, afterId)}
-              options={buildCompareOptions(sessions, afterItem)}
-              prefix="Before"
-              placeholder="Pick a session"
-              ariaLabel="Before session"
-              className="r-cmp-picker"
-            />
-            <button
-              type="button"
-              className="r-ctl r-cmp-swap"
-              onClick={() => onChangePair(afterId, beforeId)}
-              disabled={beforeId === null || afterId === null}
-              aria-label="Swap before and after"
-              title="Swap before and after"
-            >
-              <ArrowLeftRight size={14} aria-hidden="true" />
-              <span className="r-cmp-swap-text">Swap</span>
-            </button>
-            <ReportsSelect
-              value={afterId}
-              onValueChange={(value) => onChangePair(beforeId, value)}
-              options={buildCompareOptions(sessions, beforeItem)}
-              prefix="After"
-              placeholder="Pick a session"
-              ariaLabel="After session"
-              className="r-cmp-picker"
-            />
-          </div>
-        </Panel>
-      )}
-
-      {resolution.status === 'same' && (
-        <Panel title="Pick two different sessions">
-          <p className="r-placeholder-copy" role="status">
-            “{resolution.session.title}” is picked as both before and after. Choose a different session for
-            one side to see what changed.
-          </p>
-        </Panel>
-      )}
-
-      {resolution.status === 'missing' && (
-        <Panel title="Session not found">
-          <p className="r-placeholder-copy" role="status">
-            {[
-              resolution.missingBefore !== null
-                ? `The before session “${resolution.missingBefore}” is not in the local store.`
-                : null,
-              resolution.missingAfter !== null
-                ? `The after session “${resolution.missingAfter}” is not in the local store.`
-                : null,
-            ]
-              .filter(Boolean)
-              .join(' ')}{' '}
-            Pick another session above.
-          </p>
-        </Panel>
-      )}
-
-      {ready && !load && (
-        <Panel title="Loading the comparison">
-          <p className="r-placeholder-copy">Loading both sessions and their analysis.</p>
-        </Panel>
-      )}
-
-      {ready && load?.status === 'error' && (
-        <Panel
-          title="Could not load the comparison"
-          actions={
-            <button type="button" className="r-ctl" onClick={() => setReload((count) => count + 1)}>
-              Retry
-            </button>
-          }
-        >
-          <p className="r-placeholder-copy" role="alert">
-            {load.error}
-          </p>
-        </Panel>
-      )}
-
-      {ready && comparison && (
-        <ComparisonResult comparison={comparison} before={ready.before} after={ready.after} sessions={list} />
-      )}
-    </>
+  const handleOpenScreen = useCallback(
+    (screenKey: string, sessionId: string) => {
+      if (onOpenScreen) {
+        onOpenScreen(screenKey, sessionId);
+        return;
+      }
+      defaultOpenScreen(screenKey, sessionId, route);
+    },
+    [onOpenScreen, route],
   );
-}
 
-function compareTitle(before: ReportsSessionListItem, after: ReportsSessionListItem): string {
-  const b = before.header.app.versionName?.trim();
-  const a = after.header.app.versionName?.trim();
-  if (b && a && b !== a) return `Compare build ${b} → ${a}`;
-  return 'Compare sessions';
+  if (sessionsState.status === 'error' && !sessionsState.data) {
+    return null;
+  }
+
+  if (resolution.status === 'loading') {
+    return <LoadingView label="Loading recorded sessions…" />;
+  }
+
+  if (resolution.status === 'too_few') {
+    return (
+      <section aria-labelledby="compare-too-few-heading" className="max-w-md py-[12vh] text-sm">
+        <h1 id="compare-too-few-heading" className="text-lg font-semibold text-ink-strong">
+          Compare needs two recorded sessions
+        </h1>
+        <p className="mt-1.5 text-ink">
+          {resolution.sessionCount === 0
+            ? 'There are no recorded sessions yet.'
+            : 'There is only one recorded session.'}{' '}
+          Record another session of the same app on the same device, or import one, then compare them here.
+        </p>
+        <Button type="button" variant="outline" onClick={onOpenSessions} className="mt-4">
+          Open Sessions
+        </Button>
+      </section>
+    );
+  }
+
+  const list = sessions ?? [];
+
+  if (resolution.status === 'missing') {
+    return (
+      <MissingSessionView
+        resolution={resolution}
+        route={route}
+        sessions={list}
+        onChangePair={onChangePair}
+        onOpenSessions={onOpenSessions}
+      />
+    );
+  }
+
+  if (resolution.status === 'pick_before') {
+    return (
+      <section aria-labelledby="compare-pick-before-heading" className="max-w-md text-sm">
+        <h1 id="compare-pick-before-heading" className="text-lg font-semibold text-ink-strong">
+          Pick a session to compare with
+        </h1>
+        <p className="mt-1.5 text-ink">
+          No earlier session was recorded the same way as this one. Pick any session in Before above, or
+          record the same app again on this device.
+        </p>
+        <Button type="button" variant="outline" onClick={onOpenSessions} className="mt-4">
+          Open Sessions
+        </Button>
+      </section>
+    );
+  }
+
+  if (resolution.status === 'same') {
+    return (
+      <section aria-labelledby="compare-same-heading" className="max-w-md text-sm">
+        <h1 id="compare-same-heading" className="text-lg font-semibold text-ink-strong">
+          Pick two different sessions
+        </h1>
+        <p role="status" className="mt-1.5 text-ink">
+          “{resolution.session.title}” is picked as both before and after. Choose a different session for one
+          side in the header above to see what changed.
+        </p>
+      </section>
+    );
+  }
+
+  if (ready && !load) {
+    return <LoadingView label="Loading the comparison…" />;
+  }
+
+  if (ready && load?.status === 'error') {
+    return (
+      <ErrorView
+        title="Could not load the comparison"
+        message={load.error}
+        onRetry={() => setReload((count) => count + 1)}
+      />
+    );
+  }
+
+  if (ready && comparison) {
+    return (
+      <ComparisonResult
+        comparison={comparison}
+        before={ready.before}
+        after={ready.after}
+        sessions={list}
+        onPickBefore={(beforeId) => onChangePair(beforeId, ready.after.id)}
+        onOpenScreen={handleOpenScreen}
+      />
+    );
+  }
+
+  return null;
 }

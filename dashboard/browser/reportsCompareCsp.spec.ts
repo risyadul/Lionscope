@@ -4,6 +4,7 @@ import {
   CONTENT_SECURITY_POLICY,
   assertCleanCspState,
   attachCspViolationTracker,
+  focusViaKeyboardTab,
   startCspServer,
   type CspServerHandle,
 } from './reportsCspHarness.ts';
@@ -18,7 +19,7 @@ test.afterAll(async () => {
   if (cspServer) await cspServer.close();
 });
 
-test('Compare view runs under production CSP with Before/After Select popups and Technical comparison Disclosure OPEN', async ({
+test('Compare view runs under production CSP with Select popups, EvidenceLabel Tooltip, and Show details Collapsible OPEN', async ({
   page,
 }) => {
   const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
@@ -42,10 +43,17 @@ test('Compare view runs under production CSP with Before/After Select popups and
   await assertCleanCspState(page, cspViolations, 'Compare After Select OPEN');
   await page.keyboard.press('Escape');
 
-  // Assert WHILE Technical comparison Disclosure is OPEN.
+  // Assert WHILE an EvidenceLabel Tooltip is OPEN via keyboard focus.
+  const suspectedBadge = page.getByRole('button', { name: /^Suspected:/ }).first();
+  await focusViaKeyboardTab(page, suspectedBadge, 60);
+  await expect(page.locator('[data-slot="tooltip-content"]')).toBeVisible();
+  await assertCleanCspState(page, cspViolations, 'Compare EvidenceLabel Tooltip OPEN');
+  await page.keyboard.press('Escape');
+
+  // Assert WHILE Show details Collapsible is OPEN.
   await page.getByRole('button', { name: /Show details/ }).click();
   await expect(page.getByRole('region', { name: 'Technical comparison' })).toBeVisible();
-  await assertCleanCspState(page, cspViolations, 'Compare Technical Disclosure OPEN');
+  await assertCleanCspState(page, cspViolations, 'Compare Technical Collapsible OPEN');
 
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
