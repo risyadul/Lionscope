@@ -5,6 +5,8 @@ export type ReportsThemeMode = (typeof REPORTS_THEME_MODES)[number];
 export type ResolvedReportsTheme = 'light' | 'dark';
 
 export const REPORTS_THEME_STORAGE_KEY = 'lionscope.reports.theme';
+export const REPORTS_THEME_COLOR_LIGHT = '#EFF1F4';
+export const REPORTS_THEME_COLOR_DARK = '#141414';
 
 export const REPORTS_THEME_LABELS: Readonly<Record<ReportsThemeMode, string>> = {
   system: 'System',
@@ -70,12 +72,12 @@ export function applyReportsTheme(mode: ReportsThemeMode, doc: Document = docume
     root.removeAttribute('data-theme');
     if (meta) meta.content = 'light dark';
     for (const tag of themeMetas) {
-      tag.content = tag.media.includes('dark') ? '#0E1014' : '#F3F5F8';
+      tag.content = tag.media.includes('dark') ? REPORTS_THEME_COLOR_DARK : REPORTS_THEME_COLOR_LIGHT;
     }
   } else {
     root.setAttribute('data-theme', mode);
     if (meta) meta.content = mode;
-    const color = mode === 'dark' ? '#0E1014' : '#F3F5F8';
+    const color = mode === 'dark' ? REPORTS_THEME_COLOR_DARK : REPORTS_THEME_COLOR_LIGHT;
     for (const tag of themeMetas) {
       tag.content = color;
     }

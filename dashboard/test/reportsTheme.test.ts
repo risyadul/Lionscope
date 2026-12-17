@@ -2,6 +2,8 @@ import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { createElement, useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  REPORTS_THEME_COLOR_DARK,
+  REPORTS_THEME_COLOR_LIGHT,
   REPORTS_THEME_STORAGE_KEY,
   applyReportsTheme,
   nextReportsThemeMode,
@@ -25,12 +27,12 @@ function ensureThemeColorMetas(): { light: HTMLMetaElement; dark: HTMLMetaElemen
   const light = document.createElement('meta');
   light.name = 'theme-color';
   light.media = '(prefers-color-scheme: light)';
-  light.content = '#F3F5F8';
+  light.content = REPORTS_THEME_COLOR_LIGHT;
 
   const dark = document.createElement('meta');
   dark.name = 'theme-color';
   dark.media = '(prefers-color-scheme: dark)';
-  dark.content = '#0E1014';
+  dark.content = REPORTS_THEME_COLOR_DARK;
 
   document.head.append(light, dark);
   return { light, dark };
@@ -59,20 +61,20 @@ describe('Reports theme preference', () => {
     applyReportsTheme('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(meta.content).toBe('dark');
-    expect(themeMetas.light.content).toBe('#0E1014');
-    expect(themeMetas.dark.content).toBe('#0E1014');
+    expect(themeMetas.light.content).toBe(REPORTS_THEME_COLOR_DARK);
+    expect(themeMetas.dark.content).toBe(REPORTS_THEME_COLOR_DARK);
 
     applyReportsTheme('light');
-    expect(themeMetas.light.content).toBe('#F3F5F8');
-    expect(themeMetas.dark.content).toBe('#F3F5F8');
+    expect(themeMetas.light.content).toBe(REPORTS_THEME_COLOR_LIGHT);
+    expect(themeMetas.dark.content).toBe(REPORTS_THEME_COLOR_LIGHT);
 
     writeStoredReportsTheme('system');
     expect(window.localStorage.getItem(REPORTS_THEME_STORAGE_KEY)).toBeNull();
     applyReportsTheme('system');
     expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
     expect(meta.content).toBe('light dark');
-    expect(themeMetas.light.content).toBe('#F3F5F8');
-    expect(themeMetas.dark.content).toBe('#0E1014');
+    expect(themeMetas.light.content).toBe(REPORTS_THEME_COLOR_LIGHT);
+    expect(themeMetas.dark.content).toBe(REPORTS_THEME_COLOR_DARK);
   });
 
   it('falls back gracefully when localStorage throws', () => {

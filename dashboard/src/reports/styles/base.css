@@ -1,56 +1,82 @@
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
 
-html,
-body {
-  margin: 0;
-  padding: 0;
-}
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+  }
 
-body {
-  background: var(--r-bg);
-  color: var(--r-text);
-  font-family: var(--font-sans);
-  font-size: var(--text-body);
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-}
+  body {
+    background: var(--r-bg);
+    color: var(--r-text);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
 
-#root {
-  min-height: 100dvh;
-}
+  #root {
+    min-height: 100dvh;
+  }
 
-a {
-  color: var(--r-link);
-}
+  a {
+    color: var(--r-link);
+  }
 
-a:hover {
-  color: var(--r-link-hover);
-}
+  a:hover {
+    color: var(--r-link-hover);
+  }
 
-button,
-input,
-select {
-  font: inherit;
-  color: inherit;
-}
+  button,
+  input,
+  select {
+    font: inherit;
+    color: inherit;
+  }
 
-button {
-  cursor: pointer;
-}
+  button {
+    cursor: pointer;
+  }
 
-button:disabled {
-  cursor: not-allowed;
-}
+  button:disabled {
+    cursor: not-allowed;
+  }
 
-:focus-visible {
-  outline: 2px solid var(--r-focus);
-  outline-offset: 2px;
+  :focus-visible {
+    outline: 2px solid var(--r-focus);
+    outline-offset: 2px;
+  }
+
+  /* Scoped defaults so unredesigned `.r-view` pages and `.r-kit-page` keep legacy styling alongside Tailwind Preflight. */
+  .r-view,
+  .r-kit-page {
+    font-size: var(--text-body);
+    line-height: 1.5;
+    color: var(--r-text);
+  }
+
+  .r-view a:not(.r-ctl),
+  .r-kit-page a:not(.r-ctl) {
+    color: var(--r-link);
+  }
+
+  .r-view a:not(.r-ctl):hover,
+  .r-kit-page a:not(.r-ctl):hover {
+    color: var(--r-link-hover);
+  }
+
+  .r-view ul.r-cmp-lines,
+  .r-view ul.r-screen-claim-list,
+  .r-view ul.r-screen-advice-list {
+    list-style: disc;
+  }
 }
 
 .r-mono {
