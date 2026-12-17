@@ -451,6 +451,98 @@ function buildFixtures() {
     truncations: [],
   };
 
+  // Slowest visits of 3 s and 5 s to verify 1.0 s / 1.5 s ranking labels across 320, 390, and 1440 px,
+  // plus multi-launch cold startups (median launch missing steps) to verify non-wrapping popover caption.
+  const slow3Session: RecordedSessionV1 = {
+    header: makeHeader({
+      id: 'ses_rank_slow3',
+      title: 'Slow 3 s ranking run',
+      startedAt: 1_765_703_000_000,
+      endedAt: 1_765_703_180_000,
+      app: {
+        packageName: 'com.example.rank3',
+        versionName: '1.0.0',
+        versionCode: 100,
+        debuggable: true,
+        sdkVersion: '0.14.0',
+        sdkOptions: { ...DEFAULT_SDK_OPTIONS },
+      },
+    }),
+    visits: [
+      makeVisit(1, INVOICE_KEY, 10_000, 3_000),
+      makeVisit(2, INVENTORY_KEY, 30_000, 1_200),
+      makeVisit(3, SEARCH_KEY, 50_000, 600),
+    ],
+    startups: [],
+    buckets: [],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+
+  const slow5Session: RecordedSessionV1 = {
+    header: makeHeader({
+      id: 'ses_rank_slow5',
+      title: 'Slow 5 s ranking run',
+      startedAt: 1_765_704_000_000,
+      endedAt: 1_765_704_240_000,
+      app: {
+        packageName: 'com.example.rank5',
+        versionName: '1.0.0',
+        versionCode: 100,
+        debuggable: true,
+        sdkVersion: '0.14.0',
+        sdkOptions: { ...DEFAULT_SDK_OPTIONS },
+      },
+    }),
+    visits: [
+      makeVisit(1, INVOICE_KEY, 10_000, 5_000),
+      makeVisit(2, INVENTORY_KEY, 30_000, 1_200),
+      makeVisit(3, SEARCH_KEY, 50_000, 600),
+    ],
+    startups: [
+      {
+        type: 'startup',
+        atMs: 0,
+        launchType: 'cold',
+        ttidMs: 5_200,
+        ttfdMs: null,
+        source: 'sdk',
+        phases: [
+          { kind: 'process_init', startMs: 0, durationMs: 400 },
+          { kind: 'providers_and_app', startMs: 400, durationMs: 4_800 },
+        ],
+      },
+      {
+        type: 'startup',
+        atMs: 60_000,
+        launchType: 'cold',
+        ttidMs: 5_400,
+        ttfdMs: null,
+        source: 'sdk',
+        phases: [],
+      },
+      {
+        type: 'startup',
+        atMs: 120_000,
+        launchType: 'cold',
+        ttidMs: 9_000,
+        ttfdMs: null,
+        source: 'sdk',
+        phases: [
+          { kind: 'process_init', startMs: 0, durationMs: 700 },
+          { kind: 'providers_and_app', startMs: 700, durationMs: 8_300 },
+        ],
+      },
+    ],
+    buckets: [],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+
   return {
     currSession,
     prevSession,
@@ -458,6 +550,8 @@ function buildFixtures() {
     liveSession,
     smallCurr,
     smallPrev,
+    slow3Session,
+    slow5Session,
   };
 }
 
@@ -589,19 +683,29 @@ async function assertNoHorizontalOverflow(page: Page) {
 }
 
 async function assertRankingScaleLabelsDoNotOverlap(page: Page): Promise<string[]> {
-  const labels = await page
+  const { viewportWidth, labels } = await page
     .locator('section[aria-labelledby="ranking-heading"] svg[height="16"] text')
-    .evaluateAll((nodes) =>
-      nodes.map((node) => {
+    .evaluateAll((nodes) => ({
+      viewportWidth: window.innerWidth,
+      labels: nodes.map((node) => {
         const rect = node.getBoundingClientRect();
         return {
-          text: (node.textContent ?? '').trim(),
+          text: (node.textContent ?? '').replace(/\u00a0/g, ' ').trim(),
           left: rect.left,
           right: rect.right,
+          anchor: node.getAttribute('text-anchor'),
         };
       }),
-    );
+    }));
   expect(labels.length).toBeGreaterThanOrEqual(1);
+  for (const label of labels) {
+    expect(label.left).toBeGreaterThanOrEqual(0);
+    expect(label.right).toBeLessThanOrEqual(viewportWidth);
+  }
+  if (labels.length === 2) {
+    expect(labels[0]!.anchor).toBe('end');
+    expect(labels[1]!.anchor).toBe('start');
+  }
   for (let i = 0; i < labels.length - 1; i += 1) {
     expect(labels[i + 1]!.left).toBeGreaterThanOrEqual(labels[i]!.right + 2);
   }
@@ -701,6 +805,8 @@ test.beforeAll(async () => {
       fixtures.liveSession,
       fixtures.smallCurr,
       fixtures.smallPrev,
+      fixtures.slow3Session,
+      fixtures.slow5Session,
     ],
     fixtures.liveSession.header.id,
   );
@@ -933,9 +1039,7 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
         await page.emulateMedia({ colorScheme: scheme });
         await expect(visitsCanvas).toBeVisible();
         await assertNoHorizontalOverflow(page);
-        await expect
-          .poll(() => assertRankingScaleLabelsDoNotOverlap(page))
-          .toEqual(width <= 320 ? ['1.5 s'] : ['1.0 s', '1.5 s']);
+        await expect.poll(() => assertRankingScaleLabelsDoNotOverlap(page)).toEqual(['1.0 s', '1.5 s']);
         await page.screenshot({
           path: path.join(shotsDir, `overview-${scheme}-${width}.png`),
           fullPage: true,
@@ -1259,4 +1363,59 @@ test('Overview timeline canvas stays usable with 10,000 visits across range swit
   } finally {
     await scaleServer.close();
   }
+});
+
+test('Overview ranking shows both 1.0 s and 1.5 s labels for 3 s and 5 s slowest visits at 320, 390, and 1440 px and keeps caption unit together', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'mouse-light',
+    'Runs multi-width 3 s / 5 s ranking and caption wrapping check once across target widths',
+  );
+
+  for (const sessionId of ['ses_rank_slow3', 'ses_rank_slow5'] as const) {
+    await page.goto(`${mainServer!.baseUrl}/reports?menu=overview&session=${sessionId}`);
+    await page.evaluate(() => document.fonts.ready);
+
+    for (const width of [320, 390, 1440] as const) {
+      await page.setViewportSize({ width, height: width < 640 ? 844 : 900 });
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
+      await assertNoHorizontalOverflow(page);
+      await expect.poll(() => assertRankingScaleLabelsDoNotOverlap(page)).toEqual(['1.0 s', '1.5 s']);
+    }
+  }
+
+  // Verify the See steps popover caption binds "5.40" and "s" onto one line at 320 px as well as desktop.
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.getByRole('button', { name: 'See steps' }).click();
+  const popover = page.locator('[data-slot="popover-content"]');
+  await expect(popover).toBeVisible();
+  const caption = popover.getByText(/closest to median 5\.40\u00a0s/);
+  await expect(caption).toBeVisible();
+
+  const unitRects = await caption.evaluate((el) => {
+    const textNode = Array.from(el.childNodes).find((node) => node.nodeType === Node.TEXT_NODE);
+    if (!textNode || !textNode.textContent) throw new Error('Expected text node in popover caption');
+    const str = textNode.textContent;
+    const numStart = str.indexOf('5.40');
+    const unitStart = str.indexOf('\u00a0s', numStart);
+    if (numStart < 0 || unitStart < 0) throw new Error(`Unexpected caption text: ${str}`);
+
+    const numRange = document.createRange();
+    numRange.setStart(textNode, numStart);
+    numRange.setEnd(textNode, numStart + 4);
+
+    const unitRange = document.createRange();
+    unitRange.setStart(textNode, unitStart + 1);
+    unitRange.setEnd(textNode, unitStart + 2);
+
+    return {
+      numTop: numRange.getBoundingClientRect().top,
+      unitTop: unitRange.getBoundingClientRect().top,
+    };
+  });
+  expect(Math.abs(unitRects.numTop - unitRects.unitTop)).toBeLessThanOrEqual(1);
 });
