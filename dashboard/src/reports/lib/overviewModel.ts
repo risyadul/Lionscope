@@ -2,7 +2,6 @@ import {
   MINUTE_MS,
   NOT_AVAILABLE_YET,
   TIME_TO_READY_SLOW_THRESHOLD_MS,
-  checkSessionHeaderComparability,
   formatMsPlain,
   formatSignedDeltaPlain,
   type EvidenceLevel,
@@ -17,6 +16,9 @@ import type { SparklineBar, SparklineTone } from '../ui/Sparkline.tsx';
 import type { StatTileTone } from '../ui/StatTile.tsx';
 import type { TimeRangePreset } from '../ui/TimeRangePicker.tsx';
 import type { ReportsSessionListItem } from './api.ts';
+import { findPreviousComparableSession } from './sessionMeta.ts';
+
+export { findPreviousComparableSession };
 
 const FIVE_MINUTES_MS = 5 * MINUTE_MS;
 const MAX_SPARKLINE_BARS = 16;
@@ -165,28 +167,6 @@ export function capSparklineBars(
     sampled.push(bars[index]!);
   }
   return sampled;
-}
-
-/** Finds the most recent completed session strictly earlier than `active` that passes R2 comparability. */
-export function findPreviousComparableSession(
-  active: ReportsSessionListItem,
-  sessions: readonly ReportsSessionListItem[],
-): ReportsSessionListItem | null {
-  const earlier = sessions
-    .filter(
-      (item) =>
-        item.id !== active.id &&
-        item.status === 'complete' &&
-        (item.startedAt < active.startedAt || (item.startedAt === active.startedAt && item.id < active.id)),
-    )
-    .sort((a, b) => b.startedAt - a.startedAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
-
-  for (const candidate of earlier) {
-    if (checkSessionHeaderComparability(candidate.header, active.header).comparable) {
-      return candidate;
-    }
-  }
-  return null;
 }
 
 /** Resolves the session-relative time window (`ms`) for `TimeRangePicker` presets. */

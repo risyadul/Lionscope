@@ -10,12 +10,13 @@ import {
   type ReportsSessionListResponse,
 } from './lib/api.ts';
 import {
+  findPreviousComparableSession,
+  listingWithoutSession,
+  neighbourAfterDelete,
   reconcileCompareSession,
-  resolveHeaderSession,
+  routeAfterDelete,
   routeForSelectedSession,
-} from './lib/compareModel.ts';
-import { findPreviousComparableSession } from './lib/overviewModel.ts';
-import { listingWithoutSession, neighbourAfterDelete, routeAfterDelete } from './lib/sessionsModel.ts';
+} from './lib/sessionMeta.ts';
 import { useReportsTheme } from './lib/theme.ts';
 import { useReportsUrlState, type ReportsMenu } from './lib/urlState.ts';
 import { ReportsCspProvider, TooltipProvider } from './primitives/index.ts';
@@ -102,7 +103,7 @@ export function ReportsApp() {
   useEffect(() => {
     if (compareSessionFix !== null) updateRoute({ session: compareSessionFix }, { replace: true });
   }, [compareSessionFix, updateRoute]);
-  const headerSession = resolveHeaderSession(route, readySessions, activeSession);
+  const headerSession = activeSession;
 
   const activeSessionId = activeSession?.id ?? null;
   const detailKey = activeSessionId ? `${activeSessionId}:${detailReloadCount}` : null;

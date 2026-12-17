@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { createElement, useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -38,6 +40,12 @@ function ensureThemeColorMetas(): { light: HTMLMetaElement; dark: HTMLMetaElemen
   return { light, dark };
 }
 
+function resolveReportsHtmlPath(): string {
+  const fromRoot = path.resolve(process.cwd(), 'dashboard/reports.html');
+  if (existsSync(fromRoot)) return fromRoot;
+  return path.resolve(process.cwd(), 'reports.html');
+}
+
 afterEach(() => {
   cleanup();
   window.localStorage.removeItem(REPORTS_THEME_STORAGE_KEY);
@@ -50,6 +58,9 @@ afterEach(() => {
 
 describe('Reports theme preference', () => {
   it('cycles System -> Light -> Dark -> System and persists overrides cleanly', () => {
+    expect(REPORTS_THEME_COLOR_LIGHT).toBe('#EFF1F4');
+    expect(REPORTS_THEME_COLOR_DARK).toBe('#141414');
+
     expect(nextReportsThemeMode('system')).toBe('light');
     expect(nextReportsThemeMode('light')).toBe('dark');
     expect(nextReportsThemeMode('dark')).toBe('system');
@@ -61,20 +72,31 @@ describe('Reports theme preference', () => {
     applyReportsTheme('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(meta.content).toBe('dark');
-    expect(themeMetas.light.content).toBe(REPORTS_THEME_COLOR_DARK);
-    expect(themeMetas.dark.content).toBe(REPORTS_THEME_COLOR_DARK);
+    expect(themeMetas.light.content).toBe('#141414');
+    expect(themeMetas.dark.content).toBe('#141414');
 
     applyReportsTheme('light');
-    expect(themeMetas.light.content).toBe(REPORTS_THEME_COLOR_LIGHT);
-    expect(themeMetas.dark.content).toBe(REPORTS_THEME_COLOR_LIGHT);
+    expect(themeMetas.light.content).toBe('#EFF1F4');
+    expect(themeMetas.dark.content).toBe('#EFF1F4');
 
     writeStoredReportsTheme('system');
     expect(window.localStorage.getItem(REPORTS_THEME_STORAGE_KEY)).toBeNull();
     applyReportsTheme('system');
     expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
     expect(meta.content).toBe('light dark');
-    expect(themeMetas.light.content).toBe(REPORTS_THEME_COLOR_LIGHT);
-    expect(themeMetas.dark.content).toBe(REPORTS_THEME_COLOR_DARK);
+    expect(themeMetas.light.content).toBe('#EFF1F4');
+    expect(themeMetas.dark.content).toBe('#141414');
+  });
+
+  it('ships matching color-scheme and fixed light/dark theme-color metas in dashboard/reports.html', () => {
+    const html = readFileSync(resolveReportsHtmlPath(), 'utf8');
+    expect(html).toMatch(/<meta\s+name="color-scheme"\s+content="light dark"\s*\/?>/i);
+    expect(html).toMatch(
+      /<meta\s+name="theme-color"\s+media="\(prefers-color-scheme:\s*light\)"\s+content="#EFF1F4"\s*\/?>/i,
+    );
+    expect(html).toMatch(
+      /<meta\s+name="theme-color"\s+media="\(prefers-color-scheme:\s*dark\)"\s+content="#141414"\s*\/?>/i,
+    );
   });
 
   it('falls back gracefully when localStorage throws', () => {

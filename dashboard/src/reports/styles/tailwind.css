@@ -1,4 +1,4 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source(none);
 @import 'tw-animate-css';
 @source '../';
 @import './palette.css';
@@ -99,11 +99,11 @@
     color: var(--ink);
     font-family: var(--font-ui);
     font-size: 100%;
+    line-height: 1.5;
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    overflow-x: clip;
   }
 
   #root {
@@ -165,6 +165,11 @@
 
 @media (max-width: 640px), (any-pointer: coarse) {
   .touch-target {
+    min-height: 44px;
+  }
+
+  .touch-target-icon {
+    min-width: 44px;
     min-height: 44px;
   }
 }

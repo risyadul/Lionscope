@@ -21,38 +21,27 @@ import {
   type ReportsSessionListResponse,
 } from './api.ts';
 import { buildBarGaugeModel } from './overviewModel.ts';
+import {
+  SESSION_STATUS_LABELS,
+  formatSessionDuration,
+  formatSessionStartTime,
+  isSessionRecording,
+  listingWithoutSession,
+  neighbourAfterDelete,
+  routeAfterDelete,
+} from './sessionMeta.ts';
 
-const MINUTE_MS = 60_000;
 const TOP_SLOWEST_COUNT = 3;
 
-const START_TIME_FORMAT = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-
-/** Formats a session start time as `Dec 11, 2026, 14:02` in the viewer's time zone. */
-export function formatSessionStartTime(epochMs: number): string {
-  if (!Number.isFinite(epochMs)) return NOT_AVAILABLE_YET;
-  return START_TIME_FORMAT.format(new Date(epochMs));
-}
-
-/** Formats a recording length the way R2 metadata does (`12.0 min`, `48.0 s`). */
-export function formatSessionDuration(durationMs: number | null): string {
-  if (durationMs === null || !Number.isFinite(durationMs) || durationMs < 0) return NOT_AVAILABLE_YET;
-  if (durationMs >= MINUTE_MS) return `${(durationMs / MINUTE_MS).toFixed(1)} min`;
-  if (durationMs >= 1_000) return `${(durationMs / 1_000).toFixed(1)} s`;
-  return `${Math.round(durationMs)} ms`;
-}
-
-export const SESSION_STATUS_LABELS: Readonly<Record<RecordedSessionStatus, string>> = Object.freeze({
-  recording: 'Recording',
-  complete: 'Complete',
-  interrupted: 'Interrupted',
-});
+export {
+  SESSION_STATUS_LABELS,
+  formatSessionDuration,
+  formatSessionStartTime,
+  isSessionRecording,
+  listingWithoutSession,
+  neighbourAfterDelete,
+  routeAfterDelete,
+};
 
 const SESSION_STATUS_TONES: Readonly<Record<RecordedSessionStatus, StatusChipTone>> = Object.freeze({
   recording: 'ok',
@@ -69,11 +58,6 @@ export interface ComparableBadge {
   reasons: string[];
   /** Plain sentence for tooltips and assistive text. */
   description: string;
-}
-
-/** Whether the server will refuse to delete this session (the one still recording). */
-export function isSessionRecording(item: ReportsSessionListItem): boolean {
-  return item.active || item.status === 'recording';
 }
 
 /** R2 header comparability of `item` against the selected session, as a badge. */
@@ -386,47 +370,4 @@ export function validateSessionTitle(raw: string): TitleValidation {
     return { ok: false, error: `Use at most ${MAX_SESSION_TITLE_CHARS} characters.` };
   }
   return { ok: true, title };
-}
-
-/** The session to select after deleting `id`: the next one in list order, else the previous, else none. */
-export function neighbourAfterDelete(sessions: readonly ReportsSessionListItem[], id: string): string | null {
-  const index = sessions.findIndex((item) => item.id === id);
-  if (index < 0) return sessions[0]?.id ?? null;
-  return (sessions[index + 1] ?? sessions[index - 1] ?? null)?.id ?? null;
-}
-
-/**
- * The listing as it is after a confirmed delete, applied at once so nothing can auto-select the deleted
- * session while the refreshed listing is on its way.
- */
-export function listingWithoutSession(
-  listing: ReportsSessionListResponse,
-  id: string,
-): ReportsSessionListResponse {
-  const removed = listing.sessions.find((item) => item.id === id);
-  if (!removed) return listing;
-  return {
-    ...listing,
-    sessions: listing.sessions.filter((item) => item.id !== id),
-    totalBytes: Math.max(0, listing.totalBytes - removed.sizeBytes),
-  };
-}
-
-/**
- * Route after a confirmed delete. The deleted id leaves `before` and `after` at once. The neighbour is selected only
- * when the deleted session is still the selected one: a response that arrives after the user picked another session
- * never overrides that newer choice. When the delete makes Compare fall back to another after session, a `before`
- * equal to it is dropped, so the fallback never shows one session on both sides (the default before applies).
- */
-export function routeAfterDelete<
-  T extends { session: string | null; before: string | null; after: string | null },
->(prev: T, deletedId: string, nextId: string | null): T {
-  const stillSelected = prev.session === deletedId || prev.session === null;
-  const session = stillSelected ? nextId : prev.session;
-  const afterCleared = prev.after === deletedId;
-  const after = afterCleared ? null : prev.after;
-  const fellBack = afterCleared || (stillSelected && after === null);
-  const keptBefore = prev.before === deletedId ? null : prev.before;
-  const before = fellBack && keptBefore !== null && keptBefore === (after ?? session) ? null : keptBefore;
-  return { ...prev, session, before, after };
 }

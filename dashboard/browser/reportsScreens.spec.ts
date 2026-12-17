@@ -287,6 +287,7 @@ test('Screens renders R2 numbers through the real API at every width and theme w
   const spans = page.getByRole('region', { name: 'Spans recorded for this visit' });
   await expect(spans).toBeVisible();
   await expect(spans.locator('tbody tr')).toHaveCount(session.details[0]!.spans.length);
+  await expect(page.locator('.r-detail-notes')).toHaveCSS('list-style-type', 'disc');
   const canvas = page.getByTestId('flame-canvas');
   await expect(canvas).toBeVisible();
 

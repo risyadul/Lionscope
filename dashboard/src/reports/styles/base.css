@@ -74,7 +74,8 @@
 
   .r-view ul.r-cmp-lines,
   .r-view ul.r-screen-claim-list,
-  .r-view ul.r-screen-advice-list {
+  .r-view ul.r-screen-advice-list,
+  .r-view ul.r-detail-notes {
     list-style: disc;
   }
 }

@@ -11,7 +11,7 @@ const SHAPES: Readonly<Record<ScreenComparisonVerdict, string>> = {
   no_real_change: 'M1.5 4.25h9M1.5 7.75h9',
   not_enough_data: 'M1.5 6h1.5M5.25 6h1.5M9 6h1.5',
   not_available: 'M1.5 6h1.5M5.25 6h1.5M9 6h1.5',
-  not_comparable: 'M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5',
+  not_comparable: 'M1.5 4.25h9M1.5 7.75h9M3.5 10.5L8.5 1.5',
   before_only: 'M1.5 6h9',
   after_only: 'M1.5 6h9',
 };
@@ -28,7 +28,7 @@ export interface VerdictLabelProps {
   className?: string;
 }
 
-/** Up triangle is slower, down is faster, equals is no real change, cross is not comparable, dots are undecided. */
+/** Up triangle is slower, down is faster, equals is no real change, not-equal is not comparable, dots are undecided. */
 export function VerdictLabel({
   verdict,
   label = SCREEN_COMPARISON_VERDICT_LABELS[verdict],

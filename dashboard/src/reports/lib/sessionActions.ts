@@ -3,9 +3,10 @@
  * import. Pure, so the confirm flows and every error message are unit tested without a browser.
  */
 import { formatByteCount, ReportsMutationError } from './api.ts';
+import { describeSessionActionError, type SessionActionKind } from './sessionMeta.ts';
 import { validateSessionTitle } from './sessionsModel.ts';
 
-export type SessionActionKind = 'keep' | 'rename' | 'delete' | 'export';
+export type { SessionActionKind };
 
 export type SessionActionMode =
   | { kind: 'idle' }
@@ -107,33 +108,7 @@ function isNetworkFailure(error: unknown): boolean {
   return error instanceof TypeError;
 }
 
-/** Plain-language explanation of a failed keep, rename, delete or export. */
-export function describeActionError(action: SessionActionKind, error: unknown): string {
-  const verb =
-    action === 'keep'
-      ? 'change whether this session is kept'
-      : action === 'rename'
-        ? 'rename this session'
-        : action === 'delete'
-          ? 'delete this session'
-          : 'export this session';
-  if (isNetworkFailure(error)) {
-    return `Could not ${verb}: the Lionscope server did not answer. Check that it is still running.`;
-  }
-  if (error instanceof ReportsMutationError) {
-    if (error.status === 409) {
-      return `Could not ${verb}: it is still recording. Stop profiling first, then try again.`;
-    }
-    if (error.status === 404) {
-      return `Could not ${verb}: it is no longer in the store. The list has been refreshed.`;
-    }
-    if (error.status === 413) {
-      return `Could not ${verb}: the file is larger than the export limit.`;
-    }
-    return `Could not ${verb}: ${error.message}`;
-  }
-  return `Could not ${verb}: ${error instanceof Error ? error.message : 'unknown error'}.`;
-}
+export { describeSessionActionError as describeActionError };
 
 export type ImportCheck = { ok: true; text: string } | { ok: false; error: string };
 

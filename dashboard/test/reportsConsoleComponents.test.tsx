@@ -18,6 +18,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
   Button,
+  buttonVariants,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
@@ -36,6 +37,8 @@ import {
   LoadingView,
   NoValue,
   Notice,
+  RECORDER_OFF_HELP,
+  RecorderOffNotice,
   SessionFacts,
   SessionHeader,
   SortHeader,
@@ -228,7 +231,11 @@ describe('Reports redesigned shared console components and Base UI primitives', 
 
     expect(screen.getByText('Slow').className).toContain('bg-slow-fill');
     expect(screen.getByText('Sometimes slow')).toBeTruthy();
-    expect(screen.getByText('Not comparable')).toBeTruthy();
+    const notComparable = screen.getByText('Not comparable');
+    expect(notComparable).toBeTruthy();
+    expect(notComparable.querySelector('path')?.getAttribute('d')).toBe(
+      'M1.5 4.25h9M1.5 7.75h9M3.5 10.5L8.5 1.5',
+    );
     expect(screen.getByText('No real change')).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Measured:/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Suspected:/ })).toBeTruthy();
@@ -319,16 +326,25 @@ describe('Reports redesigned shared console components and Base UI primitives', 
     expect(screen.getAllByText('Not available yet').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Pixel 8/).length).toBeGreaterThanOrEqual(2);
 
-    // Recorder off + Recording + truncation visibility
+    // Recorder off + Recording + truncation visibility uses neutral ink and accurate CLI/env restart copy.
     const recBtn = screen.getByRole('button', { name: /Recording.*some details missing/i });
+    expect(recBtn.querySelector('svg')?.getAttribute('class')).toContain('text-ink-muted');
+    expect(recBtn.querySelector('svg')?.getAttribute('class')).not.toContain('text-slow-text');
     fireEvent.click(recBtn);
     expect(await screen.findByText('Recording and completeness')).toBeTruthy();
+    expect(screen.getByText(RECORDER_OFF_HELP)).toBeTruthy();
+    expect(screen.getByText(/--allow-session-recording/)).toBeTruthy();
+    expect(screen.getByText(/LIONSCOPE_RECORD_SESSIONS=1/)).toBeTruthy();
+    expect(screen.queryByText(/Live Profiler or Sessions/i)).toBeNull();
     expect(screen.getAllByText(/max_visits: 3 dropped/).length).toBeGreaterThanOrEqual(1);
     expect(document.head.querySelectorAll('style').length).toBe(0);
     fireEvent.click(recBtn);
 
     // Session info dialog opens with full SessionFacts inside strict CSP, then closes cleanly
     fireEvent.click(screen.getByRole('button', { name: 'Session info' }));
+    const infoDialog = await screen.findByRole('dialog');
+    expect(infoDialog.className).toContain('max-h-[calc(100dvh-2rem)]');
+    expect(infoDialog.className).toContain('overflow-y-auto');
     expect(await screen.findByText(/Reports never store request headers or bodies/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -340,13 +356,102 @@ describe('Reports redesigned shared console components and Base UI primitives', 
     fireEvent.click(alphaOption);
     expect(onSelect).toHaveBeenCalledWith('ses_1');
 
-    // Export menu triggers error alert cleanly when export rejects
+    // Export menu triggers error alert cleanly when export rejects, visible across widths
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
     const downloadItem = await screen.findByRole('menuitem', { name: 'Download this session' });
     fireEvent.click(downloadItem);
     await waitFor(() => expect(exportSpy).toHaveBeenCalledWith('ses_2'));
-    expect((await screen.findByRole('alert')).textContent).toContain('Disk full');
+    const exportAlert = await screen.findByRole('alert');
+    expect(exportAlert.textContent).toContain('Disk full');
+    expect(exportAlert.className).not.toContain('max-sm:hidden');
     expect(document.head.querySelectorAll('style').length).toBe(0);
+  });
+
+  it('clears export errors when switching sessions, shows visible copy fallback, and marks imported sessions', async () => {
+    const first = makeSessionItem({ id: 'ses_1', title: 'Alpha run', imported: true });
+    const second = makeSessionItem({ id: 'ses_2', title: 'Beta run', importedAt: 1_760_005_000_000 });
+    vi.spyOn(api, 'exportReportsSession').mockRejectedValueOnce(new Error('Disk full'));
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValueOnce(new Error('Denied')) },
+    });
+
+    const { rerender } = render(
+      <ReportsCspProvider>
+        <TooltipProvider>
+          <SessionHeader session={first} sessions={[first, second]} onSelect={() => undefined} />
+          <SessionFacts session={first} />
+        </TooltipProvider>
+      </ReportsCspProvider>,
+    );
+
+    expect(screen.getByText('Imported')).toBeTruthy();
+    expect(screen.getByText('Yes')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Recorded session' }));
+    expect(await screen.findByRole('option', { name: /Alpha run[\s\S]*Imported copy/ })).toBeTruthy();
+    expect(await screen.findByRole('option', { name: /Beta run[\s\S]*Imported copy/ })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy link to this view' }));
+    const copyStatus = await screen.findByRole('status');
+    expect(copyStatus.textContent).toBe('Copy the address bar instead');
+    expect(copyStatus.className).not.toContain('max-sm:hidden');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Download this session' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Disk full');
+
+    rerender(
+      <ReportsCspProvider>
+        <TooltipProvider>
+          <SessionHeader session={second} sessions={[first, second]} onSelect={() => undefined} />
+          <SessionFacts session={second} imported="Dec 11, 2026" />
+        </TooltipProvider>
+      </ReportsCspProvider>,
+    );
+
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.getByText('Dec 11, 2026')).toBeTruthy();
+  });
+
+  it('uses valid hover tokens and 44px touch classes on Button variants and omits Recorder off when page places it', async () => {
+    const secondaryClasses = buttonVariants({ variant: 'secondary' });
+    expect(secondaryClasses).toContain('touch-target');
+    expect(secondaryClasses).toContain('hover:bg-hover');
+    expect(secondaryClasses).not.toContain('var(--secondary)');
+    expect(secondaryClasses).not.toContain('var(--foreground)');
+    expect(buttonVariants({ size: 'icon-sm' })).toContain('touch-target-icon');
+
+    const recorderOff = { enabled: false, recording: false, activeSessionId: null };
+    render(
+      <ReportsCspProvider>
+        <TooltipProvider>
+          <RecorderOffNotice recorder={recorderOff} />
+          <ConsoleShell
+            menu="sessions"
+            header={null}
+            showRecorderOff={false}
+            onSelectMenu={() => undefined}
+            themeMode="system"
+            resolvedTheme="dark"
+            onCycleTheme={() => undefined}
+            recorder={recorderOff}
+          >
+            <div>Body</div>
+          </ConsoleShell>
+        </TooltipProvider>
+      </ReportsCspProvider>,
+    );
+
+    const recorderButtons = screen.getAllByRole('button', { name: 'Recorder off' });
+    expect(recorderButtons).toHaveLength(1);
+    expect(recorderButtons[0]!.className).toContain('text-ink-muted');
+    expect(recorderButtons[0]!.className).not.toContain('text-mid-text');
+    fireEvent.click(recorderButtons[0]!);
+    expect(await screen.findByText(/--allow-session-recording/)).toBeTruthy();
+    expect(screen.queryByText(/Live Profiler settings/i)).toBeNull();
   });
 
   it('keeps Live Profiler inside nav, switches Compare legend, keeps Recorder off visible, and renders form primitives safely', async () => {
@@ -387,6 +492,8 @@ describe('Reports redesigned shared console components and Base UI primitives', 
     const nav = screen.getByRole('navigation', { name: 'Reports menu' });
     const profiler = nav.querySelector('a[href="/"]');
     expect(profiler?.textContent).toContain('Live Profiler');
+    expect(profiler?.querySelector('span')?.className ?? '').not.toContain('sr-only');
+    expect(document.querySelector('aside')?.className).toContain('lg:w-[176px]');
     expect(screen.getByRole('button', { name: 'Compare' }).getAttribute('aria-current')).toBe('page');
     expect(screen.getByText('Recorder off')).toBeTruthy();
     expect(screen.getByText('Slower')).toBeTruthy();
@@ -410,7 +517,9 @@ describe('Reports redesigned shared console components and Base UI primitives', 
     expect(await screen.findByText('Hidden row details')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    expect(await screen.findByRole('alertdialog')).toBeTruthy();
+    const alertDialog = await screen.findByRole('alertdialog');
+    expect(alertDialog.className).toContain('max-h-[calc(100dvh-2rem)]');
+    expect(alertDialog.className).toContain('overflow-y-auto');
     expect(document.head.querySelectorAll('style').length).toBe(0);
   });
 });

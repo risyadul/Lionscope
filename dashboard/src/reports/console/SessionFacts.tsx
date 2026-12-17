@@ -15,7 +15,8 @@ import {
   SESSION_STATUS_LABELS,
   formatSessionDuration,
   formatSessionStartTime,
-} from '../lib/sessionsModel.ts';
+  isSessionImported,
+} from '../lib/sessionMeta.ts';
 
 function formatHardware(session: ReportsSessionListItem): string {
   const { cores, refreshRateHz, renderer } = session.header.device;
@@ -76,11 +77,34 @@ export interface SessionFactsProps {
   session: ReportsSessionListItem;
   detail?: ReportsSessionDetailResponse | null;
   whatIsMissing?: string | null;
+  /** Optional imported marker rendered when R16 populates an imported timestamp or boolean flag. */
+  imported?: boolean | number | string | null;
+}
+
+function formatImportedFact(
+  session: ReportsSessionListItem,
+  imported?: boolean | number | string | null,
+): string | null {
+  if (typeof imported === 'string') {
+    const trimmed = imported.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (typeof imported === 'number' && Number.isFinite(imported)) {
+    return formatSessionStartTime(imported);
+  }
+  if (imported === false || imported === null) return null;
+  const flag = imported === true || isSessionImported(session);
+  if (!flag) return null;
+  if (typeof session.importedAt === 'number' && Number.isFinite(session.importedAt)) {
+    return formatSessionStartTime(session.importedAt);
+  }
+  return 'Yes';
 }
 
 /** Complete session metadata definition list shared by the Session info dialog and Sessions panel. */
-export function SessionFacts({ session, detail, whatIsMissing }: SessionFactsProps) {
+export function SessionFacts({ session, detail, whatIsMissing, imported }: SessionFactsProps) {
   const { header } = session;
+  const importedFact = formatImportedFact(session, imported);
   const rows: [string, string][] = [
     ['App', formatSessionBuild(session) ?? NOT_AVAILABLE_YET],
     ['Package', header.app.packageName],
@@ -96,6 +120,7 @@ export function SessionFacts({ session, detail, whatIsMissing }: SessionFactsPro
     ['Length', formatLength(session, detail)],
     ['State', SESSION_STATUS_LABELS[session.status]],
     ['Kept', session.kept ? 'Yes' : 'No'],
+    ...(importedFact !== null ? ([['Imported', importedFact]] as [string, string][]) : []),
     ['Missing data', formatMissingData(detail, whatIsMissing)],
     ['File size', formatByteCount(session.sizeBytes)],
     ['Session ID', session.id],

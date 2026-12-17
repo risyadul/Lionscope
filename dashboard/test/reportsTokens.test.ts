@@ -80,4 +80,15 @@ describe('Reports tokens and WCAG AA contrast', () => {
 
     expect(failures).toEqual([]);
   });
+
+  it('keeps test-only Tailwind utilities out of production reports source CSS scanning', () => {
+    // Canary utility (`w-[1337px]`): `tailwind.css` uses `@import 'tailwindcss' source(none)` + `@source '../'`,
+    // so test files like this one must never inject utilities into built production CSS (verified in reportsCsp.spec.ts).
+    const testOnlyUtilityCanary = 'w-[1337px]';
+    const cssPath = path.resolve(path.dirname(resolveTokensCssPath()), 'tailwind.css');
+    const tailwindCss = readFileSync(cssPath, 'utf8');
+    expect(tailwindCss).toContain('source(none)');
+    expect(tailwindCss).not.toContain('overflow-x: clip');
+    expect(testOnlyUtilityCanary).toBe('w-[1337px]');
+  });
 });

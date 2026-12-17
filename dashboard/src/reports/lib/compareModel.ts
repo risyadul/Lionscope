@@ -22,9 +22,17 @@ import {
 } from '@lionscope/protocol/reports';
 import type { ReportsSelectOption, StatTileTone, StatusChipTone } from '../ui/index.ts';
 import type { ReportsSessionListItem } from './api.ts';
-import { findPreviousComparableSession } from './overviewModel.ts';
-import { SESSION_STATUS_LABELS, formatSessionDuration, formatSessionStartTime } from './sessionsModel.ts';
+import {
+  SESSION_STATUS_LABELS,
+  findPreviousComparableSession,
+  formatSessionDuration,
+  formatSessionStartTime,
+  reconcileCompareSession,
+  routeForSelectedSession,
+} from './sessionMeta.ts';
 import type { ReportsRouteState } from './urlState.ts';
+
+export { reconcileCompareSession, routeForSelectedSession };
 
 const MAX_SCREEN_DELTA_TILES = 3;
 
@@ -111,32 +119,6 @@ export function resolveHeaderSession(
   if (pair.status === 'ready') return pair.after;
   if (pair.status === 'same') return pair.session;
   return selected;
-}
-
-/**
- * Route after picking a session in the header or the Sessions list. On Compare the pick becomes the "after"
- * session. Elsewhere it drops an older `after`, so returning to Compare compares the newly selected session.
- * A `before` equal to the pick is dropped so the default previous comparable session applies.
- */
-export function routeForSelectedSession<
-  T extends Pick<ReportsRouteState, 'menu' | 'before' | 'after' | 'session'>,
->(prev: T, sessionId: string): T {
-  const before = prev.before === sessionId ? null : prev.before;
-  if (prev.menu === 'compare') return { ...prev, session: sessionId, after: sessionId, before };
-  return { ...prev, session: sessionId, after: null, before };
-}
-
-/**
- * A compare link whose `session` disagrees with a known `after` (shared or stale links) is normalized so the
- * selected session is the "after" session; returns `null` when nothing needs to change.
- */
-export function reconcileCompareSession(
-  route: Pick<ReportsRouteState, 'menu' | 'after' | 'session'>,
-  sessions: readonly ReportsSessionListItem[] | null,
-): string | null {
-  if (route.menu !== 'compare' || route.after === null || sessions === null) return null;
-  if (route.session === route.after) return null;
-  return sessions.some((item) => item.id === route.after) ? route.after : null;
 }
 
 function shortSessionLabel(item: ReportsSessionListItem): string {

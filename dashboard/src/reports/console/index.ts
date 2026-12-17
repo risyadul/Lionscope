@@ -9,12 +9,15 @@ export { EvidenceLabel } from './EvidenceLabel.tsx';
 export { HatchPattern, segmentFill, useSvgId, type HatchSegmentKind } from './Hatch.tsx';
 export { NoValue } from './NoValue.tsx';
 export { Notice, type NoticeContent, type NoticeProps } from './Notice.tsx';
+export { RECORDER_OFF_HELP, RecorderOffNotice, type RecorderOffNoticeProps } from './RecorderOffNotice.tsx';
 export {
   ExportMenu,
   RecordingStatus,
   SessionInfo,
   SessionPicker,
   formatSessionShortMeta,
+  type ExportFeedback,
+  type ExportMenuProps,
   type RecordingStatusProps,
   type SessionInfoProps,
   type SessionPickerProps,

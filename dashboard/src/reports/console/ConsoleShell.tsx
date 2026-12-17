@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
-  CircleAlert,
   Contrast,
   History,
   LayoutDashboard,
@@ -18,8 +17,8 @@ import {
   type ResolvedReportsTheme,
 } from '../lib/theme.ts';
 import { REPORTS_MENUS, REPORTS_MENU_LABELS, type ReportsMenu } from '../lib/urlState.ts';
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '../primitives/index.ts';
 import { BrandMark } from './BrandMark.tsx';
+import { RecorderOffNotice } from './RecorderOffNotice.tsx';
 import { StatusIcon } from './Status.tsx';
 import { VerdictLabel } from './Verdict.tsx';
 
@@ -123,8 +122,10 @@ export interface ConsoleShellProps {
   themeMode: ReportsThemeMode;
   resolvedTheme: ResolvedReportsTheme;
   onCycleTheme: () => void;
-  /** Kept visible in the shell whenever the background recorder is disabled until Sessions renders it. */
+  /** Kept visible in the shell whenever the background recorder is disabled until Sessions places it. */
   recorder?: ReportsRecorderStatus | null;
+  /** Set false when the active page header already renders `RecorderOffNotice`. Default `true`. */
+  showRecorderOff?: boolean;
   children: ReactNode;
 }
 
@@ -140,6 +141,7 @@ export function ConsoleShell({
   resolvedTheme,
   onCycleTheme,
   recorder,
+  showRecorderOff = true,
   children,
 }: ConsoleShellProps) {
   const nextTheme = nextReportsThemeMode(themeMode);
@@ -147,7 +149,6 @@ export function ConsoleShell({
     themeMode === 'system'
       ? `Color theme: System (currently ${resolvedTheme}). Switch to ${REPORTS_THEME_LABELS[nextTheme]}`
       : `Color theme: ${REPORTS_THEME_LABELS[themeMode]}. Switch to ${REPORTS_THEME_LABELS[nextTheme]}`;
-  const isRecorderOff = recorder?.enabled === false;
 
   return (
     <div className="flex min-h-dvh flex-1 flex-col bg-canvas text-ink lg:flex-row">
@@ -159,7 +160,7 @@ export function ConsoleShell({
       </a>
 
       {/* Mobile grid keeps top-to-bottom visual hierarchy while preserving a single DOM instance per control. */}
-      <aside className="max-lg:grid max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:border-b max-lg:border-divider lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-[184px] lg:shrink-0 lg:flex-col lg:py-3 lg:pl-3">
+      <aside className="max-lg:grid max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:border-b max-lg:border-divider lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-[176px] lg:shrink-0 lg:flex-col lg:py-3 lg:pl-3">
         <div className="flex h-11 items-center gap-2 px-3 text-base font-semibold text-ink-strong max-lg:col-start-1 max-lg:row-start-1 lg:h-8 lg:px-2">
           <BrandMark />
           <span className="truncate">Lionscope</span>
@@ -167,7 +168,7 @@ export function ConsoleShell({
 
         <nav
           aria-label="Reports menu"
-          className="flex items-stretch px-1 max-lg:col-span-2 max-lg:row-start-2 lg:mt-3 lg:flex-col lg:gap-0.5 lg:px-0"
+          className="flex flex-wrap items-stretch px-1 max-lg:col-span-2 max-lg:row-start-2 lg:mt-3 lg:flex-col lg:flex-nowrap lg:gap-0.5 lg:px-0"
         >
           {REPORTS_MENUS.map((id) => {
             const isCurrent = menu === id;
@@ -191,11 +192,10 @@ export function ConsoleShell({
 
           <a
             href="/"
-            title="Live Profiler"
-            className="touch-target flex min-h-8 shrink-0 items-center justify-center gap-2 px-2 text-sm whitespace-nowrap text-ink-muted no-underline hover:text-ink-strong lg:mt-2 lg:justify-start lg:rounded-[4px] lg:hover:bg-raised"
+            className="touch-target flex min-h-8 shrink-0 items-center gap-2 px-2 text-xs whitespace-nowrap text-ink-muted no-underline hover:text-ink-strong max-md:basis-full max-md:justify-start max-md:border-t max-md:border-divider/60 md:justify-center md:text-sm lg:mt-2 lg:basis-auto lg:justify-start lg:rounded-[4px] lg:border-t-0 lg:hover:bg-raised"
           >
             <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
-            <span className="max-md:sr-only">Live Profiler</span>
+            <span>Live Profiler</span>
           </a>
         </nav>
 
@@ -209,29 +209,7 @@ export function ConsoleShell({
         </dl>
 
         <div className="flex items-center gap-1 px-1 max-lg:col-start-2 max-lg:row-start-1 max-lg:justify-self-end lg:flex-col lg:items-stretch lg:gap-1 lg:border-t lg:border-divider lg:px-0 lg:pt-2">
-          {isRecorderOff && (
-            <Popover>
-              <PopoverTrigger
-                render={
-                  <button
-                    type="button"
-                    data-slot="recorder-status"
-                    className="touch-target inline-flex min-h-8 items-center gap-1.5 rounded-[4px] px-2 text-xs font-medium whitespace-nowrap text-mid-text hover:bg-raised"
-                  />
-                }
-              >
-                <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>Recorder off</span>
-              </PopoverTrigger>
-              <PopoverContent align="start" className="w-72 gap-2 p-3">
-                <PopoverTitle className="font-semibold text-ink-strong">Recorder off</PopoverTitle>
-                <p>
-                  {recorder?.notice?.message ??
-                    'Background recording is turned off. Enable the recorder in Live Profiler settings to capture new sessions.'}
-                </p>
-              </PopoverContent>
-            </Popover>
-          )}
+          {showRecorderOff && <RecorderOffNotice recorder={recorder} align="start" />}
           <button
             type="button"
             onClick={onCycleTheme}

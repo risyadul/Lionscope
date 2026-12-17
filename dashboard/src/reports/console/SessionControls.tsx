@@ -9,13 +9,14 @@ import {
   type ReportsSessionDetailResponse,
   type ReportsSessionListItem,
 } from '../lib/api.ts';
-import { describeActionError } from '../lib/sessionActions.ts';
 import {
   SESSION_STATUS_LABELS,
+  describeSessionActionError,
   formatSessionDuration,
   formatSessionStartTime,
+  isSessionImported,
   isSessionRecording,
-} from '../lib/sessionsModel.ts';
+} from '../lib/sessionMeta.ts';
 import {
   Button,
   Dialog,
@@ -38,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../primitives/index.ts';
+import { RECORDER_OFF_HELP } from './RecorderOffNotice.tsx';
 import { SessionFacts, describeSessionTruncations } from './SessionFacts.tsx';
 
 /** Icon-only on narrow phones (`<= 640 px`) with 44 px touch target, icon + label above 640 px. */
@@ -69,6 +71,8 @@ export interface SessionPickerProps {
   disabled?: boolean;
   describe?: (session: ReportsSessionListItem) => string;
   isDisabled?: (session: ReportsSessionListItem) => boolean;
+  /** Optional imported override used by R16; defaults to `session.imported` / `session.importedAt`. */
+  isImported?: (session: ReportsSessionListItem) => boolean;
   className?: string;
 }
 
@@ -83,6 +87,7 @@ export function SessionPicker(props: SessionPickerProps) {
     disabled = false,
     describe,
     isDisabled,
+    isImported,
     className = '',
   } = props;
   const triggerDisabled = disabled || sessions.length === 0;
@@ -111,23 +116,29 @@ export function SessionPicker(props: SessionPickerProps) {
         alignItemWithTrigger={false}
         className="max-h-96 w-80 max-w-[calc(100vw-2rem)]"
       >
-        {sessions.map((item) => (
-          <SelectItem key={item.id} value={item.id} disabled={isDisabled?.(item)}>
-            <span className="flex min-w-0 flex-col py-0.5 whitespace-normal">
-              <span className="font-medium text-ink-strong">{formatSessionOptionLabel(item)}</span>
-              <span className="text-xs text-ink-muted">
-                {[
-                  item.header.app.packageName,
-                  item.status !== 'complete' ? SESSION_STATUS_LABELS[item.status] : null,
-                  formatSessionStartTime(item.startedAt),
-                  describe?.(item),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
+        {sessions.map((item) => {
+          const importedLabel = (isImported ? isImported(item) : isSessionImported(item))
+            ? 'Imported copy'
+            : null;
+          return (
+            <SelectItem key={item.id} value={item.id} disabled={isDisabled?.(item)}>
+              <span className="flex w-full min-w-0 flex-col py-0.5 whitespace-normal">
+                <span className="truncate font-medium text-ink-strong">{formatSessionOptionLabel(item)}</span>
+                <span className="text-xs text-ink-muted">
+                  {[
+                    item.header.app.packageName,
+                    importedLabel,
+                    item.status !== 'complete' ? SESSION_STATUS_LABELS[item.status] : null,
+                    formatSessionStartTime(item.startedAt),
+                    describe?.(item),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
               </span>
-            </span>
-          </SelectItem>
-        ))}
+            </SelectItem>
+          );
+        })}
       </SelectContent>
     </Select>
   );
@@ -159,10 +170,7 @@ export function RecordingStatus({ session, detail, recorder }: RecordingStatusPr
   return (
     <Popover>
       <PopoverTrigger render={<Button variant="ghost" className={HEADER_BUTTON} aria-label={label} />}>
-        <Icon
-          className={`size-4 ${hasTruncation ? 'text-slow-text' : 'text-ink-muted'}`}
-          aria-hidden="true"
-        />
+        <Icon className="size-4 text-ink-muted" aria-hidden="true" />
         <span className="max-sm:hidden">{label}</span>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 gap-3 p-4">
@@ -171,8 +179,7 @@ export function RecordingStatus({ session, detail, recorder }: RecordingStatusPr
         {isRecorderOff && (
           <p>
             <strong className="block font-medium text-ink-strong">Recorder off</strong>
-            {recorder?.notice?.message ??
-              'Background recording is turned off. Re-enable recording in Live Profiler or Sessions to capture new visits.'}
+            {recorder?.notice?.message?.trim() || RECORDER_OFF_HELP}
           </p>
         )}
         {truncationText && (
@@ -224,51 +231,90 @@ export function SessionInfo({ session, detail }: SessionInfoProps) {
   );
 }
 
+export interface ExportFeedback {
+  kind: 'status' | 'error';
+  text: string;
+}
+
+export interface ExportMenuProps {
+  session: ReportsSessionListItem | null;
+  /** Lets parent strips (such as `SessionHeader`) render export/copy feedback on their own full-width row. */
+  onFeedbackChange?: (feedback: ExportFeedback | null) => void;
+}
+
 /** Export dropdown for downloading the real session JSON, checking privacy scope, or copying the permalink. */
-export function ExportMenu({ session }: { session: ReportsSessionListItem | null }) {
-  const [notice, setNotice] = useState<string | null>(null);
-  const [errorText, setErrorText] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+export function ExportMenu({ session, onFeedbackChange }: ExportMenuProps) {
+  const currentSessionId = session?.id ?? null;
+  const [feedbackState, setFeedbackState] = useState<{
+    sessionId: string | null;
+    feedback: ExportFeedback | null;
+  } | null>(null);
+  const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
   const [isContentsOpen, setIsContentsOpen] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const sessionIdRef = useRef<string | null>(currentSessionId);
+
+  const feedback = feedbackState?.sessionId === currentSessionId ? feedbackState.feedback : null;
+  const pending = pendingSessionId !== null && pendingSessionId === currentSessionId;
 
   useEffect(() => {
+    sessionIdRef.current = currentSessionId;
     return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
     };
-  }, []);
+  }, [currentSessionId]);
 
-  const showNotice = (text: string) => {
+  const publishFeedback = (targetSessionId: string | null, next: ExportFeedback | null) => {
+    if (sessionIdRef.current !== targetSessionId) return;
+    setFeedbackState(next ? { sessionId: targetSessionId, feedback: next } : null);
+    onFeedbackChange?.(next);
+  };
+
+  const showNotice = (targetSessionId: string | null, text: string) => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    setNotice(text);
-    timerRef.current = window.setTimeout(() => setNotice(null), NOTICE_MS);
+    publishFeedback(targetSessionId, { kind: 'status', text });
+    timerRef.current = window.setTimeout(() => {
+      publishFeedback(targetSessionId, null);
+    }, NOTICE_MS);
   };
 
   const handleDownload = async () => {
     if (!session || pending) return;
-    setErrorText(null);
-    setPending(true);
+    const targetSessionId = session.id;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    publishFeedback(targetSessionId, null);
+    setPendingSessionId(targetSessionId);
     try {
-      saveExportedSession(await exportReportsSession(session.id));
-      showNotice('Exported');
+      saveExportedSession(await exportReportsSession(targetSessionId));
+      showNotice(targetSessionId, 'Exported');
     } catch (error) {
-      setErrorText(describeActionError('export', error));
+      publishFeedback(targetSessionId, {
+        kind: 'error',
+        text: describeSessionActionError('export', error),
+      });
     } finally {
-      setPending(false);
+      setPendingSessionId((cur) => (cur === targetSessionId ? null : cur));
     }
   };
 
   const copyLink = async () => {
+    const targetSessionId = currentSessionId;
     try {
       await navigator.clipboard.writeText(window.location.href);
-      showNotice('Link copied');
+      showNotice(targetSessionId, 'Link copied');
     } catch {
-      showNotice('Copy the address bar instead');
+      showNotice(targetSessionId, 'Copy the address bar instead');
     }
   };
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <DropdownMenu>
         <DropdownMenuTrigger
           disabled={!session || pending}
@@ -277,14 +323,12 @@ export function ExportMenu({ session }: { session: ReportsSessionListItem | null
               variant="ghost"
               disabled={!session || pending}
               className={HEADER_BUTTON}
-              aria-label={session ? 'Export' : 'Export: no session selected'}
+              aria-label={pending ? 'Exporting…' : session ? 'Export' : 'Export: no session selected'}
             />
           }
         >
           <Download className="size-4 text-ink-muted" aria-hidden="true" />
-          <span className="max-sm:hidden" aria-live="polite">
-            {pending ? 'Exporting…' : (notice ?? 'Export')}
-          </span>
+          <span className="max-sm:hidden">{pending ? 'Exporting…' : 'Export'}</span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
           <DropdownMenuItem onClick={() => void handleDownload()}>
@@ -301,10 +345,15 @@ export function ExportMenu({ session }: { session: ReportsSessionListItem | null
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {errorText && (
-        <span role="alert" className="text-xs font-medium text-slow-text">
-          {errorText}
-        </span>
+      {!onFeedbackChange && feedback && (
+        <p
+          role={feedback.kind === 'error' ? 'alert' : 'status'}
+          className={`min-w-0 basis-full text-xs break-words ${
+            feedback.kind === 'error' ? 'font-medium text-slow-text' : 'text-ink-muted'
+          }`}
+        >
+          {feedback.text}
+        </p>
       )}
       <Dialog open={isContentsOpen} onOpenChange={setIsContentsOpen}>
         <DialogContent className="sm:max-w-md">
