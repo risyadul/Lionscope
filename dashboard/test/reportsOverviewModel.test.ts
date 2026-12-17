@@ -1234,7 +1234,9 @@ describe('R13 Overview view models', () => {
 
   it('pickRankingThresholdMarks hides 1.0 s on narrow 320 px tracks and shows both on wider tracks', () => {
     expect(pickRankingThresholdMarks(2_451, 106)).toEqual([1_500]);
+    expect(pickRankingThresholdMarks(2_451, 158)).toEqual([1_000, 1_500]);
     expect(pickRankingThresholdMarks(2_451, 176)).toEqual([1_000, 1_500]);
+    expect(pickRankingThresholdMarks(3_090, 158)).toEqual([1_500]);
   });
 
   it('buildSlowestChangeLink returns null whenever sessions are not comparable', () => {

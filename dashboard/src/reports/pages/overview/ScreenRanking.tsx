@@ -10,7 +10,7 @@ import {
 } from '@lionscope/protocol/reports';
 import { NoValue, StatusGlyph, StatusLabel } from '../../console/index.ts';
 
-const MIN_THRESHOLD_LABEL_GAP_PX = 34;
+const MIN_THRESHOLD_LABEL_GAP_PX = 30;
 
 /** Picks scale labels so `"1.0 s"` and `"1.5 s"` never collide inside the ranking bar track. */
 export function pickRankingThresholdMarks(scaleMs: number, trackWidthPx: number | null): readonly number[] {
