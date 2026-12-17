@@ -138,8 +138,8 @@ Reports (`/reports`) is Lionscope's standalone post-session Console workbench ([
 epic `#177`, issues `#168`–`#176`). It uses a separate Vite entry (`dashboard/reports.html` +
 `dashboard/src/reports/main.tsx`) so the Profiler bundle and styles never load Reports code, and keeps shareable,
 reload-safe URL state (`?menu=overview|screens|sessions|compare&session=&screen=&before=&after=`). During the
-redesign stack (R11–R17), unredesigned pages continue working inside the new shell until R18 (`#176`) removes the
-legacy `--r-*` styles and `FlameCanvas`.
+redesign stack (R11–R17), unredesigned pages continue working inside the new shell until R15 (`#173`) removes
+`FlameCanvas` and R18 (`#176`) removes the legacy `--r-*` kit and styles.
 
 - **Console shell and navigation:** sticky `176 px` left sidebar at `1024 px` and above (reticle brand mark, four
   views — Overview, Screens, Sessions, Compare — contextual Status or Compare Verdict legend); collapses into a compact
@@ -236,12 +236,12 @@ headings, brand), `22 px` (`1.375rem`, page/screen headings and detail figures),
 used once per page for the primary answer). Corner radii are `3 px` (badges and bars), `4 px` (controls and active
 navigation items), and `8 px` (panels and dialogs).
 
-| Element                                                  | Desktop mouse                                      | Narrow (`< 640 px`) or coarse pointer                                      | Purpose                                                 |
-| -------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Console sidebar / top bar                                | `176 px` sticky rail (`>= 1024 px`), `32 px` items | Top bar (`< 1024 px`), `44 px` touch items                                 | Compact navigation without stealing table width         |
-| Primary buttons, default selects, inputs, screen rows    | `32 px`                                            | `44 px` min-height (`.touch-target`), `16 px` input text below `640 px`    | Dense desktop alignment with accessible touch targets   |
-| Compact toolbar buttons, small selects, waterfall search | `28 px`                                            | `44 px` min-height (`.touch-target`)                                       | High-density detail toolbars                            |
-| Visit waterfall rows                                     | `28 px` wide mouse / `44 px` wide coarse           | `52 px` narrow (`< 640 px` container, bar under name); `28 px` sticky axis | Multi-thread timeline alignment and readable phone rows |
+| Element                                                  | Desktop mouse                                      | Narrow (`< 640 px`) or coarse pointer                                              | Purpose                                                 |
+| -------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Console sidebar / top bar                                | `176 px` sticky rail (`>= 1024 px`), `32 px` items | Top bar (`< 1024 px`), `44 px` touch items                                         | Compact navigation without stealing table width         |
+| Primary buttons, default selects, inputs, screen rows    | `32 px`                                            | `44 px` min-height (`.touch-target`), `16 px` input text below `640 px`            | Dense desktop alignment with accessible touch targets   |
+| Compact toolbar buttons, small selects, waterfall search | `28 px`                                            | `44 px` min-height (`.touch-target`), `16 px` input text for search below `640 px` | High-density detail toolbars                            |
+| Visit waterfall rows                                     | `28 px` wide mouse / `44 px` wide coarse           | `52 px` narrow (`< 640 px` container, bar under name); `28 px` sticky axis         | Multi-thread timeline alignment and readable phone rows |
 
 Reports stays supported at `320`, `390`, `768`, `1024`, and `1440 px` (`390 px` replaces `430 px` for Reports only;
 Profiler widths do not change), with zero horizontal page overflow (wide tables scroll internally inside their
@@ -382,7 +382,8 @@ For changes to the components below, keep the matching browser checks meaningful
   **Not comparable** (SDK vs adb) with reason, late frames `< 1,000` frames as **Not enough data**, fewer than two
   sessions, the same session picked twice, Sessions selection becoming `after` with header pick / conflicting link /
   reload / Export all following one effective `after` session, never auto-picking an imported copy as default
-  `before`, and handling a link to a deleted session.
+  `before`, deleting a session being compared falling back to a real pair across reload, and handling a link to a
+  deleted session.
 
 Cover both themes, 320/430 px narrow layouts for the Profiler workbench (320, 390, 768, 1024, and 1440 px for Reports),
 a 768 px touch layout and 1440 px mouse/touch layouts. Browser screenshots support review; geometric assertions enforce

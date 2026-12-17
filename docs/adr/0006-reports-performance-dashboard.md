@@ -18,6 +18,7 @@ Console redesign; see
 
 First design mockup (2026-12-11, superseded by the 2026-12-17 redesign):
 `https://claude.ai/artifact/9zHhxQjYk3ZUDkHG3xDPi4`
+
 Approved Console prototype (2026-12-17): `prototypes/reports-redesign/` at `3212526` on local branch
 `risanjayy/reports-redesign-mockup`.
 
@@ -417,17 +418,17 @@ with 10,000 visits in R13, #171).
 
 ### Redesign delivery plan (epic #177)
 
-| #   | Issue | PR                                                                                                                                                                                | Depends on          |
-| --- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| R10 | #168  | docs: ADR 0006 amendment and `DESIGN.md` for the Reports redesign                                                                                                                 | #167                |
-| R11 | #169  | dashboard: component framework (`shadcn/ui` on Base UI, Tailwind), tokens, primitives, time format, and Console shell (Reports entry only; unredesigned pages keep working)       | #167                |
-| R12 | #170  | protocol: analysis updates ("Sometimes slow", total extra-wait finding ranking, same-direction causes + offsets, 1,000-frame minimum, average/unexplained/order, plain sentences) | #167                |
-| R13 | #171  | dashboard: Reports Overview redesign (slowest screen first, canvas visits + late-frames chart tested with 10,000 visits, screen ranking, findings)                                | R11 (#169), #170    |
-| R14 | #172  | dashboard: Reports Screens redesign (sortable/searchable screen table, selected screen detail with unexplained time, Measured/Suspected apart, advice)                            | R11 (#169), #170    |
-| R15 | #173  | dashboard: virtualised visit waterfall and Time per function in Show details (1,500-step browser test; remove old flame graph code)                                               | R11 (#169), #170    |
-| R16 | #174  | dashboard + server: Reports Sessions redesign, storage use / next-to-remove / recorder-off, and optional imported marker with backward-compatible export/import                   | R11 (#169)          |
-| R17 | #175  | dashboard: Reports Compare redesign (pickers/swap, single-answer outcomes, never default-picking imported copy, deleted-session link handling)                                    | R11 (#169), #170    |
-| R18 | #176  | dashboard + docs: remove old Reports kit/styles/unused deps with before/after bundle sizes, update `docs/features/reports.md`, screenshots, glossary, CHANGELOG, and E2E check    | R13–R17 (#171–#175) |
+| #   | Issue | PR                                                                                                                                                                                             | Depends on          |
+| --- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| R10 | #168  | docs: ADR 0006 amendment and `DESIGN.md` for the Reports redesign                                                                                                                              | #167                |
+| R11 | #169  | dashboard: component framework (`shadcn/ui` on Base UI, Tailwind), tokens, primitives, and Console shell (Reports entry only; unredesigned pages keep working)                                 | #167                |
+| R12 | #170  | protocol: analysis updates ("Sometimes slow", total extra-wait finding ranking, same-direction causes + offsets, 1,000-frame minimum, average/unexplained/order, plain sentences, time format) | #167                |
+| R13 | #171  | dashboard: Reports Overview redesign (slowest screen first, canvas visits + late-frames chart tested with 10,000 visits, screen ranking, findings)                                             | R11 (#169), #170    |
+| R14 | #172  | dashboard: Reports Screens redesign (sortable/searchable screen table, selected screen detail with unexplained time, Measured/Suspected apart, advice)                                         | R11 (#169), #170    |
+| R15 | #173  | dashboard: virtualised visit waterfall and Time per function in Show details (1,500-step browser test; remove old flame graph code)                                                            | R11 (#169), #170    |
+| R16 | #174  | dashboard + server: Reports Sessions redesign, storage use / next-to-remove / recorder-off, and optional imported marker with backward-compatible export/import                                | R11 (#169)          |
+| R17 | #175  | dashboard: Reports Compare redesign (pickers/swap, single-answer outcomes, never default-picking imported copy, deleted-session link handling)                                                 | R11 (#169), #170    |
+| R18 | #176  | dashboard + docs: remove old Reports kit/styles/unused deps with before/after bundle sizes, update `docs/features/reports.md`, screenshots, glossary, CHANGELOG, and E2E check                 | R13–R17 (#171–#175) |
 
 R10 ∥ R11 ∥ R12 run in parallel, then R13 ∥ R14 ∥ R15 ∥ R16 ∥ R17, with R18 last. Redesign UI PRs add `npm run test:ui`
 verification across `320 / 390 / 768 / 1024 / 1440 px` (`320 px` stays supported; `390 px` replaces `430 px` for Reports
