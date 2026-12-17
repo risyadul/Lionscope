@@ -1,28 +1,21 @@
-import { Fragment, useMemo } from 'react';
 import type { SessionComparisonAnalysis } from '@lionscope/protocol/reports';
+import { EmptyView, ErrorView, LoadingView } from '../console/index.ts';
 import type {
   ReportsSessionDetailResponse,
   ReportsSessionListItem,
   ReportsSessionListResponse,
 } from '../lib/api.ts';
-import {
-  buildBarGaugeModel,
-  buildComparisonStripModel,
-  buildFindingsModel,
-  buildLateFramesModel,
-  buildOverviewStatTiles,
-  buildScatterModel,
-} from '../lib/overviewModel.ts';
 import type { ResolvedReportsTheme } from '../lib/theme.ts';
 import { serializeReportsUrlState, type ReportsRouteState } from '../lib/urlState.ts';
-import { BarGauge, EvidenceChip, Panel, StatTile, StatusChip, type TimeRangePreset } from '../ui/index.ts';
-import { LateFramesChart } from './LateFramesChart.tsx';
-import { VisitsScatterChart } from './VisitsScatterChart.tsx';
-import './overviewPage.css';
+import { Findings } from '../pages/overview/Findings.tsx';
+import { ScreenRanking } from '../pages/overview/ScreenRanking.tsx';
+import { SlowestScreen } from '../pages/overview/SlowestScreen.tsx';
+import { VisitsPanel } from '../pages/overview/VisitsPanel.tsx';
+import { Button } from '../primitives/index.ts';
 
 export interface OverviewPageProps {
   route: ReportsRouteState;
-  timeRange: TimeRangePreset;
+  timeRange?: 'whole' | 'first_5m' | 'last_5m';
   resolvedTheme: ResolvedReportsTheme;
   sessionsState: {
     status: 'loading' | 'ready' | 'error';
@@ -44,10 +37,9 @@ export interface OverviewPageProps {
   onOpenCompare: (beforeId: string, afterId: string) => void;
 }
 
-/** Reports Overview page rendering R2 analysis output from R4 session data (ADR 0006). */
+/** Reports Overview page rendering R12 analysis output inside the R11 Console shell (ADR 0006). */
 export function OverviewPage({
   route,
-  timeRange,
   resolvedTheme,
   sessionsState,
   activeSession,
@@ -59,30 +51,6 @@ export function OverviewPage({
   onOpenScreen,
   onOpenCompare,
 }: OverviewPageProps) {
-  const analysis = detailState.status === 'ready' ? (detailState.data?.analysis ?? null) : null;
-
-  const statTiles = useMemo(
-    () => (analysis ? buildOverviewStatTiles(analysis, comparison, previousComparable) : []),
-    [analysis, comparison, previousComparable],
-  );
-  const scatterModel = useMemo(
-    () => (analysis ? buildScatterModel(analysis, timeRange) : null),
-    [analysis, timeRange],
-  );
-  const gaugeModel = useMemo(() => (analysis ? buildBarGaugeModel(analysis) : null), [analysis]);
-  const findingsModel = useMemo(() => (analysis ? buildFindingsModel(analysis) : []), [analysis]);
-  const lateFramesModel = useMemo(
-    () => (analysis ? buildLateFramesModel(analysis, timeRange) : null),
-    [analysis, timeRange],
-  );
-  const comparisonStrip = useMemo(
-    () =>
-      activeSession && analysis
-        ? buildComparisonStripModel(previousComparable, activeSession.id, comparison)
-        : null,
-    [activeSession, analysis, previousComparable, comparison],
-  );
-
   const buildRouteHref = (patch: Partial<ReportsRouteState>) => {
     const pathname = typeof window !== 'undefined' ? window.location.pathname : '/reports';
     const search = typeof window !== 'undefined' ? window.location.search : '';
@@ -96,27 +64,11 @@ export function OverviewPage({
     buildRouteHref({ menu: 'compare', screen: null, before: beforeId, after: afterId });
 
   if (sessionsState.status === 'loading') {
-    return (
-      <Panel title="Loading session overview">
-        <p className="r-placeholder-copy">Loading recorded sessions from the local Lionscope server.</p>
-      </Panel>
-    );
+    return <LoadingView />;
   }
 
   if (sessionsState.status === 'ready' && (sessionsState.data?.sessions.length ?? 0) === 0) {
-    return (
-      <Panel title="No recorded sessions yet">
-        <p className="r-placeholder-copy">
-          Start profiling an app in Live Profiler to record a session automatically. Completed and live
-          sessions appear here as soon as recording starts.
-        </p>
-        <div className="r-overview-empty-cta">
-          <a className="r-ctl r-ctl--primary" href="/">
-            Open Live Profiler
-          </a>
-        </div>
-      </Panel>
-    );
+    return <EmptyView />;
   }
 
   if (!activeSession) {
@@ -124,212 +76,84 @@ export function OverviewPage({
   }
 
   if (detailState.status === 'loading' || detailState.status === 'idle') {
-    return (
-      <Panel title="Loading session overview" meta={activeSession.title}>
-        <p className="r-placeholder-copy">Loading session records and analysis from the local store.</p>
-      </Panel>
-    );
+    return <LoadingView />;
   }
 
-  if (detailState.status === 'error' || !detailState.data || !analysis) {
+  if (detailState.status === 'error' || !detailState.data) {
     return (
-      <Panel
+      <ErrorView
         title="Could not load session overview"
-        meta={activeSession.id}
-        actions={
-          <button type="button" className="r-ctl" onClick={onRetryDetail}>
-            Retry
-          </button>
-        }
-      >
-        <p className="r-placeholder-copy" role="alert">
-          {detailState.error ?? `Failed to load session "${activeSession.id}".`}
-        </p>
-      </Panel>
+        message={detailState.error ?? `Failed to load session "${activeSession.id}".`}
+        onRetry={onRetryDetail}
+      />
     );
   }
 
   const detail = detailState.data;
+  const analysis = detail.analysis;
   const isRecording = detail.active || detail.session.header.status === 'recording';
   const isInterrupted = !isRecording && detail.session.header.status === 'interrupted';
   const hasTruncations = analysis.truncations.length > 0 || detail.droppedTrailingLine;
 
   return (
-    <>
+    <div className="space-y-4">
       {isRecording && (
-        <div className="r-overview-banner" role="status">
-          <p className="r-overview-banner-copy">
-            <strong>Recording in progress.</strong> Numbers below reflect visits, startups, and 10-second
-            buckets flushed so far; ongoing screens update once they settle.
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] bg-raised px-3.5 py-2 text-xs text-ink"
+        >
+          <p className="min-w-0 flex-1 break-words">
+            <strong className="font-semibold text-ink-strong">Recording in progress.</strong> Numbers below
+            reflect visits, startups, and 10-second buckets flushed so far; ongoing screens update once they
+            settle.
           </p>
-          <button type="button" className="r-ctl" onClick={onRefresh}>
+          <Button type="button" variant="outline" size="sm" onClick={onRefresh}>
             Refresh
-          </button>
+          </Button>
         </div>
       )}
 
       {(isInterrupted || hasTruncations) && (
-        <div className="r-overview-banner r-overview-banner--quiet" role="status">
-          <p className="r-overview-banner-copy">
-            {isInterrupted ? 'This recording was interrupted before ending cleanly. ' : ''}
-            {hasTruncations
-              ? 'Capture bounds or an incomplete trailing line truncated part of this recording.'
-              : 'Showing the records safely written before interruption.'}
-          </p>
+        <div role="status" className="rounded-[4px] bg-raised px-3.5 py-2 text-xs break-words text-ink-muted">
+          {isInterrupted ? 'This recording was interrupted before ending cleanly. ' : ''}
+          {hasTruncations
+            ? 'Capture bounds or an incomplete trailing line truncated part of this recording.'
+            : 'Showing the records safely written before interruption.'}
         </div>
       )}
 
-      <Panel className="r-overview-headline-card">
-        <div className="r-overview-headline-main">
-          <p className="r-overview-overline">In short</p>
-          <p className="r-overview-headline-text">{analysis.headline}</p>
-        </div>
-        <div className="r-overview-legend" aria-label="Evidence key">
-          <EvidenceChip level="MEASURED" note="recorded directly" />
-          <EvidenceChip level="SUSPECTED" note="happened at the same time, not proven" />
-        </div>
-      </Panel>
+      <SlowestScreen
+        analysis={analysis}
+        activeSession={activeSession}
+        previousComparable={previousComparable}
+        comparison={comparison}
+        buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
+        buildCompareHref={buildCompareHref}
+        onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
+        onOpenCompare={onOpenCompare}
+      />
 
-      <div className="r-overview-stats" aria-label="Key session metrics">
-        {statTiles.map((tile) => (
-          <StatTile
-            key={tile.id}
-            title={tile.title}
-            value={tile.value}
-            unit={tile.unit}
-            tone={tile.tone}
-            subtitle={tile.subtitle}
-            subtitleTone={tile.subtitleTone}
-            sparkline={tile.sparkline}
-            sparklineMax={tile.sparklineMax}
-            sparklineAriaLabel={tile.sparklineAriaLabel}
-          />
-        ))}
-      </div>
-
-      {scatterModel && (
-        <VisitsScatterChart
-          model={scatterModel}
+      <div className="grid gap-x-7 gap-y-2 xl:grid-cols-[minmax(0,1fr)_356px]">
+        <VisitsPanel
+          key={analysis.sessionId}
+          analysis={analysis}
           resolvedTheme={resolvedTheme}
           buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
           onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
         />
-      )}
-
-      <div className="r-overview-split">
-        <Panel title="Screens, slowest first" meta="median · click for details" padding="none">
-          {gaugeModel && (
-            <BarGauge
-              ariaLabel="Screens ranked slowest first by median time to ready"
-              max={gaugeModel.maxMs}
-              emptyMessage={gaugeModel.emptyMessage}
-              items={gaugeModel.items.map((item) => ({
-                ...item,
-                href: buildScreenHref(item.id),
-                onSelect: () => onOpenScreen(item.id),
-              }))}
-            />
-          )}
-        </Panel>
-
-        <Panel title="Findings" meta="up to 3 longest waits" padding="none">
-          {findingsModel.length === 0 ? (
-            <p className="r-overview-findings-empty">{analysis.headline}</p>
-          ) : (
-            <ol className="r-findings-list">
-              {findingsModel.map((finding) => {
-                const targetScreenKey = finding.screenKey;
-                return (
-                  <li key={finding.id} className="r-finding-item">
-                    <div className="r-finding-top">
-                      <span className="r-finding-heading">
-                        <StatusChip tone={finding.status} label={finding.statusLabel} />
-                        <strong className="r-finding-title">{finding.title}</strong>
-                      </span>
-                      <span className="r-mono r-finding-metric">{finding.metricLabel}</span>
-                    </div>
-                    <p className="r-finding-summary">{finding.summary}</p>
-                    {finding.confirmNote && <p className="r-finding-confirm">{finding.confirmNote}</p>}
-                    <div className="r-finding-meta">
-                      <EvidenceChip level={finding.evidence} />
-                      {finding.secondarySuspectedNote && (
-                        <>
-                          <EvidenceChip level="SUSPECTED" />
-                          <span className="r-finding-suspected-note">{finding.secondarySuspectedNote}</span>
-                        </>
-                      )}
-                      <a
-                        href={buildScreenHref(targetScreenKey)}
-                        className="r-inline-link"
-                        onClick={(event) => {
-                          if (
-                            event.metaKey ||
-                            event.ctrlKey ||
-                            event.shiftKey ||
-                            event.altKey ||
-                            event.button !== 0
-                          ) {
-                            return;
-                          }
-                          event.preventDefault();
-                          onOpenScreen(targetScreenKey);
-                        }}
-                      >
-                        Open in Screens{' '}
-                        <span className="r-sr-only">
-                          (
-                          {finding.screenLabel
-                            ? finding.kind === 'late_frame_cluster'
-                              ? `${finding.screenLabel}, late frames`
-                              : finding.screenLabel
-                            : finding.title}
-                          )
-                        </span>
-                      </a>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </Panel>
+        <ScreenRanking
+          screens={analysis.screens}
+          buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
+          onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
+        />
       </div>
 
-      {lateFramesModel && <LateFramesChart model={lateFramesModel} resolvedTheme={resolvedTheme} />}
-
-      {comparisonStrip && (
-        <Panel padding="compact" className="r-overview-compare">
-          <p className="r-overview-compare-copy">
-            <strong>Compared with {comparisonStrip.beforeLabel}:</strong>{' '}
-            {comparisonStrip.kind === 'changes'
-              ? comparisonStrip.highlights.map((highlight, index) => (
-                  <Fragment key={highlight.label}>
-                    {index > 0 ? ', ' : ''}
-                    {highlight.label}{' '}
-                    <span
-                      className={highlight.tone === 'good' ? 'r-mono r-delta-good' : 'r-mono r-delta-bad'}
-                    >
-                      {highlight.deltaText}
-                    </span>
-                  </Fragment>
-                ))
-              : comparisonStrip.fallbackText}
-          </p>
-          <a
-            href={buildCompareHref(comparisonStrip.beforeId, comparisonStrip.afterId)}
-            className="r-ctl"
-            onClick={(event) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-                return;
-              }
-              event.preventDefault();
-              onOpenCompare(comparisonStrip.beforeId, comparisonStrip.afterId);
-            }}
-          >
-            See comparison
-          </a>
-        </Panel>
-      )}
-    </>
+      <Findings
+        analysis={analysis}
+        startups={detail.session.startups}
+        buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
+        onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
+      />
+    </div>
   );
 }

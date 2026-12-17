@@ -63,10 +63,13 @@ function buildOverviewCspSession(): RecordedSessionV1 {
         type: 'startup',
         atMs: 0,
         launchType: 'cold',
-        ttidMs: 1_450,
-        ttfdMs: 1_900,
+        ttidMs: 5_350,
+        ttfdMs: 5_900,
         source: 'sdk',
-        phases: [],
+        phases: [
+          { kind: 'process_init', startMs: 0, durationMs: 420 },
+          { kind: 'providers_and_app', startMs: 420, durationMs: 1_960 },
+        ],
       },
     ],
     buckets: [
@@ -97,7 +100,7 @@ test.afterAll(async () => {
   if (cspServer) await cspServer.close();
 });
 
-test('Overview charts, evidence tooltip, and chart disclosures run cleanly under production CSP', async ({
+test('Overview charts, screen filter, evidence tooltip, steps popover, and table run cleanly under production CSP', async ({
   page,
 }) => {
   const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
@@ -105,20 +108,32 @@ test('Overview charts, evidence tooltip, and chart disclosures run cleanly under
   expect(res!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
 
   await page.evaluate(() => document.fonts.ready);
-  await expect(page.locator('.r-chart-host--scatter canvas')).toBeVisible();
-  await expect(page.locator('.r-chart-host--bars canvas')).toBeVisible();
+  await expect(page.locator('[data-slot="timeline-visits-canvas"] canvas')).toBeVisible();
+  await expect(page.locator('[data-slot="timeline-late-canvas"] canvas')).toBeVisible();
   await assertCleanCspState(page, cspViolations, 'Overview charts loaded');
 
-  const measuredBadge = page.locator('.r-evidence-badge--measured').first();
-  await focusViaKeyboardTab(page, measuredBadge);
-  await expect(page.locator('.r-tooltip-popup')).toBeVisible();
+  const screenSelect = page.getByRole('combobox', { name: 'Show visits to' });
+  await screenSelect.click();
+  await expect(page.locator('[data-slot="select-content"]')).toBeVisible();
+  await assertCleanCspState(page, cspViolations, 'Overview screen Select OPEN');
+  await page.keyboard.press('Escape');
+
+  const measuredBadge = page.locator('[data-slot="tooltip-trigger"]').first();
+  await focusViaKeyboardTab(page, measuredBadge, 80);
+  await expect(page.locator('[data-slot="tooltip-content"]')).toBeVisible();
   await assertCleanCspState(page, cspViolations, 'Overview evidence Tooltip OPEN');
   await page.keyboard.press('Escape');
 
-  const disclosureBtn = page.getByRole('button', { name: /Show visit data table/ });
-  await disclosureBtn.click();
-  await expect(page.getByRole('button', { name: /Hide visit data table/ })).toBeVisible();
-  await assertCleanCspState(page, cspViolations, 'Overview chart Disclosure OPEN');
+  await page.getByRole('button', { name: 'See steps' }).click();
+  await expect(page.locator('[data-slot="popover-content"]')).toBeVisible();
+  await expect(page.getByText('App start, step by step')).toBeVisible();
+  await assertCleanCspState(page, cspViolations, 'Overview See steps Popover OPEN');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Show table' }).click();
+  await expect(page.getByRole('region', { name: 'Visits table' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show chart' })).toBeVisible();
+  await assertCleanCspState(page, cspViolations, 'Overview table view OPEN');
 
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
