@@ -21,6 +21,7 @@ import {
   MAX_SESSION_BYTES,
   MAX_STORED_SESSIONS,
   MAX_STORE_BYTES,
+  compactLatestDetails,
   isValidRecordedSessionId,
   parseRecordedSessionHeader,
   parseRecordedSessionJson,
@@ -59,6 +60,18 @@ import {
 export { SessionStoreError, type SessionStoreErrorCode };
 
 const MAX_META_BYTES = 64 * 1024;
+/** Shortest id the schema accepts: an import is validated under it until the server id is known. */
+const PREPARE_SESSION_ID = 'x';
+/** Generated ids tried for an import before random fallbacks (as many again). */
+const ID_ALLOCATION_ATTEMPTS = 8;
+
+/** An import already parsed, validated, re-redacted and serialized, apart from its header line. */
+interface PreparedImport {
+  session: RecordedSessionV1;
+  /** The JSONL records after the header line. */
+  recordsText: string;
+  recordsBytes: number;
+}
 
 export interface RecordedSessionStoreOptions {
   /** Override sessions directory (defaults to `${LIONSCOPE_STATE_DIR || ~/.lionscope}/reports/sessions`). */
@@ -71,6 +84,8 @@ export interface RecordedSessionStoreOptions {
   maxSessionBytes?: number;
   storeQueue?: StoreMutationQueue;
   now?: () => number;
+  /** Id generator for imports (tests); defaults to `generateRecordedSessionId`. */
+  generateId?: (nowMs: number) => string;
 }
 
 export interface RecordedSessionListItem {
@@ -153,6 +168,7 @@ export class RecordedSessionStore {
   readonly maxSessionBytes: number;
   private readonly getActiveSessionId: () => string | null;
   private readonly now: () => number;
+  private readonly generateId: (nowMs: number) => string;
   /** Shared queue serializing mutating operations (`updateMetadata`, `delete`, `importSession`) with recorder eviction. */
   private readonly storeQueue: StoreMutationQueue;
 
@@ -163,6 +179,7 @@ export class RecordedSessionStore {
     this.maxSessionBytes = options.maxSessionBytes ?? MAX_SESSION_BYTES;
     this.getActiveSessionId = options.activeSessionId ?? (() => null);
     this.now = options.now ?? Date.now;
+    this.generateId = options.generateId ?? generateRecordedSessionId;
     this.storeQueue = options.storeQueue ?? new StoreMutationQueue();
   }
 
@@ -429,10 +446,13 @@ export class RecordedSessionStore {
     });
   }
 
-  /** Exports one validated session as a single JSON `RecordedSessionV1` string (safe for active sessions). */
+  /**
+   * Exports one validated session as a single JSON `RecordedSessionV1` string (safe for active sessions), storing each
+   * detail payload once (`compactLatestDetails`).
+   */
   async exportSession(id: string): Promise<ExportedRecordedSession> {
     const { session } = await this.read(id);
-    const rawJson = JSON.stringify(session);
+    const rawJson = JSON.stringify({ ...session, details: compactLatestDetails(session.details) });
     const sizeBytes = Buffer.byteLength(rawJson, 'utf8');
     if (sizeBytes > this.maxSessionBytes) {
       throw new SessionStoreError(
@@ -443,139 +463,173 @@ export class RecordedSessionStore {
     return { session, rawJson, sizeBytes };
   }
 
-  private async allocateUniqueSessionId(): Promise<string> {
-    const activeId = this.getActiveSessionId();
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const candidate = generateRecordedSessionId(this.now());
-      if (!isValidRecordedSessionId(candidate) || candidate === activeId) continue;
-      const [hasJsonl, hasMeta] = await Promise.all([
-        lstat(this.jsonlPath(candidate)).then(
-          () => true,
-          () => false,
-        ),
-        lstat(this.metaPath(candidate)).then(
-          () => true,
-          () => false,
-        ),
-      ]);
-      if (!hasJsonl && !hasMeta) return candidate;
-    }
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const fallback = `ses_${randomBytes(6).toString('hex')}`;
-      if (fallback !== activeId) return fallback;
-    }
-    return `ses_${randomBytes(8).toString('hex')}`;
+  private async sessionFilesExist(id: string): Promise<boolean> {
+    const exists = (file: string) =>
+      lstat(file).then(
+        () => true,
+        () => false,
+      );
+    const [hasJsonl, hasMeta] = await Promise.all([exists(this.jsonlPath(id)), exists(this.metaPath(id))]);
+    return hasJsonl || hasMeta;
   }
 
   /**
-   * Validates an imported single-JSON `RecordedSessionV1` payload using the R1 validator, assigns a
-   * fresh server id, normalizes `status: 'recording'` to `'interrupted'`, enforces store quota
-   * (evicting oldest unkept non-recording sessions only), and persists atomically.
+   * A fresh id for an import: never the session still recording (its files may not be on disk yet) and never one
+   * with files in the store. Generated ids come first, then random fallbacks.
+   */
+  private async allocateUniqueSessionId(): Promise<string> {
+    const activeId = this.getActiveSessionId();
+    for (let attempt = 0; attempt < ID_ALLOCATION_ATTEMPTS * 2; attempt += 1) {
+      const candidate =
+        attempt < ID_ALLOCATION_ATTEMPTS
+          ? this.generateId(this.now())
+          : `ses_${randomBytes(8).toString('hex')}`;
+      if (!isValidRecordedSessionId(candidate) || candidate === activeId) continue;
+      if (!(await this.sessionFilesExist(candidate))) return candidate;
+    }
+    throw new Error('Could not allocate a free session id for the import');
+  }
+
+  /**
+   * Parses, validates (R1), re-redacts and serializes an imported single-JSON `RecordedSessionV1` (normalizing
+   * `status: 'recording'` to `'interrupted'`) before taking the shared store queue: refusals found there (invalid
+   * JSON or shape, the raw upload over the size cap, or a JSONL over it even under the shortest id) need no queue
+   * turn, and the parsing work does not hold the queue that recorder drains share (it still runs on the server's one
+   * thread). Queued: the store scan, a fresh server id, the exact size check under it, the store quota (evicting the
+   * oldest unkept non-recording sessions only), and the atomic writes.
    */
   async importSession(rawJson: string): Promise<ImportedRecordedSession> {
-    return this.enqueue(async () => {
+    const prepared = this.prepareImport(rawJson);
+    return this.enqueue(() => this.storeImport(prepared));
+  }
+
+  private prepareImport(rawJson: string): PreparedImport {
+    if (rawJson.length > this.maxSessionBytes || Buffer.byteLength(rawJson, 'utf8') > this.maxSessionBytes) {
+      throw new SessionStoreError(
+        'payload_too_large',
+        `Imported session exceeds maximum size of ${this.maxSessionBytes} bytes`,
+      );
+    }
+
+    const parsed = parseRecordedSessionJson(rawJson);
+    if (!parsed.ok) {
+      if (parsed.error === 'invalid JSON') {
+        throw new SessionStoreError('invalid_json', 'Invalid JSON');
+      }
+      if (parsed.error.includes('exceeds maximum size')) {
+        throw new SessionStoreError('payload_too_large', parsed.error);
+      }
+      throw new SessionStoreError('invalid_session', parsed.error);
+    }
+
+    // Validate with the shortest legal id: the file's own id may be longer than the server id it gets once queued,
+    // and only the stored JSONL with that server id decides whether the session fits (serializeWithId).
+    const source = parsed.value.header;
+    const header: RecordedSessionHeader =
+      source.status === 'recording'
+        ? { ...source, id: PREPARE_SESSION_ID, status: 'interrupted', endedAt: null }
+        : { ...source, id: PREPARE_SESSION_ID };
+    const revalidated = parseRecordedSessionObject(redactRecordedSession({ ...parsed.value, header }));
+    if (!revalidated.ok) {
+      throw new SessionStoreError('invalid_session', revalidated.error);
+    }
+
+    // The header line is written again with the server id once queued; the records are final now.
+    const session = revalidated.value;
+    const jsonlText = serializeRecordedSessionJsonl(session);
+    if (Buffer.byteLength(jsonlText, 'utf8') > this.maxSessionBytes) {
+      throw new SessionStoreError(
+        'payload_too_large',
+        `Imported session exceeds maximum size of ${this.maxSessionBytes} bytes`,
+      );
+    }
+    const roundTripJsonl = parseRecordedSessionJsonl(jsonlText);
+    if (!roundTripJsonl.ok) {
+      throw new SessionStoreError(
+        roundTripJsonl.error.includes('exceeds maximum size') ? 'payload_too_large' : 'invalid_session',
+        roundTripJsonl.error,
+      );
+    }
+    const recordsText = jsonlText.slice(jsonlText.indexOf('\n') + 1);
+    return { session, recordsText, recordsBytes: Buffer.byteLength(recordsText, 'utf8') };
+  }
+
+  private serializeWithId(
+    prepared: PreparedImport,
+    id: string,
+  ): { header: RecordedSessionHeader; jsonlText: string; jsonlBytes: number } {
+    const header: RecordedSessionHeader = { ...prepared.session.header, id };
+    const headerLine = `${JSON.stringify(header)}\n`;
+    const jsonlBytes = Buffer.byteLength(headerLine, 'utf8') + prepared.recordsBytes;
+    if (jsonlBytes > this.maxSessionBytes) {
+      throw new SessionStoreError(
+        'payload_too_large',
+        `Imported session exceeds maximum size of ${this.maxSessionBytes} bytes`,
+      );
+    }
+    return { header, jsonlText: headerLine + prepared.recordsText, jsonlBytes };
+  }
+
+  private async storeImport(prepared: PreparedImport): Promise<ImportedRecordedSession> {
+    const existing = await this.scanSessionItems();
+    const newId = await this.allocateUniqueSessionId();
+    const { header, jsonlText, jsonlBytes } = this.serializeWithId(prepared, newId);
+    const revalidatedHeader = parseRecordedSessionHeader(header);
+    if (!revalidatedHeader.ok) {
+      throw new SessionStoreError('invalid_session', revalidatedHeader.error);
+    }
+    const canonical: RecordedSessionV1 = { ...prepared.session, header: revalidatedHeader.value };
+
+    const metaText = `${JSON.stringify(canonical.header)}\n`;
+    const metaBytes = Buffer.byteLength(metaText, 'utf8');
+    const neededBytes = jsonlBytes + metaBytes;
+
+    let remainingCount = existing.length;
+    let remainingBytes = existing.reduce((sum, item) => sum + item.sizeBytes, 0);
+
+    const evictable = existing
+      .filter((item) => !item.kept && !item.active && item.status !== 'recording')
+      .sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+    const toEvict: RecordedSessionListItem[] = [];
+    for (const candidate of evictable) {
       if (
-        rawJson.length > this.maxSessionBytes ||
-        Buffer.byteLength(rawJson, 'utf8') > this.maxSessionBytes
+        remainingCount + 1 <= this.maxStoredSessions &&
+        remainingBytes + neededBytes <= this.maxStoreBytes
       ) {
-        throw new SessionStoreError(
-          'payload_too_large',
-          `Imported session exceeds maximum size of ${this.maxSessionBytes} bytes`,
-        );
+        break;
       }
+      toEvict.push(candidate);
+      remainingCount -= 1;
+      remainingBytes = Math.max(0, remainingBytes - candidate.sizeBytes);
+    }
 
-      const parsed = parseRecordedSessionJson(rawJson);
-      if (!parsed.ok) {
-        if (parsed.error === 'invalid JSON') {
-          throw new SessionStoreError('invalid_json', 'Invalid JSON');
-        }
-        if (parsed.error.includes('exceeds maximum size')) {
-          throw new SessionStoreError('payload_too_large', parsed.error);
-        }
-        throw new SessionStoreError('invalid_session', parsed.error);
-      }
+    if (remainingCount + 1 > this.maxStoredSessions || remainingBytes + neededBytes > this.maxStoreBytes) {
+      throw new SessionStoreError(
+        'quota_exceeded',
+        'Reports store limit reached by kept or active sessions. Unkeep or delete a session first.',
+      );
+    }
 
-      const existing = await this.scanSessionItems();
-      const newId = await this.allocateUniqueSessionId();
-      const importedHeader: RecordedSessionHeader =
-        parsed.value.header.status === 'recording'
-          ? { ...parsed.value.header, id: newId, status: 'interrupted', endedAt: null }
-          : { ...parsed.value.header, id: newId };
-      const redacted = redactRecordedSession({
-        ...parsed.value,
-        header: importedHeader,
-      });
+    await ensureSecureSessionsDir(this.dir);
 
-      const revalidated = parseRecordedSessionObject(redacted);
-      if (!revalidated.ok) {
-        throw new SessionStoreError('invalid_session', revalidated.error);
-      }
+    for (const candidate of toEvict) {
+      await unlinkRegularFileIfPresent(this.jsonlPath(candidate.id));
+      await unlinkRegularFileIfPresent(this.metaPath(candidate.id));
+    }
 
-      const canonical = revalidated.value;
-      const jsonlText = serializeRecordedSessionJsonl(canonical);
-      const jsonlBytes = Buffer.byteLength(jsonlText, 'utf8');
-      if (jsonlBytes > this.maxSessionBytes) {
-        throw new SessionStoreError(
-          'payload_too_large',
-          `Imported session exceeds maximum size of ${this.maxSessionBytes} bytes`,
-        );
-      }
-      const roundTripJsonl = parseRecordedSessionJsonl(jsonlText);
-      if (!roundTripJsonl.ok) {
-        throw new SessionStoreError('invalid_session', roundTripJsonl.error);
-      }
+    const newJsonlPath = this.jsonlPath(newId);
+    const newMetaPath = this.metaPath(newId);
+    await writeAtomicRegularFile(newJsonlPath, jsonlText);
+    try {
+      await writeAtomicRegularFile(newMetaPath, metaText);
+    } catch (error) {
+      await rm(newJsonlPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
 
-      const metaText = `${JSON.stringify(canonical.header)}\n`;
-      const metaBytes = Buffer.byteLength(metaText, 'utf8');
-      const neededBytes = jsonlBytes + metaBytes;
-
-      let remainingCount = existing.length;
-      let remainingBytes = existing.reduce((sum, item) => sum + item.sizeBytes, 0);
-
-      const evictable = existing
-        .filter((item) => !item.kept && !item.active && item.status !== 'recording')
-        .sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-
-      const toEvict: RecordedSessionListItem[] = [];
-      for (const candidate of evictable) {
-        if (
-          remainingCount + 1 <= this.maxStoredSessions &&
-          remainingBytes + neededBytes <= this.maxStoreBytes
-        ) {
-          break;
-        }
-        toEvict.push(candidate);
-        remainingCount -= 1;
-        remainingBytes = Math.max(0, remainingBytes - candidate.sizeBytes);
-      }
-
-      if (remainingCount + 1 > this.maxStoredSessions || remainingBytes + neededBytes > this.maxStoreBytes) {
-        throw new SessionStoreError(
-          'quota_exceeded',
-          'Reports store limit reached by kept or active sessions. Unkeep or delete a session first.',
-        );
-      }
-
-      await ensureSecureSessionsDir(this.dir);
-
-      for (const candidate of toEvict) {
-        await unlinkRegularFileIfPresent(this.jsonlPath(candidate.id));
-        await unlinkRegularFileIfPresent(this.metaPath(candidate.id));
-      }
-
-      const newJsonlPath = this.jsonlPath(newId);
-      const newMetaPath = this.metaPath(newId);
-      await writeAtomicRegularFile(newJsonlPath, jsonlText);
-      try {
-        await writeAtomicRegularFile(newMetaPath, metaText);
-      } catch (error) {
-        await rm(newJsonlPath, { force: true }).catch(() => undefined);
-        throw error;
-      }
-
-      this.storeQueue.markMutated();
-      const item = listItemFromHeader(canonical.header, neededBytes, false);
-      return { item, session: canonical, sizeBytes: neededBytes };
-    });
+    this.storeQueue.markMutated();
+    const item = listItemFromHeader(canonical.header, neededBytes, false);
+    return { item, session: canonical, sizeBytes: neededBytes };
   }
 }

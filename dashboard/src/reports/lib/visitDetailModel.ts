@@ -87,7 +87,7 @@ export function buildDetailTiles(visit: RecordedVisitRecord): DetailTileModel[] 
       id: 'blocked',
       title: 'Main thread blocked',
       ...msTile(visit.stalls.blockedMs),
-      subtitle: `${stallCount} ${stallCount === 1 ? 'stall' : 'stalls'} · screen not responding`,
+      subtitle: `${stallCount} ${stallCount === 1 ? 'stall' : 'stalls'}${stallCount > 0 ? ' · screen not responding' : ''}`,
     },
     {
       id: 'frames',

@@ -156,6 +156,21 @@ export function writeSession(dir: string, session: RecordedSessionV1): void {
 export type ChunkedOversizeResult =
   { kind: 'response'; response: RawResponse } | { kind: 'reset'; code: 'ECONNRESET' | 'EPIPE' };
 
+type ResetCode = 'ECONNRESET' | 'EPIPE';
+
+function resetCodeOf(error: NodeJS.ErrnoException): ResetCode | null {
+  return error.code === 'ECONNRESET' || error.code === 'EPIPE' ? error.code : null;
+}
+
+function closedBeforeResponse(reset: ResetCode | null): Error {
+  return new Error(`Connection closed before a response${reset ? ` (${reset})` : ''}`);
+}
+
+/**
+ * Sends one request and resolves with its response. With `ignoreWriteReset`, a reset while the body is still being
+ * written is tolerated (the server may answer and close early), but a connection that closes without any response
+ * rejects at once instead of leaving the test to time out.
+ */
 export function sendBodyRequest(
   port: number,
   rawPath: string,
@@ -166,6 +181,8 @@ export function sendBodyRequest(
 ): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let receivedResponse = false;
+    let lastReset: ResetCode | null = null;
     const finish = (response: RawResponse) => {
       if (settled) return;
       settled = true;
@@ -177,19 +194,24 @@ export function sendBodyRequest(
       reject(error);
     };
     const req = request({ host: '127.0.0.1', port, path: rawPath, method, headers }, (res) => {
+      receivedResponse = true;
       let chunks = '';
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => (chunks += chunk));
       res.on('end', () => finish({ status: res.statusCode ?? 0, headers: res.headers, body: chunks }));
-      res.on('close', () => {
-        if (res.statusCode !== undefined) {
-          finish({ status: res.statusCode, headers: res.headers, body: chunks });
-        }
-      });
+      // A response cut short still settles here, with the body read so far.
+      res.on('close', () => finish({ status: res.statusCode ?? 0, headers: res.headers, body: chunks }));
     });
     req.on('error', (error: NodeJS.ErrnoException) => {
-      if (ignoreWriteReset && (error.code === 'ECONNRESET' || error.code === 'EPIPE')) return;
+      const reset = resetCodeOf(error);
+      if (ignoreWriteReset && reset !== null) {
+        lastReset = reset;
+        return;
+      }
       fail(error);
+    });
+    req.on('close', () => {
+      if (!receivedResponse) fail(closedBeforeResponse(lastReset));
     });
     if (body !== undefined) req.write(body);
     req.end();
@@ -294,19 +316,40 @@ export function sendChunkedOversize(
   });
 }
 
+/**
+ * Starts a body and never finishes it, so the server's body timeout answers. Settles on the response, or rejects
+ * as soon as the connection closes without one.
+ */
 export function sendSlowTimedOutBody(
   port: number,
   rawPath: string,
   headers: Record<string, string>,
 ): Promise<RawResponse> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let receivedResponse = false;
+    let lastReset: ResetCode | null = null;
     const req = request({ host: '127.0.0.1', port, path: rawPath, method: 'POST', headers }, (res) => {
+      receivedResponse = true;
       let body = '';
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, body });
+      };
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => (body += chunk));
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      res.on('end', finish);
+      res.on('close', finish);
     });
-    req.on('error', () => undefined);
+    req.on('error', (error: NodeJS.ErrnoException) => {
+      lastReset = resetCodeOf(error) ?? lastReset;
+    });
+    req.on('close', () => {
+      if (receivedResponse || settled) return;
+      settled = true;
+      reject(closedBeforeResponse(lastReset));
+    });
     req.write('{"partial":');
     // Never call req.end() — let the server trigger its body timeout cleanly.
   });

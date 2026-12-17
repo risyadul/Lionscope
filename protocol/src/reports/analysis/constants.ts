@@ -116,7 +116,18 @@ export const REPORT_THRESHOLDS = Object.freeze({
 // Ported PR #142 metric delta & deadband contracts
 // ---------------------------------------------------------------------------
 
-export const METRIC_DIRECTIONS = ['improved', 'regressed', 'unchanged', 'unavailable'] as const;
+/**
+ * `not_enough_data` and `not_comparable` are used only by app start deltas: fewer than 3 launches with a TTID on a
+ * side, and sessions that measured app start with different sources (SDK vs adb).
+ */
+export const METRIC_DIRECTIONS = [
+  'improved',
+  'regressed',
+  'unchanged',
+  'unavailable',
+  'not_enough_data',
+  'not_comparable',
+] as const;
 export type MetricDirection = (typeof METRIC_DIRECTIONS)[number];
 
 export const METRIC_POLARITIES = ['lower_is_better', 'higher_is_better', 'neutral'] as const;
@@ -173,7 +184,11 @@ export const METRIC_DEADBANDS = Object.freeze({
     softAbsThreshold: 5.0,
     relPercentThreshold: 5,
   }),
-  /** User-facing latencies (startup TTID/TTFD, stalls): 5.0 ms floor, 25.0 ms soft cap. */
+  /**
+   * User-facing latencies, ported from #142: 5.0 ms floor, 25.0 ms soft cap. Not used by Compare today: app start
+   * TTID is judged like a screen's time to ready instead (`COMPARISON_MIN_VISITS_PER_SIDE` measured launches per
+   * side, "No real change" within `max(100 ms, 10 %)`), see `computeStartupDelta` in compare.ts and ADR 0006.
+   */
   latencyMs: Object.freeze<MetricDeadband>({
     absThreshold: 5.0,
     softAbsThreshold: 25.0,

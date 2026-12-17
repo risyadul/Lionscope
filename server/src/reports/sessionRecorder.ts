@@ -35,6 +35,7 @@ import {
   type SessionRecorderMetadataPatch,
 } from './headerMetadata.ts';
 import { buildVisitBreakdown, clampOffsetMs } from './recordBuilders.ts';
+import { currentStartupLines, isRecordableStartup, resolveAdbStartupRow } from './startupSelection.ts';
 import {
   DEFAULT_LATE_SPAN_GRACE_MS,
   DEFAULT_MAX_OPEN_VISIT_BUCKETS,
@@ -54,6 +55,7 @@ import {
   sweepClosedVisitGrace,
   type LateSpanDropStats,
   type PendingVisitWorkItem,
+  type StartupWorkItem,
 } from './recorderBuffers.ts';
 import {
   DEFAULT_RECORDER_SETTINGS,
@@ -104,6 +106,8 @@ export {
 
 const DEFAULT_MAX_QUEUE_BYTES = MAX_SESSION_BYTES;
 const DEFAULT_STARTUP_SETTLE_MS = 1500;
+/** Bound on observed startup runs kept for partner decisions and late updates (written rows are always kept). */
+const MAX_OBSERVED_STARTUP_RUNS = 4 * MAX_SESSION_STARTUPS;
 
 /**
  * Automatically records every Lionscope profiling session to append-only `RecordedSessionV1` JSONL
@@ -662,22 +666,35 @@ export class SessionRecorder {
 
   private onStartupRun(recording: ActiveRecording, run: AppStartupRun): void {
     if (this.isEventDroppedState(recording)) return;
-    if (recording.recordedStartupIds.has(run.id)) return;
-    if (run.ttidMs === null && run.ttfdMs === null) return;
+    this.observeStartupRun(recording, run);
+    if (recording.recordedStartupIds.has(run.id) || recording.suppressedStartupIds.has(run.id)) return;
+    const queued = recording.queuedStartups.get(run.id);
+    if (queued) {
+      // A revision of an SDK row the processor has not written yet (e.g. TTFD after TTID): write the newest.
+      if (run.source === 'sdk') queued.run = run;
+      return;
+    }
+    // Nothing more is written for these, so no per-run bookkeeping is kept: the session is measured by the SDK
+    // (adb rows would be ignored), or it already holds as many startup rows as it may.
+    if ((run.source === 'adb' && recording.sdkStartupSeen) || recording.startupBudgetFull) return;
+    if (!isRecordableStartup(run)) return;
+    if (run.source === 'sdk') recording.sdkStartupSeen = true;
 
+    // Adb rows always settle, so the `am start` and `Displayed` rows of one launch can be associated first.
+    const complete = run.source === 'sdk' && run.ttfdMs !== null && run.type !== 'unknown';
     const existing = recording.pendingStartups.get(run.id);
     if (existing) {
       existing.run = run;
-      if (run.ttfdMs !== null && run.type !== 'unknown') {
+      if (complete) {
         if (existing.timer) clearTimeout(existing.timer);
         recording.pendingStartups.delete(run.id);
-        this.processor.enqueueWork(recording, { kind: 'startup', run });
+        this.releaseStartup(recording, run, false);
       }
       return;
     }
 
-    if (this.startupSettleMs <= 0 || (run.ttfdMs !== null && run.type !== 'unknown')) {
-      this.processor.enqueueWork(recording, { kind: 'startup', run });
+    if (this.startupSettleMs <= 0 || complete) {
+      this.releaseStartup(recording, run, false);
       return;
     }
 
@@ -685,7 +702,7 @@ export class SessionRecorder {
       const pending = recording.pendingStartups.get(run.id);
       if (!pending || recording.stopping || recording.finished) return;
       recording.pendingStartups.delete(run.id);
-      this.processor.enqueueWork(recording, { kind: 'startup', run: pending.run });
+      this.releaseStartup(recording, pending.run, false);
     }, this.startupSettleMs);
     timer.unref?.();
     recording.pendingStartups.set(run.id, { run, timer });
@@ -695,8 +712,72 @@ export class SessionRecorder {
     for (const [id, entry] of recording.pendingStartups) {
       if (entry.timer) clearTimeout(entry.timer);
       recording.pendingStartups.delete(id);
-      recording.pendingWork.push({ kind: 'startup', run: entry.run });
+      this.releaseStartup(recording, entry.run, true);
     }
+  }
+
+  /**
+   * Keeps the latest revision of every observed startup run (bounded, never dropping a written row), and refreshes
+   * the latest line of each written row, so a late same-source update is kept even after the live store evicts
+   * the runs involved.
+   */
+  private observeStartupRun(recording: ActiveRecording, run: AppStartupRun): void {
+    const observed = recording.observedStartupRuns;
+    observed.delete(run.id);
+    observed.set(run.id, run);
+    for (const id of observed.keys()) {
+      if (observed.size <= MAX_OBSERVED_STARTUP_RUNS) break;
+      if (!recording.writtenStartupLines.has(id) && !recording.writtenLaunchRunIds.has(id)) {
+        observed.delete(id);
+        recording.suppressedStartupIds.delete(id);
+      }
+    }
+    this.refreshLatestStartupLines(recording);
+  }
+
+  private refreshLatestStartupLines(recording: ActiveRecording): void {
+    if (recording.writtenStartupLines.size === 0) return;
+    const { lines, relatedIds } = currentStartupLines(
+      recording.writtenStartupLines.keys(),
+      [...recording.observedStartupRuns.values()],
+      recording.header.startedAt,
+    );
+    for (const [id, line] of lines) recording.latestStartupLines.set(id, line);
+    for (const id of relatedIds) recording.writtenLaunchRunIds.add(id);
+  }
+
+  /**
+   * Writes a settled startup row. Every SDK row is written; an adb row is written once per launch with the live
+   * Profiler's `am start` ↔ `Displayed` association (`resolveAdbStartupRow`). Which source a session is measured
+   * by is decided in analysis (`sessionStartupSource`), so nothing waits for a later SDK row.
+   */
+  private releaseStartup(recording: ActiveRecording, run: AppStartupRun, direct: boolean): void {
+    let row: AppStartupRun | null = run;
+    if (run.source === 'adb' && recording.sdkStartupSeen) {
+      // The session is measured by the SDK: adb rows would be ignored, so they do not use the startup budget.
+      return;
+    }
+    if (run.source === 'adb') {
+      // Decided against every observed run, so each settle timer sees the same partners, evicted or not.
+      row = resolveAdbStartupRow(
+        run,
+        [...recording.observedStartupRuns.values()],
+        (id) => recording.recordedStartupIds.has(id) || recording.queuedStartups.has(id),
+      );
+    }
+    if (row === null) {
+      recording.suppressedStartupIds.add(run.id);
+      return;
+    }
+    this.queueStartup(recording, row, direct);
+  }
+
+  /** Queues one startup row for the processor (`direct` pushes without scheduling, while stopping). */
+  private queueStartup(recording: ActiveRecording, run: AppStartupRun, direct: boolean): void {
+    const item: StartupWorkItem = { kind: 'startup', run };
+    if (direct) recording.pendingWork.push(item);
+    else if (!this.processor.enqueueWork(recording, item)) return;
+    recording.queuedStartups.set(run.id, item);
   }
 
   private onCrash(recording: ActiveRecording, ts: number): void {

@@ -17,6 +17,7 @@ Start with the [README](../README.md): what Lionscope is, requirements, quick st
 | [Operating a device](features/device.md)                                              | Emulators (also headless) and USB devices in the Device column                     |
 | [Changing the device's location](features/location.md)                                | Moving a device on a map, and how its real location comes back                     |
 | [Storage: reading and editing app data live](features/storage.md)                     | SharedPreferences, Room row editing and a SQL Query console                        |
+| [Reports: which screen was slow, why, and did a change fix it](features/reports.md)   | Recorded sessions, MEASURED vs SUSPECTED, statuses, Compare, export and import     |
 | [The SDK](sdk.md)                                                                     | Screen names, Navigation Compose, Network, release builds, cost when not connected |
 | [Use with AI agents](agents.md)                                                       | MCP and shell setup per client, the tools, the agent skill, safety notes           |
 | [Architecture](architecture.md)                                                       | How the server, dashboard, SDK and protocol fit together                           |

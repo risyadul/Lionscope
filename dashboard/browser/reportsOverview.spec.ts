@@ -17,6 +17,7 @@ import {
   type RecordedBucketRecord,
   type RecordedSessionHeader,
   type RecordedSessionV1,
+  type RecordedStartupRecord,
   type RecordedVisitRecord,
 } from '@lionscope/protocol/reports';
 import {
@@ -40,6 +41,8 @@ const RECEIPT_KEY = `activity:${PKG_MAIN}.ReceiptActivity:Receipt`;
 const DASHBOARD_KEY = `activity:${PKG_MAIN}.DashboardActivity:Dashboard`;
 const SEARCH_KEY = `activity:${PKG_MAIN}.SearchActivity:Search`;
 const SETTINGS_KEY = `activity:${PKG_MAIN}.SettingsActivity:Settings`;
+// Opened without a time to ready, so its gauge row reads "Not available yet" (device E2E on PR #167).
+const COMPOSE_SHOP_KEY = `activity:${PKG_MAIN}.ComposeShopActivity:ComposeShopActivity`;
 const SMALL_SCREEN_KEY = `activity:${PKG_SMALL}.EntryActivity:Entry`;
 
 function makeHeader(overrides: Partial<RecordedSessionHeader> = {}): RecordedSessionHeader {
@@ -112,6 +115,19 @@ function makeVisit(
   };
 }
 
+/** Three separate cold launches: Compare needs 3 per side before it calls an app start change. */
+function coldLaunches(ttidMs: number, ttfdMs: number, processInitMs: number): RecordedStartupRecord[] {
+  return [0, 60_000, 120_000].map((atMs) => ({
+    type: 'startup',
+    atMs,
+    launchType: 'cold',
+    ttidMs,
+    ttfdMs,
+    source: 'sdk',
+    phases: [{ kind: 'process_init', startMs: 0, durationMs: processInitMs }],
+  }));
+}
+
 function buildFixtures() {
   const prevHeader = makeHeader({
     id: 'ses_field_prev',
@@ -141,17 +157,7 @@ function buildFixtures() {
       makeVisit(8, RECEIPT_KEY, 330_000, 830),
       makeVisit(9, RECEIPT_KEY, 530_000, 790),
     ],
-    startups: [
-      {
-        type: 'startup',
-        atMs: 0,
-        launchType: 'cold',
-        ttidMs: 4_700,
-        ttfdMs: 5_100,
-        source: 'sdk',
-        phases: [{ kind: 'process_init', startMs: 0, durationMs: 360 }],
-      },
-    ],
+    startups: coldLaunches(4_700, 5_100, 360),
     buckets: [],
     details: [],
     crashes: [],
@@ -225,6 +231,7 @@ function buildFixtures() {
     makeVisit(17, RECEIPT_KEY, 700_000, 780, {
       breakdown: { api: { waitingMs: 380, parallelMs: 0, confidence: 'measured' } },
     }),
+    makeVisit(18, COMPOSE_SHOP_KEY, 705_000, null),
   ];
 
   // 12 minutes of buckets: minutes 2, 4, 7, 10 (when Invoice opens) spike to 12-13 late frames; other minutes have 2.
@@ -255,17 +262,7 @@ function buildFixtures() {
   const currSession: RecordedSessionV1 = {
     header: currHeader,
     visits: currVisits,
-    startups: [
-      {
-        type: 'startup',
-        atMs: 0,
-        launchType: 'cold',
-        ttidMs: 5_350,
-        ttfdMs: 5_900,
-        source: 'sdk',
-        phases: [{ kind: 'process_init', startMs: 0, durationMs: 420 }],
-      },
-    ],
+    startups: coldLaunches(5_350, 5_900, 420),
     buckets: currBuckets,
     details: [],
     crashes: [],
@@ -438,6 +435,18 @@ async function startRealReportsServer(
 async function assertNoHorizontalOverflow(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(1);
+}
+
+/** Every slowest-first gauge row keeps its text inside the row (no clipped "Not available yet"). */
+async function assertGaugeRowsFit(page: Page) {
+  const overflowing = await page
+    .locator('.r-gauge-row')
+    .evaluateAll((rows) =>
+      rows
+        .filter((row) => row.scrollWidth > row.clientWidth + 1)
+        .map((row) => `${row.textContent ?? ''}: ${row.scrollWidth} > ${row.clientWidth}`),
+    );
+  expect(overflowing).toEqual([]);
 }
 
 async function bounds(locator: Locator) {
@@ -663,6 +672,7 @@ test('Overview renders exact R2 metrics through real R4 API across themes and vi
     const expectedBg = scheme === 'light' ? 'rgb(243, 245, 248)' : 'rgb(14, 16, 20)';
     await expect(page.locator('body')).toHaveCSS('background-color', expectedBg);
     await assertNoHorizontalOverflow(page);
+    await assertGaugeRowsFit(page);
 
     const midThresholdRgb: readonly [number, number, number] =
       scheme === 'light' ? [176, 130, 14] : [154, 119, 48];
@@ -713,7 +723,10 @@ test('Overview renders exact R2 metrics through real R4 API across themes and vi
   await page.getByRole('button', { name: /Show visit data table/ }).click();
   const visitTableRegion = page.getByRole('region', { name: 'Screen visits data table' });
   await expect(visitTableRegion).toBeVisible();
-  await expect(visitTableRegion.locator('tbody tr')).toHaveCount(expectedAnalysis.visitTimeline.length);
+  // The table lists the plotted visits: those with a time to ready.
+  await expect(visitTableRegion.locator('tbody tr')).toHaveCount(
+    expectedAnalysis.visitTimeline.filter((visit) => visit.timeToReadyMs !== null).length,
+  );
   await assertNoHorizontalOverflow(page);
 
   await page.getByRole('button', { name: /Show minute data table/ }).click();

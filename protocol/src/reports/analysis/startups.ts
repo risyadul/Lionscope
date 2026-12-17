@@ -3,6 +3,11 @@
  *
  * Strictly treats `'unknown'` launch types and missing `ttidMs` as `"Not available yet"`,
  * never guessing a launch classification or falling back to `ttfdMs`.
+ *
+ * One source per session (ADR 0006): a session that holds any SDK startup row is measured by the SDK alone and
+ * its adb rows are ignored; a session without one is measured by its adb rows, which the recorder already
+ * reduced to one row per launch with the live Profiler's `am start` ↔ `Displayed` association. The two clocks
+ * are never mixed or matched. A launch the SDK did not report in an SDK session is therefore not counted.
  */
 import { APP_STARTUP_PHASE_LABELS } from '../../insights/startup.ts';
 import type { AppStartupPhaseKind } from '../../wire.ts';
@@ -51,7 +56,11 @@ export interface AnalyzedStartupRun {
 export interface StartupTypeAnalysis {
   launchType: RecordedStartupType;
   label: string;
+  /** App launches of this type (each counted once, whichever source measured it). */
   count: number;
+  /** The session's startup source when it has launches of this type (see `sessionStartupSource`), else null. */
+  metricSource: RecordedStartupSource | null;
+  /** Launches with a TTID (the sample size of the median and p90). */
   measuredTtidCount: number;
   slowCount: number;
   medianTtidMs: number | null;
@@ -66,6 +75,8 @@ export interface StartupTypeAnalysis {
 }
 
 export interface StartupAnalysis {
+  /** The session's startup source (`sessionStartupSource`); null without startups. */
+  source: RecordedStartupSource | null;
   runs: AnalyzedStartupRun[];
   byType: Record<RecordedStartupType, StartupTypeAnalysis>;
   primary: StartupTypeAnalysis | null;
@@ -90,11 +101,20 @@ function findBiggestPhase(run: RecordedStartupRecord): StartupPhaseHighlight | n
   return best;
 }
 
+/** A session's startup source: the SDK when it reported any startup, otherwise adb; null without startups. */
+export function sessionStartupSource(
+  startups: readonly Pick<RecordedStartupRecord, 'source'>[],
+): RecordedStartupSource | null {
+  if (startups.some((run) => run.source === 'sdk')) return 'sdk';
+  return startups.length > 0 ? 'adb' : null;
+}
+
 function summarizeStartupType(
   launchType: RecordedStartupType,
   runs: readonly AnalyzedStartupRun[],
 ): StartupTypeAnalysis {
   const matching = runs.filter((run) => run.launchType === launchType);
+  const metricSource = matching[0]?.source ?? null;
   const ttids = matching.map((run) => run.ttidMs).filter((v): v is number => v !== null);
   const ttfds = matching.map((run) => run.ttfdMs).filter((v): v is number => v !== null);
   const dist = computeTimingDistribution(ttids);
@@ -114,6 +134,7 @@ function summarizeStartupType(
     launchType,
     label: STARTUP_TYPE_LABELS[launchType],
     count: matching.length,
+    metricSource,
     measuredTtidCount: dist.count,
     slowCount,
     medianTtidMs: dist.medianMs,
@@ -130,8 +151,9 @@ function summarizeStartupType(
 
 /** Analyzes recorded startup launches against Android vitals thresholds without guessing unknown types. */
 export function analyzeStartups(startups: readonly RecordedStartupRecord[]): StartupAnalysis {
-  const sorted = [...startups].sort((a, b) => a.atMs - b.atMs);
-  const runs: AnalyzedStartupRun[] = sorted.map((run) => {
+  const source = sessionStartupSource(startups);
+  const launches = startups.filter((run) => run.source === source).sort((a, b) => a.atMs - b.atMs);
+  const runs: AnalyzedStartupRun[] = launches.map((run) => {
     const vitalsLimitMs = run.launchType === 'unknown' ? null : STARTUP_VITALS_LIMITS_MS[run.launchType];
     const status = classifyStartupStatus(run.launchType, run.ttidMs);
     const excessMs =
@@ -175,6 +197,7 @@ export function analyzeStartups(startups: readonly RecordedStartupRecord[]): Sta
   const worstStatus = worstReportStatus(knownStatuses);
 
   return {
+    source,
     runs,
     byType,
     primary,

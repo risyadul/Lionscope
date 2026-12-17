@@ -22,6 +22,7 @@ import {
   computePercentile,
   computeTimingDistribution,
   detectLateFrameClusters,
+  sessionStartupSource,
   isWithinTimeToReadyDeadband,
   LATE_FRAMES_OK_MAX_PERCENT,
   LATE_FRAMES_SLOW_THRESHOLD_PERCENT,
@@ -1514,5 +1515,194 @@ describe('Reports R2 golden fixture, empty/unknown sessions, and determinism', (
     expect(clusteredMidPct.tiles.lateFrames.latePercent).toBe(6);
     expect(clusteredMidPct.tiles.lateFrames.status).toBe('a_bit_slow');
     expect(clusteredMidPct.tiles.lateFrames.statusLabel).toBe('A bit slow');
+  });
+});
+
+describe('Reports startups use one source per session', () => {
+  /** One device launch as development builds stored it: am start + Displayed (adb) rows plus the SDK row. */
+  function rawLaunch(
+    atMs: number,
+    adbTtidMs: number,
+    sdkTtidMs: number,
+    launchType: RecordedStartupRecord['launchType'] = 'cold',
+  ): RecordedStartupRecord[] {
+    return [
+      makeStartup(atMs, { launchType, source: 'adb', ttidMs: adbTtidMs, ttfdMs: null, phases: [] }),
+      makeStartup(atMs + 8, { launchType, source: 'adb', ttidMs: adbTtidMs, ttfdMs: null, phases: [] }),
+      makeStartup(atMs + 160, { launchType, source: 'sdk', ttidMs: sdkTtidMs, ttfdMs: null }),
+    ];
+  }
+  const adbRow = (atMs: number, overrides: Partial<RecordedStartupRecord> = {}): RecordedStartupRecord =>
+    makeStartup(atMs, { source: 'adb', ttfdMs: null, phases: [], ...overrides });
+
+  it('picks the SDK when the session has any SDK startup row, otherwise adb', () => {
+    expect(sessionStartupSource([])).toBeNull();
+    expect(sessionStartupSource([adbRow(0)])).toBe('adb');
+    expect(sessionStartupSource([adbRow(0), makeStartup(50_000)])).toBe('sdk');
+    expect(analyzeStartups([adbRow(0)]).source).toBe('adb');
+  });
+
+  it('counts only SDK launches, with SDK values, in a session with am start, Displayed and SDK rows', () => {
+    const analysis = analyzeStartups([
+      ...rawLaunch(842, 1_310, 1_107),
+      ...rawLaunch(30_000, 1_290, 1_090),
+      ...rawLaunch(60_000, 1_330, 1_120),
+      adbRow(90_000, { launchType: 'warm', ttidMs: 420 }),
+      makeStartup(90_050, { launchType: 'warm', ttidMs: 380, ttfdMs: null }),
+    ]);
+
+    expect(analysis.source).toBe('sdk');
+    expect(analysis.totalCount).toBe(4);
+    expect(analysis.runs.map((run) => run.source)).toEqual(['sdk', 'sdk', 'sdk', 'sdk']);
+    expect(analysis.byType.cold).toMatchObject({ count: 3, measuredTtidCount: 3, medianTtidMs: 1_107 });
+    expect(analysis.byType.warm).toMatchObject({ count: 1, medianTtidMs: 380 });
+  });
+
+  it('counts one cold launch once in an SDK session, however its adb rows are timed', () => {
+    const analysis = analyzeStartups([
+      ...rawLaunch(842, 1_310, 1_107),
+      // An am start row stamped after a slow shell reply, overlapping nothing.
+      adbRow(5_000, { launchType: 'cold', ttidMs: 1_310 }),
+    ]);
+    expect(analysis.totalCount).toBe(1);
+    expect(analysis.byType.cold.medianTtidMs).toBe(1_107);
+  });
+
+  it('keeps two separate SDK launches 40 ms apart', () => {
+    const analysis = analyzeStartups([
+      makeStartup(1_002, { ttidMs: 1_107, ttfdMs: null }), // 1002..2109
+      makeStartup(2_149, { launchType: 'hot', ttidMs: 60, ttfdMs: null }),
+    ]);
+    expect(analysis.totalCount).toBe(2);
+    expect(analysis.byType.cold.count).toBe(1);
+    expect(analysis.byType.hot.count).toBe(1);
+  });
+
+  it('does not count a launch only adb saw in an SDK session (documented limit)', () => {
+    const analysis = analyzeStartups([
+      makeStartup(0, { ttidMs: 1_000, ttfdMs: null }),
+      makeStartup(30_000, { ttidMs: 1_100, ttfdMs: null }),
+      // A launch before the SDK started: adb saw it, the SDK did not.
+      adbRow(60_000, { ttidMs: 9_000 }),
+    ]);
+    expect(analysis.byType.cold).toMatchObject({
+      count: 2,
+      metricSource: 'sdk',
+      medianTtidMs: 1_050,
+      slowCount: 0,
+    });
+  });
+
+  it('counts the rows of an adb-only session as recorded (the recorder already merged am start into Displayed)', () => {
+    const analysis = analyzeStartups([
+      adbRow(842, { ttidMs: 1_310 }),
+      adbRow(5_000, { launchType: 'hot', ttidMs: 120 }),
+      adbRow(6_000, { launchType: 'hot', ttidMs: null }),
+    ]);
+    expect(analysis.source).toBe('adb');
+    expect(analysis.totalCount).toBe(3);
+    expect(analysis.byType.cold).toMatchObject({ count: 1, medianTtidMs: 1_310, metricSource: 'adb' });
+    expect(analysis.byType.hot).toMatchObject({ count: 2, measuredTtidCount: 1, medianTtidMs: 120 });
+  });
+
+  it('applies the same rule to an imported session with mixed rows', () => {
+    const imported = makeSession({
+      startups: [
+        ...rawLaunch(842, 1_310, 1_107),
+        adbRow(1_150, { launchType: 'hot', ttidMs: 60 }),
+        ...rawLaunch(30_000, 1_290, 1_090),
+        adbRow(60_000, { ttidMs: 1_500 }),
+      ],
+    });
+    const report = analyzeRecordedSession(imported);
+    expect(report.startups.source).toBe('sdk');
+    expect(report.startups.totalCount).toBe(2);
+    expect(report.startups.byType.hot.count).toBe(0);
+    expect(report.tiles.startup.ttidMs).toBe(1_098.5);
+  });
+
+  it('counts a slow launch once in Findings time lost', () => {
+    const report = analyzeRecordedSession(makeSession({ startups: rawLaunch(842, 6_300, 6_000) }));
+    expect(report.startups.byType.cold.count).toBe(1);
+    expect(report.startups.byType.cold.timeLostMs).toBe(1_000);
+    expect(report.tiles.startup.ttidMs).toBe(6_000);
+    const finding = report.findings.find((f) => f.id === 'slow_startup:cold');
+    expect(finding?.timeLostMs).toBe(1_000);
+  });
+
+  it('gives "No real change" instead of "Faster -150 ms" for the device E2E sessions', () => {
+    // Device E2E (PR #167): session 1 cold 1310/1310/1107 ms per launch vs session 2 1160/1160/1037 ms.
+    const before = makeSession({
+      startups: [
+        ...rawLaunch(842, 1_310, 1_107),
+        ...rawLaunch(30_000, 1_310, 1_107),
+        ...rawLaunch(60_000, 1_310, 1_107),
+      ],
+    });
+    const after = makeSession({
+      startups: [
+        ...rawLaunch(842, 1_160, 1_037),
+        ...rawLaunch(30_000, 1_160, 1_037),
+        ...rawLaunch(60_000, 1_160, 1_037),
+      ],
+    });
+    const cmp = compareRecordedSessions(before, after);
+    expect(cmp.comparability.comparable).toBe(true);
+    expect(cmp.startupDeltas.cold).toMatchObject({
+      before: 1_107,
+      after: 1_037,
+      delta: -70,
+      direction: 'unchanged',
+    });
+  });
+
+  it('gives "Not enough data" for one launch on each side', () => {
+    const before = makeSession({ startups: rawLaunch(842, 1_310, 1_107) });
+    const after = makeSession({ startups: rawLaunch(842, 1_700, 1_440) });
+    const cmp = compareRecordedSessions(before, after);
+    expect(cmp.comparability.comparable).toBe(true);
+    expect(cmp.startupDeltas.cold).toMatchObject({
+      before: 1_107,
+      after: 1_440,
+      delta: null,
+      direction: 'not_enough_data',
+    });
+  });
+
+  it('judges sample size first, then calls an SDK session and an adb session not comparable', () => {
+    const sdkSide = makeSession({ startups: [makeStartup(100, { ttidMs: 1_000 })] });
+    const adbSide = makeSession({ startups: [adbRow(100, { ttidMs: 1_050 })] });
+    expect(compareRecordedSessions(sdkSide, adbSide).startupDeltas.cold).toMatchObject({
+      delta: null,
+      direction: 'not_enough_data',
+    });
+
+    const launches = (source: 'sdk' | 'adb', ttidMs: number): RecordedStartupRecord[] =>
+      [0, 30_000, 60_000].map((atMs) => makeStartup(atMs, { source, ttidMs, ttfdMs: null }));
+    const enough = compareRecordedSessions(
+      makeSession({ startups: launches('sdk', 1_000) }),
+      makeSession({ startups: launches('adb', 1_400) }),
+    );
+    expect(enough.comparability.comparable).toBe(true);
+    expect(enough.startupDeltas.cold).toMatchObject({
+      before: 1_000,
+      after: 1_400,
+      delta: null,
+      direction: 'not_comparable',
+    });
+    expect(enough.startupSourceReason).toBe(
+      'Different measurement source: app start was measured by the Lionscope SDK in the before session and by adb in the after session.',
+    );
+  });
+
+  it('still reports Faster or Slower past the deadband with 3 launches per side', () => {
+    const launches = (ttidMs: number): RecordedStartupRecord[] =>
+      [0, 30_000, 60_000].map((atMs) => makeStartup(atMs, { ttidMs, ttfdMs: null }));
+    const cmp = compareRecordedSessions(
+      makeSession({ startups: launches(1_500) }),
+      makeSession({ startups: launches(1_200) }),
+    );
+    expect(cmp.startupDeltas.cold).toMatchObject({ delta: -300, direction: 'improved' });
+    expect(cmp.startupSourceReason).toBeNull();
   });
 });

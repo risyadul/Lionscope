@@ -7,6 +7,8 @@
 import {
   COMPARISON_MIN_VISITS_PER_SIDE,
   NOT_AVAILABLE_YET,
+  NOT_COMPARABLE,
+  NOT_ENOUGH_DATA,
   NO_REAL_CHANGE,
   checkSessionHeaderComparability,
   formatMsPlain,
@@ -263,6 +265,8 @@ export interface DeltaTileModel {
   verdictLabel: string;
   chipTone: StatusChipTone;
   valueTone: StatTileTone;
+  /** Plain reason shown under a verdict without a value (e.g. app start measured by different sources). */
+  note?: string;
 }
 
 const DIRECTION_LABELS_TIME = {
@@ -270,6 +274,8 @@ const DIRECTION_LABELS_TIME = {
   regressed: 'Slower',
   unchanged: NO_REAL_CHANGE,
   unavailable: NOT_AVAILABLE_YET,
+  not_enough_data: NOT_ENOUGH_DATA,
+  not_comparable: NOT_COMPARABLE,
 } as const;
 
 const DIRECTION_LABELS_LATE = {
@@ -277,6 +283,8 @@ const DIRECTION_LABELS_LATE = {
   regressed: 'More late frames',
   unchanged: NO_REAL_CHANGE,
   unavailable: NOT_AVAILABLE_YET,
+  not_enough_data: NOT_ENOUGH_DATA,
+  not_comparable: NOT_COMPARABLE,
 } as const;
 
 function directionChipTone(delta: MetricDelta): StatusChipTone {
@@ -340,6 +348,9 @@ export function buildDeltaTiles(comparison: SessionComparisonAnalysis): DeltaTil
       verdictLabel: DIRECTION_LABELS_TIME[delta.direction],
       chipTone: directionChipTone(delta),
       valueTone: directionValueTone(delta),
+      ...(delta.direction === 'not_comparable' && comparison.startupSourceReason
+        ? { note: comparison.startupSourceReason }
+        : {}),
     });
   }
 

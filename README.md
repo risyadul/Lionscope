@@ -63,6 +63,8 @@ Inspector, Network, Storage and Device. See [What the dashboard shows](docs/dash
 - [Operating the emulator or a physical device from the dashboard](docs/features/device.md)
 - [Changing the device's location](docs/features/location.md)
 - [Storage: reading and editing app data live](docs/features/storage.md)
+- [Reports: which screen was slow, why, and did a change fix it](docs/features/reports.md), from sessions
+  recorded automatically, with before/after Compare
 
 <!-- /docs:added -->
 

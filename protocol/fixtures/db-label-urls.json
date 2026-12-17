@@ -1,0 +1,378 @@
+[
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:prefix''suffix@example.test/a/123?name=SYNTHETIC#fragment'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:pw@example.test/a/O''Neil/123?token=SYNTHETIC&name=VISIBLE#fragment'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://example.test/O''Neil/123?name=SYNTHETIC#fragment'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://example.test/a/123?name=O''Neil&b=SYNTHETIC#fragment'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM \"https://demo:pw@example.test/a/\"\"q\"\"/123?x=SYNTHETIC#f\"",
+    "stored": "SELECT * FROM \"{url}"
+  },
+  {
+    "sql": "SELECT 1 -- https://example.test/a/123)",
+    "stored": "SELECT 1 -- {url}"
+  },
+  {
+    "sql": "SELECT 1 -- https://example.test/a/123,",
+    "stored": "SELECT 1 -- {url}"
+  },
+  {
+    "sql": "SELECT 1 -- https://example.test/a/123;",
+    "stored": "SELECT 1 -- {url}"
+  },
+  {
+    "sql": "SELECT 1 -- (https://example.test/a/123)",
+    "stored": "SELECT 1 -- ({url}"
+  },
+  {
+    "sql": "SELECT 1 /* see https://user:pw@example.com/a/123) */",
+    "stored": "SELECT 1 /* see {url} */"
+  },
+  {
+    "sql": "SELECT 1 /* see https://user:pw@example.com/a/123, */",
+    "stored": "SELECT 1 /* see {url} */"
+  },
+  {
+    "sql": "SELECT 1 /* see https://user:pw@example.com/a/123; */",
+    "stored": "SELECT 1 /* see {url} */"
+  },
+  {
+    "sql": "SELECT 1 /* see https://user:pw@example.com/a/123*/",
+    "stored": "SELECT 1 /* see {url}"
+  },
+  {
+    "sql": "SELECT 1 /*https://example.test/a/123?x=1#f*/ WHERE id=?1",
+    "stored": "SELECT 1 /*{url} WHERE id=?1"
+  },
+  {
+    "sql": "SELECT 1 /*https://example.test/a/123*/",
+    "stored": "SELECT 1 /*{url}"
+  },
+  {
+    "sql": "SELECT 1 -- (https://user:pw@example.com/a/123?x=1#f)",
+    "stored": "SELECT 1 -- ({url}"
+  },
+  {
+    "sql": "SELECT 1 -- https://user:pw@example.com/a/123?x=1#f,",
+    "stored": "SELECT 1 -- {url}"
+  },
+  {
+    "sql": "SELECT 1 -- https://user:pw@example.com/a/123?x=1#f;",
+    "stored": "SELECT 1 -- {url}"
+  },
+  {
+    "sql": "SELECT 1 -- https://example.test/a/123,ftp://user:pw@localhost/b/456?x=1#f",
+    "stored": "SELECT 1 -- {url}"
+  },
+  {
+    "sql": "SELECT 1 -- https://example.com/a/123,https://user:pw@localhost/b/456?x=1#f",
+    "stored": "SELECT 1 -- {url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:pw@example.test/a/123?x=SYNTHETIC",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT 1 /* https://demo:pw@example.test/a/123?x=SYNTHETIC",
+    "stored": "SELECT 1 /* {url}"
+  },
+  {
+    "sql": "SELECT * FROM items WHERE id=?1",
+    "stored": "SELECT * FROM items WHERE id=?1"
+  },
+  {
+    "sql": "UPDATE t SET a=?,b=? WHERE id=?",
+    "stored": "UPDATE t SET a=?,b=? WHERE id=?"
+  },
+  {
+    "sql": "SELECT price/100 FROM items",
+    "stored": "SELECT price/100 FROM items"
+  },
+  {
+    "sql": "SELECT * FROM items WHERE link='https://user:pw@example.com/a/123?x=1#f'",
+    "stored": "SELECT * FROM items WHERE link='{url}"
+  },
+  {
+    "sql": "SELECT * FROM items WHERE link = 'https://example.test/users/424242?name=q#frag'",
+    "stored": "SELECT * FROM items WHERE link = '{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE name='O''Neil' AND n=:name",
+    "stored": "SELECT * FROM t WHERE name='O''Neil' AND n=:name"
+  },
+  {
+    "sql": "SELECT * FROM items WHERE link = 'https://example.test/users/424242?name=SYNTHETIC_QUERY#SYNTHETIC_FRAGMENT'",
+    "stored": "SELECT * FROM items WHERE link = '{url}"
+  },
+  {
+    "sql": "SELECT * FROM items WHERE name=:name AND total=a/b",
+    "stored": "SELECT * FROM items WHERE name=:name AND total=a/b"
+  },
+  {
+    "sql": "SELECT [foo'bar], 'https://demo:prefix''suffix@example.test/a/424242?name=QUERYVAL#FRAGVAL' FROM t",
+    "stored": "SELECT [foo'bar], '{url} FROM t"
+  },
+  {
+    "sql": "SELECT `foo'bar`, 'https://demo:prefix''suffix@example.test/a/424242?name=QUERYVAL#FRAGVAL' FROM t",
+    "stored": "SELECT `foo'bar`, '{url} FROM t"
+  },
+  {
+    "sql": "SELECT [x--y], 'https://example.test/a/424242'||'next' FROM t",
+    "stored": "SELECT [x--y], '{url} FROM t"
+  },
+  {
+    "sql": "SELECT `https://demo:PASS@example.test/test/424242` FROM t",
+    "stored": "SELECT `{url} FROM t"
+  },
+  {
+    "sql": "SELECT 'https://example.test/a/424242?next=https://internal.test/PRIVATE_VALUE?x=1'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 1 -- another remark\n, 'https://demo:PASS@example.test/a/424242?name=QUERYVAL#FRAGVAL'||'abc',42",
+    "stored": "SELECT 1 -- another remark , '{url}"
+  },
+  {
+    "sql": "SELECT 1 -- test\n, 'https://demo:PASS@example.test/a/424242'||'next'",
+    "stored": "SELECT 1 -- test , '{url}"
+  },
+  {
+    "sql": "SELECT 'https://demo:PA\u200bSS@example.test/a/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT `hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL` FROM t",
+    "stored": "SELECT `{url} FROM t"
+  },
+  {
+    "sql": "SELECT $$hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL$$",
+    "stored": "SELECT $${url}"
+  },
+  {
+    "sql": "SELECT $$https://demo:PASS@example.test/test/424242$$",
+    "stored": "SELECT $${url}"
+  },
+  {
+    "sql": "SELECT 'https://example.test/O\\'Neil/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 'https://demo:PA\\'SS@example.test/a/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 'https://demo:PASS@[2001:db8::1]'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 'https://example.test/a/\uff14\uff12\uff14\uff12\uff14\uff12?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT [x--y], 'https://example.test/a/424242?name=QUERYVAL#FRAGVAL'||'next' FROM t",
+    "stored": "SELECT [x--y], '{url} FROM t"
+  },
+  {
+    "sql": "SELECT 'https://example.test/a/424242?next=https://example.test/private?x=1'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 'hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT \"hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL\"",
+    "stored": "SELECT \"{url}"
+  },
+  {
+    "sql": "SELECT 'hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT /* hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL",
+    "stored": "SELECT /* {url}"
+  },
+  {
+    "sql": "SELECT 'a hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL ''mixed'''",
+    "stored": "SELECT 'a {url} ''mixed'''"
+  },
+  {
+    "sql": "SELECT /* hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL*/ 1",
+    "stored": "SELECT /* {url} 1"
+  },
+  {
+    "sql": "SELECT [hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL] FROM t",
+    "stored": "SELECT [{url} FROM t"
+  },
+  {
+    "sql": "SELECT 'https://d%40mo:PA%27SS@example.test/a/%34%32%34%32%34%32?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 'https://demo:PASS@[2001:db8::1]:8443/a/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 'https://demo:PASS@[2001:db8::1]?q=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 'https://\u0394:\ud83d\udd12@\u2603.example/\u7528\u6237/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 1 -- test\n, 'https://demo:PASS@example.test/a/424242?name=QUERYVAL#FRAGVAL',2",
+    "stored": "SELECT 1 -- test , '{url}"
+  },
+  {
+    "sql": "SELECT 'https://demo:PASS@example.test/a/424242'/* comment */",
+    "stored": "SELECT '{url} comment */"
+  },
+  {
+    "sql": "SELECT 1 -- hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL",
+    "stored": "SELECT 1 -- {url}"
+  },
+  {
+    "sql": "SELECT 'https://example.test/a/424242?redirect=https://other.test/user/123?x=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 'https://example.test/a/424242?note=QUERYVAL://other.test/a/123#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 'https://demo:PASS@example.test/a%2F424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 1 -- docs: 'hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT 1 -- docs: '{url}"
+  },
+  {
+    "sql": "SELECT /* x /* hTtPs://demo:PASS@example.test:8443/\u00e9/424242?name=QUERYVAL#FRAGVAL */ 1",
+    "stored": "SELECT /* x /* {url} */ 1"
+  },
+  {
+    "sql": "SELECT 1 -- https://demo:PASS@example.test/a/424242",
+    "stored": "SELECT 1 -- {url}"
+  },
+  {
+    "sql": "SELECT 10/2, :name, ?1, a=? FROM [x] WHERE title='O''Neil'",
+    "stored": "SELECT 10/2, :name, ?1, a=? FROM [x] WHERE title='O''Neil'"
+  },
+  {
+    "sql": "SELECT 1 /* a,b */ -- id=?1",
+    "stored": "SELECT 1 /* a,b */ -- id=?1"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE password=?1",
+    "stored": "SELECT * FROM t WHERE password=\u2039redacted\u203a"
+  },
+  {
+    "sql": "SELECT 'https://demo:PASS@example.test/a/424242?name=QUERYVAL#FRAGVAL'||'text'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT 'https://a.test/x\ufeffy/424242?k=QUERYVAL' x",
+    "stored": "SELECT '{url} x"
+  },
+  {
+    "sql": "SELECT [x--y], 'abc' FROM t -- c",
+    "stored": "SELECT [x--y], 'abc' FROM t -- c"
+  },
+  {
+    "sql": "SELECT 'https://example.test/search?q=New\u00a0York&customer=424242#FRAGVAL'",
+    "stored": "SELECT '{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u3000SS@example.test/a/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u0085SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u00a0SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u1680SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2000SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2001SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2002SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2003SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2004SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2005SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2006SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2007SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2008SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2009SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u200aSS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2028SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u2029SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u202fSS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u205fSS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  },
+  {
+    "sql": "SELECT * FROM t WHERE url='https://demo:PA\u3000SS@example.test/424242?name=QUERYVAL#FRAGVAL'",
+    "stored": "SELECT * FROM t WHERE url='{url}"
+  }
+]

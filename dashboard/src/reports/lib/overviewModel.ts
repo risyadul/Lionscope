@@ -288,11 +288,18 @@ export function buildOverviewStatTiles(
     comparison?.comparability.comparable && startup.launchType !== null
       ? comparison.startupDeltas[startup.launchType]
       : null;
+  // Before/after bars only when both medians come from the same source (never ADB next to SDK timings).
+  const sameStartupSource =
+    comparison !== null &&
+    startup.launchType !== null &&
+    comparison.before.startups.byType[startup.launchType].metricSource ===
+      comparison.after.startups.byType[startup.launchType].metricSource;
 
   if (
     comparableStartupDelta &&
     comparableStartupDelta.before !== null &&
     comparableStartupDelta.after !== null &&
+    sameStartupSource &&
     startup.launchType !== null &&
     comparison
   ) {
@@ -313,7 +320,12 @@ export function buildOverviewStatTiles(
   } else if (startup.launchType !== null) {
     startupSpark = capSparklineBars(
       analysis.startups.runs
-        .filter((run) => run.launchType === startup.launchType && run.ttidMs !== null)
+        .filter(
+          (run) =>
+            run.launchType === startup.launchType &&
+            run.source === primaryStartup?.metricSource &&
+            run.ttidMs !== null,
+        )
         .map((run) => ({
           value: run.ttidMs!,
           tone: statusToSparkTone(run.status),

@@ -8,6 +8,7 @@ import {
   BREAKDOWN_CONFIDENCES,
   createTruncationMarker,
   DB_LABEL_HIDDEN,
+  DB_LABEL_URL_PLACEHOLDER,
   DETAIL_VISIT_SLOTS,
   detailRecordFitsBudget,
   formatScreenKey,
@@ -58,6 +59,10 @@ import {
   redactDbLabel,
   redactSpanName,
   redactUrlToTemplate,
+  replaceDbLabelUrls,
+  compactLatestDetails,
+  createDetailSlotAlias,
+  isDetailSlotAlias,
   resolveLatestDetails,
   safeTruncate,
   sanitizeSingleLine,
@@ -81,6 +86,14 @@ import {
   type TruncationReason,
 } from '@lionscope/protocol/reports';
 import { DEFAULT_SDK_OPTIONS } from '../src/wire.ts';
+
+/** Every database-label URL probe from the Reports R9 reviews, with its stored form (Storage read on). */
+const DB_LABEL_URL_CASES = JSON.parse(
+  readFileSync(new URL('../fixtures/db-label-urls.json', import.meta.url), 'utf8'),
+) as Array<{ sql: string; stored: string }>;
+/** Parts of the probe URLs (userinfo, hosts, path ids, query values, fragments) that must never be stored. */
+const DB_LABEL_URL_LEAKS =
+  /demo|pw@|user:|PASS|PA\u200bSS|prefix|suffix|example\.(?:test|com)|internal\.test|other\.test|localhost|2001:db8|a\.test|☃|424242|123|456|４２|%34|SYNTHETIC|QUERYVAL|FRAGVAL|PRIVATE_VALUE|VISIBLE|fragment|#f|\?x=|\?name=|\?next=|York|customer/;
 
 function makeHeader(overrides: Partial<RecordedSessionHeader> = {}): RecordedSessionHeader {
   return {
@@ -555,6 +568,47 @@ describe('bounds enforcement and truncation markers', () => {
     expect(parseRecordedSessionJsonl(serializeRecordedSessionJsonl(overLimit)).ok).toBe(false);
   });
 
+  it('resolves a slot alias to the latest payload of its visit and writes each payload once on export', () => {
+    const screenKey = 'activity:com.example.shop.CatalogActivity:Catalog';
+    const first = makeDetail(1, 'slowest', screenKey);
+    const alias = createDetailSlotAlias(first, 'median');
+    const updated = makeDetail(1, 'slowest', screenKey, {
+      methodStats: { truncated: false, rows: [{ libIdx: 0, count: 2, totalMs: 4, maxMs: 3 }] },
+    });
+    const takesSlowest = makeDetail(3, 'slowest', screenKey);
+    expect(isDetailSlotAlias(alias)).toBe(true);
+    expect(isDetailSlotAlias(first)).toBe(false);
+
+    // Visit 1 filled both slots, got an update, then lost `slowest`: its alias still resolves to the update.
+    const appended = [first, alias, updated, takesSlowest];
+    const resolved = resolveLatestDetails(appended);
+    expect(resolved).toEqual([takesSlowest, { ...updated, slot: 'median' }]);
+    // An alias with no payload line for its visit stays as it is.
+    expect(resolveLatestDetails([alias])).toEqual([alias]);
+
+    const session = makeMinimalSession({
+      visits: [makeVisit(1, screenKey), makeVisit(3, screenKey)],
+      details: appended,
+    });
+    const parsed = parseRecordedSessionJsonl(
+      [JSON.stringify(session.header), ...session.visits.map((v) => JSON.stringify(v))]
+        .concat(appended.map((d) => JSON.stringify(d)))
+        .join('\n') + '\n',
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.details).toEqual(resolved);
+    const reparsed = parseRecordedSessionJsonl(serializeRecordedSessionJsonl(parsed.value));
+    expect(reparsed.ok && reparsed.value.details).toEqual(resolved);
+
+    // A median repeating its visit's slowest payload is written as an alias; a different payload is kept.
+    const both = [first, { ...first, slot: 'median' as const }];
+    expect(compactLatestDetails(both)).toEqual([first, createDetailSlotAlias(first, 'median')]);
+    expect(resolveLatestDetails(compactLatestDetails(both))).toEqual(resolveLatestDetails(both));
+    const differing = [first, { ...updated, slot: 'median' as const }];
+    expect(compactLatestDetails(differing)).toEqual(differing);
+  });
+
   it('supports append-only detail replacement (last wins per screen+slot), resolves live details on parse/export, and rejects unknown slots', () => {
     const screenKey = 'activity:com.example.shop.CatalogActivity:Catalog';
     const otherScreenKey = 'activity:com.example.shop.CartActivity:Cart';
@@ -939,6 +993,27 @@ describe('privacy redaction helpers', () => {
     expect(redactSpanName('db', 'CatalogDao.loadItems', { storageReadAllowed: true })).toEqual({
       name: 'CatalogDao.loadItems',
     });
+    // Storage read only decides SQL masking: a URL in an allowed database label is still replaced, whole.
+    expect(
+      redactDbLabel("SELECT * FROM items WHERE link = 'https://example.test/users/424242?name=q#frag'", true),
+    ).toEqual({ label: "SELECT * FROM items WHERE link = '{url}", hidden: false });
+
+    // SQL without `://` is never changed: placeholders, assignments and division stay as written.
+    for (const sql of [
+      'SELECT * FROM items WHERE id=?1',
+      'UPDATE t SET a=?,b=? WHERE id=?',
+      'SELECT price/100 FROM items',
+      'SELECT * FROM items WHERE name=:name AND total=a/b',
+    ]) {
+      expect(redactDbLabel(sql, true)).toEqual({ label: sql, hidden: false });
+    }
+    expect(
+      redactDbLabel("SELECT * FROM items WHERE link='https://user:pw@example.com/a/123?x=1#f'", true),
+    ).toEqual({ label: "SELECT * FROM items WHERE link='{url}", hidden: false });
+    // Credential masking still applies to the rest of the SQL.
+    expect(redactDbLabel('SELECT * FROM t WHERE api_key=abc123', true).label).toBe(
+      'SELECT * FROM t WHERE api_key=‹redacted›',
+    );
 
     expect(
       redactSpanName('image', 'load https://cdn.example.com/u/123456/avatar.jpg?sig=secret', {
@@ -993,6 +1068,56 @@ describe('privacy redaction helpers', () => {
     expect(redactSpanName('custom', 'loaded 3/10 items', { storageReadAllowed: true }).name).toBe(
       'loaded 3/10 items',
     );
+  });
+
+  it.each(DB_LABEL_URL_CASES)(
+    'replaces URLs in database labels whole with {url}: $sql',
+    ({ sql, stored }) => {
+      expect(redactDbLabel(sql, true)).toEqual({ label: stored, hidden: false });
+      if (sql.includes('://')) {
+        // No userinfo, host, path id, query value or fragment survives, whatever quoting or comments surround it.
+        expect(stored).toContain(DB_LABEL_URL_PLACEHOLDER);
+        expect(stored).not.toContain('://');
+        expect(stored).not.toMatch(DB_LABEL_URL_LEAKS);
+      } else {
+        expect(stored).not.toContain(DB_LABEL_URL_PLACEHOLDER);
+      }
+    },
+  );
+
+  it('keeps the text before a URL and splits URLs only at real whitespace', () => {
+    expect(replaceDbLabelUrls("SELECT [foo'bar],'https://a.test/1 x")).toBe("SELECT [foo'bar],'{url} x");
+    // The URL starts at the first letter of the scheme run; a run without a letter leaves only `://` as the start.
+    expect(replaceDbLabelUrls('x 1a2b+c://h/1 y')).toBe('x 1{url} y');
+    expect(replaceDbLabelUrls('x 12-.://h/1 y')).toBe('x 12-.{url} y');
+    expect(replaceDbLabelUrls('x ://h/1 y')).toBe('x {url} y');
+    // Only ASCII whitespace ends a URL. A raw ASCII space (never valid inside a URL) ends it even mid-URL, so the text
+    // after it is kept; a non-ASCII space does not end it, so its suffix is replaced too.
+    expect(replaceDbLabelUrls("x 'https://demo:PA SS@h/1' y")).toBe("x '{url} SS@h/1' y");
+    expect(replaceDbLabelUrls("x 'https://demo:PA\u3000SS@h/1' y")).toBe("x '{url} y");
+    // A line break or tab ends a URL; zero-width and other format characters do not.
+    expect(replaceDbLabelUrls('a https://h/1\nb https://h/2\tc')).toBe('a {url}\nb {url}\tc');
+    for (const invisible of ['\u200b', '\u200c', '\u200d', '\u2060', '\ufeff']) {
+      expect(replaceDbLabelUrls(`a https://u:p${invisible}w@h/1?q=V z`)).toBe('a {url} z');
+    }
+    expect(replaceDbLabelUrls('SELECT 1')).toBe('SELECT 1');
+  });
+
+  it.each([
+    ['one long word', 'a'.repeat(64 * 1024)],
+    ['a long scheme run before every marker', ('a'.repeat(61) + '://').repeat(1024)],
+    ['scheme characters without letters', ('-'.repeat(1021) + '://').repeat(64)],
+    ['markers only', '://'.repeat(21_845)],
+    ['short URLs between spaces', 'a://b '.repeat(13_107)],
+    ['spaces only', ' '.repeat(64 * 1024)],
+    ['non-ASCII spaces after one marker', `a://${'\u3000'.repeat(64 * 1024 - 4)}`],
+    ['letter-less scheme runs before every marker', ('1'.repeat(61) + '://').repeat(1024)],
+  ])('replaces URLs in a 64 KiB label in linear steps (%s)', (_name, text) => {
+    const stats = { steps: 0 };
+    const out = replaceDbLabelUrls(text, stats);
+    expect(stats.steps).toBeLessThanOrEqual(3 * text.length);
+    expect(out.length).toBeLessThanOrEqual(2 * text.length);
+    expect(out).not.toContain('://');
   });
 
   it('masks SQL-like non-db span names when storageReadAllowed is false so every redacted label passes validator', () => {

@@ -119,6 +119,14 @@
   color: var(--r-muted);
 }
 
+/* "Not available yet" is wider than the value column: let it use the empty track's space and wrap if needed. */
+.r-gauge-row--unmeasured .r-gauge-val {
+  grid-column: 2 / -1;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 @container (max-width: 439px) {
   .r-gauge-row {
     grid-template-columns: minmax(0, 1fr) auto;

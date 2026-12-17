@@ -753,12 +753,12 @@ describe('SessionRecorder', () => {
     });
     const id1 = rCounts.startRecording(source, makeBaseMeta());
 
-    // 2 startups -> 1 kept + max_startups marker.
+    // 2 separate launches (1 s apart) -> 1 kept + max_startups marker.
     for (let i = 1; i <= 2; i += 1) {
       store.startups.addSdkStartup({
         pid: 100,
         runId: i,
-        ts: clock + i,
+        ts: clock + i * 1_000,
         launchType: 'warm',
         classificationSource: 'sdk_lifecycle',
         activity: `${PKG}.MainActivity`,

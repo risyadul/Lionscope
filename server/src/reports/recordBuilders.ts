@@ -16,7 +16,6 @@ import {
   isThirdPartyLibrary,
   nsToMs,
   parseMonoNs,
-  redactFreeText,
 } from '@lionscope/protocol/insights';
 import {
   MAX_SESSION_LABEL_CHARS,
@@ -90,9 +89,18 @@ export function redactScreenRef(
   return { screenKey, label };
 }
 
+/**
+ * A library label as recorded: URL-like tokens templated (host + id-templated path, no query, fragment or userinfo)
+ * and credentials masked like any other label, then SQL-shaped text replaced while Storage read is off.
+ */
 export function redactLibraryLabel(lib: string | undefined, storageReadAllowed: boolean): string {
   if (lib === undefined || lib === '') return APP_LIBRARY_LABEL;
-  const cleaned = sanitizeSingleLine(redactFreeText(lib), MAX_SESSION_LABEL_CHARS, APP_LIBRARY_LABEL);
+  // Storage read is applied below, so the label's own SQL check does not turn it into a database placeholder.
+  const urlRedacted = redactSpanName('custom', lib, {
+    storageReadAllowed: true,
+    maxChars: Number.MAX_SAFE_INTEGER,
+  }).name;
+  const cleaned = sanitizeSingleLine(urlRedacted, MAX_SESSION_LABEL_CHARS, APP_LIBRARY_LABEL);
   if (!storageReadAllowed && looksLikeRawSql(cleaned)) return LIBRARY_OVERFLOW_PLACEHOLDER;
   return cleaned;
 }
@@ -277,11 +285,14 @@ export function computeVisitTimeToReady(
   frames: readonly FrameSample[],
   startups: readonly AppStartupRun[],
 ): { ms: number | null; confidence?: BreakdownConfidence } {
+  // Screens exist only with the SDK linked, so their startup-derived readiness uses SDK startups alone (one source,
+  // ADR 0006): an adb `Displayed` or `Fully drawn` line never sets a screen's time to ready.
+  const sdkStartups = startups.filter((run) => run.source === 'sdk');
   const visitEnd = visit.end ?? visit.start;
   const visitDurationMs = Math.max(0, visitEnd - visit.start);
 
   let bestFullyDrawnMs: number | null = null;
-  for (const run of startups) {
+  for (const run of sdkStartups) {
     if (run.fullyDrawnTs === null || !matchesStartupScreen(visit.screen, run.activity)) continue;
     if (run.fullyDrawnTs < visit.start || run.fullyDrawnTs > visitEnd) continue;
     const ms = Math.max(0, run.fullyDrawnTs - visit.start);
@@ -325,7 +336,7 @@ export function computeVisitTimeToReady(
 
   if (readyCursorMs === null) {
     let bestTtid: number | null = null;
-    for (const run of startups) {
+    for (const run of sdkStartups) {
       if (run.displayedTs === null || !matchesStartupScreen(visit.screen, run.activity)) continue;
       if (run.displayedTs < visit.start || run.displayedTs > visitEnd) continue;
       const ms = Math.max(0, run.displayedTs - visit.start);

@@ -96,6 +96,17 @@ class FakeTarget implements SdkLinkTarget {
   }
 }
 
+/**
+ * Counts the lines a line budget refused (shed or closing the link). Hello limiters never refuse in the tests
+ * that use it, so once accepted + refused lines add up to what was sent, the gateway has read every line and the
+ * test clock can move without refilling the budget for lines still in flight.
+ */
+function countRefusedLines(): () => number {
+  const take = vi.spyOn(TokenBucket.prototype, 'take');
+  return () =>
+    take.mock.results.filter((result) => result.type === 'return' && result.value === false).length;
+}
+
 async function waitUntil(condition: () => boolean, timeoutMs = 3000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!condition()) {
@@ -607,8 +618,9 @@ describe('device gateway', () => {
       milestones: [],
     };
     // Hello took 1 token; 4 startup lines fit and the remaining 6 are shed without closing the link.
+    const refused = countRefusedLines();
     for (let i = 0; i < 10; i += 1) client.send({ ...startup, runId: i + 1 });
-    await waitUntil(() => target.messages.length === 4);
+    await waitUntil(() => target.messages.length === 4 && refused() === 6);
     expect(client.isClosed).toBe(false);
 
     // Refill token bucket and confirm a subsequent heartbeat is still processed on the same link.
@@ -647,11 +659,12 @@ describe('device gateway', () => {
       rows: [{ lib: 'com.example.shop', count: 1, totalNs: '2500000', maxNs: '2500000' }],
     };
     // Hello took 1 token; 4 v16 lines fit and the remaining 6 are shed without closing the link.
+    const refused = countRefusedLines();
     for (let i = 0; i < 5; i += 1) {
       client.send({ ...spans, seq: i });
       client.send({ ...stats, visit: i + 1 });
     }
-    await waitUntil(() => target.messages.length === 4);
+    await waitUntil(() => target.messages.length === 4 && refused() === 6);
     expect(client.isClosed).toBe(false);
 
     // Refill token bucket and confirm a subsequent heartbeat is still processed on the same link.
@@ -694,11 +707,13 @@ describe('device gateway', () => {
     };
 
     // Burst 240 sheddable v16 lines on the default 200-line burst (hello used 1 token -> 199 pass, 41 shed).
+    // Wait until all 240 were read: a shed line still in flight when the clock moves would take a refilled token.
+    const refused = countRefusedLines();
     for (let i = 0; i < 120; i += 1) {
       client.send({ ...spans, seq: i });
       client.send({ ...stats, visit: i + 1 });
     }
-    await waitUntil(() => target.messages.length === 199);
+    await waitUntil(() => target.messages.length === 199 && refused() === 41);
     expect(client.isClosed).toBe(false);
 
     // Advance 1 second: 100 tokens refill at 100 lines/s; send 99 spans + 1 heartbeat -> all 100 pass.
