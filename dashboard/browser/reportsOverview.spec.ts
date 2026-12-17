@@ -683,28 +683,51 @@ async function assertNoHorizontalOverflow(page: Page) {
 }
 
 async function assertRankingScaleLabelsDoNotOverlap(page: Page): Promise<string[]> {
-  const { viewportWidth, labels } = await page
-    .locator('section[aria-labelledby="ranking-heading"] svg[height="16"] text')
-    .evaluateAll((nodes) => ({
-      viewportWidth: window.innerWidth,
-      labels: nodes.map((node) => {
-        const rect = node.getBoundingClientRect();
-        return {
-          text: (node.textContent ?? '').replace(/\u00a0/g, ' ').trim(),
-          left: rect.left,
-          right: rect.right,
-          anchor: node.getAttribute('text-anchor'),
-        };
-      }),
-    }));
+  const { viewportWidth, labels, lines } = await page
+    .locator('section[aria-labelledby="ranking-heading"]')
+    .evaluate((section) => {
+      const labelNodes = Array.from(section.querySelectorAll('svg[height="16"] text'));
+      const lineNodes = Array.from(
+        section.querySelectorAll('ul li:first-child svg[height="20"] > line[y1="-12"]'),
+      );
+      return {
+        viewportWidth: window.innerWidth,
+        labels: labelNodes.map((node) => {
+          const rect = node.getBoundingClientRect();
+          const style = window.getComputedStyle(node);
+          return {
+            text: (node.textContent ?? '').replace(/\u00a0/g, ' ').trim(),
+            left: rect.left,
+            right: rect.right,
+            width: rect.width,
+            height: rect.height,
+            anchor: node.getAttribute('text-anchor'),
+            visible:
+              rect.width > 0 &&
+              rect.height > 0 &&
+              style.display !== 'none' &&
+              style.visibility !== 'hidden' &&
+              Number.parseFloat(style.opacity) > 0,
+          };
+        }),
+        lines: lineNodes.map((node) => {
+          const rect = node.getBoundingClientRect();
+          return { left: rect.left, right: rect.right };
+        }),
+      };
+    });
   expect(labels.length).toBeGreaterThanOrEqual(1);
   for (const label of labels) {
+    expect(label.visible).toBe(true);
     expect(label.left).toBeGreaterThanOrEqual(0);
     expect(label.right).toBeLessThanOrEqual(viewportWidth);
   }
   if (labels.length === 2) {
     expect(labels[0]!.anchor).toBe('end');
     expect(labels[1]!.anchor).toBe('start');
+    expect(lines).toHaveLength(2);
+    expect(labels[0]!.right).toBeLessThanOrEqual(lines[0]!.left + 0.5);
+    expect(labels[1]!.left).toBeGreaterThanOrEqual(lines[1]!.right - 0.5);
   }
   for (let i = 0; i < labels.length - 1; i += 1) {
     expect(labels[i + 1]!.left).toBeGreaterThanOrEqual(labels[i]!.right + 2);
@@ -1385,37 +1408,58 @@ test('Overview ranking shows both 1.0 s and 1.5 s labels for 3 s and 5 s slowest
       );
       await assertNoHorizontalOverflow(page);
       await expect.poll(() => assertRankingScaleLabelsDoNotOverlap(page)).toEqual(['1.0 s', '1.5 s']);
+      if (shotsDir) {
+        mkdirSync(shotsDir, { recursive: true });
+        await page.locator('section[aria-labelledby="ranking-heading"]').screenshot({
+          path: path.join(
+            shotsDir,
+            `ranking-${sessionId === 'ses_rank_slow3' ? 'slow3' : 'slow5'}-${width}.png`,
+          ),
+        });
+      }
     }
   }
 
-  // Verify the See steps popover caption binds "5.40" and "s" onto one line at 320 px as well as desktop.
-  await page.setViewportSize({ width: 320, height: 844 });
-  await page.getByRole('button', { name: 'See steps' }).click();
-  const popover = page.locator('[data-slot="popover-content"]');
-  await expect(popover).toBeVisible();
-  const caption = popover.getByText(/closest to median 5\.40\u00a0s/);
-  await expect(caption).toBeVisible();
+  // Verify the See steps popover caption binds "5.40" and "s" onto one line on desktop (1440 px) and 320 px.
+  for (const width of [1440, 320] as const) {
+    await page.setViewportSize({ width, height: width < 640 ? 844 : 900 });
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
+    await page.getByRole('button', { name: 'See steps' }).click();
+    const popover = page.locator('[data-slot="popover-content"]');
+    await expect(popover).toBeVisible();
+    const caption = popover.getByText(/closest to median 5\.40\u00a0s/);
+    await expect(caption).toBeVisible();
 
-  const unitRects = await caption.evaluate((el) => {
-    const textNode = Array.from(el.childNodes).find((node) => node.nodeType === Node.TEXT_NODE);
-    if (!textNode || !textNode.textContent) throw new Error('Expected text node in popover caption');
-    const str = textNode.textContent;
-    const numStart = str.indexOf('5.40');
-    const unitStart = str.indexOf('\u00a0s', numStart);
-    if (numStart < 0 || unitStart < 0) throw new Error(`Unexpected caption text: ${str}`);
+    const unitRects = await caption.evaluate((el) => {
+      const textNode = Array.from(el.childNodes).find((node) => node.nodeType === Node.TEXT_NODE);
+      if (!textNode || !textNode.textContent) throw new Error('Expected text node in popover caption');
+      const str = textNode.textContent;
+      const numStart = str.indexOf('5.40');
+      const unitStart = str.indexOf('\u00a0s', numStart);
+      if (numStart < 0 || unitStart < 0) throw new Error(`Unexpected caption text: ${str}`);
 
-    const numRange = document.createRange();
-    numRange.setStart(textNode, numStart);
-    numRange.setEnd(textNode, numStart + 4);
+      const numRange = document.createRange();
+      numRange.setStart(textNode, numStart);
+      numRange.setEnd(textNode, numStart + 4);
 
-    const unitRange = document.createRange();
-    unitRange.setStart(textNode, unitStart + 1);
-    unitRange.setEnd(textNode, unitStart + 2);
+      const unitRange = document.createRange();
+      unitRange.setStart(textNode, unitStart + 1);
+      unitRange.setEnd(textNode, unitStart + 2);
 
-    return {
-      numTop: numRange.getBoundingClientRect().top,
-      unitTop: unitRange.getBoundingClientRect().top,
-    };
-  });
-  expect(Math.abs(unitRects.numTop - unitRects.unitTop)).toBeLessThanOrEqual(1);
+      return {
+        numTop: numRange.getBoundingClientRect().top,
+        unitTop: unitRange.getBoundingClientRect().top,
+      };
+    });
+    expect(Math.abs(unitRects.numTop - unitRects.unitTop)).toBeLessThanOrEqual(1);
+    if (shotsDir) {
+      mkdirSync(shotsDir, { recursive: true });
+      await popover.screenshot({ path: path.join(shotsDir, `popover-slow5-${width}.png`) });
+    }
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
+  }
 });
