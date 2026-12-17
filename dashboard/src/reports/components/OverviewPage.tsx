@@ -15,7 +15,6 @@ import { Button } from '../primitives/index.ts';
 
 export interface OverviewPageProps {
   route: ReportsRouteState;
-  timeRange?: 'whole' | 'first_5m' | 'last_5m';
   resolvedTheme: ResolvedReportsTheme;
   sessionsState: {
     status: 'loading' | 'ready' | 'error';

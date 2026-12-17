@@ -43,7 +43,7 @@ test('loads built /reports shell under production CSP with open Select, Popover,
   const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
 
   expect(cspServer!.distDir).not.toBe(STALE_DASHBOARD_DIST);
-  // Proves `@import 'tailwindcss' source(none)` + `@source '../'` excludes `w-[1337px]` canary in reportsTokens.test.ts.
+  // Proves `@import 'tailwindcss' source(none)` + `@source '../'` excludes `w-[1337px]` canary in reportsPalette.test.ts.
   expect(readBuiltCssAssets(cspServer!.distDir)).not.toContain('1337px');
 
   const mainRes = await page.goto(`${cspServer!.baseUrl}/reports?menu=overview`);

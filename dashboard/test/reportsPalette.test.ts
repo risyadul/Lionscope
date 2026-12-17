@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { contrastRatio } from '../src/reports/styles/tokenDefinitions.ts';
 import {
   REPORTS_PALETTE_CONTRAST_RULES,
   REPORTS_PALETTE_DARK,
   REPORTS_PALETTE_DISTINCT_PAIRS,
   REPORTS_PALETTE_LIGHT,
+  contrastRatio,
   oklabDistance,
   type PaletteTokenName,
 } from '../src/reports/styles/paletteTokens.ts';
@@ -111,5 +111,16 @@ describe('Reports redesigned palette tokens, WCAG AA contrast, and CVD separatio
     }
 
     expect(failures).toEqual([]);
+  });
+
+  it('keeps test-only Tailwind utilities out of production reports source CSS scanning', () => {
+    // Canary utility (`w-[1337px]`): `tailwind.css` uses `@import 'tailwindcss' source(none)` + `@source '../'`,
+    // so test files like this one must never inject utilities into built production CSS (verified in reportsCsp.spec.ts).
+    const testOnlyUtilityCanary = 'w-[1337px]';
+    const cssPath = path.resolve(path.dirname(resolvePaletteCssPath()), 'tailwind.css');
+    const tailwindCss = readFileSync(cssPath, 'utf8');
+    expect(tailwindCss).toContain('source(none)');
+    expect(tailwindCss).not.toContain('overflow-x: clip');
+    expect(testOnlyUtilityCanary).toBe('w-[1337px]');
   });
 });

@@ -12,6 +12,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReportsSessionDetailResponse, ReportsSessionListItem } from '../src/reports/lib/api.ts';
 import * as api from '../src/reports/lib/api.ts';
+import { ReportsErrorBoundary } from '../src/reports/components/ReportsErrorBoundary.tsx';
 import {
   AlertDialog,
   AlertDialogClose,
@@ -538,5 +539,31 @@ describe('Reports redesigned shared console components and Base UI primitives', 
     expect(alertDialog.className).toContain('max-h-[calc(100dvh-2rem)]');
     expect(alertDialog.className).toContain('overflow-y-auto');
     expect(document.head.querySelectorAll('style').length).toBe(0);
+  });
+
+  it('ReportsErrorBoundary renders Console crash fallback and recovers on Try again', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let shouldThrow = true;
+    function Bomb() {
+      if (shouldThrow) throw new Error('Synthetic console boom');
+      return <p>Recovered reports view</p>;
+    }
+
+    render(
+      <ReportsErrorBoundary>
+        <Bomb />
+      </ReportsErrorBoundary>,
+    );
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('Something went wrong while rendering Reports');
+    expect(alert.textContent).toContain('Synthetic console boom');
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy();
+
+    shouldThrow = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.getByText('Recovered reports view')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    errorSpy.mockRestore();
   });
 });

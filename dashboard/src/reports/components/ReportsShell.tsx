@@ -18,8 +18,6 @@ import { OverviewPageSlot } from '../pages/overview/index.tsx';
 import { buildScreensHeader } from '../pages/screens/header.tsx';
 import { buildSessionsHeader } from '../pages/sessions/header.tsx';
 import { Button } from '../primitives/index.ts';
-import type { TimeRangePreset } from '../ui/index.ts';
-import './reportsShell.css';
 
 // Non-Overview views load on first navigation so the initial Reports entry keeps code-splitting.
 const ScreensPageSlot = lazy(() =>
@@ -65,7 +63,6 @@ export interface ReportsShellProps {
   onSelectMenu: (menu: ReportsMenu) => void;
   onSelectSession: (sessionId: string) => void;
   onClearSession?: () => void;
-  timeRange?: TimeRangePreset;
   themeMode: ReportsThemeMode;
   resolvedTheme: ResolvedReportsTheme;
   onCycleTheme: () => void;
@@ -95,7 +92,6 @@ export function ReportsShell({
   onSelectMenu,
   onSelectSession,
   onClearSession,
-  timeRange = 'whole',
   themeMode,
   resolvedTheme,
   onCycleTheme,
@@ -206,7 +202,6 @@ export function ReportsShell({
           <OverviewPageSlot
             missingSessionId={missingSessionId}
             route={route}
-            timeRange={timeRange}
             resolvedTheme={resolvedTheme}
             sessionsState={sessionsState}
             activeSession={activeSession}
