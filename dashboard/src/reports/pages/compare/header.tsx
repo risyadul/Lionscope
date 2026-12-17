@@ -98,6 +98,11 @@ export function buildCompareHeader(ctx: ReportsPageHeaderContext): ReportsPageHe
     const afterId = resolution.after.id;
     onSelectBefore = (id) => ctx.onChangeComparePair(id, afterId);
     onSelectAfter = (id) => ctx.onChangeComparePair(null, id);
+  } else if (resolution.status === 'pick_after') {
+    beforeItem = resolution.before;
+    const beforeId = resolution.before.id;
+    onSelectBefore = (id) => ctx.onChangeComparePair(id, null);
+    onSelectAfter = (id) => ctx.onChangeComparePair(beforeId, id);
   } else if (resolution.status === 'same') {
     beforeItem = resolution.session;
     afterItem = resolution.session;
@@ -109,11 +114,11 @@ export function buildCompareHeader(ctx: ReportsPageHeaderContext): ReportsPageHe
     beforeItem = byId(resolution.beforeId);
     afterItem = byId(resolution.afterId);
     onSelectBefore = (id) => {
-      const next = resolveMissingPairSelection('before', id, resolution, ctx.route.session, ctx.sessions);
+      const next = resolveMissingPairSelection('before', id, resolution, ctx.sessions);
       ctx.onChangeComparePair(next.beforeId, next.afterId);
     };
     onSelectAfter = (id) => {
-      const next = resolveMissingPairSelection('after', id, resolution, ctx.route.session, ctx.sessions);
+      const next = resolveMissingPairSelection('after', id, resolution, ctx.sessions);
       ctx.onChangeComparePair(next.beforeId, next.afterId);
     };
   }

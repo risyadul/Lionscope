@@ -50,6 +50,7 @@ export type ComparePairResolution =
       missingAfter: string | null;
     }
   | { status: 'pick_before'; after: ReportsSessionListItem }
+  | { status: 'pick_after'; before: ReportsSessionListItem }
   | { status: 'same'; beforeId: string; afterId: string; session: ReportsSessionListItem }
   | {
       status: 'ready';
@@ -66,10 +67,7 @@ function byId(sessions: readonly ReportsSessionListItem[], id: string | null): R
 
 /** Whether `item` is an imported copy, reading both list-item and header markers. */
 export function isImportedCopy(item: ReportsSessionListItem): boolean {
-  return (
-    isSessionImported(item) ||
-    (typeof item.header.importedAt === 'number' && Number.isFinite(item.header.importedAt))
-  );
+  return isSessionImported(item);
 }
 
 /**
@@ -80,8 +78,32 @@ export function defaultBeforeFor(
   after: ReportsSessionListItem,
   sessions: readonly ReportsSessionListItem[],
 ): ReportsSessionListItem | null {
-  const nonImported = sessions.filter((item) => item.id !== after.id && !isImportedCopy(item));
-  return findPreviousComparableSession(after, nonImported);
+  return findPreviousComparableSession(after, sessions);
+}
+
+/**
+ * The default "after" for a "before": the newest strictly newer comparable non-imported session,
+ * or `null` when none exists (never falling back to an older, imported, or unfair session).
+ */
+export function defaultAfterFor(
+  before: ReportsSessionListItem,
+  sessions: readonly ReportsSessionListItem[],
+): ReportsSessionListItem | null {
+  const newer = sessions
+    .filter(
+      (item) =>
+        item.id !== before.id &&
+        !isImportedCopy(item) &&
+        (item.startedAt > before.startedAt || (item.startedAt === before.startedAt && item.id > before.id)),
+    )
+    .sort((a, b) => b.startedAt - a.startedAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
+
+  for (const candidate of newer) {
+    if (checkSessionHeaderComparability(before.header, candidate.header).comparable) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 /**
@@ -120,6 +142,16 @@ export function resolveComparePair(
 
   if (sessions.length < 2) return { status: 'too_few', sessionCount: sessions.length };
 
+  if (explicitBefore !== null && explicitAfter === null) {
+    const sessionCandidate = byId(sessions, route.session);
+    if (sessionCandidate && sessionCandidate.id !== explicitBefore.id) {
+      return { status: 'ready', before: explicitBefore, after: sessionCandidate, defaulted: true };
+    }
+    const after = defaultAfterFor(explicitBefore, sessions);
+    if (!after) return { status: 'pick_after', before: explicitBefore };
+    return { status: 'ready', before: explicitBefore, after, defaulted: true };
+  }
+
   const after = explicitAfter ?? byId(sessions, route.session) ?? sessions[0]!;
   const before = explicitBefore ?? defaultBeforeFor(after, sessions);
   if (!before) return { status: 'pick_before', after };
@@ -137,7 +169,6 @@ export function resolveMissingPairSelection(
   side: 'before' | 'after',
   pickedId: string,
   resolution: Extract<ComparePairResolution, { status: 'missing' }>,
-  routeSessionId: string | null,
   sessions: readonly ReportsSessionListItem[],
 ): { beforeId: string | null; afterId: string | null } {
   if (side === 'after') {
@@ -146,26 +177,14 @@ export function resolveMissingPairSelection(
   if (resolution.afterId !== null) {
     return { beforeId: pickedId, afterId: resolution.afterId };
   }
-  const existingSession = byId(sessions, routeSessionId);
-  if (existingSession && existingSession.id !== pickedId) {
-    return { beforeId: pickedId, afterId: null };
-  }
   const picked = byId(sessions, pickedId);
-  const comparableAfter = picked
-    ? sessions.find(
-        (item) =>
-          item.id !== pickedId &&
-          !isImportedCopy(item) &&
-          checkSessionHeaderComparability(picked.header, item.header).comparable,
-      )
-    : undefined;
-  const fallbackAfter = comparableAfter ?? sessions.find((item) => item.id !== pickedId) ?? null;
+  const fallbackAfter = picked ? defaultAfterFor(picked, sessions) : null;
   return { beforeId: pickedId, afterId: fallbackAfter?.id ?? null };
 }
 
 /**
- * The session the header describes: on Compare it tracks the resolved "after" session so Export and
- * header state elsewhere always stay aligned with the compared pair.
+ * The session the header describes: on Compare it tracks the resolved "after" session (or the
+ * picked "before" session in `pick_after`) so Export and header state always stay aligned.
  */
 export function resolveHeaderSession(
   route: Pick<ReportsRouteState, 'menu' | 'before' | 'after' | 'session'>,
@@ -175,6 +194,7 @@ export function resolveHeaderSession(
   if (route.menu !== 'compare') return selected;
   const pair = resolveComparePair(route, sessions);
   if (pair.status === 'ready' || pair.status === 'pick_before') return pair.after;
+  if (pair.status === 'pick_after') return pair.before;
   if (pair.status === 'same') return pair.session;
   return selected;
 }
@@ -666,12 +686,7 @@ export function buildMissingRecovery(
   if (resolution.beforeId !== null && resolution.afterId === null) {
     const before = byId(sessions, resolution.beforeId);
     if (before) {
-      const latestAfter = sessions.find(
-        (item) =>
-          item.id !== before.id &&
-          !isImportedCopy(item) &&
-          checkSessionHeaderComparability(before.header, item.header).comparable,
-      );
+      const latestAfter = defaultAfterFor(before, sessions);
       if (latestAfter) {
         return {
           label: `Compare with ${formatSessionOptionLabel(latestAfter)}`,
@@ -682,14 +697,16 @@ export function buildMissingRecovery(
     }
   }
 
-  const preferredAfter = sessions.find((item) => !isImportedCopy(item)) ?? sessions[0]!;
-  const preferredBefore = defaultBeforeFor(preferredAfter, sessions);
-  if (preferredBefore) {
-    return {
-      label: 'Open latest comparable pair',
-      beforeId: preferredBefore.id,
-      afterId: preferredAfter.id,
-    };
+  for (const candidateAfter of sessions) {
+    if (isImportedCopy(candidateAfter)) continue;
+    const candidateBefore = defaultBeforeFor(candidateAfter, sessions);
+    if (candidateBefore) {
+      return {
+        label: 'Open latest comparable pair',
+        beforeId: candidateBefore.id,
+        afterId: candidateAfter.id,
+      };
+    }
   }
   return null;
 }

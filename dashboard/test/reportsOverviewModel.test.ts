@@ -210,8 +210,29 @@ describe('Reports overview data mapping and empty states', () => {
       }),
     );
 
+    const newerImportedCopy: ReportsSessionListItem = {
+      ...makeListItem(
+        makeHeader({
+          id: 'ses_imported_copy',
+          startedAt: 1_765_699_500_000,
+          importedAt: 1_765_700_100_000,
+        }),
+      ),
+      imported: true,
+      importedAt: 1_765_700_100_000,
+    };
+    const headerOnlyImportedCopy = makeListItem(
+      makeHeader({
+        id: 'ses_imported_header_only',
+        startedAt: 1_765_699_400_000,
+        importedAt: 1_765_700_100_000,
+      }),
+    );
+
     const found = findPreviousComparableSession(newerActive, [
       newerActive,
+      newerImportedCopy,
+      headerOnlyImportedCopy,
       nonComparableDevice,
       interruptedRun,
       olderComparable,
@@ -219,6 +240,7 @@ describe('Reports overview data mapping and empty states', () => {
     ]);
     expect(found?.id).toBe('ses_prev_ok');
 
+    expect(findPreviousComparableSession(newerActive, [newerActive, newerImportedCopy])).toBeNull();
     expect(findPreviousComparableSession(newerActive, [newerActive, nonComparableDevice])).toBeNull();
   });
 

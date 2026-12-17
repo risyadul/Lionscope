@@ -13,6 +13,7 @@ import type { NoticeContent } from '../console/index.ts';
 import { formatByteCount, type ReportsSessionListItem, type ReportsSessionListResponse } from './api.ts';
 import {
   SESSION_STATUS_LABELS,
+  findPreviousComparableSession,
   formatSessionDuration,
   formatSessionStartTime,
   isSessionImported,
@@ -261,23 +262,7 @@ export function defaultCompareTarget(
   selected: ReportsSessionListItem,
   sessions: readonly ReportsSessionListItem[],
 ): ReportsSessionListItem | null {
-  const candidates = sessions
-    .filter(
-      (item) =>
-        item.id !== selected.id &&
-        item.status === 'complete' &&
-        !hasImportedMarker(item) &&
-        (item.startedAt < selected.startedAt ||
-          (item.startedAt === selected.startedAt && item.id < selected.id)),
-    )
-    .sort((a, b) => b.startedAt - a.startedAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
-
-  for (const candidate of candidates) {
-    if (checkSessionHeaderComparability(candidate.header, selected.header).comparable) {
-      return candidate;
-    }
-  }
-  return null;
+  return findPreviousComparableSession(selected, sessions);
 }
 
 export type TitleValidation = { ok: true; title: string } | { ok: false; error: string };

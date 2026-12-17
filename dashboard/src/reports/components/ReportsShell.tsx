@@ -80,7 +80,7 @@ export interface ReportsShellProps {
   onRetryLoad: () => void;
   onRetryDetail: () => void;
   onRefreshOverview: () => void;
-  onOpenScreen: (screenKey: string | null) => void;
+  onOpenScreen: (screenKey: string | null, sessionId?: string) => void;
   onSelectScreen: (screenKey: string) => void;
   onOpenCompare: (beforeId: string, afterId: string) => void;
   onSessionsChanged: () => void;
@@ -259,6 +259,7 @@ export function ReportsShell({
               sessionsState={sessionsState}
               onChangePair={onChangeComparePair}
               onOpenSessions={() => onSelectMenu('sessions')}
+              onOpenScreen={(screenKey, sessionId) => onOpenScreen(screenKey, sessionId)}
             />
           </Suspense>
         )}

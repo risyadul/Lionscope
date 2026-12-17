@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
+import { ComparePage } from '../src/reports/components/ComparePage.tsx';
 import { fakeCompareApi as fakeApi, compareMutations as mutations } from './reportsCompareFakeApi.ts';
 import {
   AFTER_ID,
@@ -329,15 +330,75 @@ describe('Reports Compare view', () => {
       beforePickParams.get('after'),
       beforePickParams.get('session'),
     ]).toEqual([CUT_ID, AFTER_ID, AFTER_ID]);
+
+    cleanup();
+    vi.unstubAllGlobals();
+
+    // Picking the newest comparable session as Before on a deleted-After link enters pick_after instead of older/unfair After.
+    fakeApi();
+    openCompare(`&before=${BEFORE_ID}&after=ses_deleted_99&session=ses_deleted_99`);
+    await screen.findByRole('heading', { level: 1, name: 'Compared session not found' });
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Before session' }));
+    const newestOpt = await screen.findByRole('option', { name: /Lantern route check again/ });
+    fireEvent.pointerDown(newestOpt);
+    fireEvent.click(newestOpt);
+
+    await screen.findByRole('heading', { level: 1, name: 'Pick a session to compare with' });
+    expect(screen.getByText(/No newer session was recorded the same way as this one/)).toBeTruthy();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Compared session not found' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Session not found' })).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Before session' }).textContent).toContain(
+      'Lantern route check again',
+    );
+    expect(screen.getByRole('combobox', { name: 'After session' }).textContent).toContain('Pick a session');
+    expect(
+      (screen.getByRole('button', { name: 'Swap before and after' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    const pickAfterParams = new URLSearchParams(window.location.search);
+    expect([
+      pickAfterParams.get('before'),
+      pickAfterParams.get('after'),
+      pickAfterParams.get('session'),
+    ]).toEqual([AFTER_ID, null, AFTER_ID]);
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'After session' }));
+    const beforeAsAfterOpt = await screen.findByRole('option', { name: /Lantern route check · 2\.3\.0/ });
+    fireEvent.pointerDown(beforeAsAfterOpt);
+    fireEvent.click(beforeAsAfterOpt);
+    await screen.findByRole('region', { name: 'Per-screen comparison' });
+
+    cleanup();
+    vi.unstubAllGlobals();
+
+    // Never auto-pick an imported newer copy as fallback After either.
+    const beforeOnly = buildBeforeSession();
+    const newerImported = buildImportedBeforeSession(beforeOnly.header.startedAt + 120_000, {
+      startedAt: beforeOnly.header.startedAt + 60_000,
+      endedAt: beforeOnly.header.startedAt + 660_000,
+    });
+    fakeApi({ recordings: [newerImported, beforeOnly] });
+    openCompare(`&before=${BEFORE_ID}&after=ses_deleted_99&session=ses_deleted_99`);
+    await screen.findByRole('heading', { level: 1, name: 'Compared session not found' });
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Before session' }));
+    const pickRealBefore = await screen.findByRole('option', { name: /Lantern route check · 2\.3\.0/ });
+    fireEvent.pointerDown(pickRealBefore);
+    fireEvent.click(pickRealBefore);
+    await screen.findByRole('heading', { level: 1, name: 'Pick a session to compare with' });
+    expect(screen.getByRole('combobox', { name: 'After session' }).textContent).toContain('Pick a session');
   });
 
-  it('opens the target screen in Screens when clicking a screen row or Open screen and returns cleanly on Back', async () => {
+  it('opens the target screen in Screens via ReportsShell without synthetic popstate and retains ComparePage fallback', async () => {
+    const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
     fakeApi();
     openCompare(`&before=${BEFORE_ID}&after=${AFTER_ID}`);
     const table = await screen.findByRole('region', { name: 'Per-screen comparison' });
+    dispatchSpy.mockClear();
     fireEvent.click(within(table).getByRole('button', { name: 'Help' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Screens' })).toBeTruthy();
     expect(await screen.findByRole('heading', { level: 2, name: 'Help' })).toBeTruthy();
+    expect(dispatchSpy.mock.calls.some(([ev]) => ev instanceof PopStateEvent)).toBe(false);
     expect(screen.queryByRole('region', { name: 'Per-screen comparison' })).toBeNull();
     const helpParams = new URLSearchParams(window.location.search);
     expect([helpParams.get('menu'), helpParams.get('screen'), helpParams.get('session')]).toEqual([
@@ -383,6 +444,47 @@ describe('Reports Compare view', () => {
         AFTER_ID,
       ]);
     });
+
+    // Standalone ComparePage without onOpenScreen uses the history + popstate fallback.
+    cleanup();
+    vi.unstubAllGlobals();
+    const standalone = fakeApi();
+    window.history.replaceState(null, '', `/reports?menu=compare&before=${BEFORE_ID}&after=${AFTER_ID}`);
+    const popSpy = vi.fn();
+    window.addEventListener('popstate', popSpy);
+    try {
+      render(
+        <ComparePage
+          route={{ before: BEFORE_ID, after: AFTER_ID, session: AFTER_ID }}
+          sessionsState={{
+            status: 'ready',
+            data: {
+              sessions: [...standalone.items.values()],
+              totalBytes: 512_000,
+              limits: {
+                maxStoredSessions: 30,
+                maxStoreBytes: 268_435_456,
+                maxSessionBytes: 8_388_608,
+              },
+            },
+            error: null,
+          }}
+          onChangePair={vi.fn()}
+          onOpenSessions={vi.fn()}
+        />,
+      );
+      const standaloneTable = await screen.findByRole('region', { name: 'Per-screen comparison' });
+      fireEvent.click(within(standaloneTable).getByRole('button', { name: 'Help' }));
+      expect(popSpy).toHaveBeenCalledTimes(1);
+      const fallbackParams = new URLSearchParams(window.location.search);
+      expect([
+        fallbackParams.get('menu'),
+        fallbackParams.get('screen'),
+        fallbackParams.get('session'),
+      ]).toEqual(['screens', HELP_KEY, BEFORE_ID]);
+    } finally {
+      window.removeEventListener('popstate', popSpy);
+    }
   });
 
   it('swaps before and after in the URL', async () => {

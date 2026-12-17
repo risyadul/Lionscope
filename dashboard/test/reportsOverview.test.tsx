@@ -649,6 +649,118 @@ describe('Redesigned Reports Overview view', () => {
     expect(screen.queryByRole('link', { name: /than|since|compare/i })).toBeNull();
   });
 
+  it('never auto-picks an imported copy as the Overview Compared with baseline', async () => {
+    const screenKey = 'activity:com.example.fieldnotes.CheckoutActivity:Checkout';
+    const realPrevHeader = makeHeader({
+      id: 'ses_real_prev',
+      title: 'Real previous run',
+      startedAt: 1_765_690_000_000,
+      endedAt: 1_765_690_420_000,
+      app: {
+        packageName: 'com.example.fieldnotes',
+        versionName: '3.0.0',
+        versionCode: 300,
+        debuggable: true,
+        sdkVersion: '0.14.0',
+        sdkOptions: { ...DEFAULT_SDK_OPTIONS },
+      },
+    });
+    const importedHeader = makeHeader({
+      id: 'ses_imported_between',
+      title: 'Imported copy',
+      startedAt: 1_765_695_000_000,
+      endedAt: 1_765_695_420_000,
+      importedAt: 1_765_700_500_000,
+      app: {
+        packageName: 'com.example.fieldnotes',
+        versionName: '3.1.0',
+        versionCode: 310,
+        debuggable: true,
+        sdkVersion: '0.14.0',
+        sdkOptions: { ...DEFAULT_SDK_OPTIONS },
+      },
+    });
+    const currHeader = makeHeader({
+      id: 'ses_curr_overview_imp',
+      startedAt: 1_765_700_000_000,
+      endedAt: 1_765_700_420_000,
+    });
+    const makeRun = (header: RecordedSessionHeader, readyMs: number): RecordedSessionV1 => ({
+      header,
+      visits: [1, 2, 3].map((i) => ({
+        type: 'visit',
+        visitId: i,
+        screenKey,
+        label: 'Checkout',
+        enterMs: i * 15_000,
+        exitMs: i * 15_000 + readyMs,
+        timeToReadyMs: readyMs,
+        timeToReadyConfidence: 'measured',
+        durationMs: readyMs,
+        ongoing: false,
+        frames: { total: 60, late: 1, frozen: 0 },
+        stalls: { count: 0, blockedMs: 0 },
+        breakdown: {},
+      })),
+      startups: [],
+      buckets: [],
+      details: [],
+      crashes: [],
+      anrs: [],
+      truncations: [],
+    });
+
+    const realPrev = makeRun(realPrevHeader, 2_700);
+    const importedSession = makeRun(importedHeader, 2_500);
+    const currSession = makeRun(currHeader, 1_900);
+    const importedItem: ReportsSessionListItem = {
+      ...makeListItem(importedHeader),
+      imported: true,
+      importedAt: importedHeader.importedAt ?? null,
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      stubReportsApi(
+        [makeListItem(currHeader), importedItem, makeListItem(realPrevHeader)],
+        new Map([
+          [currHeader.id, toDetailResponse(currSession)],
+          [importedHeader.id, toDetailResponse(importedSession)],
+          [realPrevHeader.id, toDetailResponse(realPrev)],
+        ]),
+      ),
+    );
+
+    window.history.replaceState(null, '', '/reports?menu=overview');
+    render(<ReportsApp />);
+
+    const compareLink = await screen.findByRole('link', { name: '0.80 s faster than 3.0.0' });
+    expect(compareLink.getAttribute('href')).toContain('before=ses_real_prev');
+    expect(compareLink.getAttribute('href')).not.toContain('ses_imported_between');
+
+    cleanup();
+    vi.restoreAllMocks();
+
+    vi.stubGlobal(
+      'fetch',
+      stubReportsApi(
+        [makeListItem(currHeader), importedItem],
+        new Map([
+          [currHeader.id, toDetailResponse(currSession)],
+          [importedHeader.id, toDetailResponse(importedSession)],
+        ]),
+      ),
+    );
+
+    window.history.replaceState(null, '', '/reports?menu=overview');
+    render(<ReportsApp />);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Checkout is slow on every visit' }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /than|since|compare/i })).toBeNull();
+  });
+
   it('pages Visits table in batches of 200 for a 10,000-visit session and expands on demand', async () => {
     const homeKey = 'activity:com.example.fieldnotes.HomeActivity:Home';
     const header = makeHeader({

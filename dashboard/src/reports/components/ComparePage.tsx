@@ -225,15 +225,17 @@ export function ComparePage({
     );
   }
 
-  if (resolution.status === 'pick_before') {
+  if (resolution.status === 'pick_before' || resolution.status === 'pick_after') {
+    const isBefore = resolution.status === 'pick_before';
     return (
       <section aria-labelledby="compare-pick-before-heading" className="max-w-md text-sm">
         <h1 id="compare-pick-before-heading" className="text-lg font-semibold text-ink-strong">
           Pick a session to compare with
         </h1>
         <p className="mt-1.5 text-ink">
-          No earlier session was recorded the same way as this one. Pick any session in Before above, or
-          record the same app again on this device.
+          {isBefore
+            ? 'No earlier session was recorded the same way as this one. Pick any session in Before above, or record the same app again on this device.'
+            : 'No newer session was recorded the same way as this one. Pick any session in After above, or record the same app again on this device.'}
         </p>
         <Button type="button" variant="outline" onClick={onOpenSessions} className="mt-4">
           Open Sessions
