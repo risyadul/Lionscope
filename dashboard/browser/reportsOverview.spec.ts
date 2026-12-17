@@ -9,10 +9,13 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DEFAULT_SDK_OPTIONS } from '@lionscope/protocol';
 import {
   RECORDED_SESSION_SCHEMA_VERSION,
+  TIME_TO_READY_OK_MAX_MS,
+  TIME_TO_READY_SLOW_THRESHOLD_MS,
   analyzeRecordedSession,
   compareRecordedSessions,
   formatMsPlain,
-  formatSignedDeltaPlain,
+  formatReadyTimePlain,
+  formatSlowestScreenHeadline,
   serializeRecordedSessionJsonl,
   type RecordedBucketRecord,
   type RecordedSessionHeader,
@@ -28,6 +31,8 @@ import {
 import { CONTENT_SECURITY_POLICY, applySecurityHeaders } from '../../server/src/http/securityHeaders.ts';
 import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 import { RecordedSessionStore } from '../../server/src/reports/sessionStore.ts';
+import { computeTimelineYMaxSec } from '../src/reports/pages/overview/timelineModel.ts';
+import { REPORTS_PALETTE_DARK, REPORTS_PALETTE_LIGHT } from '../src/reports/styles/paletteTokens.ts';
 
 const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
 const shotsDir = process.env.LIONSCOPE_OVERVIEW_SHOTS_DIR?.trim() || null;
@@ -41,9 +46,34 @@ const RECEIPT_KEY = `activity:${PKG_MAIN}.ReceiptActivity:Receipt`;
 const DASHBOARD_KEY = `activity:${PKG_MAIN}.DashboardActivity:Dashboard`;
 const SEARCH_KEY = `activity:${PKG_MAIN}.SearchActivity:Search`;
 const SETTINGS_KEY = `activity:${PKG_MAIN}.SettingsActivity:Settings`;
-// Opened without a time to ready, so its gauge row reads "Not available yet" (device E2E on PR #167).
+const CART_KEY = `activity:${PKG_MAIN}.CartActivity:Cart`;
+// Opened without a time to ready, so ScreenRanking displays NoValue (– / Not available yet).
 const COMPOSE_SHOP_KEY = `activity:${PKG_MAIN}.ComposeShopActivity:ComposeShopActivity`;
 const SMALL_SCREEN_KEY = `activity:${PKG_SMALL}.EntryActivity:Entry`;
+
+const SCREENSHOT_WIDTHS = [320, 390, 768, 1024, 1440] as const;
+
+function hexToRgb(hex: string): readonly [number, number, number] {
+  const clean = hex.trim().replace('#', '');
+  const n = Number.parseInt(clean, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+const LIGHT_RGB = {
+  slow: hexToRgb(REPORTS_PALETTE_LIGHT.slow),
+  mid: hexToRgb(REPORTS_PALETTE_LIGHT.mid),
+  data1: hexToRgb(REPORTS_PALETTE_LIGHT['data-1']),
+  data2: hexToRgb(REPORTS_PALETTE_LIGHT['data-2']),
+  canvas: 'rgb(239, 241, 244)',
+} as const;
+
+const DARK_RGB = {
+  slow: hexToRgb(REPORTS_PALETTE_DARK.slow),
+  mid: hexToRgb(REPORTS_PALETTE_DARK.mid),
+  data1: hexToRgb(REPORTS_PALETTE_DARK['data-1']),
+  data2: hexToRgb(REPORTS_PALETTE_DARK['data-2']),
+  canvas: 'rgb(20, 20, 20)',
+} as const;
 
 function makeHeader(overrides: Partial<RecordedSessionHeader> = {}): RecordedSessionHeader {
   const { app, device, network, privacy, ...rest } = overrides;
@@ -115,7 +145,6 @@ function makeVisit(
   };
 }
 
-/** Three separate cold launches: Compare needs 3 per side before it calls an app start change. */
 function coldLaunches(ttidMs: number, ttfdMs: number, processInitMs: number): RecordedStartupRecord[] {
   return [0, 60_000, 120_000].map((atMs) => ({
     type: 'startup',
@@ -124,7 +153,10 @@ function coldLaunches(ttidMs: number, ttfdMs: number, processInitMs: number): Re
     ttidMs,
     ttfdMs,
     source: 'sdk',
-    phases: [{ kind: 'process_init', startMs: 0, durationMs: processInitMs }],
+    phases: [
+      { kind: 'process_init', startMs: 0, durationMs: processInitMs },
+      { kind: 'providers_and_app', startMs: processInitMs, durationMs: 1_960 },
+    ],
   }));
 }
 
@@ -181,7 +213,10 @@ function buildFixtures() {
     }),
     makeVisit(3, INVOICE_KEY, 135_000, 2_120, {
       frames: { total: 96, late: 9, frozen: 0 },
-      breakdown: { api: { waitingMs: 1_260, parallelMs: 0, confidence: 'measured' } },
+      breakdown: {
+        inflate: { waitingMs: 390, parallelMs: 0, confidence: 'measured' },
+        api: { waitingMs: 1_260, parallelMs: 0, confidence: 'measured' },
+      },
     }),
     makeVisit(4, INVENTORY_KEY, 195_000, 1_260, {
       timeToReadyConfidence: 'approximate',
@@ -192,7 +227,10 @@ function buildFixtures() {
     }),
     makeVisit(6, INVOICE_KEY, 255_000, 2_240, {
       frames: { total: 102, late: 8, frozen: 0 },
-      breakdown: { api: { waitingMs: 1_320, parallelMs: 0, confidence: 'measured' } },
+      breakdown: {
+        inflate: { waitingMs: 410, parallelMs: 0, confidence: 'measured' },
+        api: { waitingMs: 1_320, parallelMs: 0, confidence: 'measured' },
+      },
     }),
     makeVisit(7, SETTINGS_KEY, 290_000, 440, {
       breakdown: { inflate: { waitingMs: 150, parallelMs: 0, confidence: 'measured' } },
@@ -206,13 +244,16 @@ function buildFixtures() {
     }),
     makeVisit(10, INVOICE_KEY, 435_000, 2_380, {
       frames: { total: 108, late: 10, frozen: 0 },
-      breakdown: { api: { waitingMs: 1_410, parallelMs: 0, confidence: 'measured' } },
+      breakdown: {
+        inflate: { waitingMs: 430, parallelMs: 0, confidence: 'measured' },
+        api: { waitingMs: 1_410, parallelMs: 0, confidence: 'measured' },
+      },
     }),
     makeVisit(11, SEARCH_KEY, 495_000, 620, {
       breakdown: { db: { waitingMs: 240, parallelMs: 0, confidence: 'measured' } },
     }),
-    makeVisit(12, RECEIPT_KEY, 525_000, 860, {
-      breakdown: { api: { waitingMs: 440, parallelMs: 0, confidence: 'measured' } },
+    makeVisit(12, RECEIPT_KEY, 525_000, 1_650, {
+      breakdown: { api: { waitingMs: 920, parallelMs: 0, confidence: 'measured' } },
     }),
     makeVisit(13, INVENTORY_KEY, 565_000, 1_350, {
       timeToReadyConfidence: 'approximate',
@@ -220,7 +261,10 @@ function buildFixtures() {
     }),
     makeVisit(14, INVOICE_KEY, 615_000, 2_190, {
       frames: { total: 98, late: 9, frozen: 0 },
-      breakdown: { api: { waitingMs: 1_290, parallelMs: 0, confidence: 'measured' } },
+      breakdown: {
+        inflate: { waitingMs: 370, parallelMs: 0, confidence: 'measured' },
+        api: { waitingMs: 1_290, parallelMs: 0, confidence: 'measured' },
+      },
     }),
     makeVisit(15, DASHBOARD_KEY, 650_000, 710, {
       breakdown: { inflate: { waitingMs: 260, parallelMs: 0, confidence: 'measured' } },
@@ -234,7 +278,7 @@ function buildFixtures() {
     makeVisit(18, COMPOSE_SHOP_KEY, 705_000, null),
   ];
 
-  // 12 minutes of buckets: minutes 2, 4, 7, 10 (when Invoice opens) spike to 12-13 late frames; other minutes have 2.
+  // 12 minutes of buckets: minutes 2, 4, 7, 10 (when Invoice opens) spike to 12–13 late frames; other minutes have 2.
   const invoiceMinutes = new Set([2, 4, 7, 10]);
   const currBuckets: RecordedBucketRecord[] = [];
   for (let m = 0; m < 12; m++) {
@@ -264,6 +308,59 @@ function buildFixtures() {
     visits: currVisits,
     startups: coldLaunches(5_350, 5_900, 420),
     buckets: currBuckets,
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+
+  // Overlapping breakdown + late-frame cluster estimated-cost session
+  const overlapHeader = makeHeader({
+    id: 'ses_field_overlap',
+    title: 'Overlapping wait run',
+    startedAt: 1_765_708_000_000,
+    endedAt: 1_765_708_240_000,
+    app: {
+      packageName: 'com.example.shopoverlap',
+      versionName: '2.0.0',
+      versionCode: 200,
+      debuggable: true,
+      sdkVersion: '0.14.0',
+      sdkOptions: { ...DEFAULT_SDK_OPTIONS },
+    },
+  });
+  const overlapSession: RecordedSessionV1 = {
+    header: overlapHeader,
+    visits: [
+      makeVisit(1, CART_KEY, 65_000, 1_200, {
+        breakdown: {
+          api: { waitingMs: 850, parallelMs: 300, confidence: 'measured' },
+          inflate: { waitingMs: 650, parallelMs: 300, confidence: 'measured' },
+        },
+      }),
+      makeVisit(2, SEARCH_KEY, 125_000, 520),
+    ],
+    startups: [],
+    buckets: [
+      {
+        type: 'bucket',
+        atMs: 65_000,
+        frames: { total: 300, late: 28, frozen: 1 },
+        cpuPercent: { mean: 22, max: 40 },
+        memoryPssKbMax: 150_000,
+        stallCount: 0,
+        screen: CART_KEY,
+      },
+      {
+        type: 'bucket',
+        atMs: 125_000,
+        frames: { total: 300, late: 2, frozen: 0 },
+        cpuPercent: { mean: 12, max: 20 },
+        memoryPssKbMax: 140_000,
+        stallCount: 0,
+        screen: SEARCH_KEY,
+      },
+    ],
     details: [],
     crashes: [],
     anrs: [],
@@ -304,7 +401,7 @@ function buildFixtures() {
     truncations: [],
   };
 
-  // Small comparable pair (< 3 visits) for "Not enough data" comparison strip
+  // Small comparable pair (< 3 visits) to verify honest "Not enough data" comparison link
   const smallPrevHeader = makeHeader({
     id: 'ses_small_prev',
     title: 'Brief baseline',
@@ -357,9 +454,63 @@ function buildFixtures() {
   return {
     currSession,
     prevSession,
+    overlapSession,
     liveSession,
     smallCurr,
     smallPrev,
+  };
+}
+
+function buildTenThousandVisitSession(): RecordedSessionV1 {
+  const screens = [INVOICE_KEY, INVENTORY_KEY, RECEIPT_KEY, SEARCH_KEY] as const;
+  const visits: RecordedVisitRecord[] = [];
+  for (let i = 0; i < 10_000; i += 1) {
+    const screenKey = screens[i % screens.length]!;
+    const untimed = Math.floor(i / screens.length) % 50 === 49;
+    let readyMs: number | null = null;
+    if (!untimed) {
+      if (screenKey === INVOICE_KEY) readyMs = 1_750 + (i % 7) * 90;
+      else if (screenKey === INVENTORY_KEY) readyMs = 1_120 + (i % 5) * 65;
+      else if (screenKey === RECEIPT_KEY) readyMs = i % 40 === 0 ? 1_620 : 680 + (i % 4) * 50;
+      else readyMs = 460 + (i % 6) * 45;
+    }
+    visits.push(
+      makeVisit(i + 1, screenKey, i * 120, readyMs, {
+        timeToReadyConfidence: untimed ? undefined : screenKey === INVENTORY_KEY ? 'approximate' : 'measured',
+      }),
+    );
+  }
+
+  const buckets: RecordedBucketRecord[] = [];
+  for (let m = 0; m < 20; m += 1) {
+    const spike = m === 4 || m === 11;
+    for (let slot = 0; slot < 6; slot += 1) {
+      buckets.push({
+        type: 'bucket',
+        atMs: m * 60_000 + slot * 10_000,
+        frames: { total: 180, late: spike ? 4 : 1, frozen: 0 },
+        cpuPercent: { mean: spike ? 28 : 14, max: spike ? 52 : 24 },
+        memoryPssKbMax: 162_000,
+        stallCount: 0,
+        screen: spike ? INVOICE_KEY : SEARCH_KEY,
+      });
+    }
+  }
+
+  return {
+    header: makeHeader({
+      id: 'ses_scale_10k',
+      title: '20-minute stress benchmark',
+      startedAt: 1_765_730_000_000,
+      endedAt: 1_765_731_260_000,
+    }),
+    visits,
+    startups: coldLaunches(2_400, 2_900, 310),
+    buckets,
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
   };
 }
 
@@ -435,18 +586,6 @@ async function startRealReportsServer(
 async function assertNoHorizontalOverflow(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(1);
-}
-
-/** Every slowest-first gauge row keeps its text inside the row (no clipped "Not available yet"). */
-async function assertGaugeRowsFit(page: Page) {
-  const overflowing = await page
-    .locator('.r-gauge-row')
-    .evaluateAll((rows) =>
-      rows
-        .filter((row) => row.scrollWidth > row.clientWidth + 1)
-        .map((row) => `${row.textContent ?? ''}: ${row.scrollWidth} > ${row.clientWidth}`),
-    );
-  expect(overflowing).toEqual([]);
 }
 
 async function bounds(locator: Locator) {
@@ -538,6 +677,7 @@ test.beforeAll(async () => {
     [
       fixtures.currSession,
       fixtures.prevSession,
+      fixtures.overlapSession,
       fixtures.liveSession,
       fixtures.smallCurr,
       fixtures.smallPrev,
@@ -554,7 +694,7 @@ test.afterAll(async () => {
   }
 });
 
-test('Overview renders exact R2 metrics through real R4 API across themes and viewports with zero overflow or CSP violations', async ({
+test('Overview renders redesigned R13 console layout with real R12 metrics, uPlot timeline, and zero overflow or CSP violations', async ({
   page,
 }, info) => {
   const pageErrors: string[] = [];
@@ -574,205 +714,237 @@ test('Overview renders exact R2 metrics through real R4 API across themes and vi
   await page.evaluate(() => document.fonts.ready);
   await expect(page).toHaveURL(/session=ses_field_curr/);
 
-  // 1. Headline & legend
-  await expect(page.getByText(expectedAnalysis.headline)).toBeVisible();
-  await expect(page.getByLabel('Evidence key').getByText('MEASURED')).toBeVisible();
-  await expect(page.getByLabel('Evidence key').getByText('SUSPECTED')).toBeVisible();
-
-  // 2. Verify every number on screen matches R2 output verbatim
-  const statsGrid = page.getByLabel('Key session metrics');
-  await expect(statsGrid.getByText('Slowest screen · Invoice')).toBeVisible();
-  const slowestText = formatMsPlain(expectedAnalysis.tiles.slowestScreen.timeToReadyMs);
-  const [slowestVal, slowestUnit] = slowestText.split(' ');
-  await expect(statsGrid.locator('.r-stat-tile').nth(0)).toContainText(slowestVal!);
-  await expect(statsGrid.locator('.r-stat-tile').nth(0)).toContainText(slowestUnit!);
-
-  const startupText = formatMsPlain(expectedAnalysis.tiles.startup.ttidMs);
-  const [startupVal, startupUnit] = startupText.split(' ');
-  await expect(statsGrid.locator('.r-stat-tile').nth(1)).toContainText(startupVal!);
-  await expect(statsGrid.locator('.r-stat-tile').nth(1)).toContainText(startupUnit!);
-  const coldDelta = expectedComparison.startupDeltas.cold.delta;
-  await expect(statsGrid.locator('.r-stat-tile').nth(1)).toContainText(formatSignedDeltaPlain(coldDelta));
-
-  const slowScreensCount = expectedAnalysis.screens.filter((s) => s.status === 'slow').length;
-  const measuredScreensCount = expectedAnalysis.screens.filter((s) => s.status !== 'unavailable').length;
-  await expect(statsGrid.locator('.r-stat-tile').nth(2)).toContainText(
-    `${slowScreensCount}of ${measuredScreensCount}`,
-  );
-
-  await expect(statsGrid.locator('.r-stat-tile').nth(3)).toContainText(
-    expectedAnalysis.tiles.lateFrames.valueLabel,
-  );
-  await expect(statsGrid.locator('.r-stat-tile').nth(3)).toContainText(
-    `${expectedAnalysis.tiles.lateFrames.lateFrames} of ${expectedAnalysis.tiles.lateFrames.totalFrames} frames`,
-  );
-
-  await expect(statsGrid.locator('.r-stat-tile').nth(4)).toContainText(
-    `${expectedAnalysis.tiles.typicalTimeToReady.totalVisitCount}times`,
-  );
-
-  // 3. Scatter counts & uPlot canvas presence
-  const slowVisits = expectedAnalysis.visitTimeline.filter((v) => v.status === 'slow').length;
-  const midVisits = expectedAnalysis.visitTimeline.filter((v) => v.status === 'a_bit_slow').length;
-  const okVisits = expectedAnalysis.visitTimeline.filter((v) => v.status === 'ok').length;
-  const visitLegend = page.getByLabel('Visit status counts');
-  await expect(visitLegend).toContainText(`Slow (${slowVisits})`);
-  await expect(visitLegend).toContainText(`A bit slow (${midVisits})`);
-  await expect(visitLegend).toContainText(`OK (${okVisits})`);
-
-  const scatterCanvas = page.locator('.r-chart-host--scatter canvas');
-  const barsCanvas = page.locator('.r-chart-host--bars canvas');
-  await expect(scatterCanvas).toBeVisible();
-  await expect(barsCanvas).toBeVisible();
-  const scatterBox = await bounds(scatterCanvas);
-  const barsBox = await bounds(barsCanvas);
-  expect(scatterBox.width).toBeGreaterThan(150);
-  expect(scatterBox.height).toBeGreaterThan(150);
-  expect(scatterBox.x + scatterBox.width).toBeLessThanOrEqual(viewportWidth + 1);
-  expect(barsBox.width).toBeGreaterThan(150);
-  expect(barsBox.height).toBeGreaterThan(80);
-  expect(barsBox.x + barsBox.width).toBeLessThanOrEqual(viewportWidth + 1);
-
-  // 4. Slowest-first BarGauge entries match R2 screen medians
-  for (const scr of expectedAnalysis.screens) {
-    const gaugeLink = page.getByRole('link', {
-      name: `${scr.label} ${formatMsPlain(scr.medianTimeToReadyMs)}`,
-    });
-    await expect(gaugeLink).toBeVisible();
-    expect(await gaugeLink.getAttribute('href')).toContain(`screen=${encodeURIComponent(scr.screenKey)}`);
+  // 1. Slowest screen first with hero number, loud status, previous-build comparison link, breakdown, and compact summary
+  const slowestScreen = expectedAnalysis.screens.find(
+    (s) => s.screenKey === expectedAnalysis.tiles.slowestScreen.screenKey,
+  )!;
+  const slowestHeading = page.getByRole('heading', {
+    level: 1,
+    name: formatSlowestScreenHeadline(slowestScreen),
+  });
+  await expect(slowestHeading).toBeVisible();
+  const heroBox = await bounds(slowestHeading);
+  if (viewportWidth <= 430) {
+    expect(heroBox.y + heroBox.height).toBeLessThan(844);
   }
 
-  // 5. Findings capped at 3 and matched to R2 findings
-  const findingItems = page.locator('.r-finding-item');
-  await expect(findingItems).toHaveCount(expectedAnalysis.findings.length);
-  for (let i = 0; i < expectedAnalysis.findings.length; i++) {
-    const f = expectedAnalysis.findings[i]!;
-    await expect(findingItems.nth(i)).toContainText(f.title);
-    await expect(findingItems.nth(i)).toContainText(f.evidence);
-    if (f.confirmNote) {
-      await expect(findingItems.nth(i)).toContainText(f.confirmNote);
+  const slowestSection = page.locator('section', { has: slowestHeading });
+  await expect(slowestSection.locator('.figure-hero')).toHaveText(
+    expectedAnalysis.tiles.slowestScreen.valueLabel,
+  );
+  await expect(slowestSection).toContainText(slowestScreen.statusLabel);
+  await expect(slowestSection).toContainText('on a typical visit');
+
+  const invoiceComp = expectedComparison.screens.find((s) => s.screenKey === INVOICE_KEY)!;
+  const compareText = `${formatMsPlain(Math.abs(invoiceComp.deltaMedianMs!))} ${invoiceComp.verdict} than 3.1.0`;
+  const compareLink = slowestSection.getByRole('link', { name: compareText });
+  await expect(compareLink).toBeVisible();
+
+  const whereSection = page.locator('section', {
+    has: page.getByRole('heading', { name: 'Where its time goes' }),
+  });
+  await expect(whereSection.locator('figure[data-layout="stacked"]')).toBeVisible();
+  await expect(whereSection).toContainText(/Striped: .* with no step recorded\./);
+  await expect(whereSection.getByRole('link', { name: 'Open Invoice' })).toBeVisible();
+
+  // Compact App start / Late frames / Other screens <dl>
+  await expect(
+    page.getByText(expectedAnalysis.tiles.startup.valueLabel, { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText('Cold start, limit 5.00 s')).toBeVisible();
+  await expect(page.getByText(expectedAnalysis.tiles.lateFrames.valueLabel)).toBeVisible();
+  await expect(
+    page.getByText(
+      `${expectedAnalysis.tiles.lateFrames.lateFrames.toLocaleString('en')} of ${expectedAnalysis.tiles.lateFrames.totalFrames.toLocaleString('en')} frames`,
+    ),
+  ).toBeVisible();
+
+  // 2. One raised panel with timed-visit count, named time ranges, status filter toggles, Screen select, and synchronized uPlot canvases
+  const timedCount = expectedAnalysis.visitTimeline.filter((v) => v.timeToReadyMs !== null).length;
+  const untimedCount = expectedAnalysis.visitTimeline.length - timedCount;
+  const visitsSection = page.locator('section', {
+    has: page.getByRole('heading', { name: 'How long each visit took to be ready' }),
+  });
+  await expect(visitsSection).toContainText(
+    `${timedCount} timed visits, ${untimedCount} more without a time`,
+  );
+
+  const timeRangeGroup = visitsSection.getByRole('group', { name: 'Time range' });
+  await expect(timeRangeGroup.getByRole('button', { name: 'Whole session' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(timeRangeGroup.getByRole('button', { name: /First 5 min/ })).toBeVisible();
+  await expect(timeRangeGroup.getByRole('button', { name: /Last 5 min/ })).toBeVisible();
+
+  const statusGroup = visitsSection.getByRole('group', { name: 'Status' });
+  const slowCount = expectedAnalysis.visitTimeline.filter((v) => v.status === 'slow').length;
+  const midCount = expectedAnalysis.visitTimeline.filter((v) => v.status === 'a_bit_slow').length;
+  const okCount = expectedAnalysis.visitTimeline.filter((v) => v.status === 'ok').length;
+  await expect(statusGroup.getByRole('button', { name: new RegExp(`Slow\\s*${slowCount}`) })).toBeVisible();
+  await expect(
+    statusGroup.getByRole('button', { name: new RegExp(`A bit slow\\s*${midCount}`) }),
+  ).toBeVisible();
+  await expect(statusGroup.getByRole('button', { name: new RegExp(`OK\\s*${okCount}`) })).toBeVisible();
+
+  const visitsCanvas = page.locator('[data-slot="timeline-visits-canvas"] canvas');
+  const lateCanvas = page.locator('[data-slot="timeline-late-canvas"] canvas');
+  await expect(visitsCanvas).toBeVisible();
+  await expect(lateCanvas).toBeVisible();
+  const visitsBox = await bounds(visitsCanvas);
+  const lateBox = await bounds(lateCanvas);
+  expect(visitsBox.width).toBeGreaterThan(150);
+  expect(visitsBox.height).toBeGreaterThan(150);
+  expect(visitsBox.x + visitsBox.width).toBeLessThanOrEqual(viewportWidth + 1);
+  expect(lateBox.width).toBeGreaterThan(150);
+  expect(lateBox.height).toBeGreaterThan(70);
+  expect(lateBox.x + lateBox.width).toBeLessThanOrEqual(viewportWidth + 1);
+
+  // 3. Screens slowest first: ~ on estimated Inventory, Sometimes slow on Receipt, NoValue on unready ComposeShopActivity
+  const rankingSection = page.locator('section', {
+    has: page.getByRole('heading', { name: 'Screens, slowest first' }),
+  });
+  for (const scr of expectedAnalysis.screens) {
+    const rowLink = rankingSection.locator(`a[href*="screen=${encodeURIComponent(scr.screenKey)}"]`);
+    await expect(rowLink).toBeVisible();
+    await expect(rowLink).toContainText(scr.label);
+    if (scr.medianTimeToReadyMs !== null) {
+      await expect(rowLink).toContainText(
+        formatReadyTimePlain(scr.medianTimeToReadyMs, scr.timeToReadyEvidence !== 'MEASURED'),
+      );
+    } else {
+      await expect(rowLink).toContainText('Not available yet');
     }
   }
+  await expect(rankingSection).toContainText('Sometimes slow');
+  await expect(rankingSection).toContainText('~');
 
-  // 6. Late frames SUSPECTED correlation note matches R2 cluster
-  const topCluster = expectedAnalysis.lateFrameClusters[0]!;
-  await expect(page.locator('.r-chart-suspected')).toContainText('SUSPECTED');
-  await expect(page.locator('.r-chart-suspected')).toContainText(`${topCluster.openLateFrames} late frames`);
+  // 4. What to look at first: Measured and Suspected apart, late-frame finding shows estimated frame cost, See steps Popover works
+  const findingsSection = page.locator('section', {
+    has: page.getByRole('heading', { name: 'What to look at first' }),
+  });
+  await expect(findingsSection.getByRole('heading', { name: 'Measured' })).toBeVisible();
+  const suspectedGroup = findingsSection.locator('[aria-labelledby="findings-suspected-heading"]');
+  await expect(suspectedGroup.getByRole('heading', { name: 'Suspected — not proven' })).toBeVisible();
+  await expect(suspectedGroup).toContainText('Inventory is a bit slow to become ready');
+  await expect(suspectedGroup).toContainText('~0.92 s');
+  await expect(suspectedGroup).toContainText('To confirm:');
 
-  // 7. Comparison strip matches R2 comparison output
-  const comparePanel = page.locator('.r-overview-compare');
-  await expect(comparePanel).toContainText('Compared with build 3.1.0');
-  const invoiceRow = expectedComparison.screens.find((s) => s.screenKey === INVOICE_KEY)!;
-  await expect(comparePanel).toContainText(formatSignedDeltaPlain(invoiceRow.deltaMedianMs));
-  await expect(comparePanel).toContainText(formatSignedDeltaPlain(coldDelta));
+  await findingsSection.getByRole('button', { name: 'See steps' }).click();
+  await expect(page.getByText('App start, step by step')).toBeVisible();
+  await expect(page.getByText('Providers + Application.onCreate')).toBeVisible();
+  await page.keyboard.press('Escape');
 
-  // 8. Verify both Light and Dark themes + zero horizontal overflow + visible 1.0 s & 1.5 s threshold lines + optional review screenshots
+  // 5. Filter interactions (Range, Status, Screen select) + Accessible Table toggle
+  await timeRangeGroup.getByRole('button', { name: /Last 5 min/ }).click();
+  await expect(timeRangeGroup.getByRole('button', { name: /Last 5 min/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await timeRangeGroup.getByRole('button', { name: 'Whole session' }).click();
+
+  const slowToggle = statusGroup.getByRole('button', { name: new RegExp(`Slow\\s*${slowCount}`) });
+  await slowToggle.click();
+  await expect(slowToggle).toHaveAttribute('aria-pressed', 'true');
+  await slowToggle.click();
+  await expect(slowToggle).toHaveAttribute('aria-pressed', 'false');
+
+  await visitsSection.getByRole('button', { name: 'Show table' }).click();
+  const visitTableRegion = page.getByRole('region', { name: 'Visits table' });
+  const lateTableRegion = page.getByRole('region', { name: 'Late frames table' });
+  await expect(visitTableRegion).toBeVisible();
+  await expect(lateTableRegion).toBeVisible();
+  await expect(visitTableRegion.locator('tbody tr')).toHaveCount(expectedAnalysis.visitTimeline.length);
+  await expect(lateTableRegion.locator('tbody tr')).toHaveCount(expectedAnalysis.lateFramesByMinute.length);
+  await assertNoHorizontalOverflow(page);
+
+  await visitsSection.getByRole('button', { name: 'Show chart' }).click();
+  await expect(visitsCanvas).toBeVisible();
+
+  // 6. Verify both Light & Dark themes on canvas (dashed threshold lines) and zero overflow
+  const { yMaxSec } = computeTimelineYMaxSec(expectedAnalysis.visitTimeline);
+  const plotHeight = 218 - 10 - 6;
+  const yOkCss = 10 + ((yMaxSec - TIME_TO_READY_OK_MAX_MS / 1_000) / yMaxSec) * plotHeight;
+  const ySlowCss = 10 + ((yMaxSec - TIME_TO_READY_SLOW_THRESHOLD_MS / 1_000) / yMaxSec) * plotHeight;
+  const rMargin = viewportWidth < 560 ? 10 : 88;
+  const xEndCss = visitsBox.width - rMargin - 4;
+
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
-    const expectedBg = scheme === 'light' ? 'rgb(239, 241, 244)' : 'rgb(20, 20, 20)';
-    await expect(page.locator('body')).toHaveCSS('background-color', expectedBg);
+    const palette = scheme === 'light' ? LIGHT_RGB : DARK_RGB;
+    await expect(page.locator('body')).toHaveCSS('background-color', palette.canvas);
     await assertNoHorizontalOverflow(page);
-    await assertGaugeRowsFit(page);
-
-    const midThresholdRgb: readonly [number, number, number] =
-      scheme === 'light' ? [176, 130, 14] : [154, 119, 48];
-    const slowThresholdRgb: readonly [number, number, number] =
-      scheme === 'light' ? [210, 70, 62] : [189, 78, 68];
-    const scatterPlotHeight = 220 - 10 - 28;
-    const yOkCss = 10 + ((3.0 - 1.0) / 3.0) * scatterPlotHeight;
-    const ySlowCss = 10 + ((3.0 - 1.5) / 3.0) * scatterPlotHeight;
-    const xEndCss = scatterBox.width - 30;
 
     await expect
       .poll(async () => {
-        const res = await countCanvasBandPixels(scatterCanvas, midThresholdRgb, 36, {
-          xStart: 58,
+        const res = await countCanvasBandPixels(visitsCanvas, palette.mid, 28, {
+          xStart: 50,
           xEnd: xEndCss,
-          yStart: yOkCss - 8,
-          yEnd: yOkCss + 8,
+          yStart: yOkCss - 6,
+          yEnd: yOkCss + 6,
         });
-        return res.matched >= 20 && res.unmatched > 0;
+        return res.matched >= 15 && res.unmatched > 0;
       })
       .toBe(true);
 
     await expect
       .poll(async () => {
-        const res = await countCanvasBandPixels(scatterCanvas, slowThresholdRgb, 36, {
-          xStart: 58,
+        const res = await countCanvasBandPixels(visitsCanvas, palette.slow, 28, {
+          xStart: 50,
           xEnd: xEndCss,
-          yStart: ySlowCss - 8,
-          yEnd: ySlowCss + 8,
+          yStart: ySlowCss - 6,
+          yEnd: ySlowCss + 6,
         });
-        return res.matched >= 20 && res.unmatched > 0;
+        return res.matched >= 15 && res.unmatched > 0;
       })
       .toBe(true);
-
-    if (shotsDir) {
-      if (info.project.name === 'mouse-light' && scheme === 'light') {
-        await page.screenshot({ path: path.join(shotsDir, 'overview-light-1440.png'), fullPage: true });
-      } else if (info.project.name === 'mouse-dark' && scheme === 'dark') {
-        await page.screenshot({ path: path.join(shotsDir, 'overview-dark-1440.png'), fullPage: true });
-      } else if (info.project.name === 'phone-light') {
-        const name = scheme === 'light' ? 'overview-light-430.png' : 'overview-dark-430.png';
-        await page.screenshot({ path: path.join(shotsDir, name), fullPage: true });
-      }
-    }
   }
 
-  // 9. Accessible chart data tables expand cleanly, match R2 rows, and fit without page overflow
-  await page.getByRole('button', { name: /Show visit data table/ }).click();
-  const visitTableRegion = page.getByRole('region', { name: 'Screen visits data table' });
-  await expect(visitTableRegion).toBeVisible();
-  // The table lists the plotted visits: those with a time to ready.
-  await expect(visitTableRegion.locator('tbody tr')).toHaveCount(
-    expectedAnalysis.visitTimeline.filter((visit) => visit.timeToReadyMs !== null).length,
-  );
-  await assertNoHorizontalOverflow(page);
+  // Optional 5-width x 2-theme review screenshot capture
+  if (shotsDir && info.project.name === 'mouse-light') {
+    mkdirSync(shotsDir, { recursive: true });
+    for (const width of SCREENSHOT_WIDTHS) {
+      await page.setViewportSize({ width, height: width < 640 ? 844 : 900 });
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await expect(visitsCanvas).toBeVisible();
+        await assertNoHorizontalOverflow(page);
+        await page.screenshot({
+          path: path.join(shotsDir, `overview-${scheme}-${width}.png`),
+          fullPage: true,
+        });
+      }
+    }
+    await page.setViewportSize({ width: viewportWidth, height: info.project.use.viewport!.height });
+    await page.emulateMedia({ colorScheme: 'light' });
+  }
 
-  await page.getByRole('button', { name: /Show minute data table/ }).click();
-  const minuteTableRegion = page.getByRole('region', { name: 'Late frames minute table' });
-  await expect(minuteTableRegion).toBeVisible();
-  await expect(minuteTableRegion.locator('tbody tr')).toHaveCount(expectedAnalysis.lateFramesByMinute.length);
-  await assertNoHorizontalOverflow(page);
-
-  // 10. Touch target sizes on narrow / coarse-pointer viewports
+  // 7. Touch target sizes on narrow / coarse-pointer viewports
   const isTouchOrNarrow = await page.evaluate(
     () => window.innerWidth <= 640 || window.matchMedia('(any-pointer: coarse)').matches,
   );
   if (isTouchOrNarrow) {
-    const gaugeLinkBox = await bounds(
-      page.getByRole('link', {
-        name: `Invoice ${formatMsPlain(expectedAnalysis.screens[0]!.medianTimeToReadyMs)}`,
-      }),
-    );
-    expect(gaugeLinkBox.height).toBeGreaterThanOrEqual(44);
-    const compareBtnBox = await bounds(page.getByRole('link', { name: 'See comparison' }));
-    expect(compareBtnBox.height).toBeGreaterThanOrEqual(44);
+    expect((await bounds(compareLink)).height).toBeGreaterThanOrEqual(44);
+    expect(
+      (await bounds(whereSection.getByRole('link', { name: 'Open Invoice' }))).height,
+    ).toBeGreaterThanOrEqual(44);
+    expect(
+      (await bounds(rankingSection.locator(`a[href*="screen=${encodeURIComponent(INVOICE_KEY)}"]`))).height,
+    ).toBeGreaterThanOrEqual(44);
   }
 
-  // 11. Keyboard navigation & BarGauge / Open in Screens / See comparison links
-  const seeCompareLink = page.getByRole('link', { name: 'See comparison' });
-  await seeCompareLink.focus();
-  await expect(seeCompareLink).toBeFocused();
+  // 8. Keyboard navigation to Compare and Screens
+  await compareLink.focus();
+  await expect(compareLink).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/menu=compare/);
   await expect(page).toHaveURL(/before=ses_field_prev/);
   await expect(page).toHaveURL(/after=ses_field_curr/);
 
   await page.goBack();
-  const gaugeInvoiceLink = page.getByRole('link', {
-    name: `Invoice ${formatMsPlain(expectedAnalysis.screens[0]!.medianTimeToReadyMs)}`,
-  });
-  await gaugeInvoiceLink.focus();
-  await expect(gaugeInvoiceLink).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/menu=screens/);
-  await expect(page).toHaveURL(new RegExp(encodeURIComponent(INVOICE_KEY)));
-
-  await page.goBack();
-  const invoiceLink = page.getByRole('link', { name: 'Open in Screens (Invoice)' });
-  await invoiceLink.focus();
-  await expect(invoiceLink).toBeFocused();
+  const openInvoiceLink = findingsSection.getByRole('link', { name: 'Open screen (Invoice)' });
+  await openInvoiceLink.focus();
+  await expect(openInvoiceLink).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/menu=screens/);
   await expect(page).toHaveURL(new RegExp(encodeURIComponent(INVOICE_KEY)));
@@ -784,27 +956,49 @@ test('Overview renders exact R2 metrics through real R4 API across themes and vi
   expect(consoleErrors).toEqual([]);
 });
 
-test('Overview shows recording-in-progress, Not available yet, Not enough data, and empty store states honestly', async ({
+test('Overview renders overlapping breakdown bars from 0 s without summing steps and labels late-frame findings as estimated frame cost', async ({
   page,
 }) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
-  // Recording-in-progress + partial metrics
+  await page.goto(`${mainServer!.baseUrl}/reports?menu=overview&session=ses_field_overlap`);
+  await page.evaluate(() => document.fonts.ready);
+
+  const overlapFigure = page.locator('figure[data-layout="overlapping"]');
+  await expect(overlapFigure).toBeVisible();
+  await expect(overlapFigure.locator('ol svg rect')).toHaveCount(2);
+  await expect(page.getByText(/Steps overlapped by 0\.30 s on an average visit/)).toBeVisible();
+
+  const suspectedGroup = page.locator('[aria-labelledby="findings-suspected-heading"]');
+  await expect(suspectedGroup).toContainText('Late frames clustered when Cart opened');
+  await expect(suspectedGroup).toContainText('estimated frame cost');
+  await expect(suspectedGroup.getByText(/extra wait/)).toHaveCount(0);
+
+  await assertNoHorizontalOverflow(page);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Overview shows recording-in-progress, Not available yet, honest Not enough data comparison, and empty store states', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  // Recording-in-progress + partial metrics (no prior comparable build -> no compare link)
   await page.goto(`${mainServer!.baseUrl}/reports?menu=overview&session=ses_field_live`);
   await expect(page.getByText(/Recording in progress\./)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh' })).toBeVisible();
   await expect(page.getByText('Launch type not available yet')).toBeVisible();
-  expect(await page.getByText(/Not available yet/).count()).toBeGreaterThanOrEqual(5);
-  await expect(page.getByRole('link', { name: 'See comparison' })).toHaveCount(0);
+  expect(await page.getByText(/Not available yet/).count()).toBeGreaterThanOrEqual(4);
+  await expect(page.getByRole('link', { name: /than|compare/i })).toHaveCount(0);
   await assertNoHorizontalOverflow(page);
 
-  // Small comparable session -> "Not enough data" comparison strip
+  // Small comparable session -> honest "Not enough data" comparison link (never claims slower/faster)
   await page.goto(`${mainServer!.baseUrl}/reports?menu=overview&session=ses_small_curr`);
-  await expect(
-    page.getByText(/Not enough data: comparable screens need at least 3 ready visits/),
-  ).toBeVisible();
-  await expect(page.getByRole('link', { name: 'See comparison' })).toBeVisible();
+  const notEnoughLink = page.getByRole('link', { name: 'Not enough data to compare with 1.0.0' });
+  await expect(notEnoughLink).toBeVisible();
+  await expect(page.getByRole('link', { name: /slower than|faster than/i })).toHaveCount(0);
   await assertNoHorizontalOverflow(page);
 
   // Empty store -> "No recorded sessions yet"
@@ -821,78 +1015,71 @@ test('Overview shows recording-in-progress, Not available yet, Not enough data, 
   expect(pageErrors).toEqual([]);
 });
 
-test('Overview charts re-read theme tokens on OS change, toggle click, and cross-tab storage sync', async ({
+test('Overview uPlot canvases re-read palette tokens on OS change, toggle click, and cross-tab storage sync', async ({
   context,
   page,
-}) => {
+}, info) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto(`${mainServer!.baseUrl}/reports?menu=overview`);
   await page.evaluate(() => document.fonts.ready);
 
-  const scatterCanvas = page.locator('.r-chart-host--scatter canvas');
-  const barsCanvas = page.locator('.r-chart-host--bars canvas');
-  await expect(scatterCanvas).toBeVisible();
-  await expect(barsCanvas).toBeVisible();
+  const visitsCanvas = page.locator('[data-slot="timeline-visits-canvas"] canvas');
+  const lateCanvas = page.locator('[data-slot="timeline-late-canvas"] canvas');
+  await expect(visitsCanvas).toBeVisible();
+  await expect(lateCanvas).toBeVisible();
 
-  const scatterBox = await bounds(scatterCanvas);
-  const barsBox = await bounds(barsCanvas);
-  const scatterPlotRegion = { xStart: 58, xEnd: scatterBox.width - 30, yStart: 12, yEnd: 185 };
-  const barsPlotRegion = { xStart: 54, xEnd: barsBox.width - 28, yStart: 12, yEnd: 106 };
-
-  const lightSeriesRgb: readonly [number, number, number] = [37, 99, 201];
-  const darkSeriesRgb: readonly [number, number, number] = [110, 155, 224];
-  const lightMarkerRgb: readonly [number, number, number] = [154, 100, 0];
-  const darkMarkerRgb: readonly [number, number, number] = [245, 197, 90];
-  const lightSlowRgb: readonly [number, number, number] = [204, 42, 34];
-  const darkSlowRgb: readonly [number, number, number] = [255, 107, 91];
+  const viewportWidth = info.project.use.viewport!.width;
+  const rMargin = viewportWidth < 560 ? 10 : 88;
+  const visitsBox = await bounds(visitsCanvas);
+  const lateBox = await bounds(lateCanvas);
+  const visitsPlotRegion = { xStart: 50, xEnd: visitsBox.width - rMargin - 4, yStart: 12, yEnd: 205 };
+  const latePlotRegion = { xStart: 50, xEnd: lateBox.width - rMargin - 4, yStart: 8, yEnd: 70 };
 
   const assertCanvasPalette = async (
-    targetScatter: Locator,
-    targetBars: Locator,
-    palette: 'light' | 'dark',
+    targetVisits: Locator,
+    targetLate: Locator,
+    paletteName: 'light' | 'dark',
   ) => {
-    const expectedSeries = palette === 'light' ? lightSeriesRgb : darkSeriesRgb;
-    const unexpectedSeries = palette === 'light' ? darkSeriesRgb : lightSeriesRgb;
-    const expectedMarker = palette === 'light' ? lightMarkerRgb : darkMarkerRgb;
-    const expectedSlow = palette === 'light' ? lightSlowRgb : darkSlowRgb;
-    const unexpectedSlow = palette === 'light' ? darkSlowRgb : lightSlowRgb;
+    const palette = paletteName === 'light' ? LIGHT_RGB : DARK_RGB;
+    const unexpected = paletteName === 'light' ? DARK_RGB : LIGHT_RGB;
 
     await expect
       .poll(async () => {
-        const expected = await countCanvasBandPixels(targetBars, expectedSeries, 3, barsPlotRegion);
-        const unexpected = await countCanvasBandPixels(targetBars, unexpectedSeries, 3, barsPlotRegion);
-        const marker = await countCanvasBandPixels(targetBars, expectedMarker, 3, barsPlotRegion);
+        const expectedBar = await countCanvasBandPixels(targetLate, palette.data1, 6, latePlotRegion);
+        const expectedBgBar = await countCanvasBandPixels(targetLate, palette.data2, 6, latePlotRegion);
+        const unexpectedBar = await countCanvasBandPixels(targetLate, unexpected.data1, 4, latePlotRegion);
         return {
-          expectedOk: expected.matched >= 50,
-          unexpectedMatched: unexpected.matched,
-          markerOk: marker.matched >= 15,
-          expectedMatched: expected.matched,
-          markerMatched: marker.matched,
+          barOk: expectedBar.matched >= 30 && expectedBgBar.matched >= 20,
+          unexpectedMatched: unexpectedBar.matched,
         };
       })
-      .toMatchObject({ expectedOk: true, unexpectedMatched: 0, markerOk: true });
+      .toMatchObject({ barOk: true, unexpectedMatched: 0 });
 
     await expect
       .poll(async () => {
-        const expected = await countCanvasBandPixels(targetScatter, expectedSlow, 3, scatterPlotRegion);
-        const unexpected = await countCanvasBandPixels(targetScatter, unexpectedSlow, 3, scatterPlotRegion);
+        const expectedSlow = await countCanvasBandPixels(targetVisits, palette.slow, 6, visitsPlotRegion);
+        const unexpectedSlow = await countCanvasBandPixels(
+          targetVisits,
+          unexpected.slow,
+          4,
+          visitsPlotRegion,
+        );
         return {
-          expectedOk: expected.matched >= 15,
-          unexpectedMatched: unexpected.matched,
-          expectedMatched: expected.matched,
+          slowOk: expectedSlow.matched >= 15,
+          unexpectedMatched: unexpectedSlow.matched,
         };
       })
-      .toMatchObject({ expectedOk: true, unexpectedMatched: 0 });
+      .toMatchObject({ slowOk: true, unexpectedMatched: 0 });
   };
 
   // 1. Initial OS light theme draws light tokens.
-  await assertCanvasPalette(scatterCanvas, barsCanvas, 'light');
+  await assertCanvasPalette(visitsCanvas, lateCanvas, 'light');
 
   // 2. OS colorScheme change while in System mode redraws charts with dark tokens, then back to light.
   await page.emulateMedia({ colorScheme: 'dark' });
-  await assertCanvasPalette(scatterCanvas, barsCanvas, 'dark');
+  await assertCanvasPalette(visitsCanvas, lateCanvas, 'dark');
   await page.emulateMedia({ colorScheme: 'light' });
-  await assertCanvasPalette(scatterCanvas, barsCanvas, 'light');
+  await assertCanvasPalette(visitsCanvas, lateCanvas, 'light');
 
   // 3. Cross-tab storage sync: Tab B stays on Overview while Tab A cycles System -> Light -> Dark -> System.
   const tabB = await context.newPage();
@@ -900,24 +1087,118 @@ test('Overview charts re-read theme tokens on OS change, toggle click, and cross
     await tabB.emulateMedia({ colorScheme: 'light' });
     await tabB.goto(`${mainServer!.baseUrl}/reports?menu=overview`);
     await tabB.evaluate(() => document.fonts.ready);
-    const tabBScatter = tabB.locator('.r-chart-host--scatter canvas');
-    const tabBBars = tabB.locator('.r-chart-host--bars canvas');
-    await expect(tabBScatter).toBeVisible();
-    await expect(tabBBars).toBeVisible();
-    await assertCanvasPalette(tabBScatter, tabBBars, 'light');
+    const tabBVisits = tabB.locator('[data-slot="timeline-visits-canvas"] canvas');
+    const tabBLate = tabB.locator('[data-slot="timeline-late-canvas"] canvas');
+    await expect(tabBVisits).toBeVisible();
+    await expect(tabBLate).toBeVisible();
+    await assertCanvasPalette(tabBVisits, tabBLate, 'light');
 
     const themeBtn = page.getByRole('button', { name: /Color theme:/ });
     await themeBtn.click(); // System -> Light
     await themeBtn.click(); // Light -> Dark
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(tabB.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await assertCanvasPalette(tabBScatter, tabBBars, 'dark');
+    await assertCanvasPalette(tabBVisits, tabBLate, 'dark');
 
     await themeBtn.click(); // Dark -> System (clear key; OS is light)
     await expect(page.locator('html')).not.toHaveAttribute('data-theme', /./);
     await expect(tabB.locator('html')).not.toHaveAttribute('data-theme', /./);
-    await assertCanvasPalette(tabBScatter, tabBBars, 'light');
+    await assertCanvasPalette(tabBVisits, tabBLate, 'light');
   } finally {
     await tabB.close();
+  }
+});
+
+test('Overview timeline canvas stays usable with 10,000 visits across range switch, filters, pointer hover, and paged table', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'mouse-light',
+    'Runs 10k-visit canvas usability check once on desktop Chromium',
+  );
+
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(message.text());
+  });
+  const cspViolations = await attachCspTracker(page);
+
+  const session10k = buildTenThousandVisitSession();
+  const scaleServer = await startRealReportsServer(tempDistDir!, [session10k], null);
+
+  try {
+    await page.goto(`${scaleServer.baseUrl}/reports?menu=overview&session=ses_scale_10k`);
+    await page.evaluate(() => document.fonts.ready);
+
+    const visitsSection = page.locator('section', {
+      has: page.getByRole('heading', { name: 'How long each visit took to be ready' }),
+    });
+    await expect(visitsSection).toContainText('9,800 timed visits, 200 more without a time');
+
+    const visitsCanvas = page.locator('[data-slot="timeline-visits-canvas"] canvas');
+    const lateCanvas = page.locator('[data-slot="timeline-late-canvas"] canvas');
+    await expect(visitsCanvas).toBeVisible();
+    await expect(lateCanvas).toBeVisible();
+
+    const visitsBox = await bounds(visitsCanvas);
+    // Confirm both canvas plots painted real pixels (not blank)
+    const painted = await countCanvasBandPixels(visitsCanvas, LIGHT_RGB.slow, 28, {
+      xStart: 50,
+      xEnd: visitsBox.width - 90,
+      yStart: 10,
+      yEnd: 210,
+    });
+    expect(painted.matched).toBeGreaterThan(100);
+
+    const startMs = Date.now();
+
+    // 1. Named time range switch on 10k visits
+    const last5mBtn = visitsSection.getByRole('button', { name: /Last 5 min/ });
+    await last5mBtn.click();
+    await expect(last5mBtn).toHaveAttribute('aria-pressed', 'true');
+    await visitsSection.getByRole('button', { name: 'Whole session' }).click();
+
+    // 2. Status filter toggle on 10k visits
+    const slowBtn = visitsSection
+      .getByRole('group', { name: 'Status' })
+      .getByRole('button', { name: /^Slow/ });
+    await slowBtn.click();
+    await expect(slowBtn).toHaveAttribute('aria-pressed', 'true');
+    await slowBtn.click();
+
+    // 3. Screen filter Select on 10k visits
+    await visitsSection.getByRole('combobox', { name: 'Show visits to' }).click();
+    await page.getByRole('option', { name: /^Invoice,/ }).click();
+    await expect(visitsSection).toContainText('2,450 timed visits, 50 more without a time');
+    await visitsSection.getByRole('combobox', { name: 'Show visits to' }).click();
+    await page.getByRole('option', { name: 'All screens' }).click();
+    await expect(visitsSection).toContainText('9,800 timed visits, 200 more without a time');
+
+    // 4. Pointer sweep across the 10k canvas stays interactive and updates the synchronized readout
+    await page.mouse.move(visitsBox.x + 140, visitsBox.y + 80);
+    await page.mouse.move(visitsBox.x + visitsBox.width * 0.5, visitsBox.y + 80, { steps: 6 });
+    await expect(visitsSection.getByText(/^At \d+:\d+$/)).toBeVisible();
+
+    // 5. Accessible table paginates at 200 DOM rows rather than rendering 10,000 rows at once
+    await visitsSection.getByRole('button', { name: 'Show table' }).click();
+    const visitTable = page.getByRole('region', { name: 'Visits table' });
+    await expect(visitTable).toBeVisible();
+    await expect(visitTable.locator('tbody tr')).toHaveCount(200);
+    await expect(visitsSection.getByText('Showing 200 of 10,000 visits')).toBeVisible();
+    await expect(visitsSection.getByRole('button', { name: 'Show 200 more' })).toBeVisible();
+    await visitsSection.getByRole('button', { name: 'Show chart' }).click();
+    await expect(visitsCanvas).toBeVisible();
+
+    const interactionMs = Date.now() - startMs;
+    expect(interactionMs).toBeLessThan(12_000);
+    await assertNoHorizontalOverflow(page);
+
+    expect(cspViolations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  } finally {
+    await scaleServer.close();
   }
 });
