@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { analyzeRecordedSession, formatMsPlain, type RecordedSessionV1 } from '@lionscope/protocol/reports';
+import { analyzeRecordedSession, type RecordedSessionV1 } from '@lionscope/protocol/reports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
 import type {
@@ -7,11 +7,22 @@ import type {
   ReportsSessionListResponse,
   ReportsVisitDetailResponse,
 } from '../src/reports/lib/api.ts';
-import { CATALOG_KEY, HELP_KEY, ORDERS_KEY, buildScreensSession } from './reportsScreensFixtures.ts';
+import {
+  CATALOG_KEY,
+  EDGE_CART_KEY,
+  EDGE_CHECKOUT_KEY,
+  EDGE_INBOX_KEY,
+  EDGE_SETTINGS_KEY,
+  HELP_KEY,
+  PROFILE_KEY,
+  buildScreensEdgeCasesSession,
+  buildScreensSession,
+} from './reportsScreensFixtures.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
 
 const session = buildScreensSession();
+const edgeSession = buildScreensEdgeCasesSession();
 const analysis = analyzeRecordedSession(session);
 
 function toDetailResponse(recorded: RecordedSessionV1): ReportsSessionDetailResponse {
@@ -33,8 +44,8 @@ function toDetailResponse(recorded: RecordedSessionV1): ReportsSessionDetailResp
   };
 }
 
-function stubApi() {
-  const header = session.header;
+function stubApi(recorded: RecordedSessionV1 = session) {
+  const header = recorded.header;
   const list: ReportsSessionListResponse = {
     sessions: [
       {
@@ -58,13 +69,13 @@ function stubApi() {
     const detailMatch = /\/visits\/(\d+)\/detail$/.exec(url);
     if (detailMatch) {
       const visitId = Number(detailMatch[1]);
-      const detail = session.details.find((d) => d.visitId === visitId);
+      const detail = recorded.details.find((d) => d.visitId === visitId);
       if (!detail) {
         return { ok: false, status: 404, json: async () => ({ error: 'No detail payload' }) };
       }
       const payload: ReportsVisitDetailResponse = {
         sessionId: header.id,
-        visit: session.visits.find((v) => v.visitId === visitId)!,
+        visit: recorded.visits.find((v) => v.visitId === visitId)!,
         detail,
         slots: [detail.slot],
         privacy: header.privacy,
@@ -72,7 +83,7 @@ function stubApi() {
       return { ok: true, status: 200, json: async () => payload };
     }
     if (/\/api\/reports\/sessions\/[^/]+$/.test(url)) {
-      return { ok: true, status: 200, json: async () => toDetailResponse(session) };
+      return { ok: true, status: 200, json: async () => toDetailResponse(recorded) };
     }
     return { ok: true, status: 200, json: async () => list };
   });
@@ -81,8 +92,8 @@ function stubApi() {
 }
 
 function bodyRowLabels(): string[] {
-  const table = screen.getByRole('region', { name: 'Screens and actions in this session' });
-  return within(table)
+  const tableRegion = screen.getByRole('region', { name: 'Screens and actions in this session' });
+  return within(tableRegion)
     .getAllByRole('row')
     .slice(1)
     .map((row) => within(row).getByRole('rowheader').textContent ?? '');
@@ -95,63 +106,180 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Reports Screens view', () => {
-  it('renders the R2 table, selects the slowest screen by default and shows its tiles and panels', async () => {
-    stubApi();
+describe('Reports Screens redesigned view', () => {
+  it('renders the Console table, estimated ~ cells, detail breakdown, Measured/Suspected Why, and lazy Show details', async () => {
+    const fetchMock = stubApi();
     window.history.replaceState(null, '', '/reports?menu=screens');
-    render(<ReportsApp />);
+    const { container } = render(<ReportsApp />);
 
-    await screen.findByRole('region', { name: 'Screens and actions in this session' });
+    const tableRegion = await screen.findByRole('region', { name: 'Screens and actions in this session' });
+    expect(container.querySelector('.r-view')).toBeNull();
+    expect(container.querySelector('.r-stat-tile')).toBeNull();
     expect(bodyRowLabels()).toEqual(analysis.screens.map((s) => s.label));
-    expect(
-      screen.getByText(/^4 screens and actions · 1 slow, 1 a bit slow, 1 OK · 1 without a time to ready/),
-    ).toBeTruthy();
 
-    const orders = analysis.screens.find((s) => s.screenKey === ORDERS_KEY)!;
+    // Catalog row carries ~ in Typical, Slowest, and Takes the most time
+    const catalogRow = within(tableRegion).getByRole('button', { name: 'Catalog' }).closest('tr')!;
+    expect(catalogRow.textContent).toContain('~1.27 s');
+    expect(catalogRow.textContent).toContain('~1.33 s');
+    expect(catalogRow.textContent).toContain('Database queries, ~0.57 s on average');
+
+    // Help row uses NoValue (– with sr-only Not available yet)
+    const helpRow = within(tableRegion).getByRole('button', { name: 'Help' }).closest('tr')!;
+    expect(within(helpRow).getAllByText('Not available yet').length).toBeGreaterThanOrEqual(2);
+
+    // Selected screen detail (Orders by default)
     expect(screen.getByRole('heading', { level: 2, name: 'Orders' })).toBeTruthy();
-    const tiles = screen.getByLabelText('Timings for Orders');
-    expect(tiles.textContent).toContain(formatMsPlain(orders.medianTimeToReadyMs).replace(' ', ''));
-    expect(screen.getByText('Where the time went · average of 3 visits')).toBeTruthy();
-    expect(screen.getByText('Waiting path: 1.35 + 0.40 = 1.75 s')).toBeTruthy();
-    expect(screen.getAllByText(/What would confirm it:/).length).toBeGreaterThan(0);
-    expect(screen.getByText('Worth checking first')).toBeTruthy();
+    const timings = screen.getByLabelText('Timings for Orders');
+    expect(timings.textContent).toContain('2.26 s');
+    expect(timings.textContent).toContain('2.18 s');
+    expect(timings.textContent).toContain('2.61 s');
+    expect(
+      screen.getByRole('heading', { level: 3, name: /Where the time goes.*average of 3 visits/ }),
+    ).toBeTruthy();
+    expect(screen.getByText('No step recorded')).toBeTruthy();
+    expect(screen.getByText('Average visit')).toBeTruthy();
+    expect(screen.getByText('Ran at the same time, so it added no waiting')).toBeTruthy();
+
+    // Why: Measured and Suspected apart
+    expect(screen.getByRole('heading', { level: 3, name: 'Why' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Measured:/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Suspected:/ })).toBeTruthy();
+    expect(screen.getAllByText(/To confirm:/).length).toBeGreaterThan(0);
+
+    // What to try
+    expect(screen.getByRole('heading', { level: 3, name: 'What to try' })).toBeTruthy();
+
+    // Outer Show details disclosure has the updated subtitle and loads R15 ScreenDetails lazily on click
+    const detailsTrigger = screen.getByRole('button', { name: /Show details/ });
+    expect(detailsTrigger.textContent).toContain('Every step of one visit, on one time axis');
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/detail'))).toBe(false);
+
+    fireEvent.click(detailsTrigger);
+    expect(await screen.findByRole('tree')).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/visits/3/detail'))).toBe(true);
   });
 
-  it('sorts by a column and writes the selected row to ?screen=', async () => {
+  it('filters with Find a screen, sorts columns keeping untimed last, and supports keyboard selection into URL', async () => {
     stubApi();
     window.history.replaceState(null, '', '/reports?menu=screens');
     render(<ReportsApp />);
     await screen.findByRole('region', { name: 'Screens and actions in this session' });
+
+    const search = screen.getByRole('searchbox', { name: 'Find a screen' });
+    fireEvent.change(search, { target: { value: 'cat' } });
+    expect(bodyRowLabels()).toEqual(['Catalog']);
+
+    fireEvent.change(search, { target: { value: 'nope' } });
+    expect(screen.getByText(/No screen is called “nope”\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all screens' }));
+    expect(bodyRowLabels()).toEqual(['Orders', 'Catalog', 'Profile', 'Help']);
 
     fireEvent.click(screen.getByRole('button', { name: /^Visits/ }));
     expect(screen.getByRole('columnheader', { name: /Visits/ }).getAttribute('aria-sort')).toBe('descending');
     expect(bodyRowLabels()[0]).toBe('Orders');
-    fireEvent.click(screen.getByRole('button', { name: /^Median/ }));
+
+    fireEvent.click(screen.getByRole('button', { name: /^Typical/ }));
     expect(bodyRowLabels()).toEqual(['Orders', 'Catalog', 'Profile', 'Help']);
-    fireEvent.click(screen.getByRole('button', { name: /^Median/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Typical/ }));
     expect(bodyRowLabels()).toEqual(['Profile', 'Catalog', 'Orders', 'Help']);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Catalog' }));
+    // Keyboard ArrowDown inside table moves selection to Catalog and updates ?screen=
+    const profileBtn = screen.getByRole('button', { name: 'Profile' });
+    profileBtn.focus();
+    fireEvent.keyDown(profileBtn.closest('tbody')!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Catalog' }));
     expect(new URLSearchParams(window.location.search).get('screen')).toBe(CATALOG_KEY);
     expect(screen.getByRole('heading', { level: 2, name: 'Catalog' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Catalog' }).getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('restores ?screen= on load and explains a screen without time to ready or details', async () => {
+  it('renders overlap reconciliation, concurrent bars from 0, timed visit counts, and estimated parallel claims', async () => {
+    stubApi(edgeSession);
+
+    // Overlap screen (Checkout)
+    window.history.replaceState(
+      null,
+      '',
+      `/reports?menu=screens&screen=${encodeURIComponent(EDGE_CHECKOUT_KEY)}`,
+    );
+    render(<ReportsApp />);
+    await screen.findByRole('heading', { level: 2, name: 'Checkout' });
+    expect(
+      screen.getByText(/Some waiting steps ran at the same time \(0\.30 s of overlap on average\)/),
+    ).toBeTruthy();
+    expect(screen.getByText('Ran at the same time (overlap)')).toBeTruthy();
+    expect(screen.getByText('−0.30 s')).toBeTruthy();
+    const overlapRows = document.querySelectorAll('[data-overlap="true"]');
+    expect(overlapRows.length).toBe(2);
+    for (const row of overlapRows) {
+      expect(row.querySelector('rect')?.getAttribute('x')).toBe('0.00%');
+    }
+    cleanup();
+
+    // Partial untimed (Inbox): "average of 2 timed visits"
+    stubApi(edgeSession);
+    window.history.replaceState(
+      null,
+      '',
+      `/reports?menu=screens&screen=${encodeURIComponent(EDGE_INBOX_KEY)}`,
+    );
+    render(<ReportsApp />);
+    await screen.findByRole('heading', { level: 2, name: 'Inbox' });
+    expect(
+      screen.getByRole('heading', { level: 3, name: /Where the time goes.*average of 2 timed visits/ }),
+    ).toBeTruthy();
+    cleanup();
+
+    // Timed with zero waiting steps (Settings)
+    stubApi(edgeSession);
+    window.history.replaceState(
+      null,
+      '',
+      `/reports?menu=screens&screen=${encodeURIComponent(EDGE_SETTINGS_KEY)}`,
+    );
+    render(<ReportsApp />);
+    await screen.findByRole('heading', { level: 2, name: 'Settings' });
+    expect(screen.getByText('No step recorded')).toBeTruthy();
+    expect(screen.getByText(/No waiting-path steps were recorded/)).toBeTruthy();
+    cleanup();
+
+    // Estimated parallel claim & row (Cart) + Sometimes slow row in table (Product)
+    stubApi(edgeSession);
+    window.history.replaceState(
+      null,
+      '',
+      `/reports?menu=screens&screen=${encodeURIComponent(EDGE_CART_KEY)}`,
+    );
+    render(<ReportsApp />);
+    await screen.findByRole('heading', { level: 2, name: 'Cart' });
+    expect(screen.getByText(/^~0\.42 s ran off the waiting path/)).toBeTruthy();
+    const productRow = screen.getByRole('button', { name: 'Product' }).closest('tr')!;
+    expect(productRow.textContent).toContain('Sometimes slow');
+  });
+
+  it('handles missing ready time, single visit, unknown ?screen=, and empty/error session states', async () => {
     stubApi();
     window.history.replaceState(null, '', `/reports?menu=screens&screen=${encodeURIComponent(HELP_KEY)}`);
     render(<ReportsApp />);
-
     await screen.findByRole('heading', { level: 2, name: 'Help' });
     expect(
-      screen.getByText(/^Not available yet: none of the 2 visits recorded a time to ready/),
+      screen.getByText(
+        /^Not available yet\. Help was opened 2 times, but the app never reported when it was ready\./,
+      ),
     ).toBeTruthy();
-    expect(screen.getByText(/No waiting-path breakdown was recorded/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Show details/ }));
     expect(await screen.findByText(/No step-by-step timings were kept for Help/)).toBeTruthy();
-  });
+    cleanup();
 
-  it('falls back to the slowest screen for an unknown ?screen= key', async () => {
+    stubApi();
+    window.history.replaceState(null, '', `/reports?menu=screens&screen=${encodeURIComponent(PROFILE_KEY)}`);
+    render(<ReportsApp />);
+    await screen.findByRole('heading', { level: 2, name: 'Profile' });
+    expect(
+      screen.getByText('Only 1 visit was recorded, so typical, fastest and slowest are the same.'),
+    ).toBeTruthy();
+    cleanup();
+
     stubApi();
     window.history.replaceState(null, '', '/reports?menu=screens&screen=activity%3Agone%3AGone');
     render(<ReportsApp />);
@@ -159,7 +287,7 @@ describe('Reports Screens view', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Orders' })).toBeTruthy();
   });
 
-  it('renders compact SessionHeader on Screens without header time range and keeps URL session state', async () => {
+  it('keeps compact SessionHeader across Overview and Screens without header time range', async () => {
     stubApi();
     window.history.replaceState(null, '', '/reports?menu=overview');
     render(<ReportsApp />);
@@ -171,9 +299,69 @@ describe('Reports Screens view', () => {
     expect(screen.queryByRole('button', { name: /Time range:/ })).toBeNull();
     expect(screen.getByRole('combobox', { name: 'Recorded session' })).toBeTruthy();
     expect(new URLSearchParams(window.location.search).get('menu')).toBe('screens');
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
-    await screen.findByRole('combobox', { name: 'Recorded session' });
-    expect(new URLSearchParams(window.location.search).get('menu')).toBe('overview');
+  it('renders empty store, detail load error with Retry, and zero-visit session states', async () => {
+    // Empty session store
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          sessions: [],
+          totalBytes: 0,
+          limits: { maxStoredSessions: 30, maxStoreBytes: 1, maxSessionBytes: 1 },
+        }),
+      }),
+    );
+    window.history.replaceState(null, '', '/reports?menu=screens');
+    render(<ReportsApp />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'No recorded sessions yet' })).toBeTruthy();
+    cleanup();
+
+    // Detail load error followed by Retry recovery into zero-visit session
+    const emptyVisitsSession: RecordedSessionV1 = { ...session, visits: [], details: [] };
+    let failDetail = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (input: string | URL) => {
+        const url = String(input);
+        if (/\/api\/reports\/sessions\/[^/]+$/.test(url)) {
+          if (failDetail) {
+            failDetail = false;
+            return { ok: false, status: 500, json: async () => ({ error: 'Store read failed' }) };
+          }
+          return { ok: true, status: 200, json: async () => toDetailResponse(emptyVisitsSession) };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            sessions: [
+              {
+                id: emptyVisitsSession.header.id,
+                title: emptyVisitsSession.header.title,
+                status: emptyVisitsSession.header.status,
+                kept: false,
+                startedAt: emptyVisitsSession.header.startedAt,
+                endedAt: emptyVisitsSession.header.endedAt,
+                durationMs: 600_000,
+                sizeBytes: 90_000,
+                active: false,
+                header: emptyVisitsSession.header,
+              },
+            ],
+            totalBytes: 90_000,
+            limits: { maxStoredSessions: 30, maxStoreBytes: 1, maxSessionBytes: 1 },
+          }),
+        };
+      }),
+    );
+    window.history.replaceState(null, '', '/reports?menu=screens');
+    render(<ReportsApp />);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Could not load screens' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'No screen visits recorded' })).toBeTruthy();
   });
 });

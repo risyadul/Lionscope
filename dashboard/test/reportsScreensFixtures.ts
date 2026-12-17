@@ -223,3 +223,79 @@ export function buildScreensSession(overrides: Partial<RecordedSessionHeader> = 
     truncations: [],
   };
 }
+
+export const EDGE_SESSION_ID = 'ses_harbor_edge_cases';
+export const EDGE_PRODUCT_KEY = `activity:${SCREENS_PKG}.ProductActivity:Product`;
+export const EDGE_CHECKOUT_KEY = `activity:${SCREENS_PKG}.CheckoutActivity:Checkout`;
+export const EDGE_SEARCH_KEY = `activity:${SCREENS_PKG}.SearchActivity:Search`;
+export const EDGE_INBOX_KEY = `activity:${SCREENS_PKG}.InboxActivity:Inbox`;
+export const EDGE_SETTINGS_KEY = `activity:${SCREENS_PKG}.SettingsActivity:Settings`;
+export const EDGE_CART_KEY = `activity:${SCREENS_PKG}.CartActivity:Cart`;
+
+/**
+ * Edge-case Screens fixture session covering R12/R14 states:
+ * Sometimes slow, concurrent waiting overlap, mixed overlap + unexplained,
+ * partial untimed visits, timed visits with no waiting steps, and estimated parallel work.
+ */
+export function buildScreensEdgeCasesSession(): RecordedSessionV1 {
+  return {
+    header: makeScreensHeader({
+      id: EDGE_SESSION_ID,
+      title: 'Harbor edge cases',
+    }),
+    visits: [
+      // Search: mixed overlap (350 ms) + unexplained (1,000 ms) + mean 1,450 ms
+      visit(101, EDGE_SEARCH_KEY, 'Search', 10_000, 900, {
+        breakdown: { api: { waitingMs: 1_600, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(102, EDGE_SEARCH_KEY, 'Search', 20_000, 2_000, { breakdown: {} }),
+
+      // Inbox: 2 timed visits + 1 untimed visit -> "average of 2 timed visits"
+      visit(103, EDGE_INBOX_KEY, 'Inbox', 30_000, 1_200, {
+        breakdown: { inflate: { waitingMs: 400, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(104, EDGE_INBOX_KEY, 'Inbox', 40_000, 1_400, {
+        breakdown: { inflate: { waitingMs: 500, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(105, EDGE_INBOX_KEY, 'Inbox', 50_000, null),
+
+      // Cart: estimated time to ready + parallel-only image work -> ~ on parallel claim and row
+      visit(106, EDGE_CART_KEY, 'Cart', 60_000, 1_100, {
+        timeToReadyConfidence: 'approximate',
+        breakdown: { image: { waitingMs: 0, parallelMs: 420, confidence: 'measured' } },
+      }),
+
+      // Settings: timed visits with zero waiting-path steps -> 100% No step recorded
+      visit(107, EDGE_SETTINGS_KEY, 'Settings', 70_000, 800, { breakdown: {} }),
+      visit(108, EDGE_SETTINGS_KEY, 'Settings', 80_000, 1_000, { breakdown: {} }),
+
+      // Product: median < 1.0 s with one visit > 1.5 s -> Sometimes slow
+      visit(109, EDGE_PRODUCT_KEY, 'Product', 90_000, 620, {
+        breakdown: { inflate: { waitingMs: 220, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(110, EDGE_PRODUCT_KEY, 'Product', 100_000, 740, {
+        breakdown: { inflate: { waitingMs: 240, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(111, EDGE_PRODUCT_KEY, 'Product', 110_000, 810, {
+        breakdown: { inflate: { waitingMs: 260, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(112, EDGE_PRODUCT_KEY, 'Product', 120_000, 1_920, {
+        breakdown: { api: { waitingMs: 1_200, parallelMs: 0, confidence: 'measured' } },
+      }),
+
+      // Checkout: overlapping waiting steps (400 + 400 = 800 ms across 500 ms ready -> 300 ms overlap)
+      visit(113, EDGE_CHECKOUT_KEY, 'Checkout', 130_000, 500, {
+        breakdown: {
+          api: { waitingMs: 400, parallelMs: 0, confidence: 'measured' },
+          db: { waitingMs: 400, parallelMs: 0, confidence: 'measured' },
+        },
+      }),
+    ],
+    startups: [],
+    buckets: [],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+}

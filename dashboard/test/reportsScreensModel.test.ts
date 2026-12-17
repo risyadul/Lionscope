@@ -2,24 +2,28 @@ import { describe, expect, it } from 'vitest';
 import { analyzeRecordedSession, formatMsPlain } from '@lionscope/protocol/reports';
 import {
   STATUS_SORT_RANK,
-  buildDetailVisitOptions,
+  buildScreenBreakdown,
   buildScreenClaimPanels,
-  buildScreenWaterfall,
-  buildScreensSummary,
+  buildScreenParallelOnly,
   buildScreensTableRows,
-  buildSelectedScreenTiles,
   describeMissingTimeToReady,
   describeSingleVisit,
+  filterScreensTableRows,
   resolveSelectedScreen,
   sampleVisitIndicesKeepingExtremes,
 } from '../src/reports/lib/screensModel.ts';
 import {
   CATALOG_KEY,
+  EDGE_CART_KEY,
+  EDGE_CHECKOUT_KEY,
+  EDGE_INBOX_KEY,
+  EDGE_PRODUCT_KEY,
+  EDGE_SEARCH_KEY,
+  EDGE_SETTINGS_KEY,
   HELP_KEY,
   ORDERS_KEY,
-  ORDERS_MEDIAN_VISIT,
-  ORDERS_SLOWEST_VISIT,
   PROFILE_KEY,
+  buildScreensEdgeCasesSession,
   buildScreensSession,
 } from './reportsScreensFixtures.ts';
 
@@ -27,37 +31,46 @@ const session = buildScreensSession();
 const analysis = analyzeRecordedSession(session);
 const screenOf = (key: string) => analysis.screens.find((screen) => screen.screenKey === key)!;
 
-describe('Reports Screens table mapping', () => {
-  it('keeps R2 order and copies R2 numbers, statuses and biggest time cost verbatim', () => {
+const edgeSession = buildScreensEdgeCasesSession();
+const edgeAnalysis = analyzeRecordedSession(edgeSession);
+const edgeScreenOf = (key: string) => edgeAnalysis.screens.find((screen) => screen.screenKey === key)!;
+
+describe('Reports Screens table mapping and filtering', () => {
+  it('keeps R2 order, formats values with ~ when estimated, and leaves untimed metrics null', () => {
     const rows = buildScreensTableRows(analysis);
     expect(rows.map((row) => row.screenKey)).toEqual(analysis.screens.map((screen) => screen.screenKey));
-    for (const row of rows) {
-      const screen = screenOf(row.screenKey);
-      expect(row.medianText).toBe(formatMsPlain(screen.medianTimeToReadyMs));
-      expect(row.slowestText).toBe(formatMsPlain(screen.slowestTimeToReadyMs));
-      expect(row.visitCount).toBe(screen.visitCount);
-      expect(row.status).toBe(screen.status);
-      expect(row.statusLabel).toBe(screen.statusLabel);
-      expect(row.statusRank).toBe(STATUS_SORT_RANK[screen.status]);
-    }
+
     const orders = rows.find((row) => row.screenKey === ORDERS_KEY)!;
-    const cost = screenOf(ORDERS_KEY).biggestTimeCost!;
-    expect(orders.biggestText).toBe(`${cost.label}, ${formatMsPlain(cost.meanWaitingMs)} per visit`);
-    expect(orders.biggestMs).toBe(cost.meanWaitingMs);
+    const ordersScreen = screenOf(ORDERS_KEY);
+    expect(orders.isEstimated).toBe(false);
+    expect(orders.medianText).toBe('2.26 s');
+    expect(orders.slowestText).toBe('2.61 s');
+    expect(orders.visitCount).toBe(3);
+    expect(orders.status).toBe('slow');
+    expect(orders.statusRank).toBe(STATUS_SORT_RANK.slow);
+    expect(orders.biggestCostLabel).toBe(ordersScreen.biggestTimeCost!.label);
+    expect(orders.biggestCostAvgText).toBe(formatMsPlain(ordersScreen.biggestTimeCost!.meanWaitingMs));
+
+    const catalog = rows.find((row) => row.screenKey === CATALOG_KEY)!;
+    expect(catalog.isEstimated).toBe(true);
+    expect(catalog.medianText).toBe('~1.27 s');
+    expect(catalog.slowestText).toBe('~1.33 s');
+    expect(catalog.biggestCostLabel).toBe('Database queries');
+    expect(catalog.biggestCostAvgText).toBe('~0.57 s');
+
+    const help = rows.find((row) => row.screenKey === HELP_KEY)!;
+    expect(help.medianMs).toBeNull();
+    expect(help.slowestMs).toBeNull();
+    expect(help.medianText).toBeNull();
+    expect(help.slowestText).toBeNull();
+    expect(help.biggestCostLabel).toBeNull();
+    expect(help.biggestCostAvgText).toBeNull();
+    expect(help.statusRank).toBe(0);
+    expect(help.visitsAriaLabel).toBe('No time to ready recorded for any of 2 visits');
+    expect(help.visitsSampledNote).toBeNull();
   });
 
-  it('builds one sparkline bar per visit coloured by the R2 visit status', () => {
-    const orders = buildScreensTableRows(analysis).find((row) => row.screenKey === ORDERS_KEY)!;
-    const points = analysis.visitTimeline.filter((point) => point.screenKey === ORDERS_KEY);
-    expect(orders.sparkline).toHaveLength(points.length);
-    expect(orders.sparkline.map((bar) => bar.value)).toEqual(points.map((point) => point.timeToReadyMs));
-    expect(orders.sparkline.every((bar) => bar.tone === 'slow')).toBe(true);
-    expect(orders.sparklineAriaLabel).toBe(
-      `Time to ready for each of 3 visits: ${points.map((p) => formatMsPlain(p.timeToReadyMs)).join(', ')}`,
-    );
-  });
-
-  it('keeps the 25th visit outlier in a sampled sparkline and discloses the sampling', () => {
+  it('keeps the 25th outlier when sampling visit strips to 12 points and stays honest for untimed visits', () => {
     const base = session.visits.find((v) => v.screenKey === PROFILE_KEY)!;
     const visits = Array.from({ length: 25 }, (_, i) => ({
       ...base,
@@ -71,94 +84,63 @@ describe('Reports Screens table mapping', () => {
     expect(row.status).toBe('sometimes_slow');
     expect(row.statusLabel).toBe('Sometimes slow');
     expect(row.slowestText).toBe('5.00 s');
-    expect(row.sparkline).toHaveLength(24);
-    expect(row.sparkline.at(-1)).toMatchObject({ value: 5_000, tone: 'slow' });
-    expect(row.sparkline.at(-1)!.label).toBe('Visit 25: 5.00 s (Slow)');
-    expect(row.sparklineNote).toBe('24 of 25 visits · slowest and fastest kept');
-    expect(row.sparklineAriaLabel).toBe(
-      'Time to ready for 25 visits; 24 shown, including the slowest 5.00 s and the fastest 0.10 s',
+    expect(row.visits).toHaveLength(12);
+    expect(row.visits.at(-1)).toMatchObject({ timeToReadyMs: 5_000, status: 'slow' });
+    expect(row.visitsSampledNote).toBe('12 of 25');
+    expect(row.visitsAriaLabel).toBe(
+      'Visits in order (12 of 25 shown, including fastest 0.10 s and slowest 5.00 s)',
     );
-    expect(buildScreensSummary(many)).toContain('1 sometimes slow');
-  });
 
-  it('does not claim kept extremes when none of 25 sampled visits has a time to ready', () => {
-    const base = session.visits.find((v) => v.screenKey === HELP_KEY)!;
-    const visits = Array.from({ length: 25 }, (_, i) => ({
-      ...base,
+    const untimedBase = session.visits.find((v) => v.screenKey === HELP_KEY)!;
+    const untimedVisits = Array.from({ length: 25 }, (_, i) => ({
+      ...untimedBase,
       visitId: 200 + i,
       enterMs: 10_000 + i * 1_000,
       exitMs: 10_500 + i * 1_000,
       timeToReadyMs: null,
     }));
-    const missing = analyzeRecordedSession({ ...session, visits, details: [] });
-    const row = buildScreensTableRows(missing)[0]!;
-    expect(row.sparkline).toHaveLength(24);
-    expect(row.sparkline.every((bar) => bar.value === 0)).toBe(true);
-    expect(row.sparklineNote).toBe('24 of 25 visits · no time to ready');
-    expect(row.sparklineNote).not.toContain('slowest');
-    expect(row.sparklineAriaLabel).toBe('No time to ready recorded for any of 25 visits');
-    expect(row.sparklineAriaLabel).not.toContain('Not available yet');
+    const missing = analyzeRecordedSession({ ...session, visits: untimedVisits, details: [] });
+    const missingRow = buildScreensTableRows(missing)[0]!;
+    expect(missingRow.visitsSampledNote).toBeNull();
+    expect(missingRow.visitsAriaLabel).toBe('No time to ready recorded for any of 25 visits');
+    expect(missingRow.visitsAriaLabel).not.toContain('fastest');
   });
 
-  it('labels an unsampled screen without ready times as missing them', () => {
-    const help = buildScreensTableRows(analysis).find((row) => row.screenKey === HELP_KEY)!;
-    expect(help.sparklineNote).toBe('No time to ready');
-    expect(help.sparklineAriaLabel).toBe('No time to ready recorded for any of 2 visits');
-  });
-
-  it('samples evenly while always keeping the slowest and fastest visit', () => {
+  it('samples evenly while always keeping slowest and fastest indices', () => {
     const points = Array.from({ length: 50 }, (_, i) => ({ timeToReadyMs: 500 + i }));
     points[17] = { timeToReadyMs: 9_000 };
     points[33] = { timeToReadyMs: 10 };
-    const picked = sampleVisitIndicesKeepingExtremes(points, 24);
-    expect(picked).toHaveLength(24);
+    const picked = sampleVisitIndicesKeepingExtremes(points, 12);
+    expect(picked).toHaveLength(12);
     expect(picked).toContain(17);
     expect(picked).toContain(33);
     expect([...picked].sort((a, b) => a - b)).toEqual(picked);
-    expect(sampleVisitIndicesKeepingExtremes(points.slice(0, 3), 24)).toEqual([0, 1, 2]);
+    expect(sampleVisitIndicesKeepingExtremes(points.slice(0, 3), 12)).toEqual([0, 1, 2]);
   });
 
-  it('leaves medians undefined for screens without a time to ready so sorting puts them last', () => {
-    const help = buildScreensTableRows(analysis).find((row) => row.screenKey === HELP_KEY)!;
-    expect(help.medianMs).toBeUndefined();
-    expect(help.medianText).toBe('Not available yet');
-    expect(help.biggestText).toBe('Not available yet');
-    expect(help.statusRank).toBe(0);
-    expect(help.sparkline.every((bar) => bar.value === 0)).toBe(true);
-  });
-
-  it('summarises verdicts for screens with a ready time and counts the rest separately', () => {
-    expect(buildScreensSummary(analysis)).toBe(
-      '4 screens and actions · 1 slow, 1 a bit slow, 1 OK · 1 without a time to ready · median of visits with a time to ready',
-    );
-  });
-
-  it('gives no reassuring verdict when no screen has a time to ready', () => {
-    const helpOnly = analyzeRecordedSession({
-      ...session,
-      visits: session.visits.filter((v) => v.screenKey === HELP_KEY),
-      details: [],
-    });
-    expect(buildScreensSummary(helpOnly)).toBe(
-      '1 screen or action · no time to ready recorded yet, so no status',
-    );
+  it('filters table rows case-insensitively across label and screenKey', () => {
+    const rows = buildScreensTableRows(analysis);
+    expect(filterScreensTableRows(rows, '  cat  ').map((r) => r.screenKey)).toEqual([CATALOG_KEY]);
+    expect(filterScreensTableRows(rows, 'ProfileFragment').map((r) => r.screenKey)).toEqual([PROFILE_KEY]);
+    expect(filterScreensTableRows(rows, '   ')).toHaveLength(rows.length);
+    expect(filterScreensTableRows(rows, 'missing')).toEqual([]);
   });
 });
 
 describe('Reports Screens URL selection', () => {
-  it('selects the ?screen= row, falls back to the slowest screen, and flags unknown keys', () => {
+  it('selects ?screen=, falls back to slowest screen, and flags unknown keys', () => {
     expect(resolveSelectedScreen(analysis, CATALOG_KEY)).toEqual({
       screen: screenOf(CATALOG_KEY),
       missingKey: null,
     });
-    expect(resolveSelectedScreen(analysis, null)).toEqual({ screen: analysis.screens[0], missingKey: null });
+    expect(resolveSelectedScreen(analysis, null)).toEqual({
+      screen: analysis.screens[0],
+      missingKey: null,
+    });
     expect(resolveSelectedScreen(analysis, 'activity:gone:Gone')).toEqual({
       screen: analysis.screens[0],
       missingKey: 'activity:gone:Gone',
     });
-  });
-
-  it('returns no screen for an analysis without screens', () => {
     expect(resolveSelectedScreen({ ...analysis, screens: [] }, ORDERS_KEY)).toEqual({
       screen: null,
       missingKey: ORDERS_KEY,
@@ -166,89 +148,150 @@ describe('Reports Screens URL selection', () => {
   });
 });
 
-describe('Reports selected-screen tiles, waterfall and panels', () => {
-  it('builds median, slowest, fastest and biggest step tiles from R2', () => {
+describe('Reports selected-screen breakdown, overlap, unexplained time, and claims', () => {
+  it('renders chronological waiting steps, unexplained time, and parallel rows for Orders', () => {
     const orders = screenOf(ORDERS_KEY);
-    const tiles = buildSelectedScreenTiles(orders);
-    expect(tiles.map((tile) => [tile.id, tile.value, tile.unit])).toEqual([
-      ['median', (orders.medianTimeToReadyMs! / 1000).toFixed(2), 's'],
-      ['slowest', (orders.slowestTimeToReadyMs! / 1000).toFixed(2), 's'],
-      ['fastest', (orders.fastestTimeToReadyMs! / 1000).toFixed(2), 's'],
-      ['biggest', (orders.biggestTimeCost!.meanWaitingMs / 1000).toFixed(2), 's'],
+    const model = buildScreenBreakdown(orders)!;
+    expect(model.titleCountLabel).toBe('average of 3 visits');
+    expect(model.hasOverlap).toBe(false);
+    expect(model.overlapText).toBeNull();
+    expect(model.isOrderKnown).toBe(true);
+    expect(model.averageText).toBe('2.35 s');
+    expect(model.subtitle).toContain('An average visit, 2.35 s.');
+    expect(model.subtitle).toContain('The slowest one (2.61 s) pulls it above the typical 2.26 s.');
+    expect(model.subtitle).toContain('Steps are in the order they ran.');
+
+    expect(model.segments.map((s) => [s.id, s.durationText, s.kind])).toEqual([
+      ['inflate', '0.40 s', 'step'],
+      ['api', '1.35 s', 'largest'],
+      ['unexplained', '0.60 s', 'unexplained'],
     ]);
-    expect(tiles[0]!.tone).toBe('slow');
-    expect(tiles[0]!.subtitle).toBe('of 3 visits');
-    expect(tiles[3]!.subtitle).toBe(`${orders.biggestTimeCost!.label} · average per visit`);
+    expect(model.segments[0]!.startMs).toBe(0);
+    expect(model.segments[1]!.startMs).toBeCloseTo(model.segments[0]!.durationMs);
+    expect(model.segments[2]!.startMs).toBeCloseTo(
+      model.segments[0]!.durationMs + model.segments[1]!.durationMs,
+    );
+    expect(model.parallel).toEqual([
+      { id: 'db', label: 'Database queries', durationMs: 480, durationText: '0.48 s' },
+    ]);
   });
 
-  it('shows Not available yet tiles and an explanation for a screen without time to ready', () => {
+  it('prefixes ~ on estimated breakdown values and notes unordered steps on Catalog', () => {
+    const catalog = screenOf(CATALOG_KEY);
+    const model = buildScreenBreakdown(catalog)!;
+    expect(model.titleCountLabel).toBe('average of 2 visits');
+    expect(model.isOrderKnown).toBe(false);
+    expect(model.averageText).toBe('~1.27 s');
+    expect(model.subtitle).toContain('Steps are ordered by size; the order they ran was not recorded.');
+    expect(model.segments).toEqual([
+      expect.objectContaining({
+        id: 'db',
+        durationText: '~0.57 s',
+        kind: 'largest',
+        evidence: 'SUSPECTED',
+      }),
+      expect.objectContaining({
+        id: 'unexplained',
+        label: 'No step recorded',
+        durationText: '~0.71 s',
+        kind: 'unexplained',
+        evidence: 'SUSPECTED',
+      }),
+    ]);
+  });
+
+  it('starts overlapping waiting bars from 0 instead of end-to-end and surfaces overlap reconciliation', () => {
+    const checkout = edgeScreenOf(EDGE_CHECKOUT_KEY);
+    const model = buildScreenBreakdown(checkout)!;
+    expect(model.titleCountLabel).toBe('1 visit');
+    expect(model.hasOverlap).toBe(true);
+    expect(model.overlapText).toBe('−0.30 s');
+    expect(model.averageText).toBe('0.50 s');
+    expect(model.scaleMs).toBe(500);
+    expect(model.subtitle).toContain(
+      'Some waiting steps ran at the same time (0.30 s of overlap on average), so bars start from the left instead of end to end.',
+    );
+    expect(model.segments.every((s) => s.startMs === 0)).toBe(true);
+    expect(model.segments.map((s) => [s.id, s.durationText])).toEqual([
+      ['api', '0.40 s'],
+      ['db', '0.40 s'],
+    ]);
+
+    // Mixed session: visit 1 overlaps (700 ms) + visit 2 has no recorded steps (2,000 ms)
+    const search = edgeScreenOf(EDGE_SEARCH_KEY);
+    const mixed = buildScreenBreakdown(search)!;
+    expect(mixed.hasOverlap).toBe(true);
+    expect(mixed.overlapText).toBe('−0.35 s');
+    expect(mixed.averageText).toBe('1.45 s');
+    expect(mixed.segments.every((s) => s.startMs === 0)).toBe(true);
+    expect(mixed.segments.map((s) => [s.id, s.durationText])).toEqual([
+      ['api', '0.80 s'],
+      ['unexplained', '1.00 s'],
+    ]);
+  });
+
+  it('counts only timed visits in the breakdown title and handles zero-step and untimed screens', () => {
+    const inbox = edgeScreenOf(EDGE_INBOX_KEY);
+    const inboxModel = buildScreenBreakdown(inbox)!;
+    expect(inboxModel.titleCountLabel).toBe('average of 2 timed visits');
+    expect(inboxModel.subtitle).toContain('Average of 2 timed visits (1 had no ready time), 1.30 s.');
+
+    // Single timed visit out of 2 total visits
+    const oneOfTwo = analyzeRecordedSession({
+      ...session,
+      visits: [session.visits[5]!, { ...session.visits[5]!, visitId: 999, timeToReadyMs: null }],
+      details: [],
+    }).screens[0]!;
+    expect(buildScreenBreakdown(oneOfTwo)!.titleCountLabel).toBe('1 timed visit');
+    expect(describeSingleVisit(oneOfTwo)).toBe(
+      'Only 1 of 2 visits had a ready time, so typical, fastest and slowest are the same.',
+    );
+    expect(describeSingleVisit(screenOf(PROFILE_KEY))).toBe(
+      'Only 1 visit was recorded, so typical, fastest and slowest are the same.',
+    );
+
+    // Timed screen with zero recorded waiting steps still displays "No step recorded"
+    const settings = edgeScreenOf(EDGE_SETTINGS_KEY);
+    const settingsModel = buildScreenBreakdown(settings)!;
+    expect(settingsModel.segments).toEqual([
+      expect.objectContaining({
+        id: 'unexplained',
+        label: 'No step recorded',
+        durationText: '0.90 s',
+        startMs: 0,
+        durationMs: 900,
+      }),
+    ]);
+    expect(settingsModel.subtitle).toContain('No waiting-path steps were recorded');
+
+    // Untimed screen has no breakdown and shows missing ready-time guidance
     const help = screenOf(HELP_KEY);
-    const tiles = buildSelectedScreenTiles(help);
-    expect(tiles.every((tile) => tile.value === null)).toBe(true);
-    expect(tiles[0]!.subtitle).toBe('of 0 visits with a ready time (2 total)');
-    expect(describeMissingTimeToReady(help)).toMatch(/^Not available yet: none of the 2 visits recorded/);
-    expect(buildScreenWaterfall(help)).toBeNull();
-    expect(buildDetailVisitOptions(analysis, help)).toEqual([]);
+    expect(buildScreenBreakdown(help)).toBeNull();
+    expect(buildScreenParallelOnly(help)).toEqual([]);
+    expect(describeMissingTimeToReady(help)).toMatch(
+      /^Not available yet\. Help was opened 2 times, but the app never reported when it was ready\./,
+    );
   });
 
-  it('explains a single-visit screen', () => {
-    expect(describeSingleVisit(screenOf(PROFILE_KEY))).toMatch(/Only one visit/);
-    expect(describeSingleVisit(screenOf(ORDERS_KEY))).toBeNull();
-    expect(buildSelectedScreenTiles(screenOf(PROFILE_KEY))[0]!.subtitle).toBe('of 1 visit');
-  });
-
-  it('lays waiting categories back to back, hatches parallel work and sums the shown values', () => {
-    const orders = screenOf(ORDERS_KEY);
-    const model = buildScreenWaterfall(orders)!;
-    const waiting = model.segments.filter((segment) => !segment.parallel);
-    const parallel = model.segments.filter((segment) => segment.parallel);
-    expect(waiting.map((segment) => segment.id)).toEqual(['wait:api', 'wait:inflate']);
-    expect(waiting[0]).toMatchObject({ startMs: 0, hot: true });
-    expect(waiting[1]!.startMs).toBeCloseTo(waiting[0]!.durationMs);
-    expect(parallel).toEqual([
-      expect.objectContaining({ id: 'parallel:db', startMs: 0, durationMs: 480, parallel: true }),
+  it('keeps ~ consistent between estimated parallel claims and breakdown parallel rows', () => {
+    const cart = edgeScreenOf(EDGE_CART_KEY);
+    const model = buildScreenBreakdown(cart)!;
+    expect(model.parallel).toEqual([
+      { id: 'image', label: 'Image loading', durationMs: 420, durationText: '~0.42 s' },
     ]);
-    const api = orders.breakdown.find((item) => item.category === 'api')!;
-    const inflate = orders.breakdown.find((item) => item.category === 'inflate')!;
-    expect(api.meanWaitingMs).toBeCloseTo(1_353.33, 1);
-    expect(model.summary).toBe(`Waiting path: 1.35 + 0.40 = 1.75 s`);
-    expect(inflate.meanWaitingMs).toBeCloseTo(400);
-    expect(model.summaryNote).toBe('· 0.48 s off the waiting path, not added');
-    expect(model.title).toBe('Where the time went · average of 3 visits');
-    expect(model.totalMs).toBeCloseTo(api.meanWaitingMs + inflate.meanWaitingMs);
-  });
-
-  it('uses one rounding rule for the Catalog row and its path sum', () => {
-    const catalog = screenOf(CATALOG_KEY);
-    const model = buildScreenWaterfall(catalog)!;
-    expect(catalog.breakdown[0]!.meanWaitingMs).toBe(565);
-    expect(model.segments).toHaveLength(1);
-    expect(model.summary).toBe('Waiting path: 0.57 s');
-    expect(model.totalMs).toBe(565);
-    expect(buildScreensTableRows(analysis).find((row) => row.screenKey === CATALOG_KEY)!.biggestText).toBe(
-      'Database queries, 0.57 s per visit',
+    const panels = buildScreenClaimPanels(cart);
+    expect(panels.suspected.find((c) => c.id === 'parallel:image')?.summary).toMatch(
+      /^~0\.42 s ran off the waiting path/,
     );
   });
 
-  it('marks estimated waiting steps and splits R2 claims into MEASURED and SUSPECTED panels', () => {
-    const catalog = screenOf(CATALOG_KEY);
-    expect(buildScreenWaterfall(catalog)!.segments[0]).toMatchObject({ note: 'estimated, not proven' });
-    const panels = buildScreenClaimPanels(catalog);
-    expect(panels.measured).toEqual([]);
-    expect(panels.suspected.map((claim) => claim.id)).toEqual(
-      catalog.claims.filter((claim) => claim.evidence === 'SUSPECTED').map((claim) => claim.id),
-    );
-    expect(panels.suspected.every((claim) => claim.confirmNote !== null)).toBe(true);
-    expect(panels.advice).toEqual(catalog.advice);
-
+  it('keeps MEASURED and SUSPECTED claims apart and surfaces Sometimes slow screen', () => {
     const orders = buildScreenClaimPanels(screenOf(ORDERS_KEY));
-    expect(orders.measured.map((claim) => claim.id)).toEqual(['breakdown:api', 'breakdown:inflate']);
-  });
+    expect(orders.measured.map((c) => c.id)).toEqual(['breakdown:api', 'breakdown:inflate']);
+    expect(orders.suspected.map((c) => c.id)).toEqual(['parallel:db', 'main_thread_stalls']);
+    expect(orders.advice).toEqual(screenOf(ORDERS_KEY).advice);
 
-  it('lists the typical visit before the slowest one with R2 time to ready', () => {
-    expect(buildDetailVisitOptions(analysis, screenOf(ORDERS_KEY))).toEqual([
-      { slot: 'median', visitId: ORDERS_MEDIAN_VISIT, label: 'Typical visit (visit 2 of 3, 2.26 s)' },
-      { slot: 'slowest', visitId: ORDERS_SLOWEST_VISIT, label: 'Slowest visit (visit 3 of 3, 2.61 s)' },
-    ]);
+    const product = edgeScreenOf(EDGE_PRODUCT_KEY);
+    expect(product.status).toBe('sometimes_slow');
   });
 });

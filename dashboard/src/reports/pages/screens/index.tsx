@@ -5,11 +5,7 @@ export type ScreensPageSlotProps = ComponentProps<typeof ScreensPage> & {
   missingSessionId: string | null;
 };
 
-/** Owned by R14 (Screens): wraps legacy `.r-view` until R14 switches Screens to redesigned layout & type. */
+/** Owned by R14 (Screens): mounts the redesigned Console `ScreensPage` directly without `.r-view`. */
 export function ScreensPageSlot({ missingSessionId, ...props }: ScreensPageSlotProps) {
-  return (
-    <section className="r-view" aria-labelledby="r-h-screens">
-      {missingSessionId === null && <ScreensPage {...props} />}
-    </section>
-  );
+  return missingSessionId === null ? <ScreensPage {...props} /> : null;
 }
