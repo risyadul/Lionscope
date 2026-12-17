@@ -32,7 +32,7 @@ describe('Reports Compare view', () => {
     const table = await screen.findByRole('region', { name: 'Per-screen comparison' });
     expect(screen.getByRole('heading', { level: 1, name: 'Compare build 2.3.0 → 2.4.0' })).toBeTruthy();
     expect(screen.getByText('Same recording conditions')).toBeTruthy();
-    expect(screen.getByText('Mixed: 1 screen got faster and 1 got slower.')).toBeTruthy();
+    expect(screen.getByText('Search probably got about 0.40 s slower.')).toBeTruthy();
     expect(
       within(table)
         .getAllByRole('row')
@@ -40,7 +40,7 @@ describe('Reports Compare view', () => {
         .map((r) => within(r).getByRole('rowheader').textContent),
     ).toEqual(['Search', 'Checkout', 'Home', 'Settings', 'Profile', 'Help']);
     expect(screen.getByText(/Checkout got faster:/)).toBeTruthy();
-    expect(screen.getByText(/Search got slower:/)).toBeTruthy();
+    expect(screen.getByText(/Search probably got slower:/)).toBeTruthy();
     expect(screen.getByText(/Not offered as a fair before/).closest('p')!.textContent).toContain(
       'Lantern on a field phone',
     );
@@ -92,7 +92,7 @@ describe('Reports Compare view', () => {
         BEFORE_ID,
       ]);
     });
-    expect(await screen.findByText('Mixed: 1 screen got faster and 1 got slower.')).toBeTruthy();
+    expect(await screen.findByText('Checkout got 0.70 s slower.')).toBeTruthy();
   });
 
   it('labels the tiles as highlights in R2 order, not as the biggest changes (review finding 3)', async () => {

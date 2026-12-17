@@ -22,6 +22,7 @@ export interface BarGaugeProps {
 const FILL_CLASS: Readonly<Record<ReportStatus, string>> = {
   ok: 'r-gauge-fill--ok',
   a_bit_slow: 'r-gauge-fill--mid',
+  sometimes_slow: 'r-gauge-fill--slow',
   slow: 'r-gauge-fill--slow',
   unavailable: 'r-gauge-fill--unavailable',
 };
@@ -29,6 +30,7 @@ const FILL_CLASS: Readonly<Record<ReportStatus, string>> = {
 const VAL_CLASS: Readonly<Record<ReportStatus, string>> = {
   ok: 'r-gauge-val--ok',
   a_bit_slow: 'r-gauge-val--mid',
+  sometimes_slow: 'r-gauge-val--slow',
   slow: 'r-gauge-val--slow',
   unavailable: 'r-gauge-val--unavailable',
 };

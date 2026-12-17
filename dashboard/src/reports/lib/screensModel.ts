@@ -27,7 +27,8 @@ const MAX_TABLE_SPARKLINE_BARS = 24;
 
 /** Sort rank for the status column: slowest verdicts first when sorted descending. */
 export const STATUS_SORT_RANK: Readonly<Record<ReportStatus, number>> = Object.freeze({
-  slow: 3,
+  slow: 4,
+  sometimes_slow: 3,
   a_bit_slow: 2,
   ok: 1,
   unavailable: 0,
@@ -58,6 +59,7 @@ function statusToSparkTone(status: ReportStatus): SparklineTone {
       return 'ok';
     case 'a_bit_slow':
       return 'a_bit_slow';
+    case 'sometimes_slow':
     case 'slow':
       return 'slow';
     default:
@@ -71,6 +73,7 @@ export function statusToTileTone(status: ReportStatus): StatTileTone {
       return 'ok';
     case 'a_bit_slow':
       return 'a_bit_slow';
+    case 'sometimes_slow':
     case 'slow':
       return 'slow';
     default:
@@ -191,6 +194,7 @@ export function buildScreensSummary(analysis: SessionReportAnalysis): string {
   }
   const verdict = [
     [count('slow'), 'slow'],
+    [count('sometimes_slow'), 'sometimes slow'],
     [count('a_bit_slow'), 'a bit slow'],
     [count('ok'), 'OK'],
   ]

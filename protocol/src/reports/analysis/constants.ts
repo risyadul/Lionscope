@@ -14,7 +14,7 @@ import type { BreakdownCategory } from '../types.ts';
 // Status & evidence vocabularies
 // ---------------------------------------------------------------------------
 
-export const REPORT_STATUSES = ['ok', 'a_bit_slow', 'slow', 'unavailable'] as const;
+export const REPORT_STATUSES = ['ok', 'a_bit_slow', 'sometimes_slow', 'slow', 'unavailable'] as const;
 export type ReportStatus = (typeof REPORT_STATUSES)[number];
 
 export const NOT_AVAILABLE_YET = 'Not available yet' as const;
@@ -26,6 +26,7 @@ export const COMPARABLE_LABEL = 'Comparable' as const;
 export const REPORT_STATUS_LABELS: Readonly<Record<ReportStatus, string>> = Object.freeze({
   ok: 'OK',
   a_bit_slow: 'A bit slow',
+  sometimes_slow: 'Sometimes slow',
   slow: 'Slow',
   unavailable: NOT_AVAILABLE_YET,
 });
@@ -69,6 +70,9 @@ export const MAX_OVERVIEW_FINDINGS = 3;
 /** Minimum ready visits required on both before and after sides for per-screen comparison. */
 export const COMPARISON_MIN_VISITS_PER_SIDE = 3;
 
+/** Minimum total recorded frames required on both before and after sides before judging late frames. */
+export const COMPARISON_MIN_FRAMES_PER_SIDE = 1_000;
+
 /** Minimum absolute Δmedian time-to-ready (ms) required before calling a real change. */
 export const COMPARISON_TIME_TO_READY_ABS_DEADBAND_MS = 100;
 
@@ -77,6 +81,12 @@ export const COMPARISON_TIME_TO_READY_REL_DEADBAND_PERCENT = 10;
 
 /** Duration of one minute bucket (ms) for late-frame clustering around screen opens. */
 export const MINUTE_MS = 60_000;
+
+/** Minimum duration (ms) formatted as seconds with 2 decimals (`0.10 s`); smaller reads as ms. */
+export const TIME_FORMAT_SECONDS_FROM_MS = 100;
+
+/** Minimum duration (ms) rounded to whole milliseconds; smaller keeps 1 decimal (dropping `.0`). */
+export const TIME_FORMAT_WHOLE_MS_FROM_MS = 10;
 
 /** Minimum late frames in screen-open minutes required to flag a late-frame cluster. */
 export const LATE_FRAME_CLUSTER_MIN_LATE_FRAMES = 10;
@@ -102,6 +112,7 @@ export const REPORT_THRESHOLDS = Object.freeze({
   lateFramesSlowThresholdPercent: LATE_FRAMES_SLOW_THRESHOLD_PERCENT,
   maxOverviewFindings: MAX_OVERVIEW_FINDINGS,
   comparisonMinVisitsPerSide: COMPARISON_MIN_VISITS_PER_SIDE,
+  comparisonMinFramesPerSide: COMPARISON_MIN_FRAMES_PER_SIDE,
   comparisonTimeToReadyAbsDeadbandMs: COMPARISON_TIME_TO_READY_ABS_DEADBAND_MS,
   comparisonTimeToReadyRelDeadbandPercent: COMPARISON_TIME_TO_READY_REL_DEADBAND_PERCENT,
   minuteMs: MINUTE_MS,
@@ -117,8 +128,8 @@ export const REPORT_THRESHOLDS = Object.freeze({
 // ---------------------------------------------------------------------------
 
 /**
- * `not_enough_data` and `not_comparable` are used only by app start deltas: fewer than 3 launches with a TTID on a
- * side, and sessions that measured app start with different sources (SDK vs adb).
+ * `not_enough_data` is used by app start deltas (< 3 launches with a TTID on a side) and late-frame
+ * deltas (< 1,000 frames on a side). `not_comparable` is used when app start sources differ (SDK vs adb).
  */
 export const METRIC_DIRECTIONS = [
   'improved',

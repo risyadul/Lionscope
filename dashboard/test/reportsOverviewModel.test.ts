@@ -128,6 +128,9 @@ describe('Reports overview data mapping and empty states', () => {
     expect(splitFormattedMetric('Not available yet')).toBeNull();
     expect(splitFormattedMetric('')).toBeNull();
     expect(splitFormattedMetric('2.15 s')).toEqual({ value: '2.15', unit: 's' });
+    expect(splitFormattedMetric('~1.29 s')).toEqual({ value: '~1.29', unit: 's' });
+    expect(splitFormattedMetric('−0.42 s')).toEqual({ value: '−0.42', unit: 's' });
+    expect(splitFormattedMetric('~−0.42 s')).toEqual({ value: '~−0.42', unit: 's' });
     expect(splitFormattedMetric('480 ms')).toEqual({ value: '480', unit: 'ms' });
     expect(splitFormattedMetric('7.4%')).toEqual({ value: '7.4', unit: '%' });
   });
@@ -357,7 +360,7 @@ describe('Reports overview data mapping and empty states', () => {
       tone: 'slow',
       subtitleTone: 'bad',
     });
-    expect(tiles[1]?.subtitle).toContain('+600 ms vs build 3.1.0');
+    expect(tiles[1]?.subtitle).toContain('+0.60 s vs build 3.1.0');
 
     expect(tiles[2]).toMatchObject({
       id: 'slowScreens',
@@ -395,7 +398,7 @@ describe('Reports overview data mapping and empty states', () => {
 
     const gauge = buildBarGaugeModel(analysis);
     expect(gauge.items.map((i) => i.label)).toEqual(['Invoice', 'Inventory', 'Receipt', 'Home']);
-    expect(gauge.items.map((i) => i.valueText)).toEqual(['2.24 s', '1.29 s', '600 ms', '410 ms']);
+    expect(gauge.items.map((i) => i.valueText)).toEqual(['2.24 s', '1.29 s', '0.60 s', '0.41 s']);
 
     const findings = buildFindingsModel(analysis);
     expect(findings.length).toBeGreaterThan(0);
@@ -414,8 +417,8 @@ describe('Reports overview data mapping and empty states', () => {
     expect(compareStrip).not.toBeNull();
     expect(compareStrip?.kind).toBe('changes');
     expect(compareStrip?.highlights).toEqual([
-      { label: 'Invoice', deltaText: '-660 ms', tone: 'good' },
-      { label: 'App start (cold)', deltaText: '+600 ms', tone: 'bad' },
+      { label: 'Invoice', deltaText: '−0.66 s', tone: 'good' },
+      { label: 'App start (cold)', deltaText: '+0.60 s', tone: 'bad' },
     ]);
   });
 
@@ -648,5 +651,73 @@ describe('App start tile sparkline uses one source', () => {
     const startupTile = buildOverviewStatTiles(analysis, comparison, makeListItem(prevHeader))[1]!;
     expect(startupTile.sparkline.map((bar) => bar.value)).toEqual([1_400, 1_400, 1_400]);
     expect(startupTile.sparkline.some((bar) => bar.label?.startsWith('Before'))).toBe(false);
+  });
+
+  it('surfaces sometimes_slow screens in the slowScreens tile instead of reporting All measured screens OK', () => {
+    const productKey = 'activity:com.example.fieldnotes.Product:Product';
+    const homeKey = 'activity:com.example.fieldnotes.Home:Home';
+    const session = makeSession({
+      visits: [
+        makeVisit(1, productKey, 10_000, 600),
+        makeVisit(2, productKey, 20_000, 700),
+        makeVisit(3, productKey, 30_000, 2_200),
+      ],
+    });
+    const analysis = analyzeRecordedSession(session);
+    const tiles = buildOverviewStatTiles(analysis, null, null);
+    expect(tiles[2]).toMatchObject({
+      id: 'slowScreens',
+      value: '0',
+      unit: 'of 1',
+      tone: 'slow',
+      subtitle: '1 sometimes slow',
+    });
+
+    // When slowestScreen has a higher median (OK) while another screen is sometimes_slow, slowScreens stays slow
+    const behindHigherMedian = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          makeVisit(1, homeKey, 1_000, 950),
+          makeVisit(2, homeKey, 5_000, 950),
+          makeVisit(3, productKey, 10_000, 800),
+          makeVisit(4, productKey, 20_000, 800),
+          makeVisit(5, productKey, 30_000, 2_200),
+        ],
+      }),
+    );
+    const mixedTiles = buildOverviewStatTiles(behindHigherMedian, null, null);
+    expect(mixedTiles[0]).toMatchObject({
+      id: 'slowestScreen',
+      title: 'Slowest screen · Home',
+      value: '0.95',
+      tone: 'ok',
+    });
+    expect(mixedTiles[2]).toMatchObject({
+      id: 'slowScreens',
+      value: '0',
+      unit: 'of 2',
+      tone: 'slow',
+      subtitle: '1 sometimes slow',
+    });
+
+    // Approximate slowestScreen keeps "~" and unit "s" cleanly separated in the stat tile
+    const inventoryKey = 'activity:com.example.fieldnotes.Inventory:Inventory';
+    const approxSlowest = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          makeVisit(1, inventoryKey, 10_000, 1_290, {
+            timeToReadyConfidence: 'approximate',
+          }),
+        ],
+      }),
+    );
+    const approxTiles = buildOverviewStatTiles(approxSlowest, null, null);
+    expect(approxTiles[0]).toMatchObject({
+      id: 'slowestScreen',
+      title: 'Slowest screen · Inventory',
+      value: '~1.29',
+      unit: 's',
+      tone: 'a_bit_slow',
+    });
   });
 });

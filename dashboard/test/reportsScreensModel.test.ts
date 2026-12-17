@@ -70,14 +70,17 @@ describe('Reports Screens table mapping', () => {
     }));
     const many = analyzeRecordedSession({ ...session, visits, details: [] });
     const row = buildScreensTableRows(many)[0]!;
+    expect(row.status).toBe('sometimes_slow');
+    expect(row.statusLabel).toBe('Sometimes slow');
     expect(row.slowestText).toBe('5.00 s');
     expect(row.sparkline).toHaveLength(24);
     expect(row.sparkline.at(-1)).toMatchObject({ value: 5_000, tone: 'slow' });
     expect(row.sparkline.at(-1)!.label).toBe('Visit 25: 5.00 s (Slow)');
     expect(row.sparklineNote).toBe('24 of 25 visits · slowest and fastest kept');
     expect(row.sparklineAriaLabel).toBe(
-      'Time to ready for 25 visits; 24 shown, including the slowest 5.00 s and the fastest 100 ms',
+      'Time to ready for 25 visits; 24 shown, including the slowest 5.00 s and the fastest 0.10 s',
     );
+    expect(buildScreensSummary(many)).toContain('1 sometimes slow');
   });
 
   it('does not claim kept extremes when none of 25 sampled visits has a time to ready', () => {
@@ -225,7 +228,7 @@ describe('Reports selected-screen tiles, waterfall and panels', () => {
     expect(model.summary).toBe('Waiting path: 0.57 s');
     expect(model.totalMs).toBe(565);
     expect(buildScreensTableRows(analysis).find((row) => row.screenKey === CATALOG_KEY)!.biggestText).toBe(
-      'Database queries, 565 ms per visit',
+      'Database queries, 0.57 s per visit',
     );
   });
 
@@ -267,8 +270,8 @@ describe('Reports Show details visit model', () => {
       }),
       expect.objectContaining({
         id: 'blocked',
-        value: '320',
-        unit: 'ms',
+        value: '0.32',
+        unit: 's',
         subtitle: '1 stall · screen not responding',
       }),
       expect.objectContaining({ id: 'frames', value: '11', subtitle: 'of 96 frames · 1 frozen' }),

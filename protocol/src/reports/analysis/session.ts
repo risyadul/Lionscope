@@ -14,7 +14,12 @@ import {
   type RecordedSessionV1,
 } from '../types.ts';
 import type { EmulatorRenderer } from '../../wire.ts';
-import { NOT_AVAILABLE_YET, type EvidenceLevel, type ReportStatus } from './constants.ts';
+import {
+  NOT_AVAILABLE_YET,
+  TIME_TO_READY_OK_MAX_MS,
+  type EvidenceLevel,
+  type ReportStatus,
+} from './constants.ts';
 import {
   aggregateLateFramesByMinute,
   buildOverviewFindings,
@@ -28,6 +33,7 @@ import { analyzeStartups, type StartupAnalysis } from './startups.ts';
 import {
   classifyLateFramesStatus,
   classifyTimeToReadyStatus,
+  compareCodePoints,
   computeMedian,
   formatMsPlain,
   normalizeZero,
@@ -129,6 +135,18 @@ export interface SessionOverviewTiles {
   };
 }
 
+export interface SometimesSlowScreenHighlight {
+  screenKey: string;
+  label: string;
+  medianTimeToReadyMs: number;
+  slowestTimeToReadyMs: number;
+  slowVisitCount: number;
+  readyVisitCount: number;
+  visitCount: number;
+  timeToReadyEvidence: EvidenceLevel;
+  isEstimated: boolean;
+}
+
 export interface SessionReportAnalysis {
   sessionId: string;
   metadata: SessionMetadataView;
@@ -136,6 +154,7 @@ export interface SessionReportAnalysis {
   overallStatusLabel: string;
   headline: string;
   tiles: SessionOverviewTiles;
+  sometimesSlowScreens: SometimesSlowScreenHighlight[];
   screens: ScreenAnalysis[];
   startups: StartupAnalysis;
   findings: ReportFinding[];
@@ -253,7 +272,110 @@ function buildMetadataView(session: RecordedSessionV1, durationMs: number): Sess
   };
 }
 
+function pickSlowestScreen(screens: readonly ScreenAnalysis[]): ScreenAnalysis | null {
+  return screens.find((s) => s.medianTimeToReadyMs !== null) ?? null;
+}
+
+function pickSometimesSlowScreens(
+  screens: readonly ScreenAnalysis[],
+  slowestScreen: ScreenAnalysis | null,
+): SometimesSlowScreenHighlight[] {
+  return screens
+    .filter(
+      (s): s is ScreenAnalysis & { medianTimeToReadyMs: number; slowestTimeToReadyMs: number } =>
+        s.status === 'sometimes_slow' &&
+        s.screenKey !== slowestScreen?.screenKey &&
+        s.medianTimeToReadyMs !== null &&
+        s.slowestTimeToReadyMs !== null,
+    )
+    .map((s) => ({
+      screenKey: s.screenKey,
+      label: s.label,
+      medianTimeToReadyMs: s.medianTimeToReadyMs,
+      slowestTimeToReadyMs: s.slowestTimeToReadyMs,
+      slowVisitCount: s.slowVisitCount,
+      readyVisitCount: s.readyVisitCount,
+      visitCount: s.visitCount,
+      timeToReadyEvidence: s.timeToReadyEvidence ?? 'SUSPECTED',
+      isEstimated: s.timeToReadyEvidence !== 'MEASURED',
+    }))
+    .sort(
+      (a, b) =>
+        b.slowestTimeToReadyMs - a.slowestTimeToReadyMs ||
+        b.slowVisitCount - a.slowVisitCount ||
+        compareCodePoints(a.screenKey, b.screenKey),
+    );
+}
+
+function countSlowerVisits(screen: ScreenAnalysis): number {
+  return screen.sparklineMs.filter((ms) => ms !== null && ms >= TIME_TO_READY_OK_MAX_MS).length;
+}
+
+/** Formats the plain-English summary sentence for a session's slowest screen. */
+export function formatSlowestScreenHeadline(screen: ScreenAnalysis): string {
+  if (screen.status === 'unavailable') return `${screen.label} has no recorded time to ready yet`;
+  const untimedCount = Math.max(0, screen.visitCount - screen.readyVisitCount);
+  if (screen.status === 'ok') {
+    const slowerVisits = countSlowerVisits(screen);
+    const slowestText = formatMsPlain(screen.slowestTimeToReadyMs, {
+      estimated: screen.timeToReadyEvidence !== 'MEASURED',
+    });
+    if (untimedCount > 0) {
+      const timedPart = `${screen.readyVisitCount} timed ${screen.readyVisitCount === 1 ? 'visit' : 'visits'}, ${untimedCount} had no ready time`;
+      return slowerVisits > 0
+        ? `${screen.label} is the slowest screen; its typical visit is OK (${timedPart}; slowest ${slowestText})`
+        : `${screen.label} is the slowest screen, and its typical visit is OK (${timedPart})`;
+    }
+    return slowerVisits > 0
+      ? `${screen.label} is the slowest screen; its typical visit is OK (slowest ${slowestText})`
+      : `${screen.label} is the slowest screen, and it is OK`;
+  }
+  if (screen.slowVisitCount > 0 && screen.slowVisitCount === screen.readyVisitCount) {
+    if (untimedCount > 0) {
+      if (screen.readyVisitCount === 1) {
+        return `${screen.label} was slow on its 1 timed visit (${untimedCount} had no ready time)`;
+      }
+      if (screen.readyVisitCount === 2) {
+        return `${screen.label} is slow on both timed visits (${untimedCount} had no ready time)`;
+      }
+      return `${screen.label} is slow on all ${screen.readyVisitCount} timed visits (${untimedCount} had no ready time)`;
+    }
+    return screen.readyVisitCount === 1
+      ? `${screen.label} was slow on its one visit`
+      : `${screen.label} is slow on every visit`;
+  }
+  if (screen.slowVisitCount > 0) {
+    if (untimedCount > 0) {
+      return `${screen.label} is slow on ${screen.slowVisitCount} of ${screen.readyVisitCount} timed visits (${untimedCount} had no ready time)`;
+    }
+    return `${screen.label} is slow on ${screen.slowVisitCount} of ${screen.readyVisitCount} visits`;
+  }
+  if (untimedCount > 0) {
+    return `${screen.label} is a bit slow across ${screen.readyVisitCount} timed ${screen.readyVisitCount === 1 ? 'visit' : 'visits'} (${untimedCount} had no ready time)`;
+  }
+  return `${screen.label} is a bit slow`;
+}
+
+function formatSometimesSlowHeadline(screens: readonly SometimesSlowScreenHighlight[]): string {
+  const first = screens[0]!;
+  const untimed = Math.max(0, first.visitCount - first.readyVisitCount);
+  const slowestText = formatMsPlain(first.slowestTimeToReadyMs, { estimated: first.isEstimated });
+  const countPart =
+    untimed > 0
+      ? `${first.slowVisitCount} of ${first.readyVisitCount} timed visits (${untimed} had no ready time; slowest ${slowestText})`
+      : `${first.slowVisitCount} of ${first.readyVisitCount} visits (slowest ${slowestText})`;
+  if (screens.length === 1) {
+    return `${first.label} was slow on ${countPart}.`;
+  }
+  if (screens.length === 2) {
+    return `${first.label} was slow on ${countPart}, and ${screens[1]!.label} was also sometimes slow.`;
+  }
+  return `${first.label} was slow on ${countPart}, and ${screens.length - 1} other screens were also sometimes slow.`;
+}
+
 function buildSessionHeadline(
+  slowestScreen: ScreenAnalysis | null,
+  sometimesSlowScreens: readonly SometimesSlowScreenHighlight[],
   screens: readonly ScreenAnalysis[],
   startups: StartupAnalysis,
   findings: readonly ReportFinding[],
@@ -264,6 +386,16 @@ function buildSessionHeadline(
     crashesCount > 0 || anrsCount > 0
       ? ` Recorded ${crashesCount} crash${crashesCount === 1 ? '' : 'es'} and ${anrsCount} ANR${anrsCount === 1 ? '' : 's'}.`
       : '';
+  const sometimesSlowSuffix =
+    sometimesSlowScreens.length > 0 ? ` ${formatSometimesSlowHeadline(sometimesSlowScreens)}` : '';
+
+  if (
+    slowestScreen !== null &&
+    slowestScreen.status !== 'unavailable' &&
+    (slowestScreen.status !== 'ok' || sometimesSlowScreens.length > 0)
+  ) {
+    return `${formatSlowestScreenHeadline(slowestScreen)}.${sometimesSlowSuffix}${stabilitySuffix}`;
+  }
 
   if (findings.length > 0) {
     const top = findings[0]!;
@@ -272,12 +404,42 @@ function buildSessionHeadline(
 
   const hasReadyScreens = screens.some((s) => s.readyVisitCount > 0);
   const hasMeasuredStartups = startups.worstStatus !== 'unavailable';
+  const hasUntimedVisits = screens.some((s) => s.readyVisitCount < s.visitCount);
+  const slowerVisitScreens = screens
+    .filter((s) => s.slowestTimeToReadyMs !== null && s.slowestTimeToReadyMs >= TIME_TO_READY_OK_MAX_MS)
+    .sort(
+      (a, b) =>
+        b.slowestTimeToReadyMs! - a.slowestTimeToReadyMs! || compareCodePoints(a.screenKey, b.screenKey),
+    );
 
-  if (hasReadyScreens && hasMeasuredStartups) {
-    return `Recorded screens and startups stayed within default thresholds.${stabilitySuffix}`;
+  if (hasReadyScreens && slowerVisitScreens.length === 0 && !hasUntimedVisits) {
+    return hasMeasuredStartups
+      ? `Recorded screens and startups stayed within default thresholds.${stabilitySuffix}`
+      : `Recorded screens stayed within default thresholds. Startup timing data is not available yet.${stabilitySuffix}`;
   }
   if (hasReadyScreens) {
-    return `Recorded screens stayed within default thresholds. Startup timing data is not available yet.${stabilitySuffix}`;
+    const subject = hasMeasuredStartups ? 'Typical screen visits and startups' : 'Typical screen visits';
+    const untimedNote = hasUntimedVisits ? ' (some visits had no ready time)' : '';
+    let slowerClause = '';
+    if (slowerVisitScreens.length > 0) {
+      const topSlower = slowerVisitScreens[0]!;
+      const topSlowestText = formatMsPlain(topSlower.slowestTimeToReadyMs, {
+        estimated: topSlower.timeToReadyEvidence !== 'MEASURED',
+      });
+      if (slowerVisitScreens.length === 1) {
+        const slowerCount = countSlowerVisits(topSlower);
+        slowerClause =
+          slowerCount === 1
+            ? `, though ${topSlower.label} had a slower visit (${topSlowestText})`
+            : `, though ${topSlower.label} had ${slowerCount} slower visits (slowest ${topSlowestText})`;
+      } else {
+        const others = slowerVisitScreens.length - 1;
+        slowerClause = `, though ${topSlower.label} and ${others} other ${others === 1 ? 'screen' : 'screens'} had slower visits (slowest ${topSlowestText})`;
+      }
+    }
+    return hasMeasuredStartups
+      ? `${subject} stayed within default thresholds${untimedNote}${slowerClause}.${stabilitySuffix}`
+      : `${subject} stayed within default thresholds${untimedNote}${slowerClause}. Startup timing data is not available yet.${stabilitySuffix}`;
   }
   if (hasMeasuredStartups) {
     return `Recorded startups stayed within Android vitals limits. Screen time-to-ready data is not available yet.${stabilitySuffix}`;
@@ -295,7 +457,12 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
   const startups = analyzeStartups(session.startups);
   const lateFramesByMinute = aggregateLateFramesByMinute(session.buckets, session.visits);
   const lateFrameClusters = detectLateFrameClusters(lateFramesByMinute);
-  const screens = analyzeScreens(session.visits, session.details, lateFrameClusters);
+  const screens = analyzeScreens(
+    session.visits,
+    session.details,
+    lateFrameClusters,
+    session.header.app.packageName,
+  );
   const findings = buildOverviewFindings(screens, startups, lateFrameClusters);
 
   const visitTimeline: VisitTimelinePoint[] = [...session.visits]
@@ -330,7 +497,8 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
   const typicalMedianMs = computeMedian(readyVisitDurations);
   const typicalStatus = classifyTimeToReadyStatus(typicalMedianMs);
 
-  const slowestScreen = screens.find((s) => s.medianTimeToReadyMs !== null) ?? null;
+  const slowestScreen = pickSlowestScreen(screens);
+  const sometimesSlowScreens = pickSometimesSlowScreens(screens, slowestScreen);
 
   let totalFrames = 0;
   let lateFrames = 0;
@@ -364,18 +532,24 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
 
   const primaryStartup = startups.primary;
   const primaryStartupStatus: ReportStatus = primaryStartup?.status ?? 'unavailable';
+  const slowestIsEstimated = slowestScreen !== null && slowestScreen.timeToReadyEvidence !== 'MEASURED';
+  const typicalIsEstimated =
+    typicalMedianMs !== null &&
+    visitTimeline.some((v) => v.timeToReadyMs !== null && v.evidence !== 'MEASURED');
   const tiles: SessionOverviewTiles = {
     slowestScreen: {
       screenKey: slowestScreen?.screenKey ?? null,
       label: slowestScreen?.label ?? NOT_AVAILABLE_YET,
       timeToReadyMs: slowestScreen?.medianTimeToReadyMs ?? null,
-      valueLabel: formatMsPlain(slowestScreen?.medianTimeToReadyMs ?? null),
+      valueLabel: formatMsPlain(slowestScreen?.medianTimeToReadyMs ?? null, {
+        estimated: slowestIsEstimated,
+      }),
       status: slowestScreen?.status ?? 'unavailable',
       statusLabel: slowestScreen?.statusLabel ?? NOT_AVAILABLE_YET,
     },
     typicalTimeToReady: {
       medianMs: typicalMedianMs,
-      valueLabel: formatMsPlain(typicalMedianMs),
+      valueLabel: formatMsPlain(typicalMedianMs, { estimated: typicalIsEstimated }),
       readyVisitCount: readyVisitDurations.length,
       totalVisitCount: visitTimeline.length,
       status: typicalStatus,
@@ -417,8 +591,17 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
     metadata,
     overallStatus,
     overallStatusLabel: statusLabelOf(overallStatus),
-    headline: buildSessionHeadline(screens, startups, findings, crashesCount, anrsCount),
+    headline: buildSessionHeadline(
+      slowestScreen,
+      sometimesSlowScreens,
+      screens,
+      startups,
+      findings,
+      crashesCount,
+      anrsCount,
+    ),
     tiles,
+    sometimesSlowScreens,
     screens,
     startups,
     findings,
