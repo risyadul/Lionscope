@@ -307,7 +307,7 @@ function formatPercent(value: number | null): string {
 function formatSignedPoints(value: number | null): string | null {
   if (value === null || !Number.isFinite(value)) return null;
   if (value === 0) return '0.0 pp';
-  return `${value > 0 ? '+' : '-'}${Math.abs(value).toFixed(1)} pp`;
+  return `${value > 0 ? '+' : '\u2212'}${Math.abs(value).toFixed(1)} pp`;
 }
 
 function screenTile(row: ScreenComparisonRow): DeltaTileModel {
@@ -443,8 +443,10 @@ export interface DriverModel {
 
 function driverHeading(driver: ComparisonDriver, rows: readonly ScreenComparisonRow[]): string {
   const row = rows.find((candidate) => candidate.screenKey === driver.screenKey);
-  if (row?.verdict === 'faster') return `${driver.screenLabel} got faster`;
-  if (row?.verdict === 'slower') return `${driver.screenLabel} got slower`;
+  if (row?.verdict === 'faster' || row?.verdict === 'slower') {
+    const verb = row.isEstimated ? 'probably got' : 'got';
+    return `${driver.screenLabel} ${verb} ${row.verdict}`;
+  }
   return driver.screenLabel;
 }
 

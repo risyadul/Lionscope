@@ -153,7 +153,12 @@ time to ready), and a sample too small to judge reads **Not enough data**.
 screen's activity settled (which is SUSPECTED). The late-frame status uses the whole session's share of late frames;
 late frames clustering around screen openings only add a SUSPECTED note and never change the status. Findings are
 ranked by the time users lost: every ready visit's time over 1 s summed per screen, plus slow startups' time
-over their limit and the estimated cost of clustered late frames. These thresholds
+over their limit and the estimated cost of clustered late frames (each finding exposes both its numeric `extraWaitMs` and
+formatted `extraWaitLabel`). Negative times and deltas use a Unicode minus sign (`−`), and headlines, findings, and
+comparisons say "timed visits" whenever some visits of a screen lacked a ready time. `slowestScreen` is always the screen
+with the highest median time to ready, while any lower-median `Sometimes slow` screens are returned separately and named
+in the session headline. Per-visit unexplained waiting time and step overlap are computed on each timed visit and averaged
+so step averages + `unexplainedWaitingMs` − `overlapWaitingMs` equal `meanTimeToReadyMs`. These thresholds
 are fixed for now; making them editable is future work.
 
 ## Compare, and when sessions are "Not comparable"

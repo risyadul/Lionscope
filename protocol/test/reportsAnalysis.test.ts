@@ -1790,11 +1790,11 @@ describe('Reports R12 time formatting helpers', () => {
     expect(formatMsPlain(1_005)).toBe('1.01 s');
     expect(formatMsPlain(1_620)).toBe('1.62 s');
 
-    // Symmetric negative formatting
-    expect(formatMsPlain(-10.5)).toBe('-11 ms');
-    expect(formatMsPlain(-99.4)).toBe('-99 ms');
-    expect(formatMsPlain(-99.5)).toBe('-0.10 s');
-    expect(formatMsPlain(-995)).toBe('-1.00 s');
+    // Symmetric negative formatting (Unicode minus U+2212)
+    expect(formatMsPlain(-10.5)).toBe('−11 ms');
+    expect(formatMsPlain(-99.4)).toBe('−99 ms');
+    expect(formatMsPlain(-99.5)).toBe('−0.10 s');
+    expect(formatMsPlain(-995)).toBe('−1.00 s');
   });
 
   it('formats signed deltas symmetrically across negative values, borders, and estimates', () => {
@@ -1805,15 +1805,15 @@ describe('Reports R12 time formatting helpers', () => {
     expect(formatSignedDeltaPlain(-0.04)).toBe('0 s');
     expect(formatSignedDeltaPlain(0, { estimated: true })).toBe('~0 s');
 
-    expect(formatSignedDeltaPlain(-0.05)).toBe('-0.1 ms');
-    expect(formatSignedDeltaPlain(-9.95)).toBe('-10 ms');
-    expect(formatSignedDeltaPlain(-10.5)).toBe('-11 ms');
-    expect(formatSignedDeltaPlain(-99.4)).toBe('-99 ms');
-    expect(formatSignedDeltaPlain(-99.5)).toBe('-0.10 s');
-    expect(formatSignedDeltaPlain(-100)).toBe('-0.10 s');
-    expect(formatSignedDeltaPlain(-994)).toBe('-0.99 s');
-    expect(formatSignedDeltaPlain(-995)).toBe('-1.00 s');
-    expect(formatSignedDeltaPlain(-1_005)).toBe('-1.01 s');
+    expect(formatSignedDeltaPlain(-0.05)).toBe('−0.1 ms');
+    expect(formatSignedDeltaPlain(-9.95)).toBe('−10 ms');
+    expect(formatSignedDeltaPlain(-10.5)).toBe('−11 ms');
+    expect(formatSignedDeltaPlain(-99.4)).toBe('−99 ms');
+    expect(formatSignedDeltaPlain(-99.5)).toBe('−0.10 s');
+    expect(formatSignedDeltaPlain(-100)).toBe('−0.10 s');
+    expect(formatSignedDeltaPlain(-994)).toBe('−0.99 s');
+    expect(formatSignedDeltaPlain(-995)).toBe('−1.00 s');
+    expect(formatSignedDeltaPlain(-1_005)).toBe('−1.01 s');
     expect(formatSignedDeltaPlain(40)).toBe('+40 ms');
     expect(formatSignedDeltaPlain(310)).toBe('+0.31 s');
 
@@ -1822,7 +1822,7 @@ describe('Reports R12 time formatting helpers', () => {
     expect(formatMsPlain(0, { estimated: true })).toBe('~0 s');
     expect(formatReadyTimePlain(420, true)).toBe('~0.42 s');
     expect(formatReadyTimePlain(420, false)).toBe('0.42 s');
-    expect(formatSignedDeltaPlain(-310, { estimated: true })).toBe('~-0.31 s');
+    expect(formatSignedDeltaPlain(-310, { estimated: true })).toBe('~−0.31 s');
     expect(formatSignedDeltaPlain(310, { estimated: true })).toBe('~+0.31 s');
   });
 
@@ -1837,6 +1837,8 @@ describe('Reports R12 time formatting helpers', () => {
     expect(formatAxisTimePlain(500, 250)).toBe('0.50 s');
     expect(formatAxisTimePlain(100, 100)).toBe('0.1 s');
     expect(formatAxisTimePlain(50, 50)).toBe('0.05 s');
+    expect(formatAxisTimePlain(-500, 500)).toBe('−0.5 s');
+    expect(formatAxisTimePlain(-1_000, 1_000)).toBe('−1 s');
     expect(formatAxisTimePlain(Number.NaN, 500)).toBe(NOT_AVAILABLE_YET);
   });
 });

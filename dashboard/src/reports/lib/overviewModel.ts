@@ -119,7 +119,7 @@ export interface OverviewComparisonStripModel {
 export function splitFormattedMetric(label: string): { value: string; unit?: string } | null {
   const trimmed = label.trim();
   if (!trimmed || trimmed === NOT_AVAILABLE_YET) return null;
-  const match = /^(-?\d+(?:\.\d+)?)\s*(ms|s|%)?$/.exec(trimmed);
+  const match = /^([-\u2212]?\d+(?:\.\d+)?)\s*(ms|s|%)?$/.exec(trimmed);
   if (!match?.[1]) return { value: trimmed };
   return match[2] ? { value: match[1], unit: match[2] } : { value: match[1] };
 }
@@ -393,7 +393,7 @@ export function buildOverviewStatTiles(
   if (measuredScreens.length > 0) {
     slowScreensValue = String(slowCount);
     slowScreensUnit = `of ${measuredScreens.length}`;
-    slowScreensTone = statusToTileTone(slowestScreen.status);
+    slowScreensTone = statusToTileTone(sometimesSlowCount > 0 ? 'sometimes_slow' : slowestScreen.status);
     slowScreensSpark = capSparklineBars(
       measuredScreens.map((screen) => ({
         value: screen.medianTimeToReadyMs!,

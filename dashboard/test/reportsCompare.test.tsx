@@ -40,7 +40,7 @@ describe('Reports Compare view', () => {
         .map((r) => within(r).getByRole('rowheader').textContent),
     ).toEqual(['Search', 'Checkout', 'Home', 'Settings', 'Profile', 'Help']);
     expect(screen.getByText(/Checkout got faster:/)).toBeTruthy();
-    expect(screen.getByText(/Search got slower:/)).toBeTruthy();
+    expect(screen.getByText(/Search probably got slower:/)).toBeTruthy();
     expect(screen.getByText(/Not offered as a fair before/).closest('p')!.textContent).toContain(
       'Lantern on a field phone',
     );

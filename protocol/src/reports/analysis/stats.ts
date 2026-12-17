@@ -300,6 +300,8 @@ export interface FormatTimeOptions {
   estimated?: boolean;
 }
 
+const MINUS_SIGN = '\u2212';
+
 function formatTimeMagnitude(size: number): string {
   if (size === 0) return '0 s';
   if (Math.round(size) >= TIME_FORMAT_SECONDS_FROM_MS) {
@@ -315,14 +317,15 @@ function formatTimeMagnitude(size: number): string {
 
 /**
  * Formats a duration (ms) in plain English: seconds with two decimals from `0.1 s` (100 ms) up,
- * milliseconds below that (`45 ms`, `1.4 ms`, `0 s`), optionally prefixed with `~` when estimated.
+ * milliseconds below that (`45 ms`, `1.4 ms`, `0 s`), using U+2212 `−` for negative values and
+ * optionally prefixed with `~` when estimated.
  */
 export function formatMsPlain(ms: number | null | undefined, options?: FormatTimeOptions): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return NOT_AVAILABLE_YET;
   const normalized = normalizeZero(ms);
   const body = formatTimeMagnitude(Math.abs(normalized));
   const negative = normalized < 0 && body !== '0 s';
-  return `${options?.estimated ? '~' : ''}${negative ? '-' : ''}${body}`;
+  return `${options?.estimated ? '~' : ''}${negative ? MINUS_SIGN : ''}${body}`;
 }
 
 /** Formats time-to-ready in plain English, prefixing `~` when `estimated` is true. */
@@ -331,8 +334,8 @@ export function formatReadyTimePlain(ms: number | null | undefined, estimated = 
 }
 
 /**
- * Formats a signed duration delta (ms) in plain English (`+0.31 s`, `-0.70 s`, `+40 ms`, `0 s`),
- * keeping ASCII `-` and optional `~` prefix for estimated changes.
+ * Formats a signed duration delta (ms) in plain English (`+0.31 s`, `−0.70 s`, `+40 ms`, `0 s`),
+ * using U+2212 `−` for negative deltas and an optional `~` prefix for estimated changes.
  */
 export function formatSignedDeltaPlain(
   deltaMs: number | null | undefined,
@@ -342,7 +345,7 @@ export function formatSignedDeltaPlain(
   const normalized = normalizeZero(deltaMs);
   const body = formatTimeMagnitude(Math.abs(normalized));
   if (body === '0 s') return options?.estimated ? '~0 s' : '0 s';
-  const sign = normalized > 0 ? '+' : '-';
+  const sign = normalized > 0 ? '+' : MINUS_SIGN;
   return `${options?.estimated ? '~' : ''}${sign}${body}`;
 }
 
@@ -365,5 +368,5 @@ export function formatAxisTimePlain(ms: number, stepMs: number): string {
   }
   const rounded = normalizeZero(Number((normalized / 1_000).toFixed(decimals)));
   if (rounded === 0) return '0 s';
-  return `${rounded.toFixed(decimals)} s`;
+  return `${rounded < 0 ? MINUS_SIGN : ''}${Math.abs(rounded).toFixed(decimals)} s`;
 }

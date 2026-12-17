@@ -77,7 +77,7 @@ test('Compare renders the R2 comparison of a comparable pair at every width and 
   await expect(tiles).toHaveCount(5);
   await expect(tiles.nth(0)).toContainText('Search');
   await expect(tiles.nth(0)).toContainText('+0.40 s');
-  await expect(tiles.nth(1)).toContainText('-0.70 s');
+  await expect(tiles.nth(1)).toContainText('−0.70 s');
   await expect(tiles.nth(3)).toContainText('App start (cold)');
   await expect(tiles.nth(3)).toContainText('+0.50 s');
 

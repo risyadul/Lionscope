@@ -104,7 +104,7 @@ describe('Comparable details', () => {
     const tiles = buildDeltaTiles(comparable);
     expect(tiles.map((t) => [t.title, t.deltaText, t.verdictLabel])).toEqual([
       ['Search', '+0.40 s', 'Probably slower'],
-      ['Checkout', '-0.70 s', 'Faster'],
+      ['Checkout', '−0.70 s', 'Faster'],
       ['Home', '+40 ms', 'No real change'],
       ['App start (cold)', '+0.50 s', 'Slower'],
       ['Late frames', '+2.0 pp', 'More late frames'],
@@ -175,7 +175,15 @@ describe('Comparable details', () => {
       },
     ]);
     expect(drivers.suspected.map((d) => [d.heading, d.confirmNote])).toEqual([
-      ['Search got slower', comparable.suspectedDrivers[0]!.confirmNote],
+      ['Search probably got slower', comparable.suspectedDrivers[0]!.confirmNote],
+    ]);
+
+    const swapped = compareRecordedSessions(buildAfterSession(), buildBeforeSession());
+    const swappedTiles = buildDeltaTiles(swapped);
+    expect(swappedTiles.find((t) => t.key === 'late-frames')?.deltaText).toBe('−2.0 pp');
+    expect(buildTechnicalRows(swapped).find((r) => r.key === 'late-frames')?.delta).toBe('−2.0 pp');
+    expect(buildDriverPanels(swapped).suspected.map((d) => d.heading)).toEqual([
+      'Search probably got faster',
     ]);
   });
 
@@ -195,7 +203,7 @@ describe('Comparable details', () => {
     expect(map['Checkout · median time to ready']).toMatchObject({
       before: formatMsPlain(checkoutR2.before!.medianTimeToReadyMs),
       after: formatMsPlain(checkoutR2.after!.medianTimeToReadyMs),
-      delta: '-0.70 s',
+      delta: '−0.70 s',
     });
     expect(map['Checkout · p90 time to ready']!.delta).toBe('—');
     expect(map['App start (cold) · median TTID']).toMatchObject({

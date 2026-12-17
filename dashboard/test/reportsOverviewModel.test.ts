@@ -128,6 +128,7 @@ describe('Reports overview data mapping and empty states', () => {
     expect(splitFormattedMetric('Not available yet')).toBeNull();
     expect(splitFormattedMetric('')).toBeNull();
     expect(splitFormattedMetric('2.15 s')).toEqual({ value: '2.15', unit: 's' });
+    expect(splitFormattedMetric('−0.42 s')).toEqual({ value: '−0.42', unit: 's' });
     expect(splitFormattedMetric('480 ms')).toEqual({ value: '480', unit: 'ms' });
     expect(splitFormattedMetric('7.4%')).toEqual({ value: '7.4', unit: '%' });
   });
@@ -414,7 +415,7 @@ describe('Reports overview data mapping and empty states', () => {
     expect(compareStrip).not.toBeNull();
     expect(compareStrip?.kind).toBe('changes');
     expect(compareStrip?.highlights).toEqual([
-      { label: 'Invoice', deltaText: '-0.66 s', tone: 'good' },
+      { label: 'Invoice', deltaText: '−0.66 s', tone: 'good' },
       { label: 'App start (cold)', deltaText: '+0.60 s', tone: 'bad' },
     ]);
   });
@@ -652,6 +653,7 @@ describe('App start tile sparkline uses one source', () => {
 
   it('surfaces sometimes_slow screens in the slowScreens tile instead of reporting All measured screens OK', () => {
     const productKey = 'activity:com.example.fieldnotes.Product:Product';
+    const homeKey = 'activity:com.example.fieldnotes.Home:Home';
     const session = makeSession({
       visits: [
         makeVisit(1, productKey, 10_000, 600),
@@ -665,6 +667,33 @@ describe('App start tile sparkline uses one source', () => {
       id: 'slowScreens',
       value: '0',
       unit: 'of 1',
+      tone: 'slow',
+      subtitle: '1 sometimes slow',
+    });
+
+    // When slowestScreen has a higher median (OK) while another screen is sometimes_slow, slowScreens stays slow
+    const behindHigherMedian = analyzeRecordedSession(
+      makeSession({
+        visits: [
+          makeVisit(1, homeKey, 1_000, 950),
+          makeVisit(2, homeKey, 5_000, 950),
+          makeVisit(3, productKey, 10_000, 800),
+          makeVisit(4, productKey, 20_000, 800),
+          makeVisit(5, productKey, 30_000, 2_200),
+        ],
+      }),
+    );
+    const mixedTiles = buildOverviewStatTiles(behindHigherMedian, null, null);
+    expect(mixedTiles[0]).toMatchObject({
+      id: 'slowestScreen',
+      title: 'Slowest screen · Home',
+      value: '0.95',
+      tone: 'ok',
+    });
+    expect(mixedTiles[2]).toMatchObject({
+      id: 'slowScreens',
+      value: '0',
+      unit: 'of 2',
       tone: 'slow',
       subtitle: '1 sometimes slow',
     });
