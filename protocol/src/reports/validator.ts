@@ -146,6 +146,7 @@ const HEADER_KEYS = new Set([
   'status',
   'title',
   'kept',
+  'importedAt',
   'app',
   'device',
   'network',
@@ -568,6 +569,13 @@ function parseHeaderAt(value: unknown, path: string): RecordedSessionParseResult
   const kept = parseBoolean(value.kept, `${path}.kept`);
   if (!kept.ok) return kept;
 
+  let importedAt: number | undefined;
+  if (Object.hasOwn(value, 'importedAt') && value.importedAt !== undefined) {
+    const parsedImportedAt = parseFiniteNumber(value.importedAt, 1, MAX_EPOCH_MS, `${path}.importedAt`);
+    if (!parsedImportedAt.ok) return parsedImportedAt;
+    importedAt = parsedImportedAt.value;
+  }
+
   const app = parseAppInfo(value.app, `${path}.app`);
   if (!app.ok) return app;
   const device = parseDeviceInfo(value.device, `${path}.device`);
@@ -586,6 +594,7 @@ function parseHeaderAt(value: unknown, path: string): RecordedSessionParseResult
     status: status.value,
     title: title.value,
     kept: kept.value,
+    ...(importedAt !== undefined ? { importedAt } : {}),
     app: app.value,
     device: device.value,
     network: network.value,

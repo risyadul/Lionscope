@@ -3,7 +3,8 @@
  *
  * Layout under `${LIONSCOPE_STATE_DIR || ~/.lionscope}/reports/sessions/` (mode `0o700`):
  * - `<id>.jsonl` (mode `0o600`): append-only recorded facts written by `SessionRecorder` or imported via JSON.
- * - `<id>.meta.json` (mode `0o600`): atomic sidecar header carrying mutable `title` and `kept` state.
+ * - `<id>.meta.json` (mode `0o600`): atomic sidecar header carrying mutable `title` and `kept` state (strict 12 legacy keys).
+ * - `<id>.import.json` (mode `0o600`): optional sidecar storing local `importedAt` timestamp so `.jsonl`/`.meta.json` stay downgrade-safe.
  *
  * Security & durability invariants (ported from closed PR #143 `server/src/reports/reportStore.ts`):
  * - Every id is validated against `isValidRecordedSessionId` (`RECORDED_SESSION_ID_PATTERN`) and checked for strict
@@ -39,6 +40,13 @@ import {
 } from '@lionscope/protocol/reports';
 import { errorMessage, log } from '../log.ts';
 import { generateRecordedSessionId } from './headerMetadata.ts';
+import {
+  IMPORT_MARKER_SUFFIX,
+  MAX_IMPORT_MARKER_BYTES,
+  cleanupOrphanImportMarkers,
+  parseImportMarkerJson,
+  serializeImportMarker,
+} from './importMarker.ts';
 import { redactRecordedSession } from './importRedaction.ts';
 import { defaultReportsSessionsDir } from './recorderSettings.ts';
 import { StoreMutationQueue } from './storeLock.ts';
@@ -98,6 +106,9 @@ export interface RecordedSessionListItem {
   durationMs: number | null;
   sizeBytes: number;
   active: boolean;
+  /** Present on imported copies so UI/API distinguish them from locally recorded sessions. */
+  imported?: boolean;
+  importedAt?: number | null;
   header: RecordedSessionHeader;
 }
 
@@ -142,6 +153,20 @@ function sortSessionItems(items: readonly RecordedSessionListItem[]): RecordedSe
   return [...items].sort((a, b) => b.startedAt - a.startedAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
 }
 
+function stripImportedMarker(header: RecordedSessionHeader): RecordedSessionHeader {
+  if (header.importedAt === undefined) return header;
+  const { importedAt: _omitted, ...portable } = header;
+  return portable;
+}
+
+function applyImportMarker(
+  header: RecordedSessionHeader,
+  importedAt: number | undefined,
+): RecordedSessionHeader {
+  if (importedAt === undefined) return header;
+  return { ...header, importedAt };
+}
+
 function listItemFromHeader(
   header: RecordedSessionHeader,
   sizeBytes: number,
@@ -157,6 +182,7 @@ function listItemFromHeader(
     durationMs: header.endedAt !== null ? Math.max(0, header.endedAt - header.startedAt) : null,
     sizeBytes,
     active,
+    ...(header.importedAt !== undefined ? { imported: true, importedAt: header.importedAt } : {}),
     header,
   };
 }
@@ -195,6 +221,35 @@ export class RecordedSessionStore {
   private metaPath(id: string): string {
     assertValidSessionId(id);
     return resolveContainedSessionPath(this.dir, `${id}.meta.json`);
+  }
+
+  private importMarkerPath(id: string): string {
+    assertValidSessionId(id);
+    return resolveContainedSessionPath(this.dir, `${id}${IMPORT_MARKER_SUFFIX}`);
+  }
+
+  private async tryLoadImportMarker(id: string): Promise<{
+    importedAt: number | undefined;
+    sizeBytes: number;
+  }> {
+    const importFile = this.importMarkerPath(id);
+    try {
+      const { content, sizeBytes } = await readSecureRegularFile(importFile, MAX_IMPORT_MARKER_BYTES);
+      const importedAt = parseImportMarkerJson(content);
+      return { importedAt: importedAt ?? undefined, sizeBytes };
+    } catch (error) {
+      if (error instanceof SessionStoreError && error.code === 'not_found') {
+        return { importedAt: undefined, sizeBytes: 0 };
+      }
+      if (error instanceof SessionStoreError && error.code === 'payload_too_large') {
+        const inspected = await inspectRegularSessionFile(
+          importFile,
+          'Non-regular file in sessions directory',
+        );
+        return { importedAt: undefined, sizeBytes: inspected.sizeBytes };
+      }
+      throw error;
+    }
   }
 
   private async tryLoadMetaHeader(id: string): Promise<{
@@ -252,13 +307,21 @@ export class RecordedSessionStore {
     for (const id of ids) {
       try {
         const jsonlFile = this.jsonlPath(id);
-        const [jsonlInfo, meta] = await Promise.all([
+        const [jsonlInfo, meta, importMarker] = await Promise.all([
           inspectRegularSessionFile(jsonlFile, 'Non-regular file in sessions directory'),
           this.tryLoadMetaHeader(id),
+          this.tryLoadImportMarker(id),
         ]);
-        const header = meta.header ?? (await readSecureJsonlHeaderPeek(jsonlFile));
-        if (!header || header.id !== id) continue;
-        items.push(listItemFromHeader(header, jsonlInfo.sizeBytes + meta.sizeBytes, id === activeId));
+        const baseHeader = meta.header ?? (await readSecureJsonlHeaderPeek(jsonlFile));
+        if (!baseHeader || baseHeader.id !== id) continue;
+        const effectiveHeader = applyImportMarker(baseHeader, importMarker.importedAt);
+        items.push(
+          listItemFromHeader(
+            effectiveHeader,
+            jsonlInfo.sizeBytes + meta.sizeBytes + importMarker.sizeBytes,
+            id === activeId,
+          ),
+        );
       } catch (error) {
         if (!isErrno(error, 'ENOENT')) {
           log.warn(`Reports: skipping session ${id}: ${errorMessage(error)}`);
@@ -297,9 +360,10 @@ export class RecordedSessionStore {
     }
 
     const jsonlFile = this.jsonlPath(id);
-    const [meta, jsonl] = await Promise.all([
+    const [meta, jsonl, importMarker] = await Promise.all([
       this.tryLoadMetaHeader(id),
       readSecureRegularFile(jsonlFile, this.maxSessionBytes),
+      this.tryLoadImportMarker(id),
     ]);
 
     const active = id === this.getActiveSessionId();
@@ -315,7 +379,10 @@ export class RecordedSessionStore {
       throw new SessionStoreError('invalid_session', `Session "${id}" has mismatched internal id`);
     }
 
-    const effectiveHeader = meta.header ?? parsedJsonl.value.header;
+    const effectiveHeader = applyImportMarker(
+      meta.header ?? parsedJsonl.value.header,
+      importMarker.importedAt,
+    );
     const combined = parseRecordedSessionObject({
       ...parsedJsonl.value,
       header: effectiveHeader,
@@ -326,7 +393,7 @@ export class RecordedSessionStore {
 
     return {
       session: combined.value,
-      sizeBytes: jsonl.sizeBytes + meta.sizeBytes,
+      sizeBytes: jsonl.sizeBytes + meta.sizeBytes + importMarker.sizeBytes,
       active,
       droppedTrailingLine: parsedJsonl.droppedTrailingLine === true,
     };
@@ -376,9 +443,10 @@ export class RecordedSessionStore {
 
       const jsonlFile = this.jsonlPath(id);
       const metaFile = this.metaPath(id);
-      const [jsonlInfo, meta] = await Promise.all([
+      const [jsonlInfo, meta, importMarker] = await Promise.all([
         inspectRegularSessionFile(jsonlFile, 'Non-regular file in sessions directory'),
         this.tryLoadMetaHeader(id),
+        this.tryLoadImportMarker(id),
       ]);
       const lineHeader = meta.header ? null : await readSecureJsonlHeaderPeek(jsonlFile);
       const current = meta.header ?? lineHeader;
@@ -392,8 +460,9 @@ export class RecordedSessionStore {
         throw new SessionStoreError('active_recording', 'Cannot modify a session with status "recording"');
       }
 
+      const effectiveImportedAt = importMarker.importedAt ?? current.importedAt;
       const nextCandidate: RecordedSessionHeader = {
-        ...current,
+        ...stripImportedMarker(current),
         ...(parsedPatch.value.title !== undefined ? { title: parsedPatch.value.title } : {}),
         ...(parsedPatch.value.kept !== undefined ? { kept: parsedPatch.value.kept } : {}),
       };
@@ -403,11 +472,19 @@ export class RecordedSessionStore {
       }
 
       const metaSize = await writeAtomicRegularFile(metaFile, `${JSON.stringify(revalidated.value)}\n`);
-      return listItemFromHeader(revalidated.value, jsonlInfo.sizeBytes + metaSize, false);
+      let importSize = importMarker.sizeBytes;
+      if (importMarker.importedAt === undefined && current.importedAt !== undefined) {
+        importSize = await writeAtomicRegularFile(
+          this.importMarkerPath(id),
+          serializeImportMarker(current.importedAt),
+        );
+      }
+      const finalHeader = applyImportMarker(revalidated.value, effectiveImportedAt);
+      return listItemFromHeader(finalHeader, jsonlInfo.sizeBytes + metaSize + importSize, false);
     });
   }
 
-  /** Deletes a non-recording session's `.jsonl` and `.meta.json` files safely. */
+  /** Deletes a non-recording session's `.jsonl`, `.meta.json`, and optional `.import.json` files safely. */
   async delete(id: string): Promise<void> {
     return this.enqueue(async () => {
       assertValidSessionId(id);
@@ -420,9 +497,11 @@ export class RecordedSessionStore {
 
       const jsonlFile = this.jsonlPath(id);
       const metaFile = this.metaPath(id);
-      const [jsonlInfo, metaInfo] = await Promise.all([
+      const importFile = this.importMarkerPath(id);
+      const [jsonlInfo, metaInfo, importInfo] = await Promise.all([
         inspectRegularSessionFile(jsonlFile, 'Refusing to delete non-regular session file'),
         inspectRegularSessionFile(metaFile, 'Refusing to delete non-regular session file'),
+        inspectRegularSessionFile(importFile, 'Refusing to delete non-regular session file'),
       ]);
       if (!jsonlInfo.exists && !metaInfo.exists) {
         throw new SessionStoreError('not_found', `Session "${id}" not found`);
@@ -439,20 +518,27 @@ export class RecordedSessionStore {
         throw new SessionStoreError('active_recording', 'Cannot delete a session with status "recording"');
       }
 
-      // Unlink JSONL before sidecar so a partial delete never leaves a session orphaned with kept=false.
+      // Unlink JSONL before sidecars so a partial delete never leaves a session orphaned with kept=false.
       if (jsonlInfo.exists) await unlink(jsonlFile);
       if (metaInfo.exists) await unlink(metaFile);
+      if (importInfo.exists) await unlink(importFile);
+      const activeId = this.getActiveSessionId();
+      await cleanupOrphanImportMarkers(this.dir, activeId ? new Set([activeId]) : undefined);
       this.storeQueue.markMutated();
     });
   }
 
   /**
    * Exports one validated session as a single JSON `RecordedSessionV1` string (safe for active sessions), storing each
-   * detail payload once (`compactLatestDetails`).
+   * detail payload once (`compactLatestDetails`) and omitting local-only `importedAt` for old-build portability.
    */
   async exportSession(id: string): Promise<ExportedRecordedSession> {
     const { session } = await this.read(id);
-    const rawJson = JSON.stringify({ ...session, details: compactLatestDetails(session.details) });
+    const portableSession: RecordedSessionV1 = { ...session, header: stripImportedMarker(session.header) };
+    const rawJson = JSON.stringify({
+      ...portableSession,
+      details: compactLatestDetails(portableSession.details),
+    });
     const sizeBytes = Buffer.byteLength(rawJson, 'utf8');
     if (sizeBytes > this.maxSessionBytes) {
       throw new SessionStoreError(
@@ -460,7 +546,7 @@ export class RecordedSessionStore {
         `Exported session exceeds maximum size of ${this.maxSessionBytes} bytes`,
       );
     }
-    return { session, rawJson, sizeBytes };
+    return { session: portableSession, rawJson, sizeBytes };
   }
 
   private async sessionFilesExist(id: string): Promise<boolean> {
@@ -469,8 +555,12 @@ export class RecordedSessionStore {
         () => true,
         () => false,
       );
-    const [hasJsonl, hasMeta] = await Promise.all([exists(this.jsonlPath(id)), exists(this.metaPath(id))]);
-    return hasJsonl || hasMeta;
+    const [hasJsonl, hasMeta, hasImport] = await Promise.all([
+      exists(this.jsonlPath(id)),
+      exists(this.metaPath(id)),
+      exists(this.importMarkerPath(id)),
+    ]);
+    return hasJsonl || hasMeta || hasImport;
   }
 
   /**
@@ -524,7 +614,8 @@ export class RecordedSessionStore {
 
     // Validate with the shortest legal id: the file's own id may be longer than the server id it gets once queued,
     // and only the stored JSONL with that server id decides whether the session fits (serializeWithId).
-    const source = parsed.value.header;
+    // Strip any incoming `importedAt` so line 1 of `.jsonl` stays on the 12 legacy keys for old builds.
+    const source = stripImportedMarker(parsed.value.header);
     const header: RecordedSessionHeader =
       source.status === 'recording'
         ? { ...source, id: PREPARE_SESSION_ID, status: 'interrupted', endedAt: null }
@@ -578,11 +669,20 @@ export class RecordedSessionStore {
     if (!revalidatedHeader.ok) {
       throw new SessionStoreError('invalid_session', revalidatedHeader.error);
     }
-    const canonical: RecordedSessionV1 = { ...prepared.session, header: revalidatedHeader.value };
+    const importedAt = Math.max(1, Math.floor(this.now()));
+    const canonicalHeaderResult = parseRecordedSessionHeader({ ...revalidatedHeader.value, importedAt });
+    if (!canonicalHeaderResult.ok) {
+      throw new SessionStoreError('invalid_session', canonicalHeaderResult.error);
+    }
+    const canonical: RecordedSessionV1 = { ...prepared.session, header: canonicalHeaderResult.value };
 
-    const metaText = `${JSON.stringify(canonical.header)}\n`;
+    // Write strictly the 12 legacy header keys to `.meta.json` and put `importedAt` in `.import.json`
+    // so an older build reading the store keeps title, `kept`, and eviction order identical.
+    const metaText = `${JSON.stringify(revalidatedHeader.value)}\n`;
     const metaBytes = Buffer.byteLength(metaText, 'utf8');
-    const neededBytes = jsonlBytes + metaBytes;
+    const importMarkerText = serializeImportMarker(importedAt);
+    const importMarkerBytes = Buffer.byteLength(importMarkerText, 'utf8');
+    const neededBytes = jsonlBytes + metaBytes + importMarkerBytes;
 
     let remainingCount = existing.length;
     let remainingBytes = existing.reduce((sum, item) => sum + item.sizeBytes, 0);
@@ -616,14 +716,23 @@ export class RecordedSessionStore {
     for (const candidate of toEvict) {
       await unlinkRegularFileIfPresent(this.jsonlPath(candidate.id));
       await unlinkRegularFileIfPresent(this.metaPath(candidate.id));
+      await unlinkRegularFileIfPresent(this.importMarkerPath(candidate.id));
     }
+    const activeId = this.getActiveSessionId();
+    const protectedIds = new Set<string>([newId]);
+    if (activeId) protectedIds.add(activeId);
+    await cleanupOrphanImportMarkers(this.dir, protectedIds);
 
     const newJsonlPath = this.jsonlPath(newId);
     const newMetaPath = this.metaPath(newId);
+    const newImportPath = this.importMarkerPath(newId);
     await writeAtomicRegularFile(newJsonlPath, jsonlText);
     try {
       await writeAtomicRegularFile(newMetaPath, metaText);
+      await writeAtomicRegularFile(newImportPath, importMarkerText);
     } catch (error) {
+      await rm(newImportPath, { force: true }).catch(() => undefined);
+      await rm(newMetaPath, { force: true }).catch(() => undefined);
       await rm(newJsonlPath, { force: true }).catch(() => undefined);
       throw error;
     }

@@ -1812,4 +1812,58 @@ describe('validator rejection of malformed lines and privacy violations', () => 
       ).ok,
     ).toBe(false);
   });
+
+  it('supports optional importedAt marker while keeping non-imported headers on the 12 legacy keys', () => {
+    const legacyKeys = [
+      'type',
+      'id',
+      'schemaVersion',
+      'startedAt',
+      'endedAt',
+      'status',
+      'title',
+      'kept',
+      'app',
+      'device',
+      'network',
+      'privacy',
+    ];
+
+    const rawFixture = readFileSync(
+      new URL('../fixtures/recorded-session-v1.jsonl', import.meta.url),
+      'utf8',
+    );
+    const parsedFixture = parseRecordedSessionJsonl(rawFixture);
+    expect(parsedFixture.ok).toBe(true);
+    if (!parsedFixture.ok) return;
+    expect(Object.hasOwn(parsedFixture.value.header, 'importedAt')).toBe(false);
+    expect(Object.keys(parsedFixture.value.header)).toEqual(legacyKeys);
+
+    const importedAt = 1_765_630_000_000;
+    const importedHeader = makeHeader({ importedAt });
+    expect(parseRecordedSessionHeader(importedHeader)).toEqual({ ok: true, value: importedHeader });
+    expect(parseRecordedSessionLine(JSON.stringify(importedHeader), 1)).toEqual({
+      ok: true,
+      value: importedHeader,
+    });
+
+    const importedSession = makeMinimalSession({ header: importedHeader });
+    expect(parseRecordedSessionObject(importedSession)).toEqual({ ok: true, value: importedSession });
+    expect(parseRecordedSessionJson(JSON.stringify(importedSession))).toEqual({
+      ok: true,
+      value: importedSession,
+    });
+    const serialized = serializeRecordedSessionJsonl(importedSession);
+    expect(parseRecordedSessionJsonl(serialized)).toEqual({ ok: true, value: importedSession });
+
+    for (const bad of [null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, 9e15, '2026-12-17', true]) {
+      const res = parseRecordedSessionHeader({ ...makeHeader(), importedAt: bad });
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toContain('importedAt');
+    }
+
+    const patchRes = parseRecordedSessionMetaPatch({ importedAt });
+    expect(patchRes.ok).toBe(false);
+    if (!patchRes.ok) expect(patchRes.error).toContain('importedAt');
+  });
 });

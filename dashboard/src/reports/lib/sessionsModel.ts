@@ -1,77 +1,89 @@
 /**
- * Pure mapping from R4 session listings and R2 analysis to the Reports Sessions view (ADR 0006 §7, #156).
- *
- * Comparability comes from R2 `checkSessionHeaderComparability`, the headline, tiles and slowest screens from
- * R2 `analyzeRecordedSession` as returned by R4. This module selects, orders and formats; it decides nothing.
+ * Pure view-model mapping from `/api/reports/sessions` and protocol analysis to the Redesigned
+ * Reports Sessions page (ADR 0006, issue #174).
  */
 import {
   MAX_SESSION_TITLE_CHARS,
   NOT_AVAILABLE_YET,
   checkSessionHeaderComparability,
+  type ComparabilityReasonCode,
   type RecordedSessionStatus,
-  type SessionReportAnalysis,
 } from '@lionscope/protocol/reports';
-import type { BarGaugeItem, StatusChipTone } from '../ui/index.ts';
-import {
-  formatByteCount,
-  formatSessionBuild,
-  formatSessionDevice,
-  type ReportsSessionDetailResponse,
-  type ReportsSessionListItem,
-  type ReportsSessionListResponse,
-} from './api.ts';
-import { buildBarGaugeModel } from './overviewModel.ts';
+import type { NoticeContent } from '../console/index.ts';
+import { formatByteCount, type ReportsSessionListItem, type ReportsSessionListResponse } from './api.ts';
 import {
   SESSION_STATUS_LABELS,
   formatSessionDuration,
   formatSessionStartTime,
+  isSessionImported,
   isSessionRecording,
   listingWithoutSession,
   neighbourAfterDelete,
   routeAfterDelete,
 } from './sessionMeta.ts';
 
-const TOP_SLOWEST_COUNT = 3;
-
 export {
   SESSION_STATUS_LABELS,
   formatSessionDuration,
   formatSessionStartTime,
+  isSessionImported,
   isSessionRecording,
   listingWithoutSession,
   neighbourAfterDelete,
   routeAfterDelete,
 };
 
-const SESSION_STATUS_TONES: Readonly<Record<RecordedSessionStatus, StatusChipTone>> = Object.freeze({
-  recording: 'ok',
-  complete: 'good',
-  interrupted: 'a_bit_slow',
-});
+/** Returns the epoch timestamp when a session was imported, or `null` if unknown / not imported. */
+export function getSessionImportedAt(item: ReportsSessionListItem): number | null {
+  if (typeof item.importedAt === 'number' && Number.isFinite(item.importedAt)) {
+    return item.importedAt;
+  }
+  if (typeof item.header.importedAt === 'number' && Number.isFinite(item.header.importedAt)) {
+    return item.header.importedAt;
+  }
+  return null;
+}
 
-export type ComparableBadgeKind = 'selected' | 'comparable' | 'not_comparable' | 'none';
+/** Whether `item` is an imported copy, reading both list-item and header markers. */
+export function hasImportedMarker(item: ReportsSessionListItem): boolean {
+  return isSessionImported(item) || getSessionImportedAt(item) !== null;
+}
 
-export interface ComparableBadge {
-  kind: ComparableBadgeKind;
-  label: string;
-  /** Every R2 reason title when not comparable; empty otherwise. */
+const SHORT_REASON_LABELS: Readonly<Record<ComparabilityReasonCode, string>> = {
+  different_package: 'app',
+  emulator_vs_physical: 'phone or emulator',
+  different_device_model: 'model',
+  different_api_level: 'Android',
+  different_renderer: 'renderer',
+  emulator_software_renderer: 'software renderer',
+  different_sdk_version: 'SDK version',
+  different_sdk_options: 'SDK options',
+  different_build_type: 'build type',
+  different_network_type: 'network',
+  different_network_mocks: 'network mocks',
+};
+
+export type ComparableSummaryKind = 'selected' | 'comparable' | 'not_comparable' | 'none';
+
+export interface ComparableSummary {
+  kind: ComparableSummaryKind;
+  text: string;
   reasons: string[];
-  /** Plain sentence for tooltips and assistive text. */
   description: string;
 }
 
-/** R2 header comparability of `item` against the selected session, as a badge. */
-export function buildComparableBadge(
+/** Short plain-language comparability cell summary against the currently selected session. */
+export function buildComparableSummary(
   item: ReportsSessionListItem,
   selected: ReportsSessionListItem | null,
-): ComparableBadge {
+): ComparableSummary {
   if (!selected) {
-    return { kind: 'none', label: '—', reasons: [], description: 'No session is selected.' };
+    return { kind: 'none', text: '—', reasons: [], description: 'No session is selected.' };
   }
   if (item.id === selected.id) {
     return {
       kind: 'selected',
-      label: 'Selected',
+      text: 'Selected',
       reasons: [],
       description: 'This is the selected session.',
     };
@@ -80,15 +92,21 @@ export function buildComparableBadge(
   if (result.comparable) {
     return {
       kind: 'comparable',
-      label: result.statusLabel,
+      text: 'Yes',
       reasons: [],
       description: `Comparable with ${selected.title}.`,
     };
   }
   const reasons = result.reasons.map((reason) => reason.title);
+  const shortReasons = [
+    ...new Set(
+      result.reasons.map((reason) => SHORT_REASON_LABELS[reason.code] ?? reason.title.toLowerCase()),
+    ),
+  ];
+  const allSoftware = result.reasons.every((reason) => reason.code === 'emulator_software_renderer');
   return {
     kind: 'not_comparable',
-    label: result.statusLabel,
+    text: allSoftware ? 'No: software renderer' : `No: different ${shortReasons.join(', ')}`,
     reasons,
     description: `${result.statusLabel} with ${selected.title}: ${reasons.join('; ')}.`,
   };
@@ -101,36 +119,42 @@ export interface SessionsTableRow {
   startText: string;
   status: RecordedSessionStatus;
   statusLabel: string;
-  statusTone: StatusChipTone;
   kept: boolean;
+  imported: boolean;
+  importedAt: number | null;
   recording: boolean;
-  versionText: string;
-  buildTypeText: string;
-  deviceText: string;
-  durationMs: number | undefined;
+  appBuildText: string;
+  deviceShortText: string;
+  durationMs: number | null;
   durationText: string;
   sizeBytes: number;
   sizeText: string;
-  comparable: ComparableBadge;
+  comparable: ComparableSummary;
 }
 
-function formatVersion(item: ReportsSessionListItem): string {
-  const { versionName, versionCode } = item.header.app;
-  const name = versionName?.trim();
-  if (name && versionCode !== null) return `${name} (${versionCode})`;
-  if (name) return name;
-  if (versionCode !== null) return `Build ${versionCode}`;
-  return NOT_AVAILABLE_YET;
+function formatAppBuildCell(item: ReportsSessionListItem): string {
+  const { versionName, versionCode, debuggable } = item.header.app;
+  const base =
+    versionName && versionName.trim().length > 0
+      ? versionName.trim()
+      : versionCode !== null
+        ? `Build ${versionCode}`
+        : null;
+  if (!base) return NOT_AVAILABLE_YET;
+  if (debuggable === true) return `${base} debug`;
+  if (debuggable === false) return `${base} release`;
+  return base;
 }
 
-function formatBuildType(item: ReportsSessionListItem): string {
-  const { debuggable } = item.header.app;
-  if (debuggable === true) return 'Debug';
-  if (debuggable === false) return 'Release';
-  return NOT_AVAILABLE_YET;
+function formatDeviceShortCell(item: ReportsSessionListItem): string {
+  const { model, emulator } = item.header.device;
+  const kind = emulator ? 'emulator' : 'phone';
+  const trimmed = model?.trim();
+  if (trimmed) return `${trimmed} ${kind}`;
+  return emulator ? 'Emulator' : 'Physical device';
 }
 
-/** One row per recorded session, newest first as the server lists them. */
+/** Maps listing items into row view-models for `SessionsTable`. */
 export function buildSessionsTableRows(
   sessions: readonly ReportsSessionListItem[],
   selected: ReportsSessionListItem | null,
@@ -142,221 +166,118 @@ export function buildSessionsTableRows(
     startText: formatSessionStartTime(item.startedAt),
     status: item.status,
     statusLabel: SESSION_STATUS_LABELS[item.status],
-    statusTone: SESSION_STATUS_TONES[item.status],
     kept: item.kept,
+    imported: hasImportedMarker(item),
+    importedAt: getSessionImportedAt(item),
     recording: isSessionRecording(item),
-    versionText: formatVersion(item),
-    buildTypeText: formatBuildType(item),
-    deviceText: formatSessionDevice(item) ?? NOT_AVAILABLE_YET,
-    durationMs: item.durationMs ?? undefined,
+    appBuildText: formatAppBuildCell(item),
+    deviceShortText: formatDeviceShortCell(item),
+    durationMs: item.durationMs,
     durationText: formatSessionDuration(item.durationMs),
     sizeBytes: item.sizeBytes,
     sizeText: formatByteCount(item.sizeBytes),
-    comparable: buildComparableBadge(item, selected),
+    comparable: buildComparableSummary(item, selected),
   }));
 }
 
-/** Tone helper so chips stay consistent between the table and the detail panel. */
-export function sessionStatusTone(status: RecordedSessionStatus): StatusChipTone {
-  return SESSION_STATUS_TONES[status];
-}
-
 export interface StoreUsageModel {
-  summary: string;
-  sizeText: string;
+  count: number;
+  maxSessions: number;
   countText: string;
-  /** Recorder state from the listing, or `null` when the server did not report it. */
-  recorderText: string | null;
-  /** Set when kept sessions fill the store or the recorder reported a notice. */
-  warning: string | null;
+  sizeText: string;
+  isFull: boolean;
+  /** Oldest unkept non-recording session, matching `RecordedSessionStore` eviction order. */
+  nextToRemove: ReportsSessionListItem | null;
+  /** Shown when sessions exist and none can be evicted automatically. */
+  protectedSummary: string | null;
+  /** Set when store slots/bytes are full of unremovable sessions or the recorder emitted a notice. */
+  storeFullNotice: NoticeContent | null;
 }
 
-/** Total store size and limits from the R4 listing, plus any recorder notice, never guessed. */
+function formatProtectedSummary(sessions: readonly ReportsSessionListItem[]): string {
+  const recordingCount = sessions.filter((item) => isSessionRecording(item)).length;
+  const keptCount = sessions.filter((item) => !isSessionRecording(item) && item.kept).length;
+  if (recordingCount === 0) {
+    return `${keptCount} ${keptCount === 1 ? 'session' : 'sessions'} kept`;
+  }
+  if (keptCount === 0) {
+    return `${recordingCount} ${recordingCount === 1 ? 'session' : 'sessions'} still recording`;
+  }
+  return `${keptCount} kept and ${recordingCount} still recording`;
+}
+
+/** Computes store capacity usage, next session to be evicted, and full-store notices. */
 export function buildStoreUsage(listing: ReportsSessionListResponse): StoreUsageModel {
   const count = listing.sessions.length;
   const { maxStoredSessions, maxStoreBytes } = listing.limits;
-  const sizeText = `${formatByteCount(listing.totalBytes)} of ${formatByteCount(maxStoreBytes)}`;
   const countText = `${count} of ${maxStoredSessions} sessions`;
-  const recording = count === 1 ? 'recording' : 'recordings';
-  const notice = listing.recorder?.notice?.message?.trim();
-  const allKept = count >= maxStoredSessions && listing.sessions.every((item) => item.kept);
-  const recorder = listing.recorder;
-  const recorderText = !recorder
-    ? null
-    : !recorder.enabled
-      ? 'Recorder off'
-      : recorder.recording
-        ? 'Recording now'
-        : 'Recorder ready';
-  return {
-    summary: `${count} ${recording} · ${sizeText} used`,
-    sizeText,
-    countText,
-    recorderText,
-    warning: notice
-      ? notice
-      : allKept
-        ? 'Every slot holds a kept session, so new recordings cannot be saved. Unkeep or delete a session.'
-        : null,
-  };
-}
+  const sizeText = `${formatByteCount(listing.totalBytes)} of ${formatByteCount(maxStoreBytes)}`;
+  const isFull = count >= maxStoredSessions || listing.totalBytes >= maxStoreBytes;
 
-export interface SessionTileModel {
-  key: string;
-  title: string;
-  value: string | null;
-  subtitle?: string;
-}
+  const evictable = listing.sessions
+    .filter((item) => !item.kept && !isSessionRecording(item))
+    .sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const nextToRemove = evictable[0] ?? null;
+  const protectedSummary =
+    count > 0 && nextToRemove === null ? formatProtectedSummary(listing.sessions) : null;
 
-/** Four header tiles for the selected session: build, device, network and length. */
-export function buildSessionTiles(
-  item: ReportsSessionListItem,
-  analysis: SessionReportAnalysis | null,
-): SessionTileModel[] {
-  const metadata = analysis?.metadata ?? null;
-  const visits = analysis?.tiles.typicalTimeToReady.totalVisitCount ?? null;
-  return [
-    {
-      key: 'build',
-      title: 'App build',
-      value: formatSessionBuild(item),
-      subtitle: metadata ? metadata.buildTypeLabel : undefined,
-    },
-    {
-      key: 'device',
-      title: 'Device',
-      value: item.header.device.model?.trim() || null,
-      subtitle: metadata ? `${metadata.environmentLabel} · ${metadata.apiLevelLabel}` : undefined,
-    },
-    {
-      key: 'network',
-      title: 'Network',
-      value: metadata && metadata.networkType !== null ? metadata.networkTypeLabel : null,
-      subtitle: metadata?.networkMocksActive ? 'Network mocks were active' : undefined,
-    },
-    {
-      key: 'length',
-      title: 'Recorded',
-      value: metadata ? metadata.durationLabel : formatSessionDuration(item.durationMs),
-      subtitle: visits === null ? undefined : `${visits} ${visits === 1 ? 'visit' : 'visits'} recorded`,
-    },
-  ];
-}
+  const recorderNotice =
+    listing.recorder?.enabled !== false ? listing.recorder?.notice?.message?.trim() || null : null;
 
-/** The three slowest screens by R2 median, in R2 order, for the selected-session panel. */
-export function buildTopSlowest(analysis: SessionReportAnalysis): {
-  items: Omit<BarGaugeItem, 'onSelect' | 'href'>[];
-  maxMs: number;
-  emptyMessage: string;
-} {
-  const gauge = buildBarGaugeModel(analysis);
-  return {
-    items: gauge.items.filter((item) => item.status !== 'unavailable').slice(0, TOP_SLOWEST_COUNT),
-    maxMs: gauge.maxMs,
-    emptyMessage: gauge.emptyMessage,
-  };
-}
-
-export interface MetadataRow {
-  key: string;
-  label: string;
-  value: string;
-}
-
-function yesNo(value: boolean): string {
-  return value ? 'Yes' : 'No';
-}
-
-/** The "Show details" metadata table: every recorded header fact plus file facts from R4. */
-export function buildSessionMetadataRows(
-  item: ReportsSessionListItem,
-  detail: ReportsSessionDetailResponse | null,
-): MetadataRow[] {
-  const metadata = detail?.analysis.metadata ?? null;
-  const { app, device, network, privacy } = item.header;
-  const options = app.sdkOptions
-    ? Object.entries(app.sdkOptions)
-        .map(([key, value]) => `${key}=${String(value)}`)
-        .join(', ')
-    : NOT_AVAILABLE_YET;
-  const truncations = detail?.analysis.truncations ?? [];
-  const rows: MetadataRow[] = [
-    { key: 'id', label: 'Session ID', value: item.id },
-    { key: 'started', label: 'Started', value: formatSessionStartTime(item.startedAt) },
-    {
-      key: 'ended',
-      label: 'Ended',
-      value: item.endedAt === null ? NOT_AVAILABLE_YET : formatSessionStartTime(item.endedAt),
-    },
-    { key: 'status', label: 'Status', value: SESSION_STATUS_LABELS[item.status] },
-    { key: 'kept', label: 'Kept', value: yesNo(item.kept) },
-    { key: 'package', label: 'Package', value: app.packageName },
-    { key: 'version', label: 'App version', value: formatVersion(item) },
-    { key: 'build-type', label: 'Build type', value: formatBuildType(item) },
-    { key: 'sdk', label: 'Lionscope SDK', value: app.sdkVersion ?? NOT_AVAILABLE_YET },
-    { key: 'sdk-options', label: 'SDK options', value: options },
-    { key: 'model', label: 'Device model', value: device.model ?? NOT_AVAILABLE_YET },
-    {
-      key: 'api',
-      label: 'API level',
-      value: device.apiLevel === null ? NOT_AVAILABLE_YET : String(device.apiLevel),
-    },
-    {
-      key: 'environment',
-      label: 'Emulator or physical',
-      value: device.emulator ? 'Emulator' : 'Physical device',
-    },
-    {
-      key: 'renderer',
-      label: 'Renderer',
-      value: metadata?.rendererLabel ?? device.renderer ?? NOT_AVAILABLE_YET,
-    },
-    {
-      key: 'refresh',
-      label: 'Refresh rate',
-      value: device.refreshRateHz === null ? NOT_AVAILABLE_YET : `${device.refreshRateHz} Hz`,
-    },
-    {
-      key: 'cores',
-      label: 'CPU cores',
-      value: device.cores === null ? NOT_AVAILABLE_YET : String(device.cores),
-    },
-    {
-      key: 'network',
-      label: 'Network',
-      value: metadata?.networkTypeLabel ?? network.type ?? NOT_AVAILABLE_YET,
-    },
-    { key: 'mocks', label: 'Network mocks active', value: yesNo(network.mocksActive) },
-    {
-      key: 'privacy',
-      label: 'Recorded with',
-      value: `Storage read ${privacy.storageRead ? 'on' : 'off'} · Network bodies ${privacy.networkBodies ? 'on' : 'off'}`,
-    },
-    {
-      key: 'truncated',
-      label: 'Truncated data',
-      value:
-        detail === null
-          ? NOT_AVAILABLE_YET
-          : truncations.length === 0
-            ? 'None'
-            : truncations
-                .map(
-                  (entry) =>
-                    `${entry.reason}: ${entry.totalDropped} dropped (limit ${entry.limit} ${entry.limitKind})`,
-                )
-                .join(', '),
-    },
-    { key: 'size', label: 'File size', value: formatByteCount(item.sizeBytes) },
-  ];
-  if (detail?.droppedTrailingLine) {
-    rows.push({
-      key: 'dropped-line',
-      label: 'Unreadable last line',
-      value: 'Dropped (the recording ended mid-write)',
-    });
+  let storeFullNotice: NoticeContent | null = null;
+  if (isFull && nextToRemove === null) {
+    storeFullNotice = {
+      isProblem: true,
+      title: 'New sessions cannot be saved',
+      text: listing.sessions.some((item) => isSessionRecording(item))
+        ? 'Every place is held by a kept or active recording session. Delete one, or turn Keep off so it can be removed automatically.'
+        : 'Every place is taken by a session you kept. Delete one, or turn Keep off so it can be removed automatically.',
+    };
+  } else if (recorderNotice) {
+    storeFullNotice = {
+      isProblem: true,
+      title: 'New sessions cannot be saved',
+      text: recorderNotice,
+    };
   }
-  return rows;
+
+  return {
+    count,
+    maxSessions: maxStoredSessions,
+    countText,
+    sizeText,
+    isFull,
+    nextToRemove,
+    protectedSummary,
+    storeFullNotice,
+  };
+}
+
+/**
+ * Picks the latest earlier completed comparable session that is NOT an imported copy so an
+ * imported duplicate is never arbitrarily chosen as the default comparison baseline.
+ */
+export function defaultCompareTarget(
+  selected: ReportsSessionListItem,
+  sessions: readonly ReportsSessionListItem[],
+): ReportsSessionListItem | null {
+  const candidates = sessions
+    .filter(
+      (item) =>
+        item.id !== selected.id &&
+        item.status === 'complete' &&
+        !hasImportedMarker(item) &&
+        (item.startedAt < selected.startedAt ||
+          (item.startedAt === selected.startedAt && item.id < selected.id)),
+    )
+    .sort((a, b) => b.startedAt - a.startedAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
+
+  for (const candidate of candidates) {
+    if (checkSessionHeaderComparability(candidate.header, selected.header).comparable) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 export type TitleValidation = { ok: true; title: string } | { ok: false; error: string };

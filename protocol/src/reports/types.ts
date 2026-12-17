@@ -85,6 +85,8 @@ export interface RecordedSessionHeader {
   status: RecordedSessionStatus;
   title: string;
   kept: boolean;
+  /** Epoch ms when this copy was imported from an export file; omitted for locally recorded sessions. */
+  importedAt?: number;
   app: RecordedAppInfo;
   device: RecordedDeviceInfo;
   network: RecordedNetworkInfo;

@@ -10,6 +10,7 @@ import {
   type RecordedSessionHeader,
 } from '@lionscope/protocol/reports';
 import { errorMessage, log } from '../log.ts';
+import { IMPORT_MARKER_SUFFIX, cleanupOrphanImportMarkers } from './importMarker.ts';
 import { MAX_SESSION_DURATION_MS, clampOffsetMs } from './recordBuilders.ts';
 import {
   openExclusiveJsonlFile,
@@ -19,6 +20,7 @@ import {
   writeAtomicJsonFile,
   type RecoverInterruptedResult,
 } from './sessionFiles.ts';
+import { unlinkRegularFileIfPresent } from './sessionStoreFiles.ts';
 import { StoreMutationQueue } from './storeLock.ts';
 
 export type RecorderNoticeCode = 'reports_store_full' | 'reports_write_error';
@@ -156,7 +158,7 @@ export class SessionWriter {
   recoverInterrupted(): Promise<RecoverInterruptedResult> {
     return this.enqueueStoreOp(() => recoverInterruptedSessions(this.dir)).catch((error: unknown) => {
       log.warn(`Reports recovery failed: ${errorMessage(error)}`);
-      return { recoveredIds: [], removedTempFiles: 0 };
+      return { recoveredIds: [], removedTempFiles: 0, removedOrphanImportMarkers: 0 };
     });
   }
 
@@ -521,9 +523,11 @@ export class SessionWriter {
 
       await rm(path.join(this.dir, `${entry.id}.jsonl`), { force: true });
       await rm(path.join(this.dir, `${entry.id}.meta.json`), { force: true });
+      await unlinkRegularFileIfPresent(path.join(this.dir, `${entry.id}${IMPORT_MARKER_SUFFIX}`));
       remainingCount -= 1;
       remainingBytes = Math.max(0, remainingBytes - entry.sizeBytes);
     }
+    await cleanupOrphanImportMarkers(this.dir, excludeId ? new Set([excludeId]) : undefined);
 
     this.estimatedStoreBytes = remainingBytes + (excludeId ? neededBytes : 0);
     this.lastQuotaEpoch = this.storeQueue.epoch;
@@ -592,8 +596,10 @@ export class SessionWriter {
         if (entry.kept) continue;
         await rm(path.join(this.dir, `${entry.id}.jsonl`), { force: true });
         await rm(path.join(this.dir, `${entry.id}.meta.json`), { force: true });
+        await unlinkRegularFileIfPresent(path.join(this.dir, `${entry.id}${IMPORT_MARKER_SUFFIX}`));
         otherBytes = Math.max(0, otherBytes - entry.sizeBytes);
       }
+      await cleanupOrphanImportMarkers(this.dir, new Set([target.id]));
 
       this.estimatedStoreBytes = otherBytes + activeBytes;
       this.lastQuotaEpoch = this.storeQueue.epoch;
