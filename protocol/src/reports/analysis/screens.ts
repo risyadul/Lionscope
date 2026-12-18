@@ -543,11 +543,17 @@ function buildScreenClaims(
   }
 
   for (const cluster of clusters) {
+    const isMerged = cluster.screenKeys.length > 1;
+    const minuteWord = cluster.openMinuteCount === 1 ? 'minute' : 'minutes';
     claims.push({
-      id: `late_frame_cluster:${cluster.screenKey}`,
+      id: isMerged
+        ? `late_frame_cluster:${cluster.screenKeys.join(',')}`
+        : `late_frame_cluster:${cluster.screenKey}`,
       evidence: 'SUSPECTED',
       title: 'Late frames clustered around screen opens',
-      summary: `${cluster.openLateFrames} late frames occurred across ${cluster.openMinuteCount} minute${cluster.openMinuteCount === 1 ? '' : 's'} when ${label} opened (${cluster.openRatePerMin.toFixed(1)}/min vs ${cluster.baselineRatePerMin.toFixed(1)}/min otherwise).`,
+      summary: isMerged
+        ? `${cluster.openLateFrames} late frames occurred across ${cluster.openMinuteCount} ${minuteWord} when ${cluster.label} opened (${cluster.openRatePerMin.toFixed(1)}/min vs ${cluster.baselineRatePerMin.toFixed(1)}/min otherwise).`
+        : `${cluster.openLateFrames} late frames occurred across ${cluster.openMinuteCount} ${minuteWord} when ${label} opened (${cluster.openRatePerMin.toFixed(1)}/min vs ${cluster.baselineRatePerMin.toFixed(1)}/min otherwise).`,
       confirmNote: cluster.confirmNote,
       category: null,
     });
@@ -592,9 +598,11 @@ export function analyzeScreens(
 
   const clustersByScreen = new Map<string, LateFrameClusterSignal[]>();
   for (const cluster of lateFrameClusters) {
-    const list = clustersByScreen.get(cluster.screenKey);
-    if (list) list.push(cluster);
-    else clustersByScreen.set(cluster.screenKey, [cluster]);
+    for (const key of cluster.screenKeys) {
+      const list = clustersByScreen.get(key);
+      if (list) list.push(cluster);
+      else clustersByScreen.set(key, [cluster]);
+    }
   }
 
   const results: ScreenAnalysis[] = [];

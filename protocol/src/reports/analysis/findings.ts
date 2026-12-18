@@ -7,8 +7,10 @@
 import type { RecordedBucketRecord, RecordedVisitRecord } from '../types.ts';
 import {
   LATE_FRAME_CLUSTER_CONFIRM_NOTE,
+  LATE_FRAME_CLUSTER_MIN_BASELINE_MS,
   LATE_FRAME_CLUSTER_MIN_LATE_FRAMES,
   LATE_FRAME_CLUSTER_MIN_RATE_RATIO,
+  LATE_FRAME_CLUSTER_MULTI_CONFIRM_NOTE,
   LATE_FRAME_ESTIMATED_COST_MS,
   MAX_OVERVIEW_FINDINGS,
   MINUTE_MS,
@@ -29,6 +31,7 @@ export interface MinuteScreenOpen {
 export interface LateFrameMinuteBucket {
   minuteIndex: number;
   startMs: number;
+  coveredMs: number;
   totalFrames: number;
   lateFrames: number;
   frozenFrames: number;
@@ -40,9 +43,13 @@ export interface LateFrameMinuteBucket {
 
 export interface LateFrameClusterSignal {
   screenKey: string;
+  screenKeys: string[];
   label: string;
+  labels: string[];
   openMinuteCount: number;
   nonOpenMinuteCount: number;
+  openDurationMs: number;
+  baselineDurationMs: number;
   openLateFrames: number;
   totalLateFrames: number;
   openRatePerMin: number;
@@ -82,16 +89,32 @@ export interface ReportFinding {
   estimatedCostMs: number | null;
   estimatedCostLabel: string | null;
   screenKey: string | null;
+  screenKeys?: string[];
   launchType: 'cold' | 'warm' | 'hot' | null;
+}
+
+function formatPlainList(items: readonly string[]): string {
+  if (items.length === 0) return '';
+  if (items.length === 1) return items[0]!;
+  if (items.length === 2) return `${items[0]!} and ${items[1]!}`;
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]!}`;
+}
+
+function coveredDurationForMinute(minuteIndex: number, sessionDurationMs: number | undefined): number {
+  if (sessionDurationMs === undefined || !Number.isFinite(sessionDurationMs) || sessionDurationMs < 0) {
+    return MINUTE_MS;
+  }
+  return Math.max(0, Math.min(MINUTE_MS, sessionDurationMs - minuteIndex * MINUTE_MS));
 }
 
 /**
  * Aggregates 10-second resource buckets into 1-minute buckets annotated with screen opens occurring
- * inside each minute.
+ * inside each minute and covered duration in ms.
  */
 export function aggregateLateFramesByMinute(
   buckets: readonly RecordedBucketRecord[],
   visits: readonly RecordedVisitRecord[],
+  sessionDurationMs?: number,
 ): LateFrameMinuteBucket[] {
   if (buckets.length === 0) return [];
 
@@ -156,6 +179,7 @@ export function aggregateLateFramesByMinute(
     result.push({
       minuteIndex,
       startMs: minuteIndex * MINUTE_MS,
+      coveredMs: coveredDurationForMinute(minuteIndex, sessionDurationMs),
       totalFrames: acc.totalFrames,
       lateFrames: acc.lateFrames,
       frozenFrames: acc.frozenFrames,
@@ -172,8 +196,8 @@ export function aggregateLateFramesByMinute(
 
 /**
  * Detects time-correlated clustering of late frames in minutes when specific screens opened.
- * Because minute-bucket overlap is correlation rather than causal attribution, every signal is
- * strictly labelled `SUSPECTED` with a plain-English confirmation note.
+ * Uses covered duration for rates, requires at least one full minute of baseline coverage, and
+ * merges screens that opened in the exact same minutes into one `SUSPECTED` signal.
  */
 export function detectLateFrameClusters(
   minuteBuckets: readonly LateFrameMinuteBucket[],
@@ -181,37 +205,72 @@ export function detectLateFrameClusters(
   if (minuteBuckets.length < 2) return [];
 
   const screenLabels = new Map<string, string>();
+  const screenOpenMinutes = new Map<string, number[]>();
   let totalLateFrames = 0;
+
   for (const minute of minuteBuckets) {
     totalLateFrames += minute.lateFrames;
     for (const open of minute.screenOpens) {
       screenLabels.set(open.screenKey, open.label);
+      const list = screenOpenMinutes.get(open.screenKey);
+      if (list) list.push(minute.minuteIndex);
+      else screenOpenMinutes.set(open.screenKey, [minute.minuteIndex]);
     }
+  }
+
+  const byOpenSet = new Map<
+    string,
+    { openMinutes: Set<number>; members: { screenKey: string; label: string }[] }
+  >();
+  for (const [screenKey, indices] of screenOpenMinutes) {
+    const key = indices.join(',');
+    let group = byOpenSet.get(key);
+    if (!group) {
+      group = { openMinutes: new Set(indices), members: [] };
+      byOpenSet.set(key, group);
+    }
+    group.members.push({ screenKey, label: screenLabels.get(screenKey)! });
   }
 
   const signals: LateFrameClusterSignal[] = [];
 
-  for (const [screenKey, label] of screenLabels) {
+  for (const group of byOpenSet.values()) {
     let openMinuteCount = 0;
     let nonOpenMinuteCount = 0;
+    let openDurationMs = 0;
+    let baselineDurationMs = 0;
     let openLateFrames = 0;
     let nonOpenLateFrames = 0;
 
     for (const minute of minuteBuckets) {
-      const opened = minute.screenOpens.some((o) => o.screenKey === screenKey);
-      if (opened) {
+      const coveredMs =
+        Number.isFinite(minute.coveredMs) && minute.coveredMs >= 0
+          ? Math.min(MINUTE_MS, minute.coveredMs)
+          : MINUTE_MS;
+      if (group.openMinutes.has(minute.minuteIndex)) {
         openMinuteCount += 1;
+        openDurationMs += coveredMs;
         openLateFrames += minute.lateFrames;
       } else {
         nonOpenMinuteCount += 1;
+        baselineDurationMs += coveredMs;
         nonOpenLateFrames += minute.lateFrames;
       }
     }
 
-    if (openMinuteCount === 0 || nonOpenMinuteCount === 0) continue;
+    if (
+      openMinuteCount === 0 ||
+      nonOpenMinuteCount === 0 ||
+      openDurationMs <= 0 ||
+      baselineDurationMs < LATE_FRAME_CLUSTER_MIN_BASELINE_MS
+    ) {
+      continue;
+    }
 
-    const openRatePerMin = openLateFrames / openMinuteCount;
-    const baselineRatePerMin = nonOpenLateFrames / nonOpenMinuteCount;
+    const openMinutes = openDurationMs / MINUTE_MS;
+    const baselineMinutes = baselineDurationMs / MINUTE_MS;
+    const openRatePerMin = openLateFrames / openMinutes;
+    const baselineRatePerMin = nonOpenLateFrames / baselineMinutes;
 
     if (
       openLateFrames < LATE_FRAME_CLUSTER_MIN_LATE_FRAMES ||
@@ -221,15 +280,25 @@ export function detectLateFrameClusters(
       continue;
     }
 
-    const excessLateFrames = Math.max(0, openLateFrames - baselineRatePerMin * openMinuteCount);
+    const excessLateFrames = Math.max(0, openLateFrames - baselineRatePerMin * openMinutes);
     const estimatedTimeLostMs = Math.round(excessLateFrames * LATE_FRAME_ESTIMATED_COST_MS);
     const rateRatio = baselineRatePerMin > 0 ? normalizeZero(openRatePerMin / baselineRatePerMin) : null;
 
+    group.members.sort(
+      (a, b) => compareCodePoints(a.label, b.label) || compareCodePoints(a.screenKey, b.screenKey),
+    );
+    const screenKeys = group.members.map((m) => m.screenKey);
+    const labels = group.members.map((m) => m.label);
+
     signals.push({
-      screenKey,
-      label,
+      screenKey: screenKeys[0]!,
+      screenKeys,
+      label: formatPlainList(labels),
+      labels,
       openMinuteCount,
       nonOpenMinuteCount,
+      openDurationMs,
+      baselineDurationMs,
       openLateFrames,
       totalLateFrames,
       openRatePerMin: normalizeZero(openRatePerMin),
@@ -237,7 +306,8 @@ export function detectLateFrameClusters(
       rateRatio,
       estimatedTimeLostMs,
       evidence: 'SUSPECTED',
-      confirmNote: LATE_FRAME_CLUSTER_CONFIRM_NOTE,
+      confirmNote:
+        screenKeys.length === 1 ? LATE_FRAME_CLUSTER_CONFIRM_NOTE : LATE_FRAME_CLUSTER_MULTI_CONFIRM_NOTE,
     });
   }
 
@@ -374,14 +444,20 @@ export function buildOverviewFindings(
 
   for (const cluster of lateFrameClusters) {
     const estimatedCostLabel = formatMsPlain(cluster.estimatedTimeLostMs, { estimated: true });
+    const isMerged = cluster.screenKeys.length > 1;
+    const minuteWord = cluster.openMinuteCount === 1 ? 'minute' : 'minutes';
     candidates.push({
-      id: `late_frame_cluster:${cluster.screenKey}`,
+      id: isMerged
+        ? `late_frame_cluster:${cluster.screenKeys.join(',')}`
+        : `late_frame_cluster:${cluster.screenKey}`,
       kind: 'late_frame_cluster',
       evidence: 'SUSPECTED',
       status: 'a_bit_slow',
       statusLabel: statusLabelOf('a_bit_slow'),
       title: `Late frames clustered when ${cluster.label} opened`,
-      summary: `${cluster.openLateFrames} late frames occurred across ${cluster.openMinuteCount} minute${cluster.openMinuteCount === 1 ? '' : 's'} with ${cluster.label} opens (${cluster.openRatePerMin.toFixed(1)}/min vs ${cluster.baselineRatePerMin.toFixed(1)}/min otherwise).`,
+      summary: isMerged
+        ? `${cluster.openLateFrames} late frames occurred across ${cluster.openMinuteCount} ${minuteWord} when ${cluster.label} opened (${cluster.openRatePerMin.toFixed(1)}/min vs ${cluster.baselineRatePerMin.toFixed(1)}/min otherwise).`
+        : `${cluster.openLateFrames} late frames occurred across ${cluster.openMinuteCount} ${minuteWord} with ${cluster.label} opens (${cluster.openRatePerMin.toFixed(1)}/min vs ${cluster.baselineRatePerMin.toFixed(1)}/min otherwise).`,
       confirmNote: cluster.confirmNote,
       timeLostMs: cluster.estimatedTimeLostMs,
       impact: {
@@ -395,7 +471,8 @@ export function buildOverviewFindings(
       extraWaitLabel: null,
       estimatedCostMs: cluster.estimatedTimeLostMs,
       estimatedCostLabel,
-      screenKey: cluster.screenKey,
+      screenKey: isMerged ? null : cluster.screenKey,
+      screenKeys: [...cluster.screenKeys],
       launchType: null,
     });
   }

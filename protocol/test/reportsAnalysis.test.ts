@@ -613,6 +613,85 @@ describe('Reports R2 MEASURED vs SUSPECTED labelling and late-frame clustering',
     );
     expect(detectLateFrameClusters(uniformBuckets)).toEqual([]);
   });
+
+  it('uses covered duration for cluster rates, requires >= 60 s baseline, and merges co-opened screens', () => {
+    const homeKey = 'activity:com.example.shop.Home:Home';
+    const catalogKey = 'activity:com.example.shop.Catalog:Catalog';
+    const cartKey = 'activity:com.example.shop.Cart:Cart';
+
+    // 1. 66 s session: minute 0 (60 s, 29 late) + partial minute 1 (6 s, 3 late) -> baseline < 60 s -> NO cluster.
+    const startedAt = 1_765_620_000_000;
+    const partialBaselineReport = analyzeRecordedSession(
+      makeSession({
+        header: makeHeader({ startedAt, endedAt: startedAt + 66_000 }),
+        visits: [
+          makeVisit(1, homeKey, { enterMs: 4_000, exitMs: 8_000, timeToReadyMs: 420 }),
+          makeVisit(2, catalogKey, { enterMs: 12_000, exitMs: 16_000, timeToReadyMs: 380 }),
+        ],
+        buckets: [
+          makeBucket(0, { frames: { total: 600, late: 29, frozen: 0 }, screen: homeKey }),
+          makeBucket(60_000, { frames: { total: 60, late: 3, frozen: 0 }, screen: 'activity:Other:Other' }),
+        ],
+      }),
+    );
+    expect(partialBaselineReport.lateFrameClusters).toEqual([]);
+    expect(partialBaselineReport.findings.some((f) => f.kind === 'late_frame_cluster')).toBe(false);
+
+    // 2. 126 s session: minute 0 open (20 late / 60 s = 20.0/min), baseline minute 1 (60 s, 6 late) + minute 2 (6 s, 2 late) = 66 s (1.1 min -> 7.27/min).
+    const coveredRateReport = analyzeRecordedSession(
+      makeSession({
+        header: makeHeader({ startedAt, endedAt: startedAt + 126_000 }),
+        visits: [makeVisit(1, homeKey, { enterMs: 5_000, exitMs: 10_000, timeToReadyMs: 450 })],
+        buckets: [
+          makeBucket(0, { frames: { total: 600, late: 20, frozen: 0 }, screen: homeKey }),
+          makeBucket(60_000, { frames: { total: 600, late: 6, frozen: 0 }, screen: 'activity:Other:Other' }),
+          makeBucket(120_000, { frames: { total: 60, late: 2, frozen: 0 }, screen: 'activity:Other:Other' }),
+        ],
+      }),
+    );
+    expect(coveredRateReport.lateFrameClusters).toHaveLength(1);
+    expect(coveredRateReport.lateFrameClusters[0]?.baselineRatePerMin).toBeCloseTo(8 / 1.1, 2);
+
+    // 3. Three screens opening in the same minute across 180 s merge into 1 SUSPECTED cluster and finding.
+    const coOpenedReport = analyzeRecordedSession(
+      makeSession({
+        header: makeHeader({ startedAt, endedAt: startedAt + 180_000 }),
+        visits: [
+          makeVisit(1, homeKey, { enterMs: 5_000, exitMs: 10_000, timeToReadyMs: 400 }),
+          makeVisit(2, catalogKey, { enterMs: 15_000, exitMs: 20_000, timeToReadyMs: 420 }),
+          makeVisit(3, cartKey, { enterMs: 30_000, exitMs: 35_000, timeToReadyMs: 410 }),
+        ],
+        buckets: [
+          makeBucket(0, { frames: { total: 600, late: 29, frozen: 0 }, screen: homeKey }),
+          makeBucket(60_000, { frames: { total: 600, late: 2, frozen: 0 }, screen: 'activity:Other:Other' }),
+          makeBucket(120_000, { frames: { total: 600, late: 2, frozen: 0 }, screen: 'activity:Other:Other' }),
+        ],
+      }),
+    );
+    expect(coOpenedReport.lateFrameClusters).toHaveLength(1);
+    const mergedCluster = coOpenedReport.lateFrameClusters[0]!;
+    expect(mergedCluster.evidence).toBe('SUSPECTED');
+    expect(mergedCluster.label).toBe('Cart, Catalog, and Home');
+    expect((mergedCluster as { screenKeys?: string[] }).screenKeys).toEqual([cartKey, catalogKey, homeKey]);
+
+    const clusterFindings = coOpenedReport.findings.filter((f) => f.kind === 'late_frame_cluster');
+    expect(clusterFindings).toHaveLength(1);
+    expect(clusterFindings[0]?.evidence).toBe('SUSPECTED');
+    expect(clusterFindings[0]?.title).toContain('Cart, Catalog, and Home');
+    expect(clusterFindings[0]?.summary).toContain('Cart, Catalog, and Home');
+    expect(clusterFindings[0]?.confirmNote).toContain('confirm');
+    expect((clusterFindings[0] as { screenKeys?: string[] }).screenKeys).toEqual([
+      cartKey,
+      catalogKey,
+      homeKey,
+    ]);
+    for (const key of [homeKey, catalogKey, cartKey]) {
+      const scr = coOpenedReport.screens.find((s) => s.screenKey === key)!;
+      expect(
+        scr.claims.some((c) => c.evidence === 'SUSPECTED' && c.id.startsWith('late_frame_cluster')),
+      ).toBe(true);
+    }
+  });
 });
 
 describe('Reports R2 findings ranking and 3-finding cap', () => {
