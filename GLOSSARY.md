@@ -79,3 +79,16 @@ causal span; its explanation states what would confirm it.
 **Comparable**:
 Two recorded sessions whose package name, device model, API level, emulator vs physical environment, renderer, SDK
 version and options, app build type, and network type match, allowing direct per-screen timing comparison in Reports.
+
+**Waiting path**:
+Work on the critical chain a screen waited on before becoming ready, drawn solid in **Show details** and `Where the time goes`;
+work running at the same time off that path is hatched (`Added no waiting`).
+
+**Show details**:
+The expandable per-visit inspection section in **Screens** showing TTID/TTFD, stalls, late frames, the virtualised
+multi-thread **Step by step** waterfall (`VisitWaterfall`), and **Time per function**.
+
+**Imported session**:
+A session added through Sessions **Import a session** or `POST /api/reports/import`, flagged with an optional
+`<id>.import.json` sidecar (ignored cleanly by older Lionscope builds) and `importedAt` timestamp so it keeps the
+original title and start time without being auto-picked as a default baseline in Overview or Compare.

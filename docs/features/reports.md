@@ -6,17 +6,26 @@ whether a change made it faster. It is its own page at `http://localhost:8701/re
 link in the Profiler top bar; **Live Profiler** in the Reports menu goes back. The decision behind it is
 [ADR 0006](../adr/0006-reports-performance-dashboard.md).
 
-Reports has four views:
+Reports has four views in a single post-session Console workbench (system, light, and dark themes, keyboard navigation with visible focus, responsive layouts from `320 px` to `1440 px`, and strict `style-src 'self'` CSP with no runtime `<style>` injection):
 
-- **Overview**: a one-sentence summary of the session, five tiles (slowest screen, app start, slow screens, late
-  frames, screens opened), every screen visit over time against the thresholds, the screens slowest first, up to
-  three findings ranked by the time users lost, and late frames per minute with the moments screens opened.
-- **Screens**: one row per screen (median, slowest, visits, status, a bar per visit and the biggest time cost). Pick a
-  screen to see where its time went, what is measured, what is only suspected, and advice. **Show details** opens
-  the technical layer for its typical or slowest visit: TTID/TTFD, a multi-thread visit waterfall and Time per function.
-- **Sessions**: every recorded session with its app version, build, device, length, size and status, and the
-  actions to keep, rename, export, import and delete.
-- **Compare**: a before and an after session side by side, screen by screen.
+- **Overview**: opens with the slowest screen (or a lower-median **Sometimes slow** highlight) and hero time to ready, a `Where its time goes` breakdown bar (showing overlapping steps and time with no recorded step) plus a `Compare` link to the previous comparable non-imported build when one exists, a compact **App start / Late frames / Other screens** summary (plus **Stability** when crashes or ANRs occurred), one raised canvas panel pairing **How long each visit took to be ready** across named zoom windows (`Whole session`, `First 5 min`, `Last 5 min`) and screen/status filters with a 200-row paged accessible table (`Show table`) and synced **Late frames per minute** bars, slowest-first screen ranking (marking estimates with `~`), and **What to look at first** separating `Measured` and `Suspected — not proven` findings with startup step details.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/reports-overview-dark.png">
+  <img width="880" alt="Reports Overview in Console layout (synthetic app com.example.lantern): slowest screen hero timing, breakdown bar with unrecorded gap, App start and Late frames summary, combined visit scatter and late-frames canvas chart, screen ranking, and Measured vs Suspected findings" src="../images/reports-overview-light.png">
+</picture>
+
+- **Screens**: searchable (`Find a screen`) and sortable per-screen table with inline visit bars (`Each visit`) above a single raised detail panel showing **Where the time goes** (waiting path, parallel work, and unexplained time), **Why** (`Measured` and `Suspected` separated), **What to try**, and collapsible **Show details** (`Every step of one visit, on one time axis`: visit selector, TTID/TTFD/stalls/late frames, virtualised multi-thread `Step by step` waterfall with search, thread filter, start/longest order, waiting-path filter, short-sibling grouping, inline step facts and step zoom, plus collapsible **Time per function** that marks matching steps in the waterfall).
+
+<img width="880" alt="Reports Screens view with synthetic data (com.example.details): sortable Screens table above Orders detail panel, expanded Show details virtualised multi-thread waterfall, and Time per function highlighting matching steps" src="../images/reports-screens.png">
+
+- **Sessions**: sessions table showing app version, build, device, length, size, `Kept` / `Imported` / lifecycle status, and **Can be compared** eligibility against the selected session (with storage budget, oldest unkept eviction candidate, `Recorder off` notice when disabled, and **Import a session** in the header) beside a sticky detail panel (`Rename`, top slowest screens, **Open overview**, **Compare with**, **Keep** toggle, **Export**, collapsible **Everything recorded about it**, and isolated **Delete this session…** confirmation).
+
+<img width="880" alt="Reports Sessions view with synthetic data: store usage header, recorded sessions list with compatibility status, and sticky session detail panel with Open overview, Compare with, Keep switch, Export, and isolated Delete" src="../images/reports-sessions.png">
+
+- **Compare**: plain answer-first headline and hero timing delta above a compact **App start / Late frames / Same setup** summary, **Every screen, before and after** bar-diff comparison table (or **These two cannot be compared** table listing every setup difference), same-direction drivers separated into `Measured` and `Suspected` (**What probably drove it**, with **Open screen** links back to Screens), and collapsed **Show details** (`Every number side by side`). Imported copies are never auto-picked as a default baseline (though selectable manually in the pickers), and opening a link whose `After` session was deleted lets you recover or prompts cleanly rather than pairing an older, imported, or incompatible session.
+
+<img width="880" alt="Reports Compare view with synthetic data (com.example.lantern 2.3.0 vs 2.4.0): plain answer-first verdict, hero delta, App start and Late frames summary, Every screen before-and-after bar diff table, and Measured vs Suspected drivers" src="../images/reports-compare.png">
 
 The view, session, screen and compared pair live in the page address
 (`?menu=…&session=…&screen=…&before=…&after=…`), so a link opens the same view, also after a reload.
@@ -69,10 +78,12 @@ already recorded.
 
 ## Where the files are
 
-Sessions live in `~/.lionscope/reports/sessions/`, or under `LIONSCOPE_STATE_DIR` when it is set. Each session is two
-files: `<id>.jsonl`, the records in the order they happened, and `<id>.meta.json`, its header with the title and the
-kept flag. The folder is private to your user (`0700`, files `0600`). Nothing is sent anywhere: the Reports API
-answers only on the loopback address, like the rest of Lionscope ([Security model](../security.md#session-recording)).
+Sessions live in `~/.lionscope/reports/sessions/`, or under `LIONSCOPE_STATE_DIR` when it is set. Each recorded
+session is two files: `<id>.jsonl`, the records in the order they happened, and `<id>.meta.json`, its header with the
+title and the kept flag. Imported copies also write an optional `<id>.import.json` sidecar storing the import timestamp
+outside `<id>.meta.json` and `<id>.jsonl` so older Lionscope builds ignore the sidecar and still read the store cleanly.
+The folder is private to your user (`0700`, files `0600`). Nothing is sent anywhere: the Reports API answers only on the
+loopback address, like the rest of Lionscope ([Security model](../security.md#session-recording)).
 
 ## Bounds, and which sessions are removed
 
@@ -235,7 +246,10 @@ most 8 MiB, and so may the session's `.jsonl` as stored under its new id after f
 longer or shorter). Lionscope checks it before storing anything: an empty file, a file that is not JSON, a file in
 the wrong shape or one over either limit is refused, and Lionscope explains why it refused the file. An accepted
 file goes through the recording filters again (so what those filters remove from a label stays removed, while text
-they keep stays as it is in the file), gets a new id, and is marked Interrupted if it was
-still recording. It counts towards the store
+they keep stays as it is in the file), gets a new id, keeps its original title and start time, and is marked Interrupted
+if it was still recording. An imported copy writes `<id>.import.json` alongside `<id>.jsonl` and `<id>.meta.json` (and
+carries an optional `importedAt` marker so older builds still read the store and ignore `<id>.import.json`). Imported
+copies are excluded from default baseline selection in Overview's compare link and Compare's default **Before** picker,
+and are still selectable manually in the pickers. It counts towards the store
 limits like any other session: to make room, the import removes the oldest sessions that are not kept, and when only
 kept sessions are left it is refused until you unkeep or delete one.

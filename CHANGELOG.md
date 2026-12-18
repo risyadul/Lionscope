@@ -106,6 +106,20 @@ recorded about it`, and isolated `Delete this session…` confirmation dialog; s
     counts, concurrent-step overlap reconciliation (`overlapWaitingMs`), unexplained waiting time (`No step recorded`),
     separated `Measured` and `Suspected` evidence, advice, and the updated **Show details** disclosure subtitle
     (`Every step of one visit, on one time axis`).
+  - **Compare view redesign (R17, `#175`)**: rebuilds **Compare** on the Console kit with plain answer-first headlines,
+    hero timing delta, compact **App start / Late frames / Same setup** summary, **Every screen, before and after**
+    bar-diff table (`VerdictLabel` and inline **These two cannot be compared** reason table), same-direction drivers in
+    **What probably drove it** (`Open screen`), collapsible **Show details** (`Every number side by side`), automatic
+    exclusion of imported copies from default `Before` selection (while keeping manual selection and `(copy)` badges),
+    deleted-session recovery prompts, and URL/reload/keyboard verification.
+  - **Legacy Reports kit removal, integration fixes, and docs (R18, `#176`)**: removes `dashboard/src/reports/ui/`,
+    `overviewModel.ts`, `tokenDefinitions.ts`, `details/header.tsx`, legacy `--r-*` CSS/tokens, `reportsFixture.css`,
+    and `@tanstack/react-table` while keeping the Live Profiler JS bundle byte-identical (`852,942 B`); excludes imported
+    copies from Overview's comparison link, restricts deleted-`After` Compare recovery to newer comparable complete
+    non-imported sessions (falling cleanly into `pick_after` when none fits), routes Compare's `onOpenScreen` through
+    `ReportsShell` while keeping the fallback test, updates `docs/features/reports.md` (with synthetic screenshots),
+    `GLOSSARY.md`, `DESIGN.md`, and `docs/security.md`, and verifies pre-redesign `cd89480` recordings across every
+    Console page at `320`–`1440 px` in both themes under the production CSP.
 - Default-on method probe scopes, boundary tracing, build-configured thresholds, and session-end hot-package report
   (`#84`, ADR 0005): turns the Gradle plugin's `ProbeClassVisitorFactory` pass on by default in `extended` scope
   (skipping base runtime packages plus `androidx.`, `com.google.android.material.`, `com.google.protobuf.`, and
