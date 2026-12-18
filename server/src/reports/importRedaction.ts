@@ -208,10 +208,11 @@ function redactDetailForImport(
  */
 export function redactRecordedSession(session: RecordedSessionV1): RecordedSessionV1 {
   const storageReadAllowed = session.header.privacy.storageRead;
+  const visits = session.visits.map((visit) => redactVisitForImport(visit, storageReadAllowed));
 
   return {
     header: redactHeaderFreeText(session.header),
-    visits: session.visits.map((visit) => redactVisitForImport(visit, storageReadAllowed)),
+    visits,
     startups: session.startups,
     buckets: session.buckets.map((bucket) => ({
       ...bucket,
@@ -219,6 +220,7 @@ export function redactRecordedSession(session: RecordedSessionV1): RecordedSessi
     })),
     details: resolveLatestDetails(
       session.details.map((detail) => redactDetailForImport(detail, storageReadAllowed)),
+      visits,
     ),
     crashes: session.crashes.map((crash) => ({
       ...crash,

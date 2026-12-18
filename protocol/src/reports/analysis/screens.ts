@@ -573,7 +573,7 @@ export function analyzeScreens(
     else visitsByScreen.set(visit.screenKey, [visit]);
   }
 
-  const latestDetails = resolveLatestDetails(details);
+  const latestDetails = resolveLatestDetails(details, visits);
   const detailsByScreen = new Map<string, ScreenDetailVisitRefs>();
   const detailRecordsByScreen = new Map<string, ScreenDetailRecords>();
   for (const detail of latestDetails) {

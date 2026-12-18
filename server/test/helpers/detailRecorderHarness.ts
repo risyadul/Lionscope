@@ -176,6 +176,8 @@ export async function recordSlotReplacementSession(dir: string) {
   h.gap(5_000);
   const y = h.visit(1, 2_000, 3);
   h.gap(5_000);
+  h.visit(1, 1_000, 2);
+  h.gap(5_000);
   const w = h.visit(1, 1_500, 2);
   await h.recorder.stopRecording();
   return { h, x, z, y, w };

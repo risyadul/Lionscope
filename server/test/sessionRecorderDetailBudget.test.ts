@@ -70,6 +70,11 @@ async function recordLongSession(dir: string) {
   }
   const typicalVisitIds: number[] = [];
   for (let s = 0; s < SCREENS; s += 1) {
+    if (s > 0) {
+      // Include a 1.0 s fast visit on Screen1..7 so 1.5 s breaks the 2-visit exact tie and wins median.
+      h.visit(s, 1_000, 2);
+      h.gap(5_000);
+    }
     typicalVisitIds.push(h.visit(s, 1_500, 4));
     h.gap(20_000);
   }
@@ -92,8 +97,8 @@ describe('SessionRecorder detail budget', () => {
     const { session } = await store.read(h.id);
     expect(session.header.endedAt! - session.header.startedAt).toBeGreaterThan(6 * 60 * 1000);
 
-    // Show details path: the analysis names the visit per slot, then the dashboard loads it by visit id.
-    expect(refsOf(session, 'Screen0')).toEqual({ slowest: slowVisitId, median: typicalVisitIds[0] });
+    // Show details path: Screen0's 3 visits (~1.5 s, ~2.0 s, ~7.74 s) make firstVisitIds[0] the true median.
+    expect(refsOf(session, 'Screen0')).toEqual({ slowest: slowVisitId, median: firstVisitIds[0] });
     const slowDetail = await store.getVisitDetail(h.id, slowVisitId);
     expect(slowDetail.slots).toEqual(['slowest']);
     expect(slowDetail.detail.spans).toHaveLength(LARGE_VISIT_SPANS);
@@ -207,10 +212,10 @@ describe('SessionRecorder detail budget', () => {
   it('exports each payload once and imports it back with the same slots and details', async () => {
     const dir = await makeTempDir();
     const { h, firstVisitIds, typicalVisitIds, slowVisitId } = await recordLongSession(dir);
-    // Screen0's first visit holds no slot after the typical and the slow visit took them.
+    // Screen0's first visit (2.0 s) is the true median of [1.5 s, 2.0 s, 7.74 s], so only typicalVisitIds[0] drops.
     await expectExportImportRoundTrip(new RecordedSessionStore({ dir }), h.id, [
-      ...firstVisitIds.slice(1),
-      ...typicalVisitIds,
+      ...firstVisitIds,
+      ...typicalVisitIds.slice(1),
       slowVisitId,
     ]);
   });

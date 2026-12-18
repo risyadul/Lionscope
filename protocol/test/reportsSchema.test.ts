@@ -609,6 +609,66 @@ describe('bounds enforcement and truncation markers', () => {
     expect(compactLatestDetails(differing)).toEqual(differing);
   });
 
+  it('resolves slowest and median from recorded visit timings on read including cd89480 files', () => {
+    const screenKey = 'activity:com.example.shop.HomeActivity:Home';
+    // Reproduces R18 E2E sequence: 276 -> 249.5 -> 49 -> 2139 -> 288 (true median = 276 ms, slowest = 2139 ms).
+    const visits = [
+      makeVisit(1, screenKey, { timeToReadyMs: 276, durationMs: 310 }),
+      makeVisit(2, screenKey, { timeToReadyMs: 249.5, durationMs: 290 }),
+      makeVisit(3, screenKey, { timeToReadyMs: 49, durationMs: 90 }),
+      makeVisit(4, screenKey, { timeToReadyMs: 2139, durationMs: 2200 }),
+      makeVisit(5, screenKey, { timeToReadyMs: 288, durationMs: 320 }),
+    ];
+    const v1Slow = makeDetail(1, 'slowest', screenKey);
+    const v1Alias = createDetailSlotAlias(v1Slow, 'median');
+    const v2StaleMedian = makeDetail(2, 'median', screenKey);
+    const v4Slow = makeDetail(4, 'slowest', screenKey);
+
+    const oldStream = [v1Slow, v1Alias, v2StaleMedian, v4Slow];
+    const header = makeHeader();
+    const rawJsonl =
+      [
+        JSON.stringify(header),
+        ...visits.map((v) => JSON.stringify(v)),
+        ...oldStream.map((d) => JSON.stringify(d)),
+      ].join('\n') + '\n';
+
+    const parsed = parseRecordedSessionJsonl(rawJsonl);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.details.find((d) => d.slot === 'slowest')?.visitId).toBe(4);
+    expect(parsed.value.details.find((d) => d.slot === 'median')?.visitId).toBe(1);
+
+    // Duplicate non-alias cd89480 style payload lines also resolve cleanly.
+    const dupStyleResolved = resolveLatestDetails(
+      [v1Slow, { ...v1Slow, slot: 'median' }, v2StaleMedian, v4Slow],
+      visits,
+    );
+    expect(dupStyleResolved.find((d) => d.slot === 'slowest')?.visitId).toBe(4);
+    expect(dupStyleResolved.find((d) => d.slot === 'median')?.visitId).toBe(1);
+
+    // Single-slot recordings do not fabricate an extra median entry.
+    const singleSlot = resolveLatestDetails([v1Slow], [visits[0]!]);
+    expect(singleSlot).toHaveLength(1);
+    expect(singleSlot[0]?.slot).toBe('slowest');
+
+    // Legacy 2-visit tie (`cd89480` Screen1 shape: 1500.8 and 1000.8) preserves distinct slowest/median slots.
+    const tieVisits = [
+      makeVisit(3, screenKey, { timeToReadyMs: 1500.8, durationMs: 1600 }),
+      makeVisit(4, screenKey, { timeToReadyMs: 1000.8, durationMs: 1100 }),
+    ];
+    const tieResolved = resolveLatestDetails(
+      [
+        makeDetail(3, 'slowest', screenKey),
+        makeDetail(3, 'median', screenKey),
+        makeDetail(4, 'median', screenKey),
+      ],
+      tieVisits,
+    );
+    expect(tieResolved.find((d) => d.slot === 'slowest')?.visitId).toBe(3);
+    expect(tieResolved.find((d) => d.slot === 'median')?.visitId).toBe(4);
+  });
+
   it('supports append-only detail replacement (last wins per screen+slot), resolves live details on parse/export, and rejects unknown slots', () => {
     const screenKey = 'activity:com.example.shop.CatalogActivity:Catalog';
     const otherScreenKey = 'activity:com.example.shop.CartActivity:Cart';

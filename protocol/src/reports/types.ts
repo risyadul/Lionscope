@@ -395,19 +395,156 @@ function detailVisitKey(detail: RecordedDetailRecord): string {
   return `${detail.screenKey}\0${detail.visitId}`;
 }
 
+const DETAIL_SCORE_TIE_EPS_MS = 1e-9;
+
+function detailVisitScoreMs(visit: RecordedVisitRecord): number | null {
+  const raw = visit.timeToReadyMs ?? visit.durationMs;
+  return Number.isFinite(raw) && raw >= 0 ? raw : null;
+}
+
+function medianScoreOfVisits(scores: readonly number[]): number | null {
+  if (scores.length === 0) return null;
+  const sorted = [...scores].sort((a, b) => a - b);
+  const n = sorted.length;
+  return n % 2 === 1 ? sorted[(n - 1) / 2]! : (sorted[n / 2 - 1]! + sorted[n / 2]!) / 2;
+}
+
+function detailHasSteps(detail: RecordedDetailRecord): boolean {
+  return detail.spans.length > 0 || detail.methodStats !== null;
+}
+
+function preferSlowestCandidate(
+  cand: RecordedDetailRecord,
+  best: RecordedDetailRecord,
+  scores: ReadonlyMap<number, number>,
+  legacySlowestId: number | null,
+): boolean {
+  const diff = scores.get(cand.visitId)! - scores.get(best.visitId)!;
+  if (diff > DETAIL_SCORE_TIE_EPS_MS) return true;
+  if (Math.abs(diff) > DETAIL_SCORE_TIE_EPS_MS) return false;
+  const candLegacy = cand.visitId === legacySlowestId;
+  if (candLegacy !== (best.visitId === legacySlowestId)) return candLegacy;
+  const candSteps = detailHasSteps(cand);
+  if (candSteps !== detailHasSteps(best)) return candSteps;
+  return cand.visitId < best.visitId;
+}
+
+function preferMedianCandidate(
+  cand: RecordedDetailRecord,
+  best: RecordedDetailRecord,
+  scores: ReadonlyMap<number, number>,
+  trueMedianMs: number,
+  slowestVisitId: number,
+  legacyMedianId: number | null,
+): boolean {
+  const candDist = Math.abs(scores.get(cand.visitId)! - trueMedianMs);
+  const bestDist = Math.abs(scores.get(best.visitId)! - trueMedianMs);
+  const diff = candDist - bestDist;
+  if (diff < -DETAIL_SCORE_TIE_EPS_MS) return true;
+  if (Math.abs(diff) > DETAIL_SCORE_TIE_EPS_MS) return false;
+  const candDistinct = cand.visitId !== slowestVisitId;
+  if (candDistinct !== (best.visitId !== slowestVisitId)) return candDistinct;
+  const candLegacy = cand.visitId === legacyMedianId;
+  if (candLegacy !== (best.visitId === legacyMedianId)) return candLegacy;
+  const candSteps = detailHasSteps(cand);
+  if (candSteps !== detailHasSteps(best)) return candSteps;
+  return cand.visitId < best.visitId;
+}
+
 /**
- * Resolves append-only `detail` records so the last record wins for each `(screenKey, slot)` pair.
- * Returns at most `MAX_DETAIL_VISITS_PER_SCREEN` active detail records per screen. A winning slot alias takes the
- * latest payload recorded for its visit, so every returned record carries its visit's payload.
+ * Resolves append-only `detail` records so each recorded `(screenKey, slot)` resolves cleanly.
+ * When `visits` is supplied, slots are re-evaluated from each visit's recorded timing (`timeToReadyMs ?? durationMs`)
+ * across all available visit payloads for that screen (fixing stale `cd89480` slots on disk and import);
+ * otherwise the last record wins per `(screenKey, slot)` pair.
  */
-export function resolveLatestDetails(details: readonly RecordedDetailRecord[]): RecordedDetailRecord[] {
+export function resolveLatestDetails(
+  details: readonly RecordedDetailRecord[],
+  visits?: readonly RecordedVisitRecord[],
+): RecordedDetailRecord[] {
   const latest = new Map<string, RecordedDetailRecord>();
   const latestPayload = new Map<string, RecordedDetailRecord>();
+  const screenPayloads = new Map<string, Map<number, RecordedDetailRecord>>();
+  const legacySlotVisit = new Map<string, number>();
+
   for (const detail of details) {
-    latest.set(`${detail.screenKey}\0${detail.slot}`, detail);
-    if (!isDetailSlotAlias(detail)) latestPayload.set(detailVisitKey(detail), detail);
+    const slotKey = `${detail.screenKey}\0${detail.slot}`;
+    latest.set(slotKey, detail);
+    legacySlotVisit.set(slotKey, detail.visitId);
+    if (!isDetailSlotAlias(detail)) {
+      latestPayload.set(detailVisitKey(detail), detail);
+      let perVisit = screenPayloads.get(detail.screenKey);
+      if (!perVisit) {
+        perVisit = new Map<number, RecordedDetailRecord>();
+        screenPayloads.set(detail.screenKey, perVisit);
+      }
+      perVisit.set(detail.visitId, detail);
+    }
   }
+
+  const chosenByScreen = new Map<string, { slowest: RecordedDetailRecord; median: RecordedDetailRecord }>();
+  if (visits && visits.length > 0) {
+    const visitsByScreen = new Map<string, RecordedVisitRecord[]>();
+    for (const visit of visits) {
+      const list = visitsByScreen.get(visit.screenKey);
+      if (list) list.push(visit);
+      else visitsByScreen.set(visit.screenKey, [visit]);
+    }
+
+    for (const [screenKey, perVisit] of screenPayloads) {
+      const screenVisits = visitsByScreen.get(screenKey);
+      if (!screenVisits || screenVisits.length === 0) continue;
+
+      const scoreByVisitId = new Map<number, number>();
+      const allScores: number[] = [];
+      for (const visit of screenVisits) {
+        const score = detailVisitScoreMs(visit);
+        if (score !== null) {
+          scoreByVisitId.set(visit.visitId, score);
+          allScores.push(score);
+        }
+      }
+      const trueMedianMs = medianScoreOfVisits(allScores);
+      if (trueMedianMs === null) continue;
+
+      const candidates = [...perVisit.values()].filter((d) => scoreByVisitId.has(d.visitId));
+      if (candidates.length === 0) continue;
+
+      const legacySlowestId = legacySlotVisit.get(`${screenKey}\0slowest`) ?? null;
+      const legacyMedianId = legacySlotVisit.get(`${screenKey}\0median`) ?? null;
+
+      let bestSlowest = candidates[0]!;
+      for (const cand of candidates.slice(1)) {
+        if (preferSlowestCandidate(cand, bestSlowest, scoreByVisitId, legacySlowestId)) {
+          bestSlowest = cand;
+        }
+      }
+
+      let bestMedian = candidates[0]!;
+      for (const cand of candidates.slice(1)) {
+        if (
+          preferMedianCandidate(
+            cand,
+            bestMedian,
+            scoreByVisitId,
+            trueMedianMs,
+            bestSlowest.visitId,
+            legacyMedianId,
+          )
+        ) {
+          bestMedian = cand;
+        }
+      }
+
+      chosenByScreen.set(screenKey, { slowest: bestSlowest, median: bestMedian });
+    }
+  }
+
   return [...latest.values()].map((detail) => {
+    const chosen = chosenByScreen.get(detail.screenKey);
+    if (chosen) {
+      const target = detail.slot === 'slowest' ? chosen.slowest : chosen.median;
+      return { ...target, slot: detail.slot };
+    }
     if (!isDetailSlotAlias(detail)) return detail;
     const payload = latestPayload.get(detailVisitKey(detail));
     return payload ? { ...payload, slot: detail.slot } : detail;
@@ -418,8 +555,11 @@ export function resolveLatestDetails(details: readonly RecordedDetailRecord[]): 
  * `resolveLatestDetails` for writing a session out: a `median` record that repeats its visit's `slowest` payload is
  * written as a slot alias, so each payload is stored once and readers that prefer `slowest` still find it.
  */
-export function compactLatestDetails(details: readonly RecordedDetailRecord[]): RecordedDetailRecord[] {
-  const resolved = resolveLatestDetails(details);
+export function compactLatestDetails(
+  details: readonly RecordedDetailRecord[],
+  visits?: readonly RecordedVisitRecord[],
+): RecordedDetailRecord[] {
+  const resolved = resolveLatestDetails(details, visits);
   const slowestByVisit = new Map<string, RecordedDetailRecord>();
   for (const detail of resolved) {
     if (detail.slot === 'slowest' && !isDetailSlotAlias(detail)) {

@@ -115,7 +115,8 @@ export function selectDetailSlotsForVisit(
   const replaceInitialAlias =
     prevMedian !== null &&
     prevMedian.visitId === tracker.slowest?.visitId &&
-    visitId !== tracker.slowest.visitId;
+    visitId !== tracker.slowest.visitId &&
+    dist < prevDist;
   const meaningfulImprovement = dist < prevDist && prevDist - dist >= Math.max(5, runningMedian * 0.02);
 
   if (prevMedian === null || replaceInitialAlias || meaningfulImprovement) {

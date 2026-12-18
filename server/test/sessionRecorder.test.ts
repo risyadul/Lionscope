@@ -33,6 +33,7 @@ import {
   type RecorderNotice,
   type RecorderSessionSource,
 } from '../src/reports/sessionRecorder.ts';
+import { selectDetailSlotsForVisit } from '../src/reports/detailBuilder.ts';
 import { SessionWriter } from '../src/reports/sessionWriter.ts';
 import { ClockAnchorMapper } from '../src/store/clockAnchor.ts';
 import { SessionStore } from '../src/store/sessionStore.ts';
@@ -1543,6 +1544,73 @@ describe('SessionRecorder', () => {
     expect(cartMedian?.noStepsReason).toBe('no_steps_recorded');
     expect(cartSlowest?.visitId).toBe(4);
     expect(cartSlowest?.noStepsReason).toBe('session_stopped');
+    await recorder.close();
+  });
+
+  it('keeps initial median alias on an exact 2-visit tie and resolves true median in [276, 249.5, 49, 2139, 288]', async () => {
+    const tracker = { scores: [] as number[], slowest: null, median: null };
+    expect(selectDetailSlotsForVisit(tracker, 1, 276)).toEqual(['slowest', 'median']);
+    expect(selectDetailSlotsForVisit(tracker, 2, 249.5)).toEqual([]);
+    expect(selectDetailSlotsForVisit(tracker, 3, 49)).toEqual([]);
+    expect(selectDetailSlotsForVisit(tracker, 4, 2139)).toEqual(['slowest']);
+    expect(selectDetailSlotsForVisit(tracker, 5, 288)).toEqual([]);
+    expect(tracker.slowest?.visitId).toBe(4);
+    expect(tracker.median?.visitId).toBe(1);
+
+    const dir = await makeTempDir();
+    let clock = 1_765_770_000_000;
+    const { store, source, mapper, anchorAt } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+    });
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    const readyTimes = [276, 249.5, 49, 2139, 288];
+    for (let i = 0; i < readyTimes.length; i += 1) {
+      const visitNum = i + 1;
+      const readyMs = readyTimes[i]!;
+      const enterAnchor = anchorAt(clock);
+      store.appendScreen(clock, SCREEN_HOME, {
+        visit: visitNum,
+        linkId: 1,
+        monoNs: enterAnchor.monoNs,
+        approximate: false,
+      });
+      store.spans.addBatch(
+        1,
+        {
+          type: 'spans',
+          seq: visitNum,
+          anchor: enterAnchor,
+          dropped: 0,
+          spans: [
+            {
+              id: visitNum * 10,
+              visit: visitNum,
+              kind: 'api',
+              name: `GET https://api.example.com/step/${visitNum}`,
+              lib: 'app',
+              thread: 'main',
+              startNs: enterAnchor.monoNs,
+              durNs: String(Math.round(readyMs * 1_000_000)),
+            },
+          ],
+        },
+        mapper,
+      );
+      clock += Math.ceil(readyMs) + 40;
+      store.closeScreen(clock, anchorAt(clock).monoNs);
+      clock += 200;
+    }
+
+    await recorder.stopRecording();
+    const { combined } = await readAndValidateSession(dir, id!);
+    expect(combined.details.find((d) => d.slot === 'slowest')?.visitId).toBe(4);
+    expect(combined.details.find((d) => d.slot === 'median')?.visitId).toBe(1);
     await recorder.close();
   });
 });
