@@ -8,7 +8,7 @@ link in the Profiler top bar; **Live Profiler** in the Reports menu goes back. T
 
 Reports has four views in a single post-session Console workbench (system, light, and dark themes, keyboard navigation with visible focus, responsive layouts from `320 px` to `1440 px`, and strict `style-src 'self'` CSP with no runtime `<style>` injection):
 
-- **Overview**: opens with the slowest screen (or a lower-median **Sometimes slow** highlight) and hero time to ready, a `Where its time goes` breakdown bar (showing overlapping steps and time with no recorded step) plus a `Compare` link to the previous comparable non-imported build when one exists, a compact **App start / Late frames / Other screens** summary (plus **Stability** when crashes or ANRs occurred), one raised canvas panel pairing **How long each visit took to be ready** across named zoom windows (`Whole session`, `First 5 min`, `Last 5 min`) and screen/status filters with a 200-row paged accessible table (`Show table`) and synced **Late frames per minute** bars, slowest-first screen ranking (marking estimates with `~`), and **What to look at first** separating `Measured` and `Suspected — not proven` findings with startup step details.
+- **Overview**: opens with the slowest screen (or a lower-median **Sometimes slow** highlight) and hero time to ready, a `Where its time goes` breakdown bar (showing overlapping steps and time with no recorded step) plus a change link to Compare against the previous comparable non-imported build when one exists (for example, `"0.70 s faster than 2.3.0"`), a compact **App start / Late frames / Other screens** summary (plus **Stability** when crashes or ANRs occurred), one raised canvas panel pairing **How long each visit took to be ready** across named zoom windows (`Whole session`, `First 5 min`, `Last 5 min`) and screen/status filters with a 200-row paged accessible table (`Show table`) and synced **Late frames per minute** bars, slowest-first screen ranking (marking estimates with `~`), and **What to look at first** separating `Measured` and `Suspected — not proven` findings with startup step details.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/reports-overview-dark.png">
@@ -167,7 +167,7 @@ ranked by the time users lost: every ready visit's time over 1 s summed per scre
 over their limit and the estimated cost of clustered late frames. Each finding carries a typed `impact` object
 (`extra_wait` with `extraWaitMs`/`extraWaitLabel` for screens and startups, vs `estimated_late_frame_cost` with
 `estimatedCostMs`/`estimatedCostLabel` for late-frame clusters) so pages never mislabel late-frame costs as waiting
-time. Estimated times carry `~` in tiles, `Sometimes slow` highlights, and summary sentences; negative times and deltas
+time. Estimated times carry `~` in summary figures, `Sometimes slow` highlights, rankings, and summary sentences; negative times and deltas
 use Unicode minus (`−`). Headlines speak about the typical visit when an OK screen still has a visit of `1.0 s` or more
 (naming the slower visit instead of saying every visit was OK) and note when some visits lacked a ready time. `slowestScreen`
 is always the screen with the highest median time to ready, while lower-median `Sometimes slow` screens are returned
@@ -214,7 +214,7 @@ For each screen both sessions opened, Compare takes the change in median time to
 
 Each session's startups are measured by one source. A session with any startup the Lionscope SDK reported, with or
 without times, is measured by the SDK alone: adb rows written before its first SDK report are kept in the file but
-ignored by every Reports figure (the App start tile and its bars, Compare and the time lost in Findings), and no
+ignored by every Reports figure (Overview's App start summary, Compare, and the time lost in Findings), and no
 further adb rows are written. A session without one is measured by adb: an `am start -W` result and the `Displayed`
 line of the same launch count once when the Profiler pairs them (same activity, the `Displayed` line inside the
 command's time window on a calibrated clock, durations within 2 ms); otherwise each counts on its own. The two
@@ -247,9 +247,10 @@ longer or shorter). Lionscope checks it before storing anything: an empty file, 
 the wrong shape or one over either limit is refused, and Lionscope explains why it refused the file. An accepted
 file goes through the recording filters again (so what those filters remove from a label stays removed, while text
 they keep stays as it is in the file), gets a new id, keeps its original title and start time, and is marked Interrupted
-if it was still recording. An imported copy writes `<id>.import.json` alongside `<id>.jsonl` and `<id>.meta.json` (and
-carries an optional `importedAt` marker so older builds still read the store and ignore `<id>.import.json`). Imported
-copies are excluded from default baseline selection in Overview's compare link and Compare's default **Before** picker,
+if it was still recording. An imported copy writes `<id>.import.json` alongside `<id>.jsonl` and `<id>.meta.json`;
+`importedAt` lives only in `<id>.import.json` and the Reports API (never in `<id>.meta.json`), so older builds ignore
+the sidecar and still read the store. Imported
+copies are excluded from default baseline selection in Overview's change link and Compare's default **Before** picker,
 and are still selectable manually in the pickers. It counts towards the store
 limits like any other session: to make room, the import removes the oldest sessions that are not kept, and when only
 kept sessions are left it is refused until you unkeep or delete one.

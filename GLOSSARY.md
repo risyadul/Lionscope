@@ -89,6 +89,7 @@ The expandable per-visit inspection section in **Screens** showing TTID/TTFD, st
 multi-thread **Step by step** waterfall (`VisitWaterfall`), and **Time per function**.
 
 **Imported session**:
-A session added through Sessions **Import a session** or `POST /api/reports/import`, flagged with an optional
-`<id>.import.json` sidecar (ignored cleanly by older Lionscope builds) and `importedAt` timestamp so it keeps the
-original title and start time without being auto-picked as a default baseline in Overview or Compare.
+A session added through Sessions **Import a session** or `POST /api/reports/import`, storing `importedAt` in an
+`<id>.import.json` sidecar (not in `<id>.meta.json`, so older Lionscope builds ignore it) and exposing it via the
+Reports API so it keeps the original title and start time without being auto-picked as a default baseline in
+Overview or Compare.
