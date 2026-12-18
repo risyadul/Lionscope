@@ -172,3 +172,29 @@ export function oklabDistance(hexA: string, hexB: string, vision: VisionKind): n
   const labB = simulateCvd(hexB, vision);
   return 100 * Math.hypot(labA[0] - labB[0], labA[1] - labB[1], labA[2] - labB[2]);
 }
+
+function linearizeChannel(channel: number): number {
+  const c = channel / 255;
+  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance(hex: string): number {
+  const clean = hex.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(clean)) {
+    throw new Error(`Expected 6-digit hex color, received "${hex}"`);
+  }
+  const num = Number.parseInt(clean.slice(1), 16);
+  const r = linearizeChannel((num >> 16) & 255);
+  const g = linearizeChannel((num >> 8) & 255);
+  const b = linearizeChannel(num & 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** Computes WCAG 2.1 contrast ratio between two `#rrggbb` colors. */
+export function contrastRatio(hexA: string, hexB: string): number {
+  const lumA = relativeLuminance(hexA);
+  const lumB = relativeLuminance(hexB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}

@@ -22,6 +22,7 @@ export const shotsDir = process.env.LIONSCOPE_SESSIONS_SHOTS_DIR?.trim() || null
 
 export interface RunningServer {
   baseUrl: string;
+  sessionsDir: string;
   close: () => Promise<void>;
 }
 
@@ -57,15 +58,23 @@ function writeSession(dir: string, recorded: RecordedSessionV1) {
   });
 }
 
+export interface ReportsServerOptions {
+  recorder?: RecorderStatus;
+  rawFiles?: readonly { name: string; content: Buffer | string }[];
+}
+
 /** Serves the built dashboard and the real R4 `/api/reports/*` routes over its own session store. */
 export async function startReportsServer(
   distDir: string,
   sessions: RecordedSessionV1[],
-  options: { recorder?: RecorderStatus } = {},
+  options: ReportsServerOptions = {},
 ): Promise<RunningServer> {
   const sessionsDir = path.join(makeTempDir('lionscope-sessions-store-'), 'sessions');
   mkdirSync(sessionsDir, { recursive: true });
   for (const session of sessions) writeSession(sessionsDir, session);
+  for (const raw of options.rawFiles ?? []) {
+    writeFileSync(path.join(sessionsDir, raw.name), raw.content, { mode: 0o600 });
+  }
   const store = new RecordedSessionStore({ dir: sessionsDir, activeSessionId: () => null });
   const staticHandler = createStaticHandler(distDir, false);
   const recorder: RecorderStatus = options.recorder ?? {
@@ -93,6 +102,7 @@ export async function startReportsServer(
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     baseUrl,
+    sessionsDir,
     close: () =>
       new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
   };

@@ -108,9 +108,9 @@ because navigation, the emulator and a row editor are visible together.
   Optional** card on API 29+ (with Capture/Stop) or **System trace · Unavailable** on API 28 and below (capture
   and export hidden).
 - **Reports standalone page (`/reports`, [ADR 0006](docs/adr/0006-reports-performance-dashboard.md)):** separate
-  Vite entry (`dashboard/reports.html` + `dashboard/src/reports/main.tsx`). Its approved Console target (R11–R18,
-  epic `#177`) is defined in [Reports](#reports); until each page moves, the existing `--r-*` implementation and
-  browser specs remain the reference (pre-redesign contract at `cd89480`). The **Live Profiler** link (`/`) stays
+  Vite entry (`dashboard/reports.html` + `dashboard/src/reports/main.tsx`). Its Console implementation (R11–R18,
+  epic `#177`) is defined in [Reports](#reports); R18 (`#176`) retired the legacy `--r-*` kit and styles once every page moved.
+  The **Live Profiler** link (`/`) stays
   in the Reports shell at every width (below `1024 px` it may sit in a menu; `44 px` below `640 px` or on coarse
   pointers).
 
@@ -131,21 +131,19 @@ For `/reports`, theme tokens, contrast/colour-vision rules, and CSP constraints 
 
 ## Reports
 
-> **Status:** Approved redesign target (epic `#177`, issues `#168`–`#176`). R12 (`#170`) analysis rules, plain
-> comparison sentences, and the unified Reports time format are implemented in `protocol/src/reports/analysis/`;
-> R11 (`#169`) Tailwind CSS v4 tokens (`palette.css` / `tailwind.css`), `shadcn/ui` Base UI primitives under
-> `<CSPProvider disableStyleElements>`, shared `ConsoleShell`, compact `SessionHeader`, page-neutral console
-> components, and owned `pages/{overview,screens,details,sessions,compare}/` slots are implemented in
-> `dashboard/src/reports/`. R13–R18 build the Console pages and remove the legacy `--r-*` kit; until a page moves,
-> its existing `--r-*` implementation inside its page `.r-view` wrapper and browser specs remain the reference
-> (pre-redesign UI contract at `cd89480`).
+> **Status:** Complete (epic `#177`, issues `#168`–`#176`). R12 (`#170`) analysis rules, plain comparison sentences,
+> and the unified Reports time format are implemented in `protocol/src/reports/analysis/`; R11 (`#169`) Tailwind CSS
+> v4 tokens (`palette.css` / `tailwind.css`), `shadcn/ui` Base UI (`base-nova`) primitives under `<CSPProvider
+disableStyleElements>`, shared `ConsoleShell`, compact `SessionHeader`, page-neutral console components, and the
+> redesigned Overview (R13, `#171`), Screens (R14, `#172`), Show details waterfall and Time per function (R15, `#173`),
+> Sessions (R16, `#174`), and Compare (R17, `#175`) views are integrated in `dashboard/src/reports/`. R15 removed
+> `FlameCanvas`, and R18 (`#176`) removed the legacy `dashboard/src/reports/ui/` kit, dead CSS/tokens,
+> `overviewModel.ts`, and `@tanstack/react-table` while keeping the Live Profiler bundle unchanged.
 
 Reports (`/reports`) is Lionscope's standalone post-session Console workbench ([ADR 0006](docs/adr/0006-reports-performance-dashboard.md),
 epic `#177`, issues `#168`–`#176`). It uses a separate Vite entry (`dashboard/reports.html` +
 `dashboard/src/reports/main.tsx`) so the Profiler bundle and styles never load Reports code, and keeps shareable,
-reload-safe URL state (`?menu=overview|screens|sessions|compare&session=&screen=&before=&after=`). During the
-redesign stack (R11–R17), unredesigned pages continue working inside the new shell until R15 (`#173`) removes
-`FlameCanvas` and R18 (`#176`) removes the legacy `--r-*` kit and styles.
+reload-safe URL state (`?menu=overview|screens|sessions|compare&session=&screen=&before=&after=`).
 
 - **Console shell and navigation:** sticky `176 px` left sidebar at `1024 px` and above (reticle brand mark, four
   views — Overview, Screens, Sessions, Compare — contextual Status or Compare Verdict legend); collapses into a compact
@@ -159,8 +157,8 @@ redesign stack (R11–R17), unredesigned pages continue working inside the new s
   `--canvas`, leaving surrounding summaries and headings unboxed rather than using multi-card grids:
   - **Overview:** slowest screen first (hero figure, breakdown bar including time with no recorded step, and link to the
     previous comparable build when available), compact App start / Late frames / Other screens summary, the visits +
-    late-frames chart panel (`VisitsPanel`, kept on canvas in production and to be tested with `10,000` visits in R13
-    `#171`, with named time ranges, legend status filters, and an accessible table alternative), screen ranking, and
+    late-frames chart panel (`VisitsPanel`, rendered on canvas in production and verified with `10,000` visits,
+    with named time ranges, legend status filters, and an accessible table alternative), screen ranking, and
     Measured / Suspected findings kept apart.
   - **Screens:** sortable and searchable screen table (`ScreensTable`) above one `ScreenDetail` panel showing "Where the
     time goes" (including unexplained time), Measured and Suspected claims apart, "What to try" advice, and collapsible

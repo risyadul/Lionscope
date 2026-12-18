@@ -163,18 +163,6 @@ async function bounds(locator: Locator) {
   return box;
 }
 
-function boxesOverlap(
-  a: { x: number; y: number; width: number; height: number },
-  b: { x: number; y: number; width: number; height: number },
-): boolean {
-  return (
-    a.x < b.x + b.width - 0.5 &&
-    a.x + a.width > b.x + 0.5 &&
-    a.y < b.y + b.height - 0.5 &&
-    a.y + a.height > b.y + 0.5
-  );
-}
-
 async function assertNoHorizontalOverflow(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(1);
@@ -583,8 +571,8 @@ test('passes 320, 390, 768, 1024, and 1440 px layout across all four views, 176 
         'aside nav button',
         'aside nav a',
         '[data-slot="recorder-status"]',
-        'header:not(.r-panel-header) [role="combobox"]',
-        'header:not(.r-panel-header) button',
+        'header [role="combobox"]',
+        'header button',
       ];
       const failures: string[] = [];
       for (const sel of selectors) {
@@ -965,75 +953,5 @@ test('Button touch sizes, secondary hover background, AlertDialog scroll, and To
     await expect(doneBtn).toBeVisible();
     await doneBtn.click();
     await expect(alertDialog).toHaveCount(0);
-  }
-});
-
-test('UI kit prevents horizontal page scroll and label overlap on phones in both themes', async ({
-  page,
-}, info) => {
-  const viewportWidth = info.project.use.viewport!.width;
-
-  for (const colorScheme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme });
-    await page.goto('/?scenario=reports-kit');
-    await page.evaluate(() => document.fonts.ready);
-    await expect(page.getByRole('heading', { name: 'Reports UI kit fixture' })).toBeVisible();
-
-    await assertNoHorizontalOverflow(page);
-
-    // DataTable scrolls inside its own container instead of widening the page.
-    const tableRegion = page.locator('.r-table-scroll');
-    const tableRegionBox = await bounds(tableRegion);
-    expect(tableRegionBox.x + tableRegionBox.width).toBeLessThanOrEqual(viewportWidth + 1);
-    if (viewportWidth <= 430) {
-      const scrollable = await tableRegion.evaluate((el) => el.scrollWidth > el.clientWidth);
-      expect(scrollable).toBe(true);
-    }
-
-    // Waterfall exposes figure/list semantics, keeps hatch patterns scale-independent, prevents label overlap, and keeps bar tracks wide.
-    await expect(page.locator('.r-wf-body')).toHaveCount(1);
-    const wfRole = await page.locator('.r-wf-body').getAttribute('role');
-    expect(wfRole).toBeNull();
-    expect(await page.locator('.r-wf-list > li').count()).toBeGreaterThanOrEqual(4);
-
-    const tickSpans = page.locator('.r-wf-ticks span');
-    expect(await tickSpans.count()).toBe(3);
-    const tickBoxes = [
-      await bounds(tickSpans.nth(0)),
-      await bounds(tickSpans.nth(1)),
-      await bounds(tickSpans.nth(2)),
-    ];
-    expect(tickBoxes[0]!.x + tickBoxes[0]!.width).toBeLessThan(tickBoxes[1]!.x);
-    expect(tickBoxes[1]!.x + tickBoxes[1]!.width).toBeLessThan(tickBoxes[2]!.x);
-    expect(tickBoxes[2]!.x + tickBoxes[2]!.width).toBeLessThanOrEqual(viewportWidth + 1);
-
-    const wfRows = page.locator('.r-wf-row');
-    const wfCount = await wfRows.count();
-    for (let i = 0; i < wfCount; i++) {
-      const row = wfRows.nth(i);
-      const labelBox = await bounds(row.locator('.r-wf-label'));
-      const durBox = await bounds(row.locator('.r-wf-dur'));
-      const trackBox = await bounds(row.locator('.r-wf-track'));
-      const svg = row.locator('.r-wf-svg');
-      expect(await svg.getAttribute('viewBox')).toBeNull();
-      expect(await svg.getAttribute('preserveAspectRatio')).toBeNull();
-      const barRect = row.locator('.r-wf-svg > rect');
-      const rectBox = await bounds(barRect);
-      expect(rectBox.width).toBeGreaterThanOrEqual(2);
-      expect(rectBox.x).toBeGreaterThanOrEqual(trackBox.x - 1);
-      expect(rectBox.x + rectBox.width).toBeLessThanOrEqual(trackBox.x + trackBox.width + 1);
-      expect(boxesOverlap(labelBox, durBox)).toBe(false);
-      expect(trackBox.width).toBeGreaterThanOrEqual(120);
-      expect(trackBox.x + trackBox.width).toBeLessThanOrEqual(viewportWidth + 1);
-    }
-
-    // BarGauge tracks stay wide enough to read even at 320 px.
-    const gaugeTracks = page.locator('.r-gauge-track');
-    const gaugeCount = await gaugeTracks.count();
-    for (let i = 0; i < gaugeCount; i++) {
-      const trackBox = await bounds(gaugeTracks.nth(i));
-      expect(trackBox.width).toBeGreaterThanOrEqual(100);
-      expect(trackBox.x + trackBox.width).toBeLessThanOrEqual(viewportWidth + 1);
-    }
   }
 });
