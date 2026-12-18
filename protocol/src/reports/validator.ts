@@ -657,7 +657,7 @@ function parseVisitFrames(value: unknown, path: string): RecordedSessionParseRes
   if (!frozen.ok) return frozen;
 
   if (late.value > total.value) return fail(`${path}.late`, 'late frames cannot exceed total frames');
-  if (frozen.value > late.value) return fail(`${path}.frozen`, 'frozen frames cannot exceed late frames');
+  if (frozen.value > total.value) return fail(`${path}.frozen`, 'frozen frames cannot exceed total frames');
 
   return ok({ total: total.value, late: late.value, frozen: frozen.value });
 }

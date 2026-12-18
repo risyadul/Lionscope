@@ -394,8 +394,8 @@ export function accumulateFrameSample(
   for (const duration of sample.durationsMs) {
     if (Number.isFinite(duration) && duration >= FROZEN_FRAME_MS) rawFrozen += 1;
   }
-  const late = Math.min(total, Math.max(0, Math.trunc(sample.jankCount), rawFrozen));
-  const frozen = Math.min(rawFrozen, late);
+  const late = Math.min(total, Math.max(0, Math.trunc(sample.jankCount)));
+  const frozen = Math.min(total, rawFrozen);
   acc.total += total;
   acc.late += late;
   acc.frozen += frozen;

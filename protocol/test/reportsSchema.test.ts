@@ -1553,6 +1553,10 @@ describe('validator rejection of malformed lines and privacy violations', () => 
     expect(
       parseRecordedSessionRecordObject(makeVisit(1, undefined, { frames: { total: 5, late: 2, frozen: 3 } }))
         .ok,
+    ).toBe(true);
+    expect(
+      parseRecordedSessionRecordObject(makeVisit(1, undefined, { frames: { total: 5, late: 2, frozen: 6 } }))
+        .ok,
     ).toBe(false);
     expect(
       parseRecordedSessionRecordObject(

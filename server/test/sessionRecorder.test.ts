@@ -33,8 +33,9 @@ import {
   type RecorderNotice,
   type RecorderSessionSource,
 } from '../src/reports/sessionRecorder.ts';
+import { summarizeFrames } from '@lionscope/protocol/insights';
 import { selectDetailSlotsForVisit } from '../src/reports/detailBuilder.ts';
-import { computeVisitTimeToReady } from '../src/reports/recordBuilders.ts';
+import { accumulateFrameSample, computeVisitTimeToReady } from '../src/reports/recordBuilders.ts';
 import {
   MAX_RECENT_SAMPLES,
   applyFrameSample,
@@ -1777,6 +1778,86 @@ describe('SessionRecorder', () => {
     expect(windows.frames.items.length - windows.frames.head).toBeLessThanOrEqual(MAX_RECENT_SAMPLES);
     pruneSampleWindows(windows, undefined);
     expect(windows.frames.items).toHaveLength(0);
+    await recorder.close();
+  });
+
+  it('aligns recorded late frames with live summarizeFrames jankCount while tracking frozen independently', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_790_000_000;
+    const t0 = clock;
+    const { store, source, anchorAt } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      lateSpanGraceMs: 0,
+    });
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    const samples = [
+      {
+        ts: t0 + 200,
+        frameCount: 10,
+        jankCount: 0,
+        slowCount: 1,
+        fps: 60,
+        p50Ms: 8,
+        p90Ms: 18,
+        p99Ms: 800,
+        maxMs: 800,
+        frameIntervalMs: 16.67,
+        frameIntervalSource: 'reported' as const,
+        durationsMs: [800, 12],
+        source: 'sdk' as const,
+      },
+      {
+        ts: t0 + 700,
+        frameCount: 10,
+        jankCount: 2,
+        slowCount: 2,
+        fps: 60,
+        p50Ms: 10,
+        p90Ms: 40,
+        p99Ms: 750,
+        maxMs: 750,
+        frameIntervalMs: 16.67,
+        frameIntervalSource: 'reported' as const,
+        durationsMs: [750, 40],
+        source: 'sdk' as const,
+      },
+    ];
+
+    const directAcc = { total: 0, late: 0, frozen: 0 };
+    for (const s of samples) accumulateFrameSample(s, directAcc);
+    const liveSummary = summarizeFrames(samples, t0, t0 + 1_000);
+    expect(directAcc.late).toBe(liveSummary.jankFrames);
+    expect(directAcc.frozen).toBe(2);
+
+    store.appendScreen(t0, SCREEN_HOME, {
+      visit: 1,
+      linkId: 1,
+      monoNs: anchorAt(t0).monoNs,
+      approximate: false,
+    });
+    store.append('frames', samples[0]!);
+    store.append('frames', samples[1]!);
+    clock = t0 + 1_000;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+
+    await recorder.stopRecording();
+    const { combined } = await readAndValidateSession(dir, id!);
+    expect(combined.visits[0]?.frames).toEqual({
+      total: liveSummary.renderedFrames,
+      late: liveSummary.jankFrames,
+      frozen: 2,
+    });
+    expect(combined.buckets[0]?.frames).toEqual({
+      total: liveSummary.renderedFrames,
+      late: liveSummary.jankFrames,
+      frozen: 2,
+    });
     await recorder.close();
   });
 });
