@@ -111,7 +111,37 @@ function FindingRow({
           <span className="text-ink-muted"> {finding.impact.unitLabel}</span>
         </span>
         <span className="text-right max-md:ml-auto">
-          {finding.screenKey !== null ? (
+          {finding.kind === 'slow_startup' ? (
+            <StartupStepsPopover startups={startups} analysis={analysis} launchType={finding.launchType} />
+          ) : finding.screenKeys && finding.screenKeys.length > 1 ? (
+            <div className="flex flex-wrap justify-end gap-x-2.5 gap-y-0.5">
+              {finding.screenKeys.map((key) => {
+                const name = screenLabelByKey.get(key) ?? key;
+                return (
+                  <a
+                    key={key}
+                    href={buildScreenHref(key)}
+                    onClick={(event) => {
+                      if (
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey ||
+                        event.button !== 0
+                      ) {
+                        return;
+                      }
+                      event.preventDefault();
+                      onOpenScreen(key);
+                    }}
+                    className="link touch-target inline-flex items-center text-sm"
+                  >
+                    Open {name}
+                  </a>
+                );
+              })}
+            </div>
+          ) : finding.screenKey !== null ? (
             <a
               href={buildScreenHref(finding.screenKey)}
               onClick={(event) => {
@@ -125,9 +155,7 @@ function FindingRow({
             >
               Open screen <span className="sr-only">({screenLabel})</span>
             </a>
-          ) : (
-            <StartupStepsPopover startups={startups} analysis={analysis} launchType={finding.launchType} />
-          )}
+          ) : null}
         </span>
       </div>
     </li>

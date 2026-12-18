@@ -929,4 +929,124 @@ describe('Redesigned Reports Overview view', () => {
       host.remove();
     }
   });
+
+  it('renders a merged multi-screen late-frame cluster as Suspected without rendering StartupStepsPopover', async () => {
+    const startedAt = 1_765_700_000_000;
+    const header = makeHeader({
+      id: 'ses_merged_cluster',
+      startedAt,
+      endedAt: startedAt + 180_000,
+    });
+    const cartKey = 'activity:com.example.fieldnotes.CartActivity:Cart';
+    const catalogKey = 'activity:com.example.fieldnotes.CatalogActivity:Catalog';
+    const homeKey = 'activity:com.example.fieldnotes.HomeActivity:Home';
+    const mergedSession: RecordedSessionV1 = {
+      header,
+      visits: [
+        {
+          type: 'visit',
+          visitId: 1,
+          screenKey: homeKey,
+          label: 'Home',
+          enterMs: 5_000,
+          exitMs: 9_000,
+          timeToReadyMs: 420,
+          timeToReadyConfidence: 'measured',
+          durationMs: 4_000,
+          ongoing: false,
+          frames: { total: 120, late: 8, frozen: 0 },
+          stalls: { count: 0, blockedMs: 0 },
+          breakdown: {},
+        },
+        {
+          type: 'visit',
+          visitId: 2,
+          screenKey: catalogKey,
+          label: 'Catalog',
+          enterMs: 18_000,
+          exitMs: 22_000,
+          timeToReadyMs: 390,
+          timeToReadyConfidence: 'measured',
+          durationMs: 4_000,
+          ongoing: false,
+          frames: { total: 120, late: 10, frozen: 0 },
+          stalls: { count: 0, blockedMs: 0 },
+          breakdown: {},
+        },
+        {
+          type: 'visit',
+          visitId: 3,
+          screenKey: cartKey,
+          label: 'Cart',
+          enterMs: 35_000,
+          exitMs: 39_000,
+          timeToReadyMs: 410,
+          timeToReadyConfidence: 'measured',
+          durationMs: 4_000,
+          ongoing: false,
+          frames: { total: 120, late: 11, frozen: 0 },
+          stalls: { count: 0, blockedMs: 0 },
+          breakdown: {},
+        },
+      ],
+      startups: [],
+      buckets: [
+        {
+          type: 'bucket',
+          atMs: 0,
+          frames: { total: 600, late: 29, frozen: 0 },
+          cpuPercent: { mean: 20, max: 40 },
+          memoryPssKbMax: 160_000,
+          stallCount: 0,
+          screen: homeKey,
+        },
+        {
+          type: 'bucket',
+          atMs: 60_000,
+          frames: { total: 600, late: 2, frozen: 0 },
+          cpuPercent: { mean: 14, max: 25 },
+          memoryPssKbMax: 158_000,
+          stallCount: 0,
+          screen: 'activity:Other:Other',
+        },
+        {
+          type: 'bucket',
+          atMs: 120_000,
+          frames: { total: 600, late: 2, frozen: 0 },
+          cpuPercent: { mean: 14, max: 25 },
+          memoryPssKbMax: 158_000,
+          stallCount: 0,
+          screen: 'activity:Other:Other',
+        },
+      ],
+      details: [],
+      crashes: [],
+      anrs: [],
+      truncations: [],
+    };
+
+    const detailsMap = new Map([[header.id, toDetailResponse(mergedSession)]]);
+    vi.stubGlobal('fetch', stubReportsApi([makeListItem(header)], detailsMap));
+
+    window.history.replaceState(null, '', `/reports?menu=overview&session=${header.id}`);
+    render(<ReportsApp />);
+
+    const heading = await screen.findByRole('heading', { name: 'Suspected — not proven' });
+    const suspectedGroup = heading.closest('div')!;
+    expect(within(suspectedGroup).getAllByRole('listitem')).toHaveLength(1);
+    expect(
+      within(suspectedGroup).getByRole('heading', {
+        name: 'Late frames clustered when Cart, Catalog, and Home opened',
+      }),
+    ).toBeTruthy();
+    expect(
+      within(suspectedGroup).getByText(
+        /29 late frames occurred across 1 minute when Cart, Catalog, and Home opened/,
+      ),
+    ).toBeTruthy();
+    expect(within(suspectedGroup).queryByRole('button', { name: 'See steps' })).toBeNull();
+    expect(within(suspectedGroup).getByRole('link', { name: 'Open Catalog' })).toBeTruthy();
+    expect(within(suspectedGroup).getByRole('link', { name: 'Open Cart' })).toBeTruthy();
+    expect(within(suspectedGroup).getByRole('link', { name: 'Open Home' })).toBeTruthy();
+  });
 });

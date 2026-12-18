@@ -38,8 +38,9 @@ window keeps its first minutes. The session is listed in Reports straight away w
 becomes **Complete** when you stop it. A session the server could not finish (it was closed or crashed) is marked
 **Interrupted** the next time the server starts and keeps every complete record already on disk; a last line cut
 off mid-write is ignored. What was still in memory is lost: a visit is written about 2 seconds after it closes (so
-late spans can join it), the current 10-second bucket when it ends, and records in batches, so a crash usually
-costs the last few seconds of the session.
+late spans and delayed frame, breakdown, stall, and layout-inflate samples can join it; bounded 2,048-sample buffers
+prune past the earliest open or grace-delayed visit), the current 10-second bucket when it ends, and records in batches,
+so a crash usually costs the last few seconds of the session.
 
 What a session holds:
 
@@ -47,7 +48,8 @@ What a session holds:
   options;
 - the device model, API level, emulator or physical device, emulator renderer, refresh rate and cores, and the
   network type (Wi-Fi, cellular or none) and whether network mocks were on;
-- each screen visit: when it opened and closed, its time to ready, late and frozen frames, main-thread stalls, and
+- each screen visit: when it opened and closed, its time to ready, late frames (`jankCount` matching live `get_summary`,
+  i.e., `totalMs > deadlineMs`) and frozen frames (`>= 700 ms`, counted independently up to `total`), main-thread stalls, and
   what the screen waited for (API requests, database queries, layout inflation, main-thread work, images,
   third-party SDKs, other work), split into time on the waiting path and work running beside it;
 - app startups (cold, warm and hot TTID and TTFD), measured by one source per session (see [App start](#app-start)):
@@ -60,8 +62,12 @@ What a session holds:
   file would pass the session size limit. A launch that `am start -W` confirmed without reporting a time counts as a
   launch with no times;
 - every 10 seconds: frames, CPU, memory and stalls, and the screen on top;
-- for each screen, the spans and method statistics of two visits (its slowest and one near its median), for Show
-  details;
+- for each screen, the spans and method statistics of its slowest visit and one near its median, for Show details
+  (every closed visit is eligible, including force-stopped or span-less visits, which carry a plain `noStepsReason`
+  explaining why steps were absent; `slowest` and `median` rank by `timeToReadyMs` among timed visits to match
+  Screens, falling back to open duration only when a screen has no timed visits; both live selection and read/import
+  re-resolution apply this rule so pre-fix sessions on disk and exports resolve accurately too, while live selection
+  avoids moving the initial `median` alias on an exact two-visit tie);
 - crashes and ANRs: when and on which screen only.
 
 Screens, time to ready and the waiting-path breakdown come from the [Lionscope SDK](../sdk.md). Without the SDK a
@@ -161,8 +167,12 @@ time to ready), and a sample too small to judge reads **Not enough data**.
 
 **Time to ready** is how long a screen took from opening until it was ready to use: until the app called
 `Lionscope.reportFullyDrawn()` or `Activity.reportFullyDrawn()`, or, without either, an estimate from when the
-screen's activity settled (which is SUSPECTED). The late-frame status uses the whole session's share of late frames;
-late frames clustering around screen openings only add a SUSPECTED note and never change the status. Findings are
+screen's activity settled — falling back across measured causal spans/stalls/inflates, SDK startup TTID, matching SDK
+frame-breakdown buckets, and finally the first rendered frame (which is SUSPECTED). The late-frame status uses the whole
+session's share of late frames; late frames clustering around screen openings only add a SUSPECTED note and never change
+the status. Late-frame clusters compute per-minute rates over actual covered duration, require at least one full
+non-open baseline minute (`60 s` or more), and merge screens that opened in the exact same minutes into one
+`SUSPECTED` finding and per-screen claim naming every covered screen. Findings are
 ranked by the time users lost: every ready visit's time over 1 s summed per screen, plus slow startups' time
 over their limit and the estimated cost of clustered late frames. Each finding carries a typed `impact` object
 (`extra_wait` with `extraWaitMs`/`extraWaitLabel` for screens and startups, vs `estimated_late_frame_cost` with

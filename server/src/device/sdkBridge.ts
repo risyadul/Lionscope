@@ -20,6 +20,7 @@ import { ErrorThrottle } from '../errors.ts';
 import { errorMessage, log } from '../log.ts';
 import { SdkFrameAggregator } from '../metrics/sdkFrames.ts';
 import { ClockAnchorMapper } from '../store/clockAnchor.ts';
+import type { ScreenVisitCloseReason } from '../store/screenVisits.ts';
 import type { SessionStore } from '../store/sessionStore.ts';
 import type { SdkHello, SdkLink, SdkLinkHandler, SdkLinkMessage } from './sdkLink.ts';
 
@@ -232,7 +233,7 @@ export class SdkBridge {
         if (this.active !== entry || this.stopped) return;
         const closingLinkId = this.current.linkGeneration ?? 0;
         this.active = null;
-        this.release();
+        this.release('app_stopped');
         this.options.store.http.linkClosed(link);
         this.options.store.spans.clearPendingHttpRefs(closingLinkId);
         this.update({ connected: false, framesActive: false, protocolVersion: null, network: null });
@@ -252,7 +253,7 @@ export class SdkBridge {
     const active = this.active;
     const activeLinkId = this.current.linkGeneration ?? 0;
     this.active = null;
-    this.release();
+    this.release('session_stopped');
     this.options.store.http.end();
     if (active) this.options.store.spans.clearPendingHttpRefs(activeLinkId);
     active?.link.close('no_session');
@@ -711,11 +712,11 @@ export class SdkBridge {
   }
 
   /** The live link is gone: flush its frames, close its screen span, resume gfxinfo. */
-  private release(): void {
+  private release(closeReason: ScreenVisitCloseReason = 'app_stopped'): void {
     this.drain(Infinity);
     this.stopFrames();
     const now = this.options.now();
-    this.options.store.closeScreen(now, this.clockAnchorMapper.laptopMsToMonoNs(now));
+    this.options.store.closeScreen(now, this.clockAnchorMapper.laptopMsToMonoNs(now), closeReason);
   }
 
   private stopFrames(): void {

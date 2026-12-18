@@ -9,6 +9,7 @@ import {
   detailRecordFitsBudget,
   redactSpanName,
   sanitizeSingleLine,
+  type DetailNoStepsReason,
   type DetailVisitSlot,
   type RecordedCompactSpan,
   type RecordedDetailRecord,
@@ -114,7 +115,8 @@ export function selectDetailSlotsForVisit(
   const replaceInitialAlias =
     prevMedian !== null &&
     prevMedian.visitId === tracker.slowest?.visitId &&
-    visitId !== tracker.slowest.visitId;
+    visitId !== tracker.slowest.visitId &&
+    dist < prevDist;
   const meaningfulImprovement = dist < prevDist && prevDist - dist >= Math.max(5, runningMedian * 0.02);
 
   if (prevMedian === null || replaceInitialAlias || meaningfulImprovement) {
@@ -122,6 +124,34 @@ export function selectDetailSlotsForVisit(
     slotsToWrite.push('median');
   }
   return slotsToWrite;
+}
+
+/**
+ * Selects detail slots to write for a closed visit using the same timed-first ranking as `Screens`:
+ * visits with a finite `readyMs >= 0` rank purely by `timeToReadyMs` (resetting any prior untimed fallback slots),
+ * whereas open `durationMs` is used only while a screen has no timed visits at all.
+ */
+export function selectDetailSlotsForRecordedVisit(
+  tracker: ScreenDetailTracker,
+  visitId: number,
+  readyMs: number | null,
+  durationMs: number,
+): DetailVisitSlot[] {
+  const isTimed = readyMs !== null && Number.isFinite(readyMs) && readyMs >= 0;
+  if (isTimed) {
+    if (!tracker.hasTimedVisit) {
+      tracker.hasTimedVisit = true;
+      tracker.scores = [];
+      tracker.slowest = null;
+      tracker.median = null;
+    }
+    return selectDetailSlotsForVisit(tracker, visitId, readyMs);
+  }
+  if (tracker.hasTimedVisit) {
+    return [];
+  }
+  const fallbackMs = Number.isFinite(durationMs) && durationMs >= 0 ? durationMs : 0;
+  return selectDetailSlotsForVisit(tracker, visitId, fallbackMs);
 }
 
 function buildMethodStatsPayload(
@@ -340,6 +370,9 @@ export function buildDetailRecord(
     internLibrary,
   );
 
+  const noStepsReason: DetailNoStepsReason | undefined =
+    compactSpans.length === 0 ? (visit.closeReason ?? 'no_steps_recorded') : undefined;
+
   const detail: RecordedDetailRecord = {
     type: 'detail',
     visitId: visit.id,
@@ -350,6 +383,7 @@ export function buildDetailRecord(
     spans: compactSpans,
     spansTruncated,
     methodStats: statsResult.methodStats,
+    ...(noStepsReason !== undefined ? { noStepsReason } : {}),
   };
 
   return fitDetailToBudget(detail, spansDropped, statsResult.methodStatsDropped);

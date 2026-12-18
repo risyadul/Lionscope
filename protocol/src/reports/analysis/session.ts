@@ -455,7 +455,7 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
   const durationMs = deriveSessionDurationMs(session);
   const metadata = buildMetadataView(session, durationMs);
   const startups = analyzeStartups(session.startups);
-  const lateFramesByMinute = aggregateLateFramesByMinute(session.buckets, session.visits);
+  const lateFramesByMinute = aggregateLateFramesByMinute(session.buckets, session.visits, durationMs);
   const lateFrameClusters = detectLateFrameClusters(lateFramesByMinute);
   const screens = analyzeScreens(
     session.visits,

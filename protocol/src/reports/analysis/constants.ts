@@ -91,6 +91,9 @@ export const TIME_FORMAT_WHOLE_MS_FROM_MS = 10;
 /** Minimum late frames in screen-open minutes required to flag a late-frame cluster. */
 export const LATE_FRAME_CLUSTER_MIN_LATE_FRAMES = 10;
 
+/** Minimum non-open baseline duration (ms) required before flagging a late-frame cluster (one full minute). */
+export const LATE_FRAME_CLUSTER_MIN_BASELINE_MS = MINUTE_MS;
+
 /** Minimum open-minute vs non-open-minute late-frame rate ratio to flag clustering. */
 export const LATE_FRAME_CLUSTER_MIN_RATE_RATIO = 2;
 
@@ -117,6 +120,7 @@ export const REPORT_THRESHOLDS = Object.freeze({
   comparisonTimeToReadyRelDeadbandPercent: COMPARISON_TIME_TO_READY_REL_DEADBAND_PERCENT,
   minuteMs: MINUTE_MS,
   lateFrameClusterMinLateFrames: LATE_FRAME_CLUSTER_MIN_LATE_FRAMES,
+  lateFrameClusterMinBaselineMs: LATE_FRAME_CLUSTER_MIN_BASELINE_MS,
   lateFrameClusterMinRateRatio: LATE_FRAME_CLUSTER_MIN_RATE_RATIO,
   lateFrameEstimatedCostMs: LATE_FRAME_ESTIMATED_COST_MS,
   durationSkewRatio: DURATION_SKEW_RATIO,
@@ -273,6 +277,9 @@ export const STALLS_CONFIRM_NOTE =
 
 export const LATE_FRAME_CLUSTER_CONFIRM_NOTE =
   'Late frames clustered in the same minutes this screen opened, which is a time correlation; inspect Show details or record a Perfetto trace to confirm whether this screen caused the jank.';
+
+export const LATE_FRAME_CLUSTER_MULTI_CONFIRM_NOTE =
+  'Late frames clustered in the same minutes these screens opened, which is a time correlation; inspect Show details on each screen or record a Perfetto trace to confirm which work caused the jank.';
 
 export const COMPARISON_APPROXIMATE_DRIVER_CONFIRM_NOTE =
   'Based on approximate or interval-attributed breakdown timings; open Show details on both sessions to confirm the change causally.';

@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   aggregateTruncationMarkers,
+  analyzeRecordedSession,
   BREAKDOWN_CATEGORIES,
   BREAKDOWN_CONFIDENCES,
   createTruncationMarker,
@@ -607,6 +608,170 @@ describe('bounds enforcement and truncation markers', () => {
     expect(resolveLatestDetails(compactLatestDetails(both))).toEqual(resolveLatestDetails(both));
     const differing = [first, { ...updated, slot: 'median' as const }];
     expect(compactLatestDetails(differing)).toEqual(differing);
+  });
+
+  it('resolves slowest and median from recorded visit timings on read including cd89480 files', () => {
+    const screenKey = 'activity:com.example.shop.HomeActivity:Home';
+    // Reproduces R18 E2E sequence: 276 -> 249.5 -> 49 -> 2139 -> 288 (true median = 276 ms, slowest = 2139 ms).
+    const visits = [
+      makeVisit(1, screenKey, { timeToReadyMs: 276, durationMs: 310 }),
+      makeVisit(2, screenKey, { timeToReadyMs: 249.5, durationMs: 290 }),
+      makeVisit(3, screenKey, { timeToReadyMs: 49, durationMs: 90 }),
+      makeVisit(4, screenKey, { timeToReadyMs: 2139, durationMs: 2200 }),
+      makeVisit(5, screenKey, { timeToReadyMs: 288, durationMs: 320 }),
+    ];
+    const v1Slow = makeDetail(1, 'slowest', screenKey);
+    const v1Alias = createDetailSlotAlias(v1Slow, 'median');
+    const v2StaleMedian = makeDetail(2, 'median', screenKey);
+    const v4Slow = makeDetail(4, 'slowest', screenKey);
+
+    const oldStream = [v1Slow, v1Alias, v2StaleMedian, v4Slow];
+    const header = makeHeader();
+    const rawJsonl =
+      [
+        JSON.stringify(header),
+        ...visits.map((v) => JSON.stringify(v)),
+        ...oldStream.map((d) => JSON.stringify(d)),
+      ].join('\n') + '\n';
+
+    const parsed = parseRecordedSessionJsonl(rawJsonl);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.details.find((d) => d.slot === 'slowest')?.visitId).toBe(4);
+    expect(parsed.value.details.find((d) => d.slot === 'median')?.visitId).toBe(1);
+
+    // Duplicate non-alias cd89480 style payload lines also resolve cleanly.
+    const dupStyleResolved = resolveLatestDetails(
+      [v1Slow, { ...v1Slow, slot: 'median' }, v2StaleMedian, v4Slow],
+      visits,
+    );
+    expect(dupStyleResolved.find((d) => d.slot === 'slowest')?.visitId).toBe(4);
+    expect(dupStyleResolved.find((d) => d.slot === 'median')?.visitId).toBe(1);
+
+    // Single-slot recordings do not fabricate an extra median entry.
+    const singleSlot = resolveLatestDetails([v1Slow], [visits[0]!]);
+    expect(singleSlot).toHaveLength(1);
+    expect(singleSlot[0]?.slot).toBe('slowest');
+
+    // Legacy 2-visit tie (`cd89480` Screen1 shape: 1500.8 and 1000.8) preserves distinct slowest/median slots.
+    const tieVisits = [
+      makeVisit(3, screenKey, { timeToReadyMs: 1500.8, durationMs: 1600 }),
+      makeVisit(4, screenKey, { timeToReadyMs: 1000.8, durationMs: 1100 }),
+    ];
+    const tieResolved = resolveLatestDetails(
+      [
+        makeDetail(3, 'slowest', screenKey),
+        makeDetail(3, 'median', screenKey),
+        makeDetail(4, 'median', screenKey),
+      ],
+      tieVisits,
+    );
+    expect(tieResolved.find((d) => d.slot === 'slowest')?.visitId).toBe(3);
+    expect(tieResolved.find((d) => d.slot === 'median')?.visitId).toBe(4);
+  });
+
+  it('ranks slowest and median by timeToReadyMs among timed visits and falls back to duration only when no visit is timed', () => {
+    const homeKey = 'activity:com.example.shop.HomeActivity:Home';
+    const cartKey = 'fragment:com.example.shop.CartFragment:Cart';
+    const checkoutKey = 'activity:com.example.shop.CheckoutActivity:Checkout';
+
+    // 1. Pure resolver case: timed visits [300, 400, 500] plus an untimed 30 s visit.
+    // `slowest` and `median` must follow `Screens` (500 ms and 400 ms), ignoring the 30 s untimed visit.
+    const homeVisits = [
+      makeVisit(1, homeKey, { label: 'Home', timeToReadyMs: 300, durationMs: 400 }),
+      makeVisit(2, homeKey, { label: 'Home', timeToReadyMs: 400, durationMs: 500 }),
+      makeVisit(3, homeKey, { label: 'Home', timeToReadyMs: 500, durationMs: 600 }),
+      makeVisit(4, homeKey, {
+        label: 'Home',
+        timeToReadyMs: null,
+        timeToReadyConfidence: undefined,
+        durationMs: 30_000,
+      }),
+    ];
+    const homeDetails = [
+      makeDetail(1, 'slowest', homeKey),
+      createDetailSlotAlias(makeDetail(1, 'slowest', homeKey), 'median'),
+      makeDetail(2, 'median', homeKey),
+      makeDetail(3, 'slowest', homeKey),
+      makeDetail(4, 'slowest', homeKey),
+    ];
+    const homeResolved = resolveLatestDetails(homeDetails, homeVisits);
+    expect(homeResolved.find((d) => d.slot === 'slowest')?.visitId).toBe(3);
+    expect(homeResolved.find((d) => d.slot === 'median')?.visitId).toBe(2);
+
+    const homeAnalysis = analyzeRecordedSession(
+      makeMinimalSession({
+        header: makeHeader({ endedAt: 1_765_620_045_000 }),
+        visits: homeVisits,
+        details: homeDetails,
+      }),
+    );
+    const homeScreen = homeAnalysis.screens.find((s) => s.screenKey === homeKey);
+    expect(homeScreen?.medianTimeToReadyMs).toBe(400);
+    expect(homeScreen?.slowestTimeToReadyMs).toBe(500);
+    expect(homeScreen?.detailVisitIds).toEqual({ slowest: 3, median: 2 });
+
+    // 2. Real-world cd89480-like screen: an untimed 4.28 s visit among timed visits [276.8, 250.3, 49.8, 288.8].
+    const legacyVisits = [
+      makeVisit(1, homeKey, { label: 'Home', timeToReadyMs: 276.8, durationMs: 300 }),
+      makeVisit(2, homeKey, { label: 'Home', timeToReadyMs: 250.3, durationMs: 280 }),
+      makeVisit(3, homeKey, { label: 'Home', timeToReadyMs: 49.8, durationMs: 80 }),
+      makeVisit(4, homeKey, {
+        label: 'Home',
+        timeToReadyMs: null,
+        timeToReadyConfidence: undefined,
+        durationMs: 4_278,
+      }),
+      makeVisit(5, homeKey, { label: 'Home', timeToReadyMs: 288.8, durationMs: 320 }),
+    ];
+    const legacyResolved = resolveLatestDetails(
+      [
+        makeDetail(1, 'slowest', homeKey),
+        makeDetail(2, 'median', homeKey),
+        makeDetail(4, 'slowest', homeKey),
+        makeDetail(5, 'slowest', homeKey),
+      ],
+      legacyVisits,
+    );
+    expect(legacyResolved.find((d) => d.slot === 'slowest')?.visitId).toBe(5);
+    expect(legacyResolved.find((d) => d.slot === 'median')?.visitId).toBe(2);
+
+    // 3. Screen with NO timed visits at all falls back to open duration (`durationMs`).
+    const cartVisits = [
+      makeVisit(10, cartKey, {
+        label: 'Cart',
+        timeToReadyMs: null,
+        timeToReadyConfidence: undefined,
+        durationMs: 200,
+      }),
+      makeVisit(11, cartKey, {
+        label: 'Cart',
+        timeToReadyMs: null,
+        timeToReadyConfidence: undefined,
+        durationMs: 4_000,
+      }),
+    ];
+    const cartResolved = resolveLatestDetails(
+      [makeDetail(10, 'median', cartKey), makeDetail(11, 'slowest', cartKey)],
+      cartVisits,
+    );
+    expect(cartResolved.find((d) => d.slot === 'slowest')?.visitId).toBe(11);
+    expect(cartResolved.find((d) => d.slot === 'median')?.visitId).toBe(10);
+
+    // 4. Edge case: timed visit exists in `visits`, but only an untimed detail payload is on disk.
+    const checkoutVisits = [
+      makeVisit(20, checkoutKey, {
+        label: 'Checkout',
+        timeToReadyMs: null,
+        timeToReadyConfidence: undefined,
+        durationMs: 500,
+      }),
+      makeVisit(21, checkoutKey, { label: 'Checkout', timeToReadyMs: 300, durationMs: 350 }),
+    ];
+    const checkoutOnlyUntimedPayload = makeDetail(20, 'slowest', checkoutKey);
+    expect(resolveLatestDetails([checkoutOnlyUntimedPayload], checkoutVisits)).toEqual([
+      checkoutOnlyUntimedPayload,
+    ]);
   });
 
   it('supports append-only detail replacement (last wins per screen+slot), resolves live details on parse/export, and rejects unknown slots', () => {
@@ -1493,6 +1658,10 @@ describe('validator rejection of malformed lines and privacy violations', () => 
     expect(
       parseRecordedSessionRecordObject(makeVisit(1, undefined, { frames: { total: 5, late: 2, frozen: 3 } }))
         .ok,
+    ).toBe(true);
+    expect(
+      parseRecordedSessionRecordObject(makeVisit(1, undefined, { frames: { total: 5, late: 2, frozen: 6 } }))
+        .ok,
     ).toBe(false);
     expect(
       parseRecordedSessionRecordObject(
@@ -1865,5 +2034,66 @@ describe('validator rejection of malformed lines and privacy violations', () => 
     const patchRes = parseRecordedSessionMetaPatch({ importedAt });
     expect(patchRes.ok).toBe(false);
     if (!patchRes.ok) expect(patchRes.error).toContain('importedAt');
+  });
+
+  it('validates noStepsReason on detail records and preserves it across slot alias compaction', () => {
+    for (const reason of ['app_stopped', 'session_stopped', 'no_steps_recorded'] as const) {
+      const detail = makeDetail(2, 'slowest', undefined, {
+        labels: [],
+        libraries: [],
+        spans: [],
+        spansTruncated: false,
+        methodStats: null,
+        ...({ noStepsReason: reason } as Partial<RecordedDetailRecord>),
+      });
+      const session = makeMinimalSession({
+        visits: [makeVisit(1), makeVisit(2)],
+        details: [detail],
+      });
+      const parsed = parseRecordedSessionObject(session);
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      const serialized = serializeRecordedSessionJsonl(parsed.value);
+      const roundtrip = parseRecordedSessionJsonl(serialized);
+      expect(roundtrip).toEqual({ ok: true, value: parsed.value });
+    }
+
+    for (const bad of ['crashed', '', 123, null]) {
+      const badSession = makeMinimalSession({
+        details: [
+          makeDetail(1, 'slowest', undefined, {
+            labels: [],
+            libraries: [],
+            spans: [],
+            spansTruncated: false,
+            methodStats: null,
+            ...({ noStepsReason: bad } as unknown as Partial<RecordedDetailRecord>),
+          }),
+        ],
+      });
+      const res = parseRecordedSessionObject(badSession);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toContain('noStepsReason');
+    }
+
+    const stoppedSlowest = makeDetail(1, 'slowest', undefined, {
+      labels: [],
+      libraries: [],
+      spans: [],
+      spansTruncated: false,
+      methodStats: null,
+      ...({ noStepsReason: 'app_stopped' } as Partial<RecordedDetailRecord>),
+    });
+    expect(isDetailSlotAlias(stoppedSlowest)).toBe(false);
+    const compacted = compactLatestDetails([stoppedSlowest, { ...stoppedSlowest, slot: 'median' }]);
+    expect(compacted.map((d) => ({ slot: d.slot, alias: isDetailSlotAlias(d) }))).toEqual([
+      { slot: 'slowest', alias: false },
+      { slot: 'median', alias: true },
+    ]);
+    const resolved = resolveLatestDetails(compacted);
+    expect(resolved).toHaveLength(2);
+    expect(
+      resolved.map((d) => (d as RecordedDetailRecord & { noStepsReason?: string }).noStepsReason),
+    ).toEqual(['app_stopped', 'app_stopped']);
   });
 });

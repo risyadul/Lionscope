@@ -104,8 +104,10 @@ export function startDetailRecorderHarness(
       monoNs: enterAnchor.monoNs,
       approximate: false,
     });
-    // Spread the work over the visit so its time to ready follows its duration.
+    // Spread the work over the visit so its time to ready follows its duration (keeping gaps <= 500 ms quiet window).
     const strideNs = BigInt(Math.floor((durMs * 1_000_000) / (spanCount + 1)));
+    const keepConnectedAcrossLargeGap = strideNs > 500_000_000n;
+    const spanDurNs = keepConnectedAcrossLargeGap ? (strideNs - 100_000_000n).toString() : '800000';
     const spans: SdkSpan[] = Array.from({ length: spanCount }, (_, s) => ({
       id: spanId++,
       visit: sdkVisit,
@@ -113,8 +115,11 @@ export function startDetailRecorderHarness(
       name: `screen${screenIdx}_visit${sdkVisit}_bind_section_${s}`,
       lib: PKG,
       thread: 'main' as const,
-      startNs: (BigInt(enterAnchor.monoNs) + BigInt(s + 1) * strideNs).toString(),
-      durNs: '800000',
+      startNs: (
+        BigInt(enterAnchor.monoNs) +
+        (keepConnectedAcrossLargeGap ? BigInt(s) * strideNs : BigInt(s + 1) * strideNs)
+      ).toString(),
+      durNs: spanDurNs,
     }));
     if (spans.length > 0) {
       store.spans.addBatch(1, { type: 'spans', seq: seq++, anchor: enterAnchor, dropped: 0, spans }, mapper);
@@ -175,6 +180,8 @@ export async function recordSlotReplacementSession(dir: string) {
   await h.recorder.flush();
   h.gap(5_000);
   const y = h.visit(1, 2_000, 3);
+  h.gap(5_000);
+  h.visit(1, 1_000, 2);
   h.gap(5_000);
   const w = h.visit(1, 1_500, 2);
   await h.recorder.stopRecording();

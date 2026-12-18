@@ -3,6 +3,7 @@ import {
   MAX_STARTUP_PHASES,
   type AppStartupPhase,
   type AppStartupRun,
+  type FrameBreakdownSample,
   type FrameSample,
   type InflateSample,
   type ScreenRef,
@@ -277,6 +278,11 @@ function matchesStartupScreen(screen: ScreenRef, activity: string | null): boole
   );
 }
 
+function matchesScreenName(screen: ScreenRef | null, candidate: string | null | undefined): boolean {
+  if (screen === null || candidate === null || candidate === undefined) return true;
+  return candidate === screen.name || candidate === screen.className;
+}
+
 export function computeVisitTimeToReady(
   visit: ScreenVisitRecord,
   spans: readonly StoredSpan[],
@@ -284,6 +290,7 @@ export function computeVisitTimeToReady(
   inflates: readonly InflateSample[],
   frames: readonly FrameSample[],
   startups: readonly AppStartupRun[],
+  breakdowns: readonly FrameBreakdownSample[] = [],
 ): { ms: number | null; confidence?: BreakdownConfidence } {
   // Screens exist only with the SDK linked, so their startup-derived readiness uses SDK startups alone (one source,
   // ADR 0006): an adb `Displayed` or `Fully drawn` line never sets a screen's time to ready.
@@ -345,6 +352,20 @@ export function computeVisitTimeToReady(
     if (bestTtid !== null) readyCursorMs = Math.min(bestTtid, READY_HEURISTIC_MAX_MS);
   }
 
+  if (readyCursorMs === null && breakdowns.length > 0) {
+    let firstBreakdown: FrameBreakdownSample | null = null;
+    for (const sample of breakdowns) {
+      if (sample.frameCount <= 0 || !matchesScreenName(visit.screen, sample.screen)) continue;
+      if (firstBreakdown === null || sample.ts < firstBreakdown.ts) firstBreakdown = sample;
+    }
+    if (firstBreakdown !== null) {
+      readyCursorMs = Math.min(
+        Math.max(firstBreakdown.ts - visit.start, firstBreakdown.p90TotalMs),
+        READY_HEURISTIC_MAX_MS,
+      );
+    }
+  }
+
   if (readyCursorMs === null && frames.length > 0) {
     let firstFrame: FrameSample | null = null;
     for (const sample of frames) {
@@ -373,8 +394,8 @@ export function accumulateFrameSample(
   for (const duration of sample.durationsMs) {
     if (Number.isFinite(duration) && duration >= FROZEN_FRAME_MS) rawFrozen += 1;
   }
-  const late = Math.min(total, Math.max(0, Math.trunc(sample.jankCount), rawFrozen));
-  const frozen = Math.min(rawFrozen, late);
+  const late = Math.min(total, Math.max(0, Math.trunc(sample.jankCount)));
+  const frozen = Math.min(total, rawFrozen);
   acc.total += total;
   acc.late += late;
   acc.frozen += frozen;
@@ -389,12 +410,24 @@ export function buildVisitRecord(params: {
   packageName: string;
   visitSpans: readonly StoredSpan[];
   frames: readonly FrameSample[];
+  breakdowns?: readonly FrameBreakdownSample[];
   stalls: readonly StallSample[];
   inflates: readonly InflateSample[];
   startups: readonly AppStartupRun[];
 }): { record: RecordedVisitRecord; readyMs: number | null; exitMs: number } {
-  const { visit, startedAt, screenKey, label, packageName, visitSpans, frames, stalls, inflates, startups } =
-    params;
+  const {
+    visit,
+    startedAt,
+    screenKey,
+    label,
+    packageName,
+    visitSpans,
+    frames,
+    breakdowns = [],
+    stalls,
+    inflates,
+    startups,
+  } = params;
   const visitEnd = visit.end ?? visit.start;
   const aggregatedFrames: VisitFrames = { total: 0, late: 0, frozen: 0 };
   for (const sample of frames) accumulateFrameSample(sample, aggregatedFrames);
@@ -407,7 +440,7 @@ export function buildVisitRecord(params: {
     stallBlockedMs += Math.max(0, stall.durationMs);
   }
 
-  const ready = computeVisitTimeToReady(visit, visitSpans, stalls, inflates, frames, startups);
+  const ready = computeVisitTimeToReady(visit, visitSpans, stalls, inflates, frames, startups, breakdowns);
   const breakdown = buildVisitBreakdown(visitSpans, visit, ready.ms, packageName);
 
   const enterMs = clampOffsetMs(visit.start - startedAt);

@@ -39,7 +39,10 @@ export interface RecorderDiagnostics {
   pendingWorkCount: number;
 }
 
-export type RecordedStreamName = Extract<SampleStream, 'cpu' | 'memory' | 'frames' | 'stalls' | 'inflates'>;
+export type RecordedStreamName = Extract<
+  SampleStream,
+  'cpu' | 'memory' | 'frames' | 'breakdown' | 'stalls' | 'inflates'
+>;
 
 export interface RecorderSessionSource {
   readonly packageName: string;
@@ -112,6 +115,7 @@ export interface DelayedVisitEntry {
 }
 
 export interface ScreenDetailTracker {
+  hasTimedVisit: boolean;
   scores: number[];
   slowest: { visitId: number; scoreMs: number } | null;
   median: { visitId: number; scoreMs: number } | null;

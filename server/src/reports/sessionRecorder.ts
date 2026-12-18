@@ -3,6 +3,7 @@ import {
   DEFAULT_PERMISSIONS,
   type AppStartupRun,
   type CpuSample,
+  type FrameBreakdownSample,
   type FrameSample,
   type InflateSample,
   type MemorySample,
@@ -40,6 +41,7 @@ import {
   DEFAULT_LATE_SPAN_GRACE_MS,
   DEFAULT_MAX_OPEN_VISIT_BUCKETS,
   MAX_PENDING_WORK_SPANS,
+  applyBreakdownSample,
   applyCpuSampleToBucket,
   applyFrameSample,
   applyInflateSample,
@@ -410,6 +412,11 @@ export class SessionRecorder {
       }),
     );
     recording.unsubscribers.push(
+      source.subscribeStream('breakdown', (items) => {
+        for (const item of items) this.onBreakdownSample(recording, item);
+      }),
+    );
+    recording.unsubscribers.push(
       source.subscribeStream('stalls', (items) => {
         for (const item of items) this.onStallSample(recording, item);
       }),
@@ -475,7 +482,30 @@ export class SessionRecorder {
     recording.delayedVisitTimer = timer;
   }
 
-  private releaseDelayedVisit(recording: ActiveRecording, visitId: number): void {
+  private earliestSampleWatermark(recording: ActiveRecording, protectedStartMs?: number): number | undefined {
+    let minStart = recording.source.visits.currentOpen()?.start;
+    if (protectedStartMs !== undefined && (minStart === undefined || protectedStartMs < minStart)) {
+      minStart = protectedStartMs;
+    }
+    for (const entry of recording.delayedVisits.values()) {
+      const start = entry.item.visit.start;
+      if (minStart === undefined || start < minStart) {
+        minStart = start;
+      }
+    }
+    return minStart;
+  }
+
+  private collectVisitSamples(recording: ActiveRecording, item: PendingVisitWorkItem): void {
+    const startMs = item.visit.start;
+    const endMs = item.visit.end ?? item.visit.start;
+    item.frames = collectSamplesInRange(recording.samples.frames, startMs, endMs, true);
+    item.breakdowns = collectSamplesInRange(recording.samples.breakdowns, startMs, endMs, true);
+    item.stalls = collectSamplesInRange(recording.samples.stalls, startMs, endMs, false);
+    item.inflates = collectSamplesInRange(recording.samples.inflates, startMs, endMs, false);
+  }
+
+  private releaseDelayedVisit(recording: ActiveRecording, visitId: number, protectedStartMs?: number): void {
     const entry = recording.delayedVisits.get(visitId);
     if (!entry) return;
     recording.delayedVisits.delete(visitId);
@@ -488,6 +518,8 @@ export class SessionRecorder {
     if (lateGraceSpans.length > 0) {
       entry.item.spans = mergeSpansBySeqId(entry.item.spans, lateGraceSpans);
     }
+    this.collectVisitSamples(recording, entry.item);
+    pruneSampleWindows(recording.samples, this.earliestSampleWatermark(recording, protectedStartMs));
     this.processor.enqueueWork(recording, entry.item);
   }
 
@@ -495,6 +527,7 @@ export class SessionRecorder {
     recording: ActiveRecording,
     nowMs: number,
     maxRemaining = this.maxOpenVisitBuckets,
+    protectedStartMs?: number,
   ): void {
     if (recording.delayedVisits.size === 0) return;
     const expiredIds: number[] = [];
@@ -504,12 +537,12 @@ export class SessionRecorder {
       }
     }
     for (const visitId of expiredIds) {
-      this.releaseDelayedVisit(recording, visitId);
+      this.releaseDelayedVisit(recording, visitId, protectedStartMs);
     }
     while (recording.delayedVisits.size > maxRemaining) {
       const oldestId = recording.delayedVisits.keys().next().value;
       if (oldestId === undefined) break;
-      this.releaseDelayedVisit(recording, oldestId);
+      this.releaseDelayedVisit(recording, oldestId, protectedStartMs);
     }
   }
 
@@ -565,6 +598,11 @@ export class SessionRecorder {
     applyFrameSample(recording.bucket, recording.samples, sample);
   }
 
+  private onBreakdownSample(recording: ActiveRecording, sample: FrameBreakdownSample): void {
+    if (this.isEventDroppedState(recording)) return;
+    applyBreakdownSample(recording.samples, sample);
+  }
+
   private onStallSample(recording: ActiveRecording, sample: StallSample): void {
     if (this.isEventDroppedState(recording)) return;
     this.advanceBucketsTo(recording, sample.ts);
@@ -584,12 +622,17 @@ export class SessionRecorder {
       recording.seenSyncVisitIds.add(visit.id);
     }
 
-    this.advanceBucketsTo(recording, visit.end);
+    this.advanceBucketsTo(recording, visit.end, visit.start);
 
     const nowMs = this.now();
     const useGraceDelay = this.lateSpanGraceMs > 0 && this.maxOpenVisitBuckets > 0;
     if (useGraceDelay) {
-      this.releaseExpiredDelayedVisits(recording, nowMs, Math.max(0, this.maxOpenVisitBuckets - 1));
+      this.releaseExpiredDelayedVisits(
+        recording,
+        nowMs,
+        Math.max(0, this.maxOpenVisitBuckets - 1),
+        visit.start,
+      );
     }
 
     const { spans, drops } = detachOpenVisitSpans(
@@ -601,18 +644,15 @@ export class SessionRecorder {
     );
     this.reportLateSpanDrops(recording, drops);
     const visitEnd = visit.end;
-    const frames = collectSamplesInRange(recording.samples.frames, visit.start, visitEnd, true);
-    const stalls = collectSamplesInRange(recording.samples.stalls, visit.start, visitEnd, false);
-    const inflates = collectSamplesInRange(recording.samples.inflates, visit.start, visitEnd, false);
-    pruneSampleWindows(recording.samples, recording.source.visits.currentOpen()?.start);
 
     const visitItem: PendingVisitWorkItem = {
       kind: 'visit',
       visit,
       spans,
-      frames,
-      stalls,
-      inflates,
+      frames: [],
+      breakdowns: [],
+      stalls: [],
+      inflates: [],
       startups: recording.source.startups?.list() ?? [],
       initialMethodStats: recording.source.methodStats?.getByVisitId(visit.id) ?? null,
       storageReadAtEvent: this.effectiveStorageRead(recording),
@@ -624,6 +664,7 @@ export class SessionRecorder {
         recording.spanState.openVisitSpans.delete(visit.id);
         recording.spanState.closedVisitGrace.delete(visit.id);
         markVisitSettled(recording, visit.id, this.maxVisits);
+        pruneSampleWindows(recording.samples, this.earliestSampleWatermark(recording));
         this.writer.noteQueueOverflow(recording, clampOffsetMs(visitEnd - recording.header.startedAt));
         return;
       }
@@ -633,10 +674,13 @@ export class SessionRecorder {
         initialSpanCount: spans.length,
       });
       recording.delayedVisitSpans += spans.length;
+      pruneSampleWindows(recording.samples, this.earliestSampleWatermark(recording));
       this.scheduleDelayedVisitTimer(recording);
       return;
     }
 
+    this.collectVisitSamples(recording, visitItem);
+    pruneSampleWindows(recording.samples, this.earliestSampleWatermark(recording));
     this.processor.enqueueWork(recording, visitItem);
   }
 
@@ -800,13 +844,13 @@ export class SessionRecorder {
     });
   }
 
-  private advanceBucketsTo(recording: ActiveRecording, ts: number): void {
+  private advanceBucketsTo(recording: ActiveRecording, ts: number, protectedStartMs?: number): void {
     const offset = Math.max(0, ts - recording.header.startedAt);
     const targetIndex = Math.floor(offset / this.bucketIntervalMs);
     if (recording.bucket.index >= targetIndex) return;
 
     const nowMs = this.now();
-    this.releaseExpiredDelayedVisits(recording, nowMs);
+    this.releaseExpiredDelayedVisits(recording, nowMs, this.maxOpenVisitBuckets, protectedStartMs);
     const sweepDrops = sweepClosedVisitGrace(
       recording.spanState,
       nowMs,
