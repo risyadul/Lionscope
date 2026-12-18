@@ -605,4 +605,37 @@ describe('Reports Compare view', () => {
       'Lantern route check',
     );
   });
+
+  it('anchors session without pairing bare ?menu=compare&before=X links with a newer imported copy', async () => {
+    const after = buildAfterSession();
+    const newerImported = buildImportedBeforeSession(after.header.startedAt + 60_000, {
+      startedAt: after.header.startedAt + 10_000,
+      endedAt: after.header.startedAt + 610_000,
+    });
+    fakeApi({ recordings: [newerImported, after, buildBeforeSession()] });
+
+    openCompare(`&before=${BEFORE_ID}`);
+    await screen.findByRole('region', { name: 'Per-screen comparison' });
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get('session')).toBe(AFTER_ID);
+    });
+    expect(screen.getByRole('combobox', { name: 'After session' }).textContent).toContain(
+      'Lantern route check again',
+    );
+    expect(screen.getByRole('combobox', { name: 'After session' }).textContent).not.toContain('(copy)');
+    expect(new URLSearchParams(window.location.search).get('session')).not.toBe(IMPORTED_BEFORE_ID);
+
+    cleanup();
+    vi.unstubAllGlobals();
+    fakeApi({ recordings: [newerImported, after, buildBeforeSession()] });
+
+    openCompare(`&before=${AFTER_ID}`);
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Pick a session to compare with' }),
+    ).toBeTruthy();
+    expect(screen.getByText(/No newer session was recorded the same way/)).toBeTruthy();
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get('session')).toBe(AFTER_ID);
+    });
+  });
 });
