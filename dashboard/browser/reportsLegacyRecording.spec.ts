@@ -253,30 +253,127 @@ async function assertIntegratedContrast(page: Page, contextLabel: string) {
   expect(failures).toEqual([]);
 }
 
-/** Tabs through interactive controls and checks that active elements move cleanly with visible focus indicators. */
+interface FocusPaintSnapshot {
+  outlineStyle: string;
+  outlineWidth: string;
+  outlineColor: string;
+  boxShadow: string;
+}
+
+function parseColorAlpha(raw: string): number {
+  const clean = raw.trim().toLowerCase();
+  if (!clean || clean === 'transparent' || clean === 'none') return 0;
+  const slashMatch = /\/\s*([0-9.]+%?)\s*\)$/.exec(clean);
+  if (slashMatch) {
+    const val = slashMatch[1]!;
+    return val.endsWith('%') ? Number.parseFloat(val) / 100 : Number.parseFloat(val);
+  }
+  const rgbaMatch = /^rgba\(\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*([0-9.]+%?)\s*\)$/.exec(clean);
+  if (rgbaMatch) {
+    const val = rgbaMatch[1]!;
+    return val.endsWith('%') ? Number.parseFloat(val) / 100 : Number.parseFloat(val);
+  }
+  return 1;
+}
+
+function splitShadowLayers(boxShadow: string): string[] {
+  const trimmed = boxShadow.trim();
+  if (!trimmed || trimmed === 'none') return [];
+  const layers: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]!;
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      layers.push(trimmed.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  layers.push(trimmed.slice(start).trim());
+  return layers.filter((layer) => layer.length > 0);
+}
+
+function extractVisibleShadows(boxShadow: string): string[] {
+  const visible: string[] = [];
+  for (const layer of splitShadowLayers(boxShadow)) {
+    const colorMatch =
+      /(?:rgba?|oklab|oklch|lab|lch|hsla?|color)\([^)]*\)|#[0-9a-fA-F]{3,8}|\btransparent\b/i.exec(layer);
+    const alpha = colorMatch ? parseColorAlpha(colorMatch[0]) : 1;
+    if (alpha <= 0.01) continue;
+    const lengthsText = colorMatch
+      ? `${layer.slice(0, colorMatch.index)} ${layer.slice(colorMatch.index + colorMatch[0].length)}`
+      : layer;
+    const pxValues = Array.from(lengthsText.matchAll(/-?[0-9.]+px/g)).map((m) => Number.parseFloat(m[0]));
+    const blur = pxValues[2] ?? 0;
+    const spread = pxValues[3] ?? 0;
+    const offset = Math.max(Math.abs(pxValues[0] ?? 0), Math.abs(pxValues[1] ?? 0));
+    if (spread > 0 || blur > 0 || offset > 0) {
+      visible.push(layer);
+    }
+  }
+  return visible;
+}
+
+function visibleOutlineKey(snapshot: FocusPaintSnapshot): string | null {
+  const width = Number.parseFloat(snapshot.outlineWidth || '0');
+  if (snapshot.outlineStyle === 'none' || width < 1 || parseColorAlpha(snapshot.outlineColor) <= 0.01) {
+    return null;
+  }
+  return `${snapshot.outlineStyle}|${width}|${snapshot.outlineColor}`;
+}
+
+function hasVisibleFocusChange(focused: FocusPaintSnapshot, unfocused: FocusPaintSnapshot): boolean {
+  const fOutline = visibleOutlineKey(focused);
+  const uOutline = visibleOutlineKey(unfocused);
+  if (fOutline !== null && fOutline !== uOutline) return true;
+
+  const fShadows = extractVisibleShadows(focused.boxShadow);
+  const uShadows = extractVisibleShadows(unfocused.boxShadow);
+  return fShadows.length > 0 && fShadows.join(';') !== uShadows.join(';');
+}
+
+/** Tabs through interactive controls and verifies settled non-transparent focus rings against unfocused paint. */
 async function assertKeyboardFocusPath(page: Page, pageLabel: string) {
   await page.locator('body').evaluate((body) => body.focus());
   let visitedControls = 0;
   for (let step = 0; step < 12; step++) {
     await page.keyboard.press('Tab');
     const state = await page.evaluate(() => {
-      const el = document.activeElement;
+      const el = document.activeElement as HTMLElement | null;
       if (!el || el === document.body) return null;
-      const style = getComputedStyle(el);
-      const outlineWidth = Number.parseFloat(style.outlineWidth || '0');
-      const hasOutline = style.outlineStyle !== 'none' && outlineWidth >= 1;
-      const hasShadow = Boolean(style.boxShadow && style.boxShadow !== 'none');
+      for (const anim of el.getAnimations()) anim.finish();
+      const fStyle = getComputedStyle(el);
+      const focused = {
+        outlineStyle: fStyle.outlineStyle,
+        outlineWidth: fStyle.outlineWidth,
+        outlineColor: fStyle.outlineColor,
+        boxShadow: fStyle.boxShadow,
+      };
+      el.blur();
+      for (const anim of el.getAnimations()) anim.finish();
+      const uStyle = getComputedStyle(el);
+      const unfocused = {
+        outlineStyle: uStyle.outlineStyle,
+        outlineWidth: uStyle.outlineWidth,
+        outlineColor: uStyle.outlineColor,
+        boxShadow: uStyle.boxShadow,
+      };
+      el.focus();
+      for (const anim of el.getAnimations()) anim.finish();
       return {
         tag: el.tagName,
         label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40),
-        hasVisibleIndicator: hasOutline || hasShadow,
+        focused,
+        unfocused,
       };
     });
     if (!state) continue;
     visitedControls++;
     expect(
-      state.hasVisibleIndicator,
-      `${pageLabel} focusable element ${state.tag} "${state.label}" missing visible focus ring`,
+      hasVisibleFocusChange(state.focused, state.unfocused),
+      `${pageLabel} focusable element ${state.tag} "${state.label}" missing visible focus ring diff (focused=${JSON.stringify(state.focused)}, unfocused=${JSON.stringify(state.unfocused)})`,
     ).toBe(true);
   }
   expect(visitedControls, `${pageLabel} expected keyboard Tab focus progression`).toBeGreaterThanOrEqual(4);
@@ -421,6 +518,58 @@ test('integrated stack passes 320/390/768/1024/1440 px dark & light sweeps with 
     buildDetailsSession(),
   ]);
   const problems = await trackPageProblems(page);
+
+  // Reject transparent or unchanged shadows so missing focus rings cannot pass silently.
+  expect(
+    hasVisibleFocusChange(
+      {
+        outlineStyle: 'none',
+        outlineWidth: '3px',
+        outlineColor: 'rgb(117, 128, 140)',
+        boxShadow:
+          'rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0 0 0 / 0) 0px 0px 0px 0px',
+      },
+      {
+        outlineStyle: 'none',
+        outlineWidth: '3px',
+        outlineColor: 'rgb(117, 128, 140)',
+        boxShadow: 'none',
+      },
+    ),
+  ).toBe(false);
+  expect(
+    hasVisibleFocusChange(
+      {
+        outlineStyle: 'none',
+        outlineWidth: '2px',
+        outlineColor: 'rgb(10, 89, 173)',
+        boxShadow: 'oklab(0.470832 -0.0380439 -0.146276 / 0.5) 0px 0px 0px 3px',
+      },
+      {
+        outlineStyle: 'none',
+        outlineWidth: '2px',
+        outlineColor: 'rgb(10, 89, 173)',
+        boxShadow: 'oklab(0.470832 -0.0380439 -0.146276 / 0.5) 0px 0px 0px 3px',
+      },
+    ),
+  ).toBe(false);
+  expect(
+    hasVisibleFocusChange(
+      {
+        outlineStyle: 'none',
+        outlineWidth: '2px',
+        outlineColor: 'rgb(117, 128, 140)',
+        boxShadow:
+          'rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.470832 -0.0380439 -0.146276 / 0.5) 0px 0px 0px 3px',
+      },
+      {
+        outlineStyle: 'none',
+        outlineWidth: '3px',
+        outlineColor: 'rgb(117, 128, 140)',
+        boxShadow: 'none',
+      },
+    ),
+  ).toBe(true);
 
   const pages = [
     { name: 'overview', search: `menu=overview&session=${AFTER_ID}`, readyLocator: '#slowest-heading' },
