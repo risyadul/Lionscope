@@ -813,4 +813,31 @@ describe('R13 Overview view models', () => {
     const labels = placeSlowVisitLabels(pts, 48, 250, false, 2, 10, 212);
     expect(labels.some((l) => l.visitId === 2 && l.text === 'Invoice 2.38 s')).toBe(true);
   });
+
+  it('uses measureTextWidth and 7.2 px/char fallback in placeSlowVisitLabels to avoid right-edge overflow', () => {
+    const cartKey = 'activity:com.example.fieldnotes.CartActivity:Cart';
+    const analysis = analyzeRecordedSession(
+      makeSession({
+        visits: [makeVisit(1, cartKey, 10_000, 1_850)],
+      }),
+    );
+    const pts = analysis.visitTimeline.map((visit) => ({
+      visit,
+      x: 146,
+      y: 60,
+      isMatch: true,
+    }));
+
+    // "Cart 1.85 s" (11 chars -> 79.2 px at 7.2 px/char) fits horizontally when plotRight = 250.
+    const fitsFallback = placeSlowVisitLabels(pts, 48, 250, false, 1, 10, 212);
+    expect(fitsFallback[0]).toMatchObject({ visitId: 1, y: 60, anchor: 'start' });
+
+    // Tightening plotRight to 244 exceeds 146 + 18 + 79.2 = 243.2 > 242, forcing vertical placement.
+    const rejectsFallback = placeSlowVisitLabels(pts, 48, 244, false, 1, 10, 212);
+    expect(rejectsFallback[0]).toMatchObject({ visitId: 1, y: 38, anchor: 'start' });
+
+    // Even when plotRight = 250 fits the 7.2 px estimate, a wider measureTextWidth forces vertical fallback.
+    const measuredWider = placeSlowVisitLabels(pts, 48, 250, false, 1, 10, 212, () => 95);
+    expect(measuredWider[0]).toMatchObject({ visitId: 1, y: 38, anchor: 'start' });
+  });
 });

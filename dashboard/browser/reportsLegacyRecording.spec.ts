@@ -646,8 +646,113 @@ test('390 px Overview chart clears y-axis and late-frames edge, and 320 px Compa
         bottom: number;
         canvasWidth: number;
       }
+      interface DrawnReticle {
+        slot: string;
+        cx: number;
+        cy: number;
+        radius: number;
+        left: number;
+        right: number;
+        top: number;
+        bottom: number;
+        canvasWidth: number;
+      }
+      interface PathState {
+        minX: number;
+        maxX: number;
+        minY: number;
+        maxY: number;
+        hasArc: boolean;
+        maxRadius: number;
+        cx: number;
+        cy: number;
+      }
       const recorded: DrawnText[] = [];
+      const reticles: DrawnReticle[] = [];
+      const paths = new WeakMap<CanvasRenderingContext2D, PathState>();
       (window as unknown as { __drawnChartTexts?: DrawnText[] }).__drawnChartTexts = recorded;
+      (window as unknown as { __drawnChartReticles?: DrawnReticle[] }).__drawnChartReticles = reticles;
+
+      const emptyPath = (): PathState => ({
+        minX: Infinity,
+        maxX: -Infinity,
+        minY: Infinity,
+        maxY: -Infinity,
+        hasArc: false,
+        maxRadius: 0,
+        cx: 0,
+        cy: 0,
+      });
+      const includePoint = (ctx: CanvasRenderingContext2D, x: number, y: number) => {
+        const state = paths.get(ctx);
+        if (!state) return;
+        state.minX = Math.min(state.minX, x);
+        state.maxX = Math.max(state.maxX, x);
+        state.minY = Math.min(state.minY, y);
+        state.maxY = Math.max(state.maxY, y);
+      };
+
+      const origBeginPath = CanvasRenderingContext2D.prototype.beginPath;
+      CanvasRenderingContext2D.prototype.beginPath = function () {
+        paths.set(this, emptyPath());
+        return origBeginPath.call(this);
+      };
+      const origMoveTo = CanvasRenderingContext2D.prototype.moveTo;
+      CanvasRenderingContext2D.prototype.moveTo = function (x: number, y: number) {
+        includePoint(this, x, y);
+        return origMoveTo.call(this, x, y);
+      };
+      const origLineTo = CanvasRenderingContext2D.prototype.lineTo;
+      CanvasRenderingContext2D.prototype.lineTo = function (x: number, y: number) {
+        includePoint(this, x, y);
+        return origLineTo.call(this, x, y);
+      };
+      const origArc = CanvasRenderingContext2D.prototype.arc;
+      CanvasRenderingContext2D.prototype.arc = function (
+        x: number,
+        y: number,
+        radius: number,
+        startAngle: number,
+        endAngle: number,
+        counterclockwise?: boolean,
+      ) {
+        const state = paths.get(this);
+        if (state) {
+          state.minX = Math.min(state.minX, x - radius);
+          state.maxX = Math.max(state.maxX, x + radius);
+          state.minY = Math.min(state.minY, y - radius);
+          state.maxY = Math.max(state.maxY, y + radius);
+          state.hasArc = true;
+          if (radius > state.maxRadius) {
+            state.maxRadius = radius;
+            state.cx = x;
+            state.cy = y;
+          }
+        }
+        return origArc.call(this, x, y, radius, startAngle, endAngle, counterclockwise);
+      };
+      const origStroke = CanvasRenderingContext2D.prototype.stroke;
+      CanvasRenderingContext2D.prototype.stroke = function (path?: Path2D) {
+        const state = paths.get(this);
+        const minReticleRadius = 9 * (window.devicePixelRatio || 1);
+        if (!path && state?.hasArc && state.maxRadius >= minReticleRadius) {
+          const halfStroke = this.lineWidth / 2;
+          const slot = this.canvas?.closest('[data-slot]')?.getAttribute('data-slot') ?? 'unknown';
+          reticles.push({
+            slot,
+            cx: state.cx,
+            cy: state.cy,
+            radius: state.maxRadius,
+            left: state.minX - halfStroke,
+            right: state.maxX + halfStroke,
+            top: state.minY - halfStroke,
+            bottom: state.maxY + halfStroke,
+            canvasWidth: this.canvas?.width ?? 0,
+          });
+        }
+        return path ? origStroke.call(this, path) : origStroke.call(this);
+      };
+
       const origFillText = CanvasRenderingContext2D.prototype.fillText;
       const origMeasure = CanvasRenderingContext2D.prototype.measureText;
       CanvasRenderingContext2D.prototype.fillText = function (text: string, x: number, y: number, ...rest) {
@@ -684,41 +789,94 @@ test('390 px Overview chart clears y-axis and late-frames edge, and 320 px Compa
     await page.goto(url(server, `menu=overview&session=${legacyFixtureId}`));
     await page.evaluate(() => document.fonts.ready);
     await expect(page.locator('#slowest-heading')).toBeVisible();
-    await page.waitForTimeout(100);
 
-    const chartTexts = await page.evaluate(
-      () =>
-        (
-          window as unknown as {
-            __drawnChartTexts?: Array<{
-              slot: string;
-              text: string;
-              left: number;
-              right: number;
-              top: number;
-              bottom: number;
-              canvasWidth: number;
-            }>;
-          }
-        ).__drawnChartTexts ?? [],
-    );
+    const chartSnapshot = async () =>
+      page.evaluate(() => {
+        const dpr = window.devicePixelRatio || 1;
+        const visitsCanvas = document.querySelector<HTMLCanvasElement>(
+          '[data-slot="timeline-visits-canvas"] canvas',
+        );
+        const lateCanvas = document.querySelector<HTMLCanvasElement>(
+          '[data-slot="timeline-late-canvas"] canvas',
+        );
+        const texts =
+          (
+            window as unknown as {
+              __drawnChartTexts?: Array<{
+                slot: string;
+                text: string;
+                left: number;
+                right: number;
+                top: number;
+                bottom: number;
+                canvasWidth: number;
+              }>;
+            }
+          ).__drawnChartTexts ?? [];
+        const drawnReticles =
+          (
+            window as unknown as {
+              __drawnChartReticles?: Array<{
+                slot: string;
+                cx: number;
+                cy: number;
+                radius: number;
+                left: number;
+                right: number;
+                top: number;
+                bottom: number;
+                canvasWidth: number;
+              }>;
+            }
+          ).__drawnChartReticles ?? [];
+        const vWidth = visitsCanvas?.width ?? Math.round((visitsCanvas?.clientWidth ?? 0) * dpr);
+        const lWidth = lateCanvas?.width ?? Math.round((lateCanvas?.clientWidth ?? 0) * dpr);
+        const visits15 = texts.findLast(
+          (item) =>
+            item.slot === 'timeline-visits-canvas' && item.text === '1.5 s' && item.canvasWidth === vWidth,
+        );
+        const screen0Label = texts.findLast(
+          (item) =>
+            item.slot === 'timeline-visits-canvas' &&
+            item.text.startsWith('Screen0') &&
+            item.canvasWidth === vWidth,
+        );
+        const reticle = drawnReticles.findLast(
+          (item) => item.slot === 'timeline-visits-canvas' && item.canvasWidth === vWidth,
+        );
+        const late100 = texts.findLast(
+          (item) =>
+            item.slot === 'timeline-late-canvas' && item.text === '1:00' && item.canvasWidth === lWidth,
+        );
+        return {
+          ready: Boolean(vWidth > 0 && lWidth > 0 && visits15 && screen0Label && reticle && late100),
+          visits15: visits15 ?? null,
+          screen0Label: screen0Label ?? null,
+          reticle: reticle ?? null,
+          late100: late100 ?? null,
+        };
+      });
 
-    const visits15 = chartTexts.findLast(
-      (item) => item.slot === 'timeline-visits-canvas' && item.text === '1.5 s',
-    );
-    const screen0Label = chartTexts.findLast(
-      (item) => item.slot === 'timeline-visits-canvas' && item.text.startsWith('Screen0'),
-    );
-    const late100 = chartTexts.findLast(
-      (item) => item.slot === 'timeline-late-canvas' && item.text === '1:00',
-    );
+    await expect.poll(async () => (await chartSnapshot()).ready).toBe(true);
+    const { visits15, screen0Label, reticle, late100 } = await chartSnapshot();
     expect(visits15).toBeTruthy();
     expect(screen0Label).toBeTruthy();
+    expect(reticle).toBeTruthy();
     expect(late100).toBeTruthy();
 
-    // Slowest visit label stays strictly to the right of the y-axis label and inside canvas bounds.
+    const boxesOverlap = (
+      a: { left: number; right: number; top: number; bottom: number },
+      b: { left: number; right: number; top: number; bottom: number },
+    ) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+    // Slowest visit reticle (circle + left whisker) and label stay strictly clear of the 1.5 s y-axis tick.
+    expect(visits15!.left).toBeGreaterThanOrEqual(0);
+    expect(reticle!.left).toBeGreaterThan(visits15!.right);
+    expect(boxesOverlap(reticle!, visits15!)).toBe(false);
     expect(screen0Label!.left).toBeGreaterThan(visits15!.right + 4);
     expect(screen0Label!.right).toBeLessThanOrEqual(screen0Label!.canvasWidth - 2);
+    expect(boxesOverlap(screen0Label!, visits15!)).toBe(false);
+    expect(boxesOverlap(screen0Label!, reticle!)).toBe(false);
     // Late-frames trailing "1:00" x-axis tick is never clipped on the right canvas edge at 390 px.
     expect(late100!.left).toBeGreaterThanOrEqual(0);
     expect(late100!.right).toBeLessThanOrEqual(late100!.canvasWidth - 1);
