@@ -63,10 +63,11 @@ What a session holds:
   launch with no times;
 - every 10 seconds: frames, CPU, memory and stalls, and the screen on top;
 - for each screen, the spans and method statistics of its slowest visit and one near its median, for Show details
-  (every closed visit updates those slots, including force-stopped or span-less visits, which carry a plain `noStepsReason`
-  explaining why steps were absent; on read and import, `slowest` and `median` are re-resolved from recorded visit
-  timings so pre-fix sessions on disk and exports resolve accurately too, while live selection avoids moving the
-  initial `median` alias on an exact two-visit tie);
+  (every closed visit is eligible, including force-stopped or span-less visits, which carry a plain `noStepsReason`
+  explaining why steps were absent; `slowest` and `median` rank by `timeToReadyMs` among timed visits to match
+  Screens, falling back to open duration only when a screen has no timed visits; both live selection and read/import
+  re-resolution apply this rule so pre-fix sessions on disk and exports resolve accurately too, while live selection
+  avoids moving the initial `median` alias on an exact two-visit tie);
 - crashes and ANRs: when and on which screen only.
 
 Screens, time to ready and the waiting-path breakdown come from the [Lionscope SDK](../sdk.md). Without the SDK a

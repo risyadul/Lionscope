@@ -397,9 +397,30 @@ function detailVisitKey(detail: RecordedDetailRecord): string {
 
 const DETAIL_SCORE_TIE_EPS_MS = 1e-9;
 
-function detailVisitScoreMs(visit: RecordedVisitRecord): number | null {
-  const raw = visit.timeToReadyMs ?? visit.durationMs;
-  return Number.isFinite(raw) && raw >= 0 ? raw : null;
+function visitReadyScoreMs(visit: RecordedVisitRecord): number | null {
+  return visit.timeToReadyMs !== null && Number.isFinite(visit.timeToReadyMs) && visit.timeToReadyMs >= 0
+    ? visit.timeToReadyMs
+    : null;
+}
+
+function visitDurationScoreMs(visit: RecordedVisitRecord): number | null {
+  return Number.isFinite(visit.durationMs) && visit.durationMs >= 0 ? visit.durationMs : null;
+}
+
+function collectVisitScores(
+  screenVisits: readonly RecordedVisitRecord[],
+  scorer: (visit: RecordedVisitRecord) => number | null,
+): { scoreByVisitId: Map<number, number>; allScores: number[] } {
+  const scoreByVisitId = new Map<number, number>();
+  const allScores: number[] = [];
+  for (const visit of screenVisits) {
+    const score = scorer(visit);
+    if (score !== null) {
+      scoreByVisitId.set(visit.visitId, score);
+      allScores.push(score);
+    }
+  }
+  return { scoreByVisitId, allScores };
 }
 
 function medianScoreOfVisits(scores: readonly number[]): number | null {
@@ -453,9 +474,9 @@ function preferMedianCandidate(
 
 /**
  * Resolves append-only `detail` records so each recorded `(screenKey, slot)` resolves cleanly.
- * When `visits` is supplied, slots are re-evaluated from each visit's recorded timing (`timeToReadyMs ?? durationMs`)
- * across all available visit payloads for that screen (fixing stale `cd89480` slots on disk and import);
- * otherwise the last record wins per `(screenKey, slot)` pair.
+ * When `visits` is supplied, slots are re-evaluated from each visit's recorded `timeToReadyMs` (matching `Screens`,
+ * ignoring longer untimed visits unless a screen has no timed visit payloads at all, in which case `durationMs`
+ * is used); otherwise the last record wins per `(screenKey, slot)` pair.
  */
 export function resolveLatestDetails(
   details: readonly RecordedDetailRecord[],
@@ -494,20 +515,18 @@ export function resolveLatestDetails(
       const screenVisits = visitsByScreen.get(screenKey);
       if (!screenVisits || screenVisits.length === 0) continue;
 
-      const scoreByVisitId = new Map<number, number>();
-      const allScores: number[] = [];
-      for (const visit of screenVisits) {
-        const score = detailVisitScoreMs(visit);
-        if (score !== null) {
-          scoreByVisitId.set(visit.visitId, score);
-          allScores.push(score);
-        }
-      }
-      const trueMedianMs = medianScoreOfVisits(allScores);
-      if (trueMedianMs === null) continue;
+      const readyScores = collectVisitScores(screenVisits, visitReadyScoreMs);
+      let { scoreByVisitId, allScores } = readyScores;
+      let candidates =
+        allScores.length > 0 ? [...perVisit.values()].filter((d) => scoreByVisitId.has(d.visitId)) : [];
 
-      const candidates = [...perVisit.values()].filter((d) => scoreByVisitId.has(d.visitId));
-      if (candidates.length === 0) continue;
+      if (candidates.length === 0) {
+        ({ scoreByVisitId, allScores } = collectVisitScores(screenVisits, visitDurationScoreMs));
+        candidates = [...perVisit.values()].filter((d) => scoreByVisitId.has(d.visitId));
+      }
+
+      const trueMedianMs = medianScoreOfVisits(allScores);
+      if (trueMedianMs === null || candidates.length === 0) continue;
 
       const legacySlowestId = legacySlotVisit.get(`${screenKey}\0slowest`) ?? null;
       const legacyMedianId = legacySlotVisit.get(`${screenKey}\0median`) ?? null;

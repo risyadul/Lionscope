@@ -115,6 +115,7 @@ export interface DelayedVisitEntry {
 }
 
 export interface ScreenDetailTracker {
+  hasTimedVisit: boolean;
   scores: number[];
   slowest: { visitId: number; scoreMs: number } | null;
   median: { visitId: number; scoreMs: number } | null;

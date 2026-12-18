@@ -482,8 +482,11 @@ export class SessionRecorder {
     recording.delayedVisitTimer = timer;
   }
 
-  private earliestSampleWatermark(recording: ActiveRecording): number | undefined {
+  private earliestSampleWatermark(recording: ActiveRecording, protectedStartMs?: number): number | undefined {
     let minStart = recording.source.visits.currentOpen()?.start;
+    if (protectedStartMs !== undefined && (minStart === undefined || protectedStartMs < minStart)) {
+      minStart = protectedStartMs;
+    }
     for (const entry of recording.delayedVisits.values()) {
       const start = entry.item.visit.start;
       if (minStart === undefined || start < minStart) {
@@ -502,7 +505,7 @@ export class SessionRecorder {
     item.inflates = collectSamplesInRange(recording.samples.inflates, startMs, endMs, false);
   }
 
-  private releaseDelayedVisit(recording: ActiveRecording, visitId: number): void {
+  private releaseDelayedVisit(recording: ActiveRecording, visitId: number, protectedStartMs?: number): void {
     const entry = recording.delayedVisits.get(visitId);
     if (!entry) return;
     recording.delayedVisits.delete(visitId);
@@ -516,7 +519,7 @@ export class SessionRecorder {
       entry.item.spans = mergeSpansBySeqId(entry.item.spans, lateGraceSpans);
     }
     this.collectVisitSamples(recording, entry.item);
-    pruneSampleWindows(recording.samples, this.earliestSampleWatermark(recording));
+    pruneSampleWindows(recording.samples, this.earliestSampleWatermark(recording, protectedStartMs));
     this.processor.enqueueWork(recording, entry.item);
   }
 
@@ -524,6 +527,7 @@ export class SessionRecorder {
     recording: ActiveRecording,
     nowMs: number,
     maxRemaining = this.maxOpenVisitBuckets,
+    protectedStartMs?: number,
   ): void {
     if (recording.delayedVisits.size === 0) return;
     const expiredIds: number[] = [];
@@ -533,12 +537,12 @@ export class SessionRecorder {
       }
     }
     for (const visitId of expiredIds) {
-      this.releaseDelayedVisit(recording, visitId);
+      this.releaseDelayedVisit(recording, visitId, protectedStartMs);
     }
     while (recording.delayedVisits.size > maxRemaining) {
       const oldestId = recording.delayedVisits.keys().next().value;
       if (oldestId === undefined) break;
-      this.releaseDelayedVisit(recording, oldestId);
+      this.releaseDelayedVisit(recording, oldestId, protectedStartMs);
     }
   }
 
@@ -618,12 +622,17 @@ export class SessionRecorder {
       recording.seenSyncVisitIds.add(visit.id);
     }
 
-    this.advanceBucketsTo(recording, visit.end);
+    this.advanceBucketsTo(recording, visit.end, visit.start);
 
     const nowMs = this.now();
     const useGraceDelay = this.lateSpanGraceMs > 0 && this.maxOpenVisitBuckets > 0;
     if (useGraceDelay) {
-      this.releaseExpiredDelayedVisits(recording, nowMs, Math.max(0, this.maxOpenVisitBuckets - 1));
+      this.releaseExpiredDelayedVisits(
+        recording,
+        nowMs,
+        Math.max(0, this.maxOpenVisitBuckets - 1),
+        visit.start,
+      );
     }
 
     const { spans, drops } = detachOpenVisitSpans(
@@ -835,13 +844,13 @@ export class SessionRecorder {
     });
   }
 
-  private advanceBucketsTo(recording: ActiveRecording, ts: number): void {
+  private advanceBucketsTo(recording: ActiveRecording, ts: number, protectedStartMs?: number): void {
     const offset = Math.max(0, ts - recording.header.startedAt);
     const targetIndex = Math.floor(offset / this.bucketIntervalMs);
     if (recording.bucket.index >= targetIndex) return;
 
     const nowMs = this.now();
-    this.releaseExpiredDelayedVisits(recording, nowMs);
+    this.releaseExpiredDelayedVisits(recording, nowMs, this.maxOpenVisitBuckets, protectedStartMs);
     const sweepDrops = sweepClosedVisitGrace(
       recording.spanState,
       nowMs,

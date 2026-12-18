@@ -192,21 +192,16 @@ describe('SessionRecorder detail budget', () => {
 
     const store = new RecordedSessionStore({ dir });
     const { session } = await store.read(FIXTURE_IDS.id);
-    expect(refsOf(session, 'Screen0')).toEqual({ slowest: FIXTURE_IDS.z, median: FIXTURE_IDS.x });
+    // In this frozen 7f437d9 fixture, visit `z` has `timeToReadyMs: null` (`durationMs: 4000`), so aligned with
+    // `Screens`, `Screen0` ranks only its timed visit `x` (`1500.8 ms`) into both detail slots.
+    expect(refsOf(session, 'Screen0')).toEqual({ slowest: FIXTURE_IDS.x, median: FIXTURE_IDS.x });
     expect(refsOf(session, 'Screen1')).toEqual({ slowest: FIXTURE_IDS.y, median: FIXTURE_IDS.w });
-    const median = await store.getVisitDetail(FIXTURE_IDS.id, FIXTURE_IDS.x);
-    expect(median.slots).toEqual(['median']);
-    expect(median.detail.methodStats?.rows[0]?.count).toBe(6);
-    const slowest = await store.getVisitDetail(FIXTURE_IDS.id, FIXTURE_IDS.z);
-    expect(slowest.slots).toEqual(['slowest']);
-    expect(slowest.detail.spans).toHaveLength(3);
+    const xDetail = await store.getVisitDetail(FIXTURE_IDS.id, FIXTURE_IDS.x);
+    expect(xDetail.slots).toEqual(['slowest', 'median']);
+    expect(xDetail.detail.spans).toHaveLength(3);
+    expect(xDetail.detail.methodStats?.rows[0]?.count).toBe(6);
 
-    await expectExportImportRoundTrip(store, FIXTURE_IDS.id, [
-      FIXTURE_IDS.x,
-      FIXTURE_IDS.z,
-      FIXTURE_IDS.y,
-      FIXTURE_IDS.w,
-    ]);
+    await expectExportImportRoundTrip(store, FIXTURE_IDS.id, [FIXTURE_IDS.x, FIXTURE_IDS.y, FIXTURE_IDS.w]);
   });
 
   it('exports each payload once and imports it back with the same slots and details', async () => {

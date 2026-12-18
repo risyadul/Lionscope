@@ -409,9 +409,11 @@ recorded about it`, and isolated `Delete this session…` confirmation dialog; s
   - Track every closed visit in Show details slot selection and write a minimal detail record with `noStepsReason`
     (`app_stopped`, `session_stopped`, or `no_steps_recorded`) when a visit closes without trace spans, rendering a
     plain-language empty state in Show details when steps are absent.
-  - Keep the initial `median` slot alias on an exact two-visit tie in `selectDetailSlotsForVisit`, and resolve
-    `slowest` and `median` detail slots on read and export/import from the recorded visits and detail payloads so
-    sessions already on disk (including `cd89480` builds) resolve accurately while preserving single-slot records.
+  - Keep the initial `median` slot alias on an exact two-visit tie in `selectDetailSlotsForVisit`, rank Show details
+    `slowest` and `median` slots by `timeToReadyMs` among timed visits in both the live recorder and reader (matching
+    `Screens` and falling back to visit duration only when a screen has no timed visits), and resolve slots on read
+    and export/import so sessions already on disk (including `cd89480` builds) resolve accurately while preserving
+    single-slot records.
   - Defer `frames`, `breakdown`, `stalls`, and `inflates` sample collection until delayed visit release after the `2 s`
     late-span grace window while bounding sample rings (`2,048` entries) and pruning at the earliest open or delayed
     visit start, and add the matching `sdk_breakdown` readiness fallback before first-frame fallback.

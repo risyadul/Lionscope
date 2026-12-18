@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   aggregateTruncationMarkers,
+  analyzeRecordedSession,
   BREAKDOWN_CATEGORIES,
   BREAKDOWN_CONFIDENCES,
   createTruncationMarker,
@@ -667,6 +668,110 @@ describe('bounds enforcement and truncation markers', () => {
     );
     expect(tieResolved.find((d) => d.slot === 'slowest')?.visitId).toBe(3);
     expect(tieResolved.find((d) => d.slot === 'median')?.visitId).toBe(4);
+  });
+
+  it('ranks slowest and median by timeToReadyMs among timed visits and falls back to duration only when no visit is timed', () => {
+    const homeKey = 'activity:com.example.shop.HomeActivity:Home';
+    const cartKey = 'fragment:com.example.shop.CartFragment:Cart';
+    const checkoutKey = 'activity:com.example.shop.CheckoutActivity:Checkout';
+
+    // 1. Pure resolver case: timed visits [300, 400, 500] plus an untimed 30 s visit.
+    // `slowest` and `median` must follow `Screens` (500 ms and 400 ms), ignoring the 30 s untimed visit.
+    const homeVisits = [
+      makeVisit(1, homeKey, { label: 'Home', timeToReadyMs: 300, durationMs: 400 }),
+      makeVisit(2, homeKey, { label: 'Home', timeToReadyMs: 400, durationMs: 500 }),
+      makeVisit(3, homeKey, { label: 'Home', timeToReadyMs: 500, durationMs: 600 }),
+      makeVisit(4, homeKey, {
+        label: 'Home',
+        timeToReadyMs: null,
+        timeToReadyConfidence: undefined,
+        durationMs: 30_000,
+      }),
+    ];
+    const homeDetails = [
+      makeDetail(1, 'slowest', homeKey),
+      createDetailSlotAlias(makeDetail(1, 'slowest', homeKey), 'median'),
+      makeDetail(2, 'median', homeKey),
+      makeDetail(3, 'slowest', homeKey),
+      makeDetail(4, 'slowest', homeKey),
+    ];
+    const homeResolved = resolveLatestDetails(homeDetails, homeVisits);
+    expect(homeResolved.find((d) => d.slot === 'slowest')?.visitId).toBe(3);
+    expect(homeResolved.find((d) => d.slot === 'median')?.visitId).toBe(2);
+
+    const homeAnalysis = analyzeRecordedSession(
+      makeMinimalSession({
+        header: makeHeader({ endedAt: 1_765_620_045_000 }),
+        visits: homeVisits,
+        details: homeDetails,
+      }),
+    );
+    const homeScreen = homeAnalysis.screens.find((s) => s.screenKey === homeKey);
+    expect(homeScreen?.medianTimeToReadyMs).toBe(400);
+    expect(homeScreen?.slowestTimeToReadyMs).toBe(500);
+    expect(homeScreen?.detailVisitIds).toEqual({ slowest: 3, median: 2 });
+
+    // 2. Real-world cd89480-like screen: an untimed 4.28 s visit among timed visits [276.8, 250.3, 49.8, 288.8].
+    const legacyVisits = [
+      makeVisit(1, homeKey, { label: 'Home', timeToReadyMs: 276.8, durationMs: 300 }),
+      makeVisit(2, homeKey, { label: 'Home', timeToReadyMs: 250.3, durationMs: 280 }),
+      makeVisit(3, homeKey, { label: 'Home', timeToReadyMs: 49.8, durationMs: 80 }),
+      makeVisit(4, homeKey, {
+        label: 'Home',
+        timeToReadyMs: null,
+        timeToReadyConfidence: undefined,
+        durationMs: 4_278,
+      }),
+      makeVisit(5, homeKey, { label: 'Home', timeToReadyMs: 288.8, durationMs: 320 }),
+    ];
+    const legacyResolved = resolveLatestDetails(
+      [
+        makeDetail(1, 'slowest', homeKey),
+        makeDetail(2, 'median', homeKey),
+        makeDetail(4, 'slowest', homeKey),
+        makeDetail(5, 'slowest', homeKey),
+      ],
+      legacyVisits,
+    );
+    expect(legacyResolved.find((d) => d.slot === 'slowest')?.visitId).toBe(5);
+    expect(legacyResolved.find((d) => d.slot === 'median')?.visitId).toBe(2);
+
+    // 3. Screen with NO timed visits at all falls back to open duration (`durationMs`).
+    const cartVisits = [
+      makeVisit(10, cartKey, {
+        label: 'Cart',
+        timeToReadyMs: null,
+        timeToReadyConfidence: undefined,
+        durationMs: 200,
+      }),
+      makeVisit(11, cartKey, {
+        label: 'Cart',
+        timeToReadyMs: null,
+        timeToReadyConfidence: undefined,
+        durationMs: 4_000,
+      }),
+    ];
+    const cartResolved = resolveLatestDetails(
+      [makeDetail(10, 'median', cartKey), makeDetail(11, 'slowest', cartKey)],
+      cartVisits,
+    );
+    expect(cartResolved.find((d) => d.slot === 'slowest')?.visitId).toBe(11);
+    expect(cartResolved.find((d) => d.slot === 'median')?.visitId).toBe(10);
+
+    // 4. Edge case: timed visit exists in `visits`, but only an untimed detail payload is on disk.
+    const checkoutVisits = [
+      makeVisit(20, checkoutKey, {
+        label: 'Checkout',
+        timeToReadyMs: null,
+        timeToReadyConfidence: undefined,
+        durationMs: 500,
+      }),
+      makeVisit(21, checkoutKey, { label: 'Checkout', timeToReadyMs: 300, durationMs: 350 }),
+    ];
+    const checkoutOnlyUntimedPayload = makeDetail(20, 'slowest', checkoutKey);
+    expect(resolveLatestDetails([checkoutOnlyUntimedPayload], checkoutVisits)).toEqual([
+      checkoutOnlyUntimedPayload,
+    ]);
   });
 
   it('supports append-only detail replacement (last wins per screen+slot), resolves live details on parse/export, and rejects unknown slots', () => {
