@@ -475,3 +475,142 @@ test('integrated stack passes 320/390/768/1024/1440 px dark & light sweeps with 
     await server.close();
   }
 });
+
+test('390 px Overview chart clears y-axis and late-frames edge, and 320 px Compare table shows full Change column', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'mouse-light',
+    'Chart canvas and narrow Compare layout checks run once on mouse-light',
+  );
+
+  const rawFiles = readCommittedLegacyFixture();
+  const server = await startReportsServer(distDir, [buildBeforeSession(), buildAfterSession()], { rawFiles });
+  try {
+    await page.addInitScript(() => {
+      interface DrawnText {
+        slot: string;
+        text: string;
+        left: number;
+        right: number;
+        top: number;
+        bottom: number;
+        canvasWidth: number;
+      }
+      const recorded: DrawnText[] = [];
+      (window as unknown as { __drawnChartTexts?: DrawnText[] }).__drawnChartTexts = recorded;
+      const origFillText = CanvasRenderingContext2D.prototype.fillText;
+      const origMeasure = CanvasRenderingContext2D.prototype.measureText;
+      CanvasRenderingContext2D.prototype.fillText = function (text: string, x: number, y: number, ...rest) {
+        const metrics = origMeasure.call(this, text);
+        const align = this.textAlign;
+        const left =
+          align === 'center'
+            ? x - metrics.width / 2
+            : align === 'right' || align === 'end'
+              ? x - metrics.width
+              : x;
+        const right = left + metrics.width;
+        const baseline = this.textBaseline;
+        const ascent = metrics.actualBoundingBoxAscent || 8;
+        const descent = metrics.actualBoundingBoxDescent || 3;
+        const top = baseline === 'middle' ? y - (ascent + descent) / 2 : baseline === 'top' ? y : y - ascent;
+        const bottom = top + ascent + descent;
+        const slot = this.canvas?.closest('[data-slot]')?.getAttribute('data-slot') ?? 'unknown';
+        recorded.push({
+          slot,
+          text,
+          left,
+          right,
+          top,
+          bottom,
+          canvasWidth: this.canvas?.width ?? 0,
+        });
+        return origFillText.call(this, text, x, y, ...rest);
+      };
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto(url(server, `menu=overview&session=${legacyFixtureId}`));
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.locator('#slowest-heading')).toBeVisible();
+    await page.waitForTimeout(100);
+
+    const chartTexts = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __drawnChartTexts?: Array<{
+              slot: string;
+              text: string;
+              left: number;
+              right: number;
+              top: number;
+              bottom: number;
+              canvasWidth: number;
+            }>;
+          }
+        ).__drawnChartTexts ?? [],
+    );
+
+    const visits15 = chartTexts.findLast(
+      (item) => item.slot === 'timeline-visits-canvas' && item.text === '1.5 s',
+    );
+    const screen0Label = chartTexts.findLast(
+      (item) => item.slot === 'timeline-visits-canvas' && item.text.startsWith('Screen0'),
+    );
+    const late100 = chartTexts.findLast(
+      (item) => item.slot === 'timeline-late-canvas' && item.text === '1:00',
+    );
+    expect(visits15).toBeTruthy();
+    expect(screen0Label).toBeTruthy();
+    expect(late100).toBeTruthy();
+
+    // Slowest visit label stays strictly to the right of the y-axis label and inside canvas bounds.
+    expect(screen0Label!.left).toBeGreaterThan(visits15!.right + 4);
+    expect(screen0Label!.right).toBeLessThanOrEqual(screen0Label!.canvasWidth - 2);
+    // Late-frames trailing "1:00" x-axis tick is never clipped on the right canvas edge at 390 px.
+    expect(late100!.left).toBeGreaterThanOrEqual(0);
+    expect(late100!.right).toBeLessThanOrEqual(late100!.canvasWidth - 1);
+
+    // 320 px Compare table shows full Before, After, and Change columns without sliver or overflow.
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.goto(url(server, `menu=compare&before=${BEFORE_ID}&after=${AFTER_ID}`));
+    await page.evaluate(() => document.fonts.ready);
+    const region = page.getByRole('region', { name: 'Per-screen comparison' });
+    await expect(region).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    const tableAudit = await region.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const changeHead = Array.from(el.querySelectorAll('th')).find(
+        (cell) => cell.textContent?.trim() === 'Change',
+      );
+      const changeCell = Array.from(el.querySelectorAll('td')).find(
+        (cell) => cell.textContent?.trim() === '~+0.40 s',
+      );
+      const cellIssues = Array.from(el.querySelectorAll('th, td')).filter((cell) => {
+        const b = cell.getBoundingClientRect();
+        return (
+          b.width > 0 && b.height > 0 && (b.right > rect.right + 1 || cell.scrollWidth > cell.clientWidth + 1)
+        );
+      });
+      return {
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        hasChangeHead: Boolean(changeHead),
+        hasChangeCell: Boolean(changeCell),
+        changeCellRight: changeCell ? Math.round(changeCell.getBoundingClientRect().right) : -1,
+        regionRight: Math.round(rect.right),
+        cellIssueCount: cellIssues.length,
+      };
+    });
+    expect(tableAudit.scrollWidth).toBeLessThanOrEqual(tableAudit.clientWidth + 1);
+    expect(tableAudit.hasChangeHead).toBe(true);
+    expect(tableAudit.hasChangeCell).toBe(true);
+    expect(tableAudit.changeCellRight).toBeLessThanOrEqual(tableAudit.regionRight + 1);
+    expect(tableAudit.cellIssueCount).toBe(0);
+  } finally {
+    await server.close();
+  }
+});

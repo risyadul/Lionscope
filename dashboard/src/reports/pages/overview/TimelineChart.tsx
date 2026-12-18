@@ -35,9 +35,9 @@ import '../../components/overviewCharts.css';
 const VISITS_HEIGHT = 218;
 const VISITS_WITH_AXIS_HEIGHT = 242;
 const LATE_HEIGHT = 98;
-const Y_AXIS_SIZE = 48;
+const Y_AXIS_SIZE = 54;
 const RIGHT_MARGIN_WIDE = 88;
-const RIGHT_MARGIN_NARROW = 10;
+const RIGHT_MARGIN_NARROW = 24;
 const NARROW_WIDTH_PX = 560;
 const FALLBACK_WIDTH = 300;
 const HIT_RADIUS_PX = 18;
@@ -368,7 +368,7 @@ export function TimelineChart({
             stroke: tokens.inkMuted,
             font: uiFont,
             size: Y_AXIS_SIZE,
-            gap: 8,
+            gap: 16,
             space: 36,
             splits: () => ySplits,
             grid: {
@@ -488,7 +488,7 @@ export function TimelineChart({
 
               ctx.save();
               ctx.beginPath();
-              ctx.rect(bbox.left - 8 * px, bbox.top - 8 * px, bbox.width + 16 * px, bbox.height + 16 * px);
+              ctx.rect(bbox.left - 14 * px, bbox.top - 8 * px, bbox.width + 24 * px, bbox.height + 16 * px);
               ctx.clip();
 
               if (dimmed.length > 0) {
@@ -577,9 +577,13 @@ export function TimelineChart({
                   slowestMatch?.visit.visitId ?? null,
                   bbox.top / px,
                   (bbox.top + bbox.height) / px,
+                  (text, isSlowest) => {
+                    ctx.font = `${isSlowest ? 600 : 400} ${12 * px}px ${tokens.fontUi}`;
+                    return ctx.measureText(text).width / px;
+                  },
                 );
                 for (const label of labels) {
-                  const lx = label.x * px + (label.isSlowest ? (label.anchor === 'start' ? 4 : -4) * px : 0);
+                  const lx = label.x * px;
                   const ly = label.y * px;
                   ctx.font = `${label.isSlowest ? 600 : 400} ${12 * px}px ${tokens.fontUi}`;
                   ctx.textAlign = label.anchor === 'start' ? 'left' : 'right';
@@ -684,7 +688,7 @@ export function TimelineChart({
             stroke: tokens.inkMuted,
             font: uiFont,
             size: Y_AXIS_SIZE,
-            gap: 8,
+            gap: 16,
             space: 36,
             splits: () => [0, lateMax],
             grid: { stroke: tokens.grid, width: 1 },

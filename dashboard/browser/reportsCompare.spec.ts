@@ -188,15 +188,26 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
           const heroBox = await box(page.locator('.figure-hero'));
           expect(heroBox.y + heroBox.height).toBeLessThanOrEqual(844);
         }
-        const tableBox = await page.getByRole('region', { name: 'Per-screen comparison' }).evaluate((el) => ({
-          scrollWidth: el.scrollWidth,
-          clientWidth: el.clientWidth,
-        }));
-        if (width === 320) {
-          expect(tableBox.scrollWidth).toBeGreaterThan(tableBox.clientWidth);
-        } else {
-          expect(tableBox.scrollWidth).toBeLessThanOrEqual(tableBox.clientWidth + 1);
-        }
+        const tableMetrics = await page
+          .getByRole('region', { name: 'Per-screen comparison' })
+          .evaluate((el) => {
+            const rect = el.getBoundingClientRect();
+            const clippedCells = Array.from(el.querySelectorAll('th, td')).filter((cell) => {
+              const box = cell.getBoundingClientRect();
+              return (
+                box.width > 0 &&
+                box.height > 0 &&
+                (box.right > rect.right + 1 || cell.scrollWidth > cell.clientWidth + 1)
+              );
+            }).length;
+            return {
+              scrollWidth: el.scrollWidth,
+              clientWidth: el.clientWidth,
+              clippedCells,
+            };
+          });
+        expect(tableMetrics.scrollWidth).toBeLessThanOrEqual(tableMetrics.clientWidth + 1);
+        expect(tableMetrics.clippedCells).toBe(0);
         if (width <= 390) {
           expect(
             (await box(page.getByRole('combobox', { name: 'Before session' }))).height,

@@ -8,8 +8,8 @@ import { NoValue, VerdictLabel } from '../../console/index.ts';
 import type { ReportsSessionListItem } from '../../lib/api.ts';
 import { buildCompareRows, compareBarScaleMs, type CompareTableRow } from '../../lib/compareModel.ts';
 
-const CELL = 'border-t border-divider px-2 py-0';
-const HEAD = 'px-2 pb-1 font-normal';
+const CELL = 'border-t border-divider px-1 py-0 sm:px-2';
+const HEAD = 'px-1 pb-1 font-normal sm:px-2';
 const LIMITS = [TIME_TO_READY_OK_MAX_MS, TIME_TO_READY_SLOW_THRESHOLD_MS];
 const AXIS_STEP_MS = 500;
 
@@ -97,13 +97,13 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
         <p className="px-2 pt-3 pb-2 text-sm text-ink-muted">Neither session recorded a screen visit.</p>
       ) : (
         <div className="mt-2 overflow-x-auto" role="region" aria-label="Per-screen comparison" tabIndex={0}>
-          <table className="w-full min-w-[332px] table-fixed border-collapse text-sm sm:min-w-0">
+          <table className="w-full table-fixed border-collapse text-xs sm:text-sm">
             <colgroup>
-              <col className="w-[38%] sm:w-[128px]" />
+              <col className="w-[35%] sm:w-[128px]" />
               <col className="max-sm:hidden" />
               <col className="w-[20%] sm:w-[76px]" />
               <col className="w-[20%] sm:w-[76px]" />
-              <col className="w-[22%] sm:w-[84px]" />
+              <col className="w-[25%] sm:w-[84px]" />
               <col className="max-md:hidden md:w-[188px]" />
             </colgroup>
             <thead className="text-left text-xs text-ink-muted">
@@ -151,7 +151,7 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                       <button
                         type="button"
                         onClick={() => onOpenScreen(row.screenKey, targetSessionId)}
-                        className="touch-target text-left font-medium text-ink-strong hover:underline"
+                        className="touch-target text-left font-medium break-words text-ink-strong hover:underline"
                       >
                         {row.label}
                       </button>

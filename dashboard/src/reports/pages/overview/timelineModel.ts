@@ -15,7 +15,7 @@ const CLUSTER_GAP_MS = 2 * MINUTE_MS;
 const CLUSTER_SNAP_MS = 30_000;
 const CLUSTER_TRAILING_MS = 5_000;
 const AXIS_STEPS_SEC: readonly number[] = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1_200, 1_800, 3_600];
-const LABEL_CHAR_PX = 6.5;
+const LABEL_CHAR_PX = 7.2;
 const LABEL_GAP_PX = 14;
 const LABEL_HEIGHT_PX = 15;
 const MAX_WHOLE_LABELS = 6;
@@ -357,6 +357,7 @@ export function placeSlowVisitLabels(
   slowestVisitId: number | null,
   plotTop = 10,
   plotBottom = 212,
+  measureTextWidth?: (text: string, isSlowest: boolean) => number,
 ): TimelinePointLabel[] {
   const candidates: ProjectedVisit[] = [];
   for (const point of points) {
@@ -391,7 +392,10 @@ export function placeSlowVisitLabels(
   for (const { visit, x, y } of chosen) {
     const isSlowest = visit.visitId === slowestVisitId;
     const text = `${visit.label} ${formatReadyTimePlain(visit.timeToReadyMs, visit.evidence === 'SUSPECTED')}`;
-    const width = text.length * LABEL_CHAR_PX;
+    const width = Math.max(
+      text.length * 4,
+      measureTextWidth ? measureTextWidth(text, isSlowest) : text.length * LABEL_CHAR_PX,
+    );
     const gap = isSlowest ? LABEL_GAP_PX + 4 : LABEL_GAP_PX;
     const horizontalOptions = [
       { anchor: 'start' as const, left: x + gap, labelY: y },
@@ -405,7 +409,11 @@ export function placeSlowVisitLabels(
         top: labelY - LABEL_HEIGHT_PX / 2,
         bottom: labelY + LABEL_HEIGHT_PX / 2,
       };
-      if (box.left < plotLeft || box.right > plotRight || taken.some((other) => boxesOverlap(other, box))) {
+      if (
+        box.left < plotLeft + 2 ||
+        box.right > plotRight - 2 ||
+        taken.some((other) => boxesOverlap(other, box))
+      ) {
         continue;
       }
       labels.push({
@@ -422,8 +430,8 @@ export function placeSlowVisitLabels(
     }
 
     if (!placed && isSlowest) {
-      const verticalOffset = LABEL_HEIGHT_PX + 5;
-      const centeredLeft = Math.max(plotLeft + 2, Math.min(x - width / 2, plotRight - width - 6));
+      const verticalOffset = LABEL_HEIGHT_PX + 7;
+      const centeredLeft = Math.max(plotLeft + 4, Math.min(x - width / 2, plotRight - width - 4));
       for (const labelY of [y - verticalOffset, y + verticalOffset]) {
         const box: Box = {
           left: centeredLeft,
@@ -434,8 +442,8 @@ export function placeSlowVisitLabels(
         if (
           box.top < plotTop + 2 ||
           box.bottom > plotBottom - 2 ||
-          box.left < plotLeft ||
-          box.right > plotRight - 4 ||
+          box.left < plotLeft + 2 ||
+          box.right > plotRight - 2 ||
           taken.some((other) => boxesOverlap(other, box))
         ) {
           continue;
@@ -443,7 +451,7 @@ export function placeSlowVisitLabels(
         labels.push({
           visitId: visit.visitId,
           text,
-          x: centeredLeft - 4,
+          x: centeredLeft,
           y: labelY,
           anchor: 'start',
           isSlowest,
