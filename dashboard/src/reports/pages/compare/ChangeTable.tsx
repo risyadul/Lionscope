@@ -8,8 +8,8 @@ import { NoValue, VerdictLabel } from '../../console/index.ts';
 import type { ReportsSessionListItem } from '../../lib/api.ts';
 import { buildCompareRows, compareBarScaleMs, type CompareTableRow } from '../../lib/compareModel.ts';
 
-const CELL = 'border-t border-divider px-1 py-0 sm:px-2';
-const HEAD = 'px-1 pb-1 font-normal sm:px-2';
+const CELL = 'border-t border-divider px-2 py-0 max-[359px]:px-1';
+const HEAD = 'px-2 pb-1 font-normal max-[359px]:px-1';
 const LIMITS = [TIME_TO_READY_OK_MAX_MS, TIME_TO_READY_SLOW_THRESHOLD_MS];
 const AXIS_STEP_MS = 500;
 
@@ -97,7 +97,7 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
         <p className="px-2 pt-3 pb-2 text-sm text-ink-muted">Neither session recorded a screen visit.</p>
       ) : (
         <div className="mt-2 overflow-x-auto" role="region" aria-label="Per-screen comparison" tabIndex={0}>
-          <table className="w-full table-fixed border-collapse text-xs sm:text-sm">
+          <table className="w-full table-fixed border-collapse text-sm max-[359px]:text-xs">
             <colgroup>
               <col className="w-[35%] sm:w-[128px]" />
               <col className="max-sm:hidden" />
