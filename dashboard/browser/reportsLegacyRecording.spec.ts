@@ -750,7 +750,10 @@ test('390 px Overview chart clears y-axis and late-frames edge, and 320 px Compa
             canvasWidth: this.canvas?.width ?? 0,
           });
         }
-        return path ? origStroke.call(this, path) : origStroke.call(this);
+        if (path) {
+          return (origStroke as (this: CanvasRenderingContext2D, p: Path2D) => void).call(this, path);
+        }
+        return (origStroke as (this: CanvasRenderingContext2D) => void).call(this);
       };
 
       const origFillText = CanvasRenderingContext2D.prototype.fillText;
