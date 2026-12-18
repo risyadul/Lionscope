@@ -1998,4 +1998,117 @@ describe('SessionRecorder', () => {
     });
     await recorder.close();
   });
+
+  it('preserves delayed visit samples when subsequent visits open and close within the grace window', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_795_000_000;
+    const t0 = clock;
+    const { store, source, anchorAt } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      lateSpanGraceMs: 120,
+    });
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    // Visit 1 (Cart): short 650 ms visit closes before its frame/breakdown samples arrive.
+    store.appendScreen(t0, SCREEN_CART, {
+      visit: 1,
+      linkId: 1,
+      monoNs: anchorAt(t0).monoNs,
+      approximate: false,
+    });
+    clock = t0 + 650;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+
+    // Visit 2 (Home) opens immediately, while Visit 1's samples arrive late within grace.
+    clock = t0 + 660;
+    store.appendScreen(clock, SCREEN_HOME, {
+      visit: 2,
+      linkId: 1,
+      monoNs: anchorAt(clock).monoNs,
+      approximate: false,
+    });
+    clock = t0 + 690;
+    store.append('frames', {
+      ts: t0 + 500,
+      frameCount: 12,
+      jankCount: 1,
+      slowCount: 2,
+      fps: 60,
+      p50Ms: 8,
+      p90Ms: 22,
+      p99Ms: 30,
+      maxMs: 32,
+      frameIntervalMs: 16.67,
+      frameIntervalSource: 'reported',
+      durationsMs: [8, 22, 32],
+      source: 'sdk',
+    });
+    store.append('breakdown', {
+      ts: t0 + 480,
+      screen: 'Cart',
+      frameCount: 12,
+      jankCount: 1,
+      slowCount: 2,
+      meanStageMs: {
+        input: 1,
+        animation: 2,
+        layout: 4,
+        draw: 5,
+        sync: 1,
+        command: 1,
+        swap: 1,
+        delay: 0,
+        gpu: 1,
+      },
+      p90TotalMs: 22,
+      maxTotalMs: 32,
+      frameIntervalMs: 16.67,
+    });
+    clock = t0 + 700;
+    store.append('frames', {
+      ts: t0 + 700,
+      frameCount: 8,
+      jankCount: 0,
+      slowCount: 0,
+      fps: 60,
+      p50Ms: 7,
+      p90Ms: 12,
+      p99Ms: 14,
+      maxMs: 14,
+      frameIntervalMs: 16.67,
+      frameIntervalSource: 'reported',
+      durationsMs: [7, 12],
+      source: 'sdk',
+    });
+
+    // Visit 3 (Catalog) opens and closes inside Visit 1's grace window, triggering pruneSampleWindows twice
+    // (once with currentOpen = Visit 3 starting at t0 + 710, then with currentOpen = undefined).
+    clock = t0 + 710;
+    store.appendScreen(clock, SCREEN_CATALOG, {
+      visit: 3,
+      linkId: 1,
+      monoNs: anchorAt(clock).monoNs,
+      approximate: false,
+    });
+    clock = t0 + 730;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+
+    // Advance past grace and let delayed-visit timers settle before stopping.
+    clock = t0 + 950;
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    await recorder.stopRecording();
+
+    const { combined } = await readAndValidateSession(dir, id!);
+    expect(combined.visits.map((v) => v.visitId)).toEqual([1, 2, 3]);
+    expect(combined.visits[0]?.frames).toEqual({ total: 12, late: 1, frozen: 0 });
+    expect(combined.visits[0]?.timeToReadyMs).toBe(480);
+    expect(combined.visits[1]?.frames).toEqual({ total: 8, late: 0, frozen: 0 });
+    expect(combined.visits[2]?.frames).toEqual({ total: 0, late: 0, frozen: 0 });
+    await recorder.close();
+  });
 });

@@ -692,6 +692,51 @@ describe('Reports R2 MEASURED vs SUSPECTED labelling and late-frame clustering',
       ).toBe(true);
     }
   });
+
+  it('requires at least 60 s of covered baseline before flagging late-frame clusters', () => {
+    const homeKey = 'activity:com.example.shop.Home:Home';
+    const startedAt = 1_765_620_000_000;
+    const baseVisits = [makeVisit(1, homeKey, { enterMs: 4_000, exitMs: 8_000, timeToReadyMs: 420 })];
+    const baseBuckets = [
+      makeBucket(0, { frames: { total: 600, late: 29, frozen: 0 }, screen: homeKey }),
+      makeBucket(60_000, { frames: { total: 590, late: 1, frozen: 0 }, screen: 'activity:Other:Other' }),
+    ];
+
+    // 70 s session -> 10 s baseline (1 late => 6.0/min vs 29.0/min open, ratio 4.83x >= 2):
+    // rate ratio alone would fire, so only the >= 60 s baseline gate suppresses the cluster.
+    const tenSecBaseline = analyzeRecordedSession(
+      makeSession({
+        header: makeHeader({ startedAt, endedAt: startedAt + 70_000 }),
+        visits: baseVisits,
+        buckets: baseBuckets,
+      }),
+    );
+    expect(tenSecBaseline.lateFrameClusters).toEqual([]);
+    expect(tenSecBaseline.findings.some((f) => f.kind === 'late_frame_cluster')).toBe(false);
+
+    // 119 s session -> 59 s baseline (still 1 s short of 60 s -> 1.02/min): still suppressed.
+    const fiftyNineSecBaseline = analyzeRecordedSession(
+      makeSession({
+        header: makeHeader({ startedAt, endedAt: startedAt + 119_000 }),
+        visits: baseVisits,
+        buckets: baseBuckets,
+      }),
+    );
+    expect(fiftyNineSecBaseline.lateFrameClusters).toEqual([]);
+    expect(fiftyNineSecBaseline.findings.some((f) => f.kind === 'late_frame_cluster')).toBe(false);
+
+    // 120 s session with the exact same buckets -> 60 s baseline (1.0/min): flags 1 cluster.
+    const fullMinuteBaseline = analyzeRecordedSession(
+      makeSession({
+        header: makeHeader({ startedAt, endedAt: startedAt + 120_000 }),
+        visits: baseVisits,
+        buckets: baseBuckets,
+      }),
+    );
+    expect(fullMinuteBaseline.lateFrameClusters).toHaveLength(1);
+    expect(fullMinuteBaseline.lateFrameClusters[0]?.openLateFrames).toBe(29);
+    expect(fullMinuteBaseline.lateFrameClusters[0]?.baselineRatePerMin).toBe(1);
+  });
 });
 
 describe('Reports R2 findings ranking and 3-finding cap', () => {
