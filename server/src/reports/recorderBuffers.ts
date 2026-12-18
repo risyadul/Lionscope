@@ -1,6 +1,7 @@
 import type {
   AppStartupRun,
   CpuSample,
+  FrameBreakdownSample,
   FrameSample,
   InflateSample,
   MemorySample,
@@ -65,6 +66,7 @@ export interface SampleRing<T> {
 
 export interface SampleWindows {
   frames: SampleRing<FrameSample>;
+  breakdowns: SampleRing<FrameBreakdownSample>;
   stalls: SampleRing<StallSample>;
   inflates: SampleRing<InflateSample>;
 }
@@ -82,6 +84,7 @@ export type PendingVisitWorkItem = {
   visit: ScreenVisitRecord;
   spans: StoredSpan[];
   frames: FrameSample[];
+  breakdowns: FrameBreakdownSample[];
   stalls: StallSample[];
   inflates: InflateSample[];
   startups: readonly AppStartupRun[];
@@ -116,6 +119,7 @@ export interface StartupWorkItem {
 export function createSampleWindows(): SampleWindows {
   return {
     frames: { items: [], head: 0 },
+    breakdowns: { items: [], head: 0 },
     stalls: { items: [], head: 0 },
     inflates: { items: [], head: 0 },
   };
@@ -245,14 +249,23 @@ export function applyStallSample(
   pushRing(windows.stalls, sample, MAX_RECENT_SAMPLES);
 }
 
+export function applyBreakdownSample(windows: SampleWindows, sample: FrameBreakdownSample): void {
+  pushRing(windows.breakdowns, sample, MAX_RECENT_SAMPLES);
+}
+
 export function applyInflateSample(windows: SampleWindows, sample: InflateSample): void {
   pushRing(windows.inflates, sample, MAX_RECENT_SAMPLES);
 }
 
 export function pruneSampleWindows(windows: SampleWindows, openStart: number | undefined): void {
   pruneRing(windows.frames, openStart);
+  pruneRing(windows.breakdowns, openStart);
   pruneRing(windows.stalls, openStart);
   pruneRing(windows.inflates, openStart);
+}
+
+export function clearSampleWindows(windows: SampleWindows): void {
+  pruneSampleWindows(windows, undefined);
 }
 
 function expireVisitGraceEntry(state: VisitSpanState, visitId: number, drops: LateSpanDropStats): void {

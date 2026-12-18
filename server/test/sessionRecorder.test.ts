@@ -34,6 +34,13 @@ import {
   type RecorderSessionSource,
 } from '../src/reports/sessionRecorder.ts';
 import { selectDetailSlotsForVisit } from '../src/reports/detailBuilder.ts';
+import { computeVisitTimeToReady } from '../src/reports/recordBuilders.ts';
+import {
+  MAX_RECENT_SAMPLES,
+  applyFrameSample,
+  createSampleWindows,
+  pruneSampleWindows,
+} from '../src/reports/recorderBuffers.ts';
 import { SessionWriter } from '../src/reports/sessionWriter.ts';
 import { ClockAnchorMapper } from '../src/store/clockAnchor.ts';
 import { SessionStore } from '../src/store/sessionStore.ts';
@@ -1611,6 +1618,165 @@ describe('SessionRecorder', () => {
     const { combined } = await readAndValidateSession(dir, id!);
     expect(combined.details.find((d) => d.slot === 'slowest')?.visitId).toBe(4);
     expect(combined.details.find((d) => d.slot === 'median')?.visitId).toBe(1);
+    await recorder.close();
+  });
+
+  it('collects delayed frames and sdk_breakdown samples on grace release for short visits while bounding sample memory', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_780_000_000;
+    const { store, source, anchorAt } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      lateSpanGraceMs: 80,
+    });
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    // Short 650 ms visit closes before SDK frames/breakdown buckets finish flushing.
+    const t0 = clock;
+    store.appendScreen(t0, SCREEN_CART, {
+      visit: 1,
+      linkId: 1,
+      monoNs: anchorAt(t0).monoNs,
+      approximate: false,
+    });
+    clock = t0 + 650;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+
+    // Samples stamped inside [t0, t0 + 650] arrive AFTER closeScreen, within grace.
+    clock = t0 + 700;
+    store.append('frames', {
+      ts: t0 + 500,
+      frameCount: 12,
+      jankCount: 1,
+      slowCount: 2,
+      fps: 60,
+      p50Ms: 8,
+      p90Ms: 22,
+      p99Ms: 30,
+      maxMs: 32,
+      frameIntervalMs: 16.67,
+      frameIntervalSource: 'reported',
+      durationsMs: [8, 22, 32],
+      source: 'sdk',
+    });
+    store.append('breakdown', {
+      ts: t0 + 480,
+      screen: 'Cart',
+      frameCount: 12,
+      jankCount: 1,
+      slowCount: 2,
+      meanStageMs: {
+        input: 1,
+        animation: 2,
+        measureLayout: 4,
+        draw: 5,
+        sync: 1,
+        command: 1,
+        swap: 1,
+        gpu: 1,
+        misc: 0,
+      },
+      p90TotalMs: 22,
+      maxTotalMs: 32,
+      frameIntervalMs: 16.67,
+    });
+    clock = t0 + 800;
+
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await recorder.stopRecording();
+
+    const { combined } = await readAndValidateSession(dir, id!);
+    expect(combined.visits).toHaveLength(1);
+    const v = combined.visits[0]!;
+    expect(v.frames).toEqual({ total: 12, late: 1, frozen: 0 });
+    expect(v.timeToReadyMs).toBe(480);
+    expect(v.timeToReadyConfidence).toBe('approximate');
+
+    // Screen matching in sdk_breakdown fallback ignores another screen's breakdown sample.
+    const cartVisit = store.visits.list()[0]!;
+    const matchingBreakdownReady = computeVisitTimeToReady(cartVisit, [], [], [], [], [], [
+      {
+        ts: t0 + 300,
+        screen: 'Home',
+        frameCount: 5,
+        jankCount: 0,
+        slowCount: 0,
+        meanStageMs: {
+          input: 0,
+          animation: 0,
+          measureLayout: 0,
+          draw: 0,
+          sync: 0,
+          command: 0,
+          swap: 0,
+          gpu: 0,
+          misc: 0,
+        },
+        p90TotalMs: 18,
+        maxTotalMs: 18,
+        frameIntervalMs: 16.67,
+      },
+      {
+        ts: t0 + 450,
+        screen: 'Cart',
+        frameCount: 5,
+        jankCount: 0,
+        slowCount: 0,
+        meanStageMs: {
+          input: 0,
+          animation: 0,
+          measureLayout: 0,
+          draw: 0,
+          sync: 0,
+          command: 0,
+          swap: 0,
+          gpu: 0,
+          misc: 0,
+        },
+        p90TotalMs: 18,
+        maxTotalMs: 18,
+        frameIntervalMs: 16.67,
+      },
+    ] as never);
+    expect(matchingBreakdownReady).toEqual({ ms: 450, confidence: 'approximate' });
+
+    // Bounded sample window check: rings never retain > MAX_RECENT_SAMPLES entries and empty when settled.
+    const windows = createSampleWindows();
+    const dummyBucket = {
+      startedAt: t0,
+      endedAt: t0 + 10_000,
+      frames: { total: 0, late: 0, frozen: 0 },
+      cpuSum: 0,
+      cpuCount: 0,
+      cpuMax: null,
+      memoryPssKbMax: null,
+      stallCount: 0,
+      hasData: false,
+    };
+    for (let i = 0; i < MAX_RECENT_SAMPLES + 50; i += 1) {
+      applyFrameSample(dummyBucket, windows, {
+        ts: t0 + i,
+        frameCount: 1,
+        jankCount: 0,
+        slowCount: 0,
+        fps: 60,
+        p50Ms: 5,
+        p90Ms: 5,
+        p99Ms: 5,
+        maxMs: 5,
+        frameIntervalMs: 16.67,
+        frameIntervalSource: 'reported',
+        durationsMs: [5],
+        source: 'sdk',
+      });
+    }
+    expect(windows.frames.items.length - windows.frames.head).toBeLessThanOrEqual(MAX_RECENT_SAMPLES);
+    pruneSampleWindows(windows, undefined);
+    expect(windows.frames.items).toHaveLength(0);
     await recorder.close();
   });
 });

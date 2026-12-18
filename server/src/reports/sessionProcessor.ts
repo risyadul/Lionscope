@@ -31,6 +31,7 @@ import {
 } from './recordBuilders.ts';
 import {
   MAX_PENDING_WORK_SPANS,
+  clearSampleWindows,
   cloneBucketAccumulator,
   flushBucketToRecords,
   mergeSpansBySeqId,
@@ -166,6 +167,7 @@ export class SessionProcessor {
     recording.pendingWorkHead = 0;
     recording.pendingVisitById.clear();
     recording.pendingWorkSpans = 0;
+    clearSampleWindows(recording.samples);
     this.resolveWaiters(recording);
   }
 
@@ -323,6 +325,7 @@ export class SessionProcessor {
       packageName: recording.header.app.packageName,
       visitSpans,
       frames: item.frames,
+      breakdowns: item.breakdowns,
       stalls: item.stalls,
       inflates: item.inflates,
       startups: item.startups,
