@@ -9,6 +9,7 @@ import {
   detailRecordFitsBudget,
   redactSpanName,
   sanitizeSingleLine,
+  type DetailNoStepsReason,
   type DetailVisitSlot,
   type RecordedCompactSpan,
   type RecordedDetailRecord,
@@ -340,6 +341,9 @@ export function buildDetailRecord(
     internLibrary,
   );
 
+  const noStepsReason: DetailNoStepsReason | undefined =
+    compactSpans.length === 0 ? (visit.closeReason ?? 'no_steps_recorded') : undefined;
+
   const detail: RecordedDetailRecord = {
     type: 'detail',
     visitId: visit.id,
@@ -350,6 +354,7 @@ export function buildDetailRecord(
     spans: compactSpans,
     spansTruncated,
     methodStats: statsResult.methodStats,
+    ...(noStepsReason !== undefined ? { noStepsReason } : {}),
   };
 
   return fitDetailToBudget(detail, spansDropped, statsResult.methodStatsDropped);

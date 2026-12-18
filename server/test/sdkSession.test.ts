@@ -507,4 +507,30 @@ describe('ProfilingSession SDK link', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(messages).toHaveLength(count);
   });
+
+  it('records closeReason on open visits for app_stopped vs session_stopped vs normal transitions', async () => {
+    const { session: sessionA, connect: connectA } = await setup();
+    const { handler: handlerA } = await connectA();
+    handlerA.onMessage({ type: 'screen', ts: deviceNow(), screen: HOME });
+    await vi.advanceTimersByTimeAsync(300);
+    handlerA.onMessage({ type: 'screen', ts: deviceNow(), screen: PROMO });
+    await vi.advanceTimersByTimeAsync(500);
+    handlerA.onClose();
+
+    const visitsA = sessionA.recorderSource().visits.list();
+    expect(visitsA).toHaveLength(2);
+    expect(Object.hasOwn(visitsA[0]!, 'closeReason')).toBe(false);
+    expect((visitsA[1]! as { closeReason?: string }).closeReason).toBe('app_stopped');
+    sessionA.stop();
+
+    const { session: sessionB, connect: connectB } = await setup();
+    const { handler: handlerB } = await connectB();
+    handlerB.onMessage({ type: 'screen', ts: deviceNow(), screen: HOME });
+    await vi.advanceTimersByTimeAsync(400);
+    sessionB.stop();
+
+    const visitsB = sessionB.recorderSource().visits.list();
+    expect(visitsB).toHaveLength(1);
+    expect((visitsB[0]! as { closeReason?: string }).closeReason).toBe('session_stopped');
+  });
 });

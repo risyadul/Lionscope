@@ -194,6 +194,7 @@ function redactDetailForImport(
     spans,
     spansTruncated: detail.spansTruncated,
     methodStats,
+    ...(detail.noStepsReason !== undefined ? { noStepsReason: detail.noStepsReason } : {}),
   };
   return fitDetailToBudget(rebuilt, 0, 0).detail;
 }

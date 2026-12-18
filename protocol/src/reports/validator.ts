@@ -49,6 +49,7 @@ import { DB_LABEL_HIDDEN, looksLikeRawSql } from './redaction.ts';
 import {
   BREAKDOWN_CATEGORIES,
   BREAKDOWN_CONFIDENCES,
+  DETAIL_NO_STEPS_REASONS,
   DETAIL_VISIT_SLOTS,
   RECORDED_NETWORK_TYPES,
   RECORDED_SESSION_STATUSES,
@@ -59,6 +60,7 @@ import {
   VISIT_ATTRIBUTIONS,
   type BreakdownCategory,
   type BreakdownConfidence,
+  type DetailNoStepsReason,
   type DetailVisitSlot,
   type RecordedAnrRecord,
   type RecordedAppInfo,
@@ -133,6 +135,7 @@ const STARTUP_TYPE_SET: ReadonlySet<string> = new Set(RECORDED_STARTUP_TYPES);
 const STARTUP_SOURCE_SET: ReadonlySet<string> = new Set(RECORDED_STARTUP_SOURCES);
 const STARTUP_PHASE_KIND_SET: ReadonlySet<string> = new Set(APP_STARTUP_PHASE_KINDS);
 const DETAIL_SLOT_SET: ReadonlySet<string> = new Set(DETAIL_VISIT_SLOTS);
+const DETAIL_NO_STEPS_REASON_SET: ReadonlySet<string> = new Set(DETAIL_NO_STEPS_REASONS);
 const SPAN_KIND_SET: ReadonlySet<string> = new Set(SPAN_KINDS);
 const TRUNCATION_REASON_SET: ReadonlySet<string> = new Set(TRUNCATION_REASONS);
 const TRUNCATION_LIMIT_KIND_SET: ReadonlySet<string> = new Set(TRUNCATION_LIMIT_KINDS);
@@ -212,6 +215,7 @@ const DETAIL_KEYS = new Set([
   'spans',
   'spansTruncated',
   'methodStats',
+  'noStepsReason',
 ]);
 const COMPACT_SPAN_KEYS = new Set([
   'id',
@@ -1232,6 +1236,17 @@ function parseDetailRecord(
   );
   if (!methodStats.ok) return methodStats;
 
+  let noStepsReason: DetailNoStepsReason | undefined;
+  if (value.noStepsReason !== undefined) {
+    const parsedReason = parseEnum<DetailNoStepsReason>(
+      value.noStepsReason,
+      DETAIL_NO_STEPS_REASON_SET,
+      `${path}.noStepsReason`,
+    );
+    if (!parsedReason.ok) return parsedReason;
+    noStepsReason = parsedReason.value;
+  }
+
   const detail: RecordedDetailRecord = {
     type: 'detail',
     visitId: visitId.value,
@@ -1242,6 +1257,7 @@ function parseDetailRecord(
     spans,
     spansTruncated: spansTruncated.value,
     methodStats: methodStats.value,
+    ...(noStepsReason !== undefined ? { noStepsReason } : {}),
   };
 
   // Derived per-field caps (1,500 spans, 512 x 256-char labels, 128 x 256-char libraries, 200

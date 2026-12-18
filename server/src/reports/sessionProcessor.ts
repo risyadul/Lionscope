@@ -360,8 +360,6 @@ export class SessionProcessor {
     methodStats: StoredMethodStats | null,
     storageReadAllowed: boolean,
   ): void {
-    if (visitSpans.length === 0 && methodStats === null) return;
-
     const scoreMs = readyMs ?? Math.max(0, (visit.end ?? visit.start) - visit.start);
     let tracker = recording.detailTrackers.get(screenKey);
     if (!tracker) {

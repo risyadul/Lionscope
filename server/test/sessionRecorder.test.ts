@@ -1074,7 +1074,7 @@ describe('SessionRecorder', () => {
       now,
       useBucketTimer: false,
       startupSettleMs: 0,
-      maxQueueEntries: 2,
+      maxQueueEntries: 4,
       onNotice: (n) => notices.push(n),
     });
     const qId = smallQueueRecorder.startRecording(qSrc.source, makeBaseMeta());
@@ -1091,11 +1091,12 @@ describe('SessionRecorder', () => {
     const qValidated = await readAndValidateSession(qDir, qId!);
     const overflowMarker = qValidated.combined.truncations.find((t) => t.reason === 'write_queue_overflow');
     expect(overflowMarker).toBeDefined();
-    expect(overflowMarker?.limit).toBe(2);
+    expect(overflowMarker?.limit).toBe(4);
     expect(overflowMarker?.limitKind).toBe('count');
     expect(overflowMarker?.dropped).toBeGreaterThanOrEqual(1);
 
-    // Starting a new healthy session clears the prior sticky overflow notice.
+    // Starting a new healthy session clears the prior sticky overflow notice (one closed visit emits
+    // up to 3 synchronous records: visit + slowest detail + median alias, fitting below limit 4).
     const nextSrc = createFakeSource(clock + 20_000, now);
     const nextId = smallQueueRecorder.startRecording(nextSrc.source, makeBaseMeta());
     nextSrc.store.appendScreen(clock + 20_010, SCREEN_HOME, { visit: 1 });
@@ -1451,5 +1452,97 @@ describe('SessionRecorder', () => {
       notice: { code: 'reports_write_error' },
     });
     await recorderC.close();
+  });
+
+  it('tracks step-less and force-stopped visits in detail slots with plain noStepsReason', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_760_000_000;
+    const { store, source, mapper, anchorAt } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 5_000,
+    });
+
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    // Visit 1: 2 s with a recorded span (becomes median).
+    const a1 = anchorAt(clock);
+    store.appendScreen(clock, SCREEN_HOME, { visit: 1, linkId: 1, monoNs: a1.monoNs, approximate: false });
+    store.spans.addBatch(
+      1,
+      {
+        type: 'spans',
+        seq: 1,
+        anchor: a1,
+        dropped: 0,
+        spans: [
+          {
+            id: 1,
+            visit: 1,
+            kind: 'lifecycle',
+            name: 'HomeActivity.onCreate',
+            lib: 'app',
+            thread: 'main',
+            startNs: a1.monoNs,
+            durNs: '2000000000',
+          },
+        ],
+      },
+      mapper,
+    );
+    clock += 2_000;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+
+    // Visit 2: 30 s ended by app stop with zero spans and null methodStats (must become slowest).
+    clock += 500;
+    const a2 = anchorAt(clock);
+    store.appendScreen(clock, SCREEN_HOME, { visit: 2, linkId: 1, monoNs: a2.monoNs, approximate: false });
+    clock += 30_000;
+    (store.closeScreen as (end: number, endMonoNs?: string | null, reason?: string) => void)(
+      clock,
+      anchorAt(clock).monoNs,
+      'app_stopped',
+    );
+
+    // Separate screen: visit closed normally without spans, then another ended by session_stopped.
+    clock += 500;
+    const a3 = anchorAt(clock);
+    store.appendScreen(clock, SCREEN_CART, { visit: 3, linkId: 1, monoNs: a3.monoNs, approximate: false });
+    clock += 200;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+    clock += 500;
+    const a4 = anchorAt(clock);
+    store.appendScreen(clock, SCREEN_CART, { visit: 4, linkId: 1, monoNs: a4.monoNs, approximate: false });
+    clock += 4_000;
+    (store.closeScreen as (end: number, endMonoNs?: string | null, reason?: string) => void)(
+      clock,
+      anchorAt(clock).monoNs,
+      'session_stopped',
+    );
+
+    await recorder.stopRecording();
+    const { combined } = await readAndValidateSession(dir, id!);
+    const homeDetails = combined.details.filter((d) => d.screenKey.endsWith('.HomeActivity:Home'));
+    const homeSlowest = homeDetails.find((d) => d.slot === 'slowest') as
+      (RecordedSessionV1['details'][number] & { noStepsReason?: string }) | undefined;
+    const homeMedian = homeDetails.find((d) => d.slot === 'median');
+    expect(homeSlowest?.visitId).toBe(2);
+    expect(homeSlowest?.spans).toEqual([]);
+    expect(homeSlowest?.noStepsReason).toBe('app_stopped');
+    expect(homeMedian?.visitId).toBe(1);
+
+    const cartDetails = combined.details.filter((d) => d.screenKey.endsWith('.CartFragment:Cart'));
+    const cartMedian = cartDetails.find((d) => d.slot === 'median') as
+      (RecordedSessionV1['details'][number] & { noStepsReason?: string }) | undefined;
+    const cartSlowest = cartDetails.find((d) => d.slot === 'slowest') as
+      (RecordedSessionV1['details'][number] & { noStepsReason?: string }) | undefined;
+    expect(cartMedian?.visitId).toBe(3);
+    expect(cartMedian?.noStepsReason).toBe('no_steps_recorded');
+    expect(cartSlowest?.visitId).toBe(4);
+    expect(cartSlowest?.noStepsReason).toBe('session_stopped');
+    await recorder.close();
   });
 });

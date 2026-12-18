@@ -219,6 +219,9 @@ export interface RecordedBucketRecord {
 export const DETAIL_VISIT_SLOTS = ['slowest', 'median'] as const;
 export type DetailVisitSlot = (typeof DETAIL_VISIT_SLOTS)[number];
 
+export const DETAIL_NO_STEPS_REASONS = ['app_stopped', 'session_stopped', 'no_steps_recorded'] as const;
+export type DetailNoStepsReason = (typeof DETAIL_NO_STEPS_REASONS)[number];
+
 /** Compact, privacy-redacted span inside a `RecordedDetailRecord`. */
 export interface RecordedCompactSpan {
   id: number;
@@ -273,6 +276,7 @@ export interface RecordedDetailRecord {
   spans: RecordedCompactSpan[];
   spansTruncated: boolean;
   methodStats: RecordedMethodStats | null;
+  noStepsReason?: DetailNoStepsReason;
 }
 
 /** Privacy-safe crash marker: time and screen only, never stack text or log lines. */
@@ -359,7 +363,8 @@ export function isDetailSlotAlias(detail: RecordedDetailRecord): boolean {
     detail.labels.length === 0 &&
     detail.libraries.length === 0 &&
     detail.methodStats === null &&
-    !detail.spansTruncated
+    !detail.spansTruncated &&
+    detail.noStepsReason === undefined
   );
 }
 

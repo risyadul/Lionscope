@@ -21,7 +21,7 @@ import { LibraryTable } from './labelTable.ts';
 import { MethodStatsStore } from './methodStatsStore.ts';
 import { NetworkStore } from './networkStore.ts';
 import { SavedStateInstances } from './savedStateInstances.ts';
-import { ScreenVisitStore } from './screenVisits.ts';
+import { ScreenVisitStore, type ScreenVisitCloseReason } from './screenVisits.ts';
 import { SpanStore } from './spanStore.ts';
 import { TransactionFailures } from './transactionFailures.ts';
 import { TimeWindowBuffer } from './timeWindowBuffer.ts';
@@ -416,8 +416,8 @@ export class SessionStore {
    * End the open span at `end` (SDK link closed, session stopped). Announced as a `screen` message carrying
    * the closed span: it has the same `start` as the open one, which it replaces.
    */
-  closeScreen(end: number, endMonoNs: string | null = null): void {
-    this.visits.close(end, endMonoNs);
+  closeScreen(end: number, endMonoNs: string | null = null, closeReason?: ScreenVisitCloseReason): void {
+    this.visits.close(end, endMonoNs, closeReason);
     const closed = this.closeOpenSpan(end);
     if (closed) this.options.emit({ type: 'screen', span: closed });
   }

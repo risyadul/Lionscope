@@ -8,9 +8,11 @@ import {
   MAX_SPANS_SCREEN_KEY,
   MAX_SPANS_SESSION_ID,
   ORDERS_KEY,
+  STOPPED_VISIT_SESSION_ID,
   buildDeepNestingDetailsSession,
   buildDetailsSession,
   buildMaxSpansDetailsSession,
+  buildStoppedVisitDetailsSession,
 } from '../test/reportsDetailsFixtures.ts';
 import {
   CONTENT_SECURITY_POLICY,
@@ -36,6 +38,7 @@ test.beforeAll(async () => {
     buildDetailsSession(),
     buildMaxSpansDetailsSession(),
     buildDeepNestingDetailsSession(40),
+    buildStoppedVisitDetailsSession(),
   ]);
 });
 
@@ -569,4 +572,39 @@ test('Show details keeps the focused tree row clear of the sticky axis on Tab-in
     const scrollAfterClick = await scroller.evaluate((el) => el.scrollTop);
     expect(scrollAfterClick).toBeGreaterThan(200);
   }
+});
+
+test('Show details explains a force-stopped slowest visit without steps in light and dark', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'mouse-light' && info.project.name !== 'mouse-dark',
+    'Covers mouse light and dark contrast for stopped visit empty state',
+  );
+  const cspViolations = attachCspViolationTracker(page);
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto(detailsUrl(STOPPED_VISIT_SESSION_ID, ORDERS_KEY));
+  await page.evaluate(() => document.fonts.ready);
+
+  await page.getByRole('button', { name: /Show details/ }).click();
+  await expect(page.getByRole('tree')).toBeVisible();
+
+  await page.getByRole('combobox', { name: 'Visit shown in details' }).click();
+  await page.getByRole('option', { name: /^Slowest visit/ }).click();
+
+  await expect(page.getByText(/The app stopped before detailed step timings were sent/)).toBeVisible();
+  await expect(page.getByRole('tree')).toBeHidden();
+
+  await assertDetailsContrast(page, `${info.project.name} stopped slowest visit`);
+  await assertNoHorizontalOverflow(page);
+  await assertCleanCspState(page, cspViolations, 'stopped slowest visit');
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
 });

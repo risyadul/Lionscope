@@ -17,6 +17,7 @@ import {
   buildDetailNotes,
   buildDetailTechTiles,
   buildDetailVisitOptions,
+  describeNoStepsReason,
   prepareDetailSpans,
 } from '../lib/visitDetailModel.ts';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../primitives/index.ts';
@@ -119,7 +120,12 @@ export function ScreenDetails({
           </div>
         ) : (
           <p className="text-xs text-ink-muted">
-            {selectedOption.label}. Only this visit has step-by-step timings.
+            {selectedOption.label}.{' '}
+            {load.status === 'ready' &&
+            load.data.detail.spans.length === 0 &&
+            (load.data.detail.methodStats === null || load.data.detail.methodStats.rows.length === 0)
+              ? 'Only this visit was kept for this screen.'
+              : 'Only this visit has step-by-step timings.'}
           </p>
         )}
       </div>
@@ -148,6 +154,10 @@ function VisitDetailBody({ data }: { data: ReportsVisitDetailResponse }) {
   const tiles = useMemo(() => buildDetailTechTiles(data.visit), [data.visit]);
   const spans = useMemo(() => prepareDetailSpans(data.visit, data.detail), [data.visit, data.detail]);
   const notes = useMemo(() => buildDetailNotes(data.detail), [data.detail]);
+  const emptyState = useMemo(
+    () => describeNoStepsReason(data.detail.noStepsReason),
+    [data.detail.noStepsReason],
+  );
 
   return (
     <div className="space-y-5">
@@ -175,9 +185,10 @@ function VisitDetailBody({ data }: { data: ReportsVisitDetailResponse }) {
         <VisitWaterfall visit={data.visit} detail={data.detail} spans={spans} />
       ) : (
         <div className="space-y-3">
-          <p className="text-xs text-ink-muted" role="status">
-            {NOT_AVAILABLE_YET}. No steps were recorded for this visit.
-          </p>
+          <div className="rounded-[8px] bg-panel px-3 py-2.5 text-xs ring-1 ring-divider" role="status">
+            <p className="font-medium text-ink-strong">{emptyState.title}</p>
+            {emptyState.description && <p className="mt-1 text-ink-muted">{emptyState.description}</p>}
+          </div>
           {data.detail.methodStats !== null && data.detail.methodStats.rows.length > 0 && (
             <ZeroSpansFunctionTimes detail={data.detail} />
           )}

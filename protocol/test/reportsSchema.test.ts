@@ -1866,4 +1866,65 @@ describe('validator rejection of malformed lines and privacy violations', () => 
     expect(patchRes.ok).toBe(false);
     if (!patchRes.ok) expect(patchRes.error).toContain('importedAt');
   });
+
+  it('validates noStepsReason on detail records and preserves it across slot alias compaction', () => {
+    for (const reason of ['app_stopped', 'session_stopped', 'no_steps_recorded'] as const) {
+      const detail = makeDetail(2, 'slowest', undefined, {
+        labels: [],
+        libraries: [],
+        spans: [],
+        spansTruncated: false,
+        methodStats: null,
+        ...({ noStepsReason: reason } as Partial<RecordedDetailRecord>),
+      });
+      const session = makeMinimalSession({
+        visits: [makeVisit(1), makeVisit(2)],
+        details: [detail],
+      });
+      const parsed = parseRecordedSessionObject(session);
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      const serialized = serializeRecordedSessionJsonl(parsed.value);
+      const roundtrip = parseRecordedSessionJsonl(serialized);
+      expect(roundtrip).toEqual({ ok: true, value: parsed.value });
+    }
+
+    for (const bad of ['crashed', '', 123, null]) {
+      const badSession = makeMinimalSession({
+        details: [
+          makeDetail(1, 'slowest', undefined, {
+            labels: [],
+            libraries: [],
+            spans: [],
+            spansTruncated: false,
+            methodStats: null,
+            ...({ noStepsReason: bad } as unknown as Partial<RecordedDetailRecord>),
+          }),
+        ],
+      });
+      const res = parseRecordedSessionObject(badSession);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toContain('noStepsReason');
+    }
+
+    const stoppedSlowest = makeDetail(1, 'slowest', undefined, {
+      labels: [],
+      libraries: [],
+      spans: [],
+      spansTruncated: false,
+      methodStats: null,
+      ...({ noStepsReason: 'app_stopped' } as Partial<RecordedDetailRecord>),
+    });
+    expect(isDetailSlotAlias(stoppedSlowest)).toBe(false);
+    const compacted = compactLatestDetails([stoppedSlowest, { ...stoppedSlowest, slot: 'median' }]);
+    expect(compacted.map((d) => ({ slot: d.slot, alias: isDetailSlotAlias(d) }))).toEqual([
+      { slot: 'slowest', alias: false },
+      { slot: 'median', alias: true },
+    ]);
+    const resolved = resolveLatestDetails(compacted);
+    expect(resolved).toHaveLength(2);
+    expect(
+      resolved.map((d) => (d as RecordedDetailRecord & { noStepsReason?: string }).noStepsReason),
+    ).toEqual(['app_stopped', 'app_stopped']);
+  });
 });

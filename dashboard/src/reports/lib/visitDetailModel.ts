@@ -8,6 +8,7 @@ import {
   formatMsPlain,
   formatReadyTimePlain,
   type BreakdownConfidence,
+  type DetailNoStepsReason,
   type DetailSpanPath,
   type EvidenceLevel,
   type RecordedCompactSpan,
@@ -232,4 +233,28 @@ export function buildDetailNotes(detail: RecordedDetailRecord): string[] {
     notes.push('Steps marked as carried over started before this screen opened or ended after it closed.');
   }
   return notes;
+}
+
+/** Plain-language empty-state copy when a visit detail record contains no trace spans. */
+export function describeNoStepsReason(reason?: DetailNoStepsReason): {
+  title: string;
+  description?: string;
+} {
+  switch (reason) {
+    case 'app_stopped':
+      return {
+        title: `${NOT_AVAILABLE_YET}. No steps were recorded for this visit.`,
+        description: 'The app stopped before detailed step timings were sent for this visit.',
+      };
+    case 'session_stopped':
+      return {
+        title: `${NOT_AVAILABLE_YET}. No steps were recorded for this visit.`,
+        description: 'Recording stopped before detailed step timings finished sending for this visit.',
+      };
+    case 'no_steps_recorded':
+    case undefined:
+      return {
+        title: `${NOT_AVAILABLE_YET}. No steps were recorded for this visit.`,
+      };
+  }
 }
