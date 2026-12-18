@@ -47,7 +47,6 @@ import {
   applyInflateSample,
   applyMemorySampleToBucket,
   applyStallSample,
-  clearSampleWindows,
   cloneBucketAccumulator,
   collectSamplesInRange,
   detachOpenVisitSpans,

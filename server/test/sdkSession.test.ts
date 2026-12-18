@@ -517,10 +517,10 @@ describe('ProfilingSession SDK link', () => {
     await vi.advanceTimersByTimeAsync(500);
     handlerA.onClose();
 
-    const visitsA = sessionA.recorderSource().visits.list();
+    const visitsA = sessionA.screenVisits();
     expect(visitsA).toHaveLength(2);
     expect(Object.hasOwn(visitsA[0]!, 'closeReason')).toBe(false);
-    expect((visitsA[1]! as { closeReason?: string }).closeReason).toBe('app_stopped');
+    expect(visitsA[1]!.closeReason).toBe('app_stopped');
     sessionA.stop();
 
     const { session: sessionB, connect: connectB } = await setup();
@@ -529,8 +529,8 @@ describe('ProfilingSession SDK link', () => {
     await vi.advanceTimersByTimeAsync(400);
     sessionB.stop();
 
-    const visitsB = sessionB.recorderSource().visits.list();
+    const visitsB = sessionB.screenVisits();
     expect(visitsB).toHaveLength(1);
-    expect((visitsB[0]! as { closeReason?: string }).closeReason).toBe('session_stopped');
+    expect(visitsB[0]!.closeReason).toBe('session_stopped');
   });
 });

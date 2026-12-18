@@ -8,6 +8,7 @@ import {
   DEFAULT_PERMISSIONS,
   DEFAULT_SDK_OPTIONS,
   type ClockAnchor,
+  type FrameBreakdownSample,
   type Permissions,
   type ScreenRef,
   type SdkSpan,
@@ -39,9 +40,11 @@ import { accumulateFrameSample, computeVisitTimeToReady } from '../src/reports/r
 import {
   MAX_RECENT_SAMPLES,
   applyFrameSample,
+  createBucketAccumulator,
   createSampleWindows,
   pruneSampleWindows,
 } from '../src/reports/recorderBuffers.ts';
+import type { ScreenDetailTracker } from '../src/reports/recorderTypes.ts';
 import { SessionWriter } from '../src/reports/sessionWriter.ts';
 import { ClockAnchorMapper } from '../src/store/clockAnchor.ts';
 import { SessionStore } from '../src/store/sessionStore.ts';
@@ -1556,7 +1559,7 @@ describe('SessionRecorder', () => {
   });
 
   it('keeps initial median alias on an exact 2-visit tie and resolves true median in [276, 249.5, 49, 2139, 288]', async () => {
-    const tracker = { scores: [] as number[], slowest: null, median: null };
+    const tracker: ScreenDetailTracker = { scores: [], slowest: null, median: null };
     expect(selectDetailSlotsForVisit(tracker, 1, 276)).toEqual(['slowest', 'median']);
     expect(selectDetailSlotsForVisit(tracker, 2, 249.5)).toEqual([]);
     expect(selectDetailSlotsForVisit(tracker, 3, 49)).toEqual([]);
@@ -1673,13 +1676,13 @@ describe('SessionRecorder', () => {
       meanStageMs: {
         input: 1,
         animation: 2,
-        measureLayout: 4,
+        layout: 4,
         draw: 5,
         sync: 1,
         command: 1,
         swap: 1,
+        delay: 0,
         gpu: 1,
-        misc: 0,
       },
       p90TotalMs: 22,
       maxTotalMs: 32,
@@ -1699,7 +1702,7 @@ describe('SessionRecorder', () => {
 
     // Screen matching in sdk_breakdown fallback ignores another screen's breakdown sample.
     const cartVisit = store.visits.list()[0]!;
-    const matchingBreakdownReady = computeVisitTimeToReady(cartVisit, [], [], [], [], [], [
+    const breakdownSamples: FrameBreakdownSample[] = [
       {
         ts: t0 + 300,
         screen: 'Home',
@@ -1709,13 +1712,13 @@ describe('SessionRecorder', () => {
         meanStageMs: {
           input: 0,
           animation: 0,
-          measureLayout: 0,
+          layout: 0,
           draw: 0,
           sync: 0,
           command: 0,
           swap: 0,
+          delay: 0,
           gpu: 0,
-          misc: 0,
         },
         p90TotalMs: 18,
         maxTotalMs: 18,
@@ -1730,34 +1733,25 @@ describe('SessionRecorder', () => {
         meanStageMs: {
           input: 0,
           animation: 0,
-          measureLayout: 0,
+          layout: 0,
           draw: 0,
           sync: 0,
           command: 0,
           swap: 0,
+          delay: 0,
           gpu: 0,
-          misc: 0,
         },
         p90TotalMs: 18,
         maxTotalMs: 18,
         frameIntervalMs: 16.67,
       },
-    ] as never);
+    ];
+    const matchingBreakdownReady = computeVisitTimeToReady(cartVisit, [], [], [], [], [], breakdownSamples);
     expect(matchingBreakdownReady).toEqual({ ms: 450, confidence: 'approximate' });
 
     // Bounded sample window check: rings never retain > MAX_RECENT_SAMPLES entries and empty when settled.
     const windows = createSampleWindows();
-    const dummyBucket = {
-      startedAt: t0,
-      endedAt: t0 + 10_000,
-      frames: { total: 0, late: 0, frozen: 0 },
-      cpuSum: 0,
-      cpuCount: 0,
-      cpuMax: null,
-      memoryPssKbMax: null,
-      stallCount: 0,
-      hasData: false,
-    };
+    const dummyBucket = createBucketAccumulator();
     for (let i = 0; i < MAX_RECENT_SAMPLES + 50; i += 1) {
       applyFrameSample(dummyBucket, windows, {
         ts: t0 + i,

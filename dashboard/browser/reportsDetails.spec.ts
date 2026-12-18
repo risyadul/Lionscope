@@ -581,13 +581,7 @@ test('Show details explains a force-stopped slowest visit without steps in light
     info.project.name !== 'mouse-light' && info.project.name !== 'mouse-dark',
     'Covers mouse light and dark contrast for stopped visit empty state',
   );
-  const cspViolations = attachCspViolationTracker(page);
-  const pageErrors: string[] = [];
-  const consoleErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text());
-  });
+  const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
 
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto(detailsUrl(STOPPED_VISIT_SESSION_ID, ORDERS_KEY));
