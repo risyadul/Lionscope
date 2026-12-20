@@ -189,6 +189,7 @@
   margin-inline: auto;
 }
 .reports-nav {
+  position: relative;
   display: flex;
   align-items: center;
   gap: clamp(12px, 5vw, 80px);

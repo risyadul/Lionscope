@@ -91,6 +91,13 @@ test('Reports links back to the live Profiler from its menu', async ({ page }, i
   expect(box.x + box.width).toBeLessThanOrEqual(viewportWidth + 1);
   if (await isTouchOrNarrow(page)) expect(box.height).toBeGreaterThanOrEqual(44);
 
+  if (viewportWidth <= 520) {
+    const nav = page.locator('.reports-nav');
+    await nav.evaluate((el) => {
+      el.style.marginTop = '32px';
+    });
+    expect((await bounds(profiler)).y).toBe((await bounds(nav)).y);
+  }
   await profiler.focus();
   await expect(profiler).toBeFocused();
   await page.route(
