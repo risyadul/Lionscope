@@ -122,7 +122,10 @@ describe('Reports Show details (ScreenDetails, VisitWaterfall, StepFacts, Functi
     renderScreenDetails(buildDetailsSession());
     const tree = await screen.findByRole('tree');
 
+    expect(screen.getByText('Select a step')).toBeTruthy();
     tree.focus();
+    expect(await screen.findByRole('button', { name: 'Inspect step' })).toBeTruthy();
+    expect(screen.queryByText('Select a step')).toBeNull();
     fireEvent.keyDown(tree, { key: 'ArrowRight' }); // expands OrdersActivity.onCreate
     expect(
       within(tree)
