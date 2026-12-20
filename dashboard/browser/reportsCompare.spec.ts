@@ -146,7 +146,7 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
     await page.emulateMedia({ colorScheme: scheme });
     await expect(page.locator('body')).toHaveCSS(
       'background-color',
-      scheme === 'light' ? 'rgb(239, 241, 244)' : 'rgb(20, 20, 20)',
+      scheme === 'light' ? 'rgb(245, 247, 250)' : 'rgb(16, 18, 22)',
     );
     await assertNoHorizontalOverflow(page);
     expect(await textContrast(page.locator('#answer-heading'))).toBeGreaterThanOrEqual(4.5);

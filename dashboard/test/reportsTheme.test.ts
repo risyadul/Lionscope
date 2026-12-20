@@ -58,8 +58,8 @@ afterEach(() => {
 
 describe('Reports theme preference', () => {
   it('cycles System -> Light -> Dark -> System and persists overrides cleanly', () => {
-    expect(REPORTS_THEME_COLOR_LIGHT).toBe('#EFF1F4');
-    expect(REPORTS_THEME_COLOR_DARK).toBe('#141414');
+    expect(REPORTS_THEME_COLOR_LIGHT).toBe('#F5F7FA');
+    expect(REPORTS_THEME_COLOR_DARK).toBe('#101216');
 
     expect(nextReportsThemeMode('system')).toBe('light');
     expect(nextReportsThemeMode('light')).toBe('dark');
@@ -72,30 +72,30 @@ describe('Reports theme preference', () => {
     applyReportsTheme('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(meta.content).toBe('dark');
-    expect(themeMetas.light.content).toBe('#141414');
-    expect(themeMetas.dark.content).toBe('#141414');
+    expect(themeMetas.light.content).toBe('#101216');
+    expect(themeMetas.dark.content).toBe('#101216');
 
     applyReportsTheme('light');
-    expect(themeMetas.light.content).toBe('#EFF1F4');
-    expect(themeMetas.dark.content).toBe('#EFF1F4');
+    expect(themeMetas.light.content).toBe('#F5F7FA');
+    expect(themeMetas.dark.content).toBe('#F5F7FA');
 
     writeStoredReportsTheme('system');
     expect(window.localStorage.getItem(REPORTS_THEME_STORAGE_KEY)).toBeNull();
     applyReportsTheme('system');
     expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
     expect(meta.content).toBe('light dark');
-    expect(themeMetas.light.content).toBe('#EFF1F4');
-    expect(themeMetas.dark.content).toBe('#141414');
+    expect(themeMetas.light.content).toBe('#F5F7FA');
+    expect(themeMetas.dark.content).toBe('#101216');
   });
 
   it('ships matching color-scheme and fixed light/dark theme-color metas in dashboard/reports.html', () => {
     const html = readFileSync(resolveReportsHtmlPath(), 'utf8');
     expect(html).toMatch(/<meta\s+name="color-scheme"\s+content="light dark"\s*\/?>/i);
     expect(html).toMatch(
-      /<meta\s+name="theme-color"\s+media="\(prefers-color-scheme:\s*light\)"\s+content="#EFF1F4"\s*\/?>/i,
+      /<meta\s+name="theme-color"\s+media="\(prefers-color-scheme:\s*light\)"\s+content="#F5F7FA"\s*\/?>/i,
     );
     expect(html).toMatch(
-      /<meta\s+name="theme-color"\s+media="\(prefers-color-scheme:\s*dark\)"\s+content="#141414"\s*\/?>/i,
+      /<meta\s+name="theme-color"\s+media="\(prefers-color-scheme:\s*dark\)"\s+content="#101216"\s*\/?>/i,
     );
   });
 

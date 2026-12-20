@@ -326,10 +326,10 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   await expect(page).toHaveURL(/session=ses_fixture_01/);
   await assertNoHorizontalOverflow(page);
 
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(239, 241, 244)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(245, 247, 250)');
 
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(20, 20, 20)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 18, 22)');
   await assertNoHorizontalOverflow(page);
 
   for (const locator of [
@@ -362,10 +362,10 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   const themeButton = page.getByRole('button', { name: /Color theme:/ });
   await themeButton.click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(239, 241, 244)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(245, 247, 250)');
   await themeButton.click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(20, 20, 20)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 18, 22)');
   await themeButton.click();
   expect(await page.evaluate(() => document.documentElement.hasAttribute('data-theme'))).toBe(false);
 
@@ -374,6 +374,9 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   const options = page.getByRole('option');
   await expect(options).toHaveCount(3);
 
+  await page.getByRole('listbox').evaluate(async (el) => {
+    await Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished));
+  });
   const optionLefts: number[] = [];
   for (let i = 0; i < 3; i++) {
     const option = options.nth(i);
@@ -502,7 +505,7 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   await expect(page).toHaveURL(/menu=overview/);
 });
 
-test('passes 320, 390, 768, 1024, and 1440 px layout across all four views, 176 px rail, visible Live Profiler, Recorder off, 16 px input, and AA contrast in light and dark', async ({
+test('passes 320, 390, 768, 1024, and 1440 px layout across all four views, horizontal navigation, visible Live Profiler, Recorder off, 16 px input, and AA contrast in light and dark', async ({
   page,
 }, info) => {
   // Run the full width matrix once from the mouse-light project so every R10/R11 breakpoint is verified.
@@ -608,7 +611,8 @@ test('passes 320, 390, 768, 1024, and 1440 px layout across all four views, 176 
 
       if (width >= 1024) {
         const railBox = await bounds(page.locator('aside'));
-        expect(Math.round(railBox.width)).toBe(176);
+        expect(Math.round(railBox.width)).toBe(width);
+        expect(railBox.height).toBeLessThan(100);
       }
 
       const assertSharedShellAtView = async (expectHeaderPicker: boolean) => {
@@ -628,7 +632,7 @@ test('passes 320, 390, 768, 1024, and 1440 px layout across all four views, 176 
         const recorderBtn = page.getByRole('button', { name: 'Recorder off' });
         await expect(recorderBtn).toBeVisible();
         expect(await recorderBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
-          scheme === 'light' ? 'rgb(80, 92, 106)' : 'rgb(168, 168, 168)',
+          scheme === 'light' ? 'rgb(76, 91, 111)' : 'rgb(173, 183, 199)',
         );
         await assertNoHorizontalOverflow(page);
         expect(await measureContrast()).toEqual([]);
@@ -919,7 +923,7 @@ test('Button touch sizes, secondary hover background, AlertDialog scroll, and To
     await secondary.hover();
     await expect(secondary).toHaveCSS(
       'background-color',
-      scheme === 'light' ? 'rgb(219, 224, 231)' : 'rgb(55, 55, 55)',
+      scheme === 'light' ? 'rgb(230, 236, 244)' : 'rgb(38, 45, 55)',
     );
   }
 

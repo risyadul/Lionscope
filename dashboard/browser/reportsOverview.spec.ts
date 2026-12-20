@@ -64,7 +64,7 @@ const LIGHT_RGB = {
   mid: hexToRgb(REPORTS_PALETTE_LIGHT.mid),
   data1: hexToRgb(REPORTS_PALETTE_LIGHT['data-1']),
   data2: hexToRgb(REPORTS_PALETTE_LIGHT['data-2']),
-  canvas: 'rgb(239, 241, 244)',
+  canvas: 'rgb(245, 247, 250)',
 } as const;
 
 const DARK_RGB = {
@@ -72,7 +72,7 @@ const DARK_RGB = {
   mid: hexToRgb(REPORTS_PALETTE_DARK.mid),
   data1: hexToRgb(REPORTS_PALETTE_DARK['data-1']),
   data2: hexToRgb(REPORTS_PALETTE_DARK['data-2']),
-  canvas: 'rgb(20, 20, 20)',
+  canvas: 'rgb(16, 18, 22)',
 } as const;
 
 function makeHeader(overrides: Partial<RecordedSessionHeader> = {}): RecordedSessionHeader {

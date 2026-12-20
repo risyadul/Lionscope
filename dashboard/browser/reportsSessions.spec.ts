@@ -124,7 +124,7 @@ test('Sessions lists the real store with imported marker, R2 facts, contrast, an
     await page.emulateMedia({ colorScheme: scheme });
     await expect(page.locator('body')).toHaveCSS(
       'background-color',
-      scheme === 'light' ? 'rgb(239, 241, 244)' : 'rgb(20, 20, 20)',
+      scheme === 'light' ? 'rgb(245, 247, 250)' : 'rgb(16, 18, 22)',
     );
     await assertNoHorizontalOverflow(page);
     expect(

@@ -5,8 +5,8 @@ export type ReportsThemeMode = (typeof REPORTS_THEME_MODES)[number];
 export type ResolvedReportsTheme = 'light' | 'dark';
 
 export const REPORTS_THEME_STORAGE_KEY = 'lionscope.reports.theme';
-export const REPORTS_THEME_COLOR_LIGHT = '#EFF1F4';
-export const REPORTS_THEME_COLOR_DARK = '#141414';
+export const REPORTS_THEME_COLOR_LIGHT = '#F5F7FA';
+export const REPORTS_THEME_COLOR_DARK = '#101216';
 
 export const REPORTS_THEME_LABELS: Readonly<Record<ReportsThemeMode, string>> = {
   system: 'System',

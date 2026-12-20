@@ -511,10 +511,12 @@ describe('Reports redesigned shared console components and Base UI primitives', 
     const profiler = nav.querySelector('a[href="/"]');
     expect(profiler?.textContent).toContain('Live Profiler');
     expect(profiler?.querySelector('span')?.className ?? '').not.toContain('sr-only');
-    expect(document.querySelector('aside')?.className).toContain('lg:w-[176px]');
+    expect(document.querySelector('aside')?.className).toContain('reports-nav');
     expect(screen.getByRole('button', { name: 'Compare' }).getAttribute('aria-current')).toBe('page');
     expect(screen.getByText('Recorder off')).toBeTruthy();
-    expect(screen.getByText('Slower')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Reading the report' }));
+    expect(await screen.findByText('Slower')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Reading the report' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
     expect(onSelectMenu).toHaveBeenCalledWith('overview');
