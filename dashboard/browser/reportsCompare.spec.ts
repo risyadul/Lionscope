@@ -126,7 +126,7 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
   }
 
   await expect(page.getByRole('heading', { level: 2, name: 'Changed steps' })).toBeVisible();
-  await expect(page.getByText('API requests')).toBeVisible();
+  await expect(page.getByText('API requests', { exact: true })).toBeVisible();
   await expect(page.getByText('Database queries', { exact: true })).toBeVisible();
   await expect(page.getByText(/^To confirm:/)).toBeVisible();
   for (const notice of comparable.comparability.notices) {

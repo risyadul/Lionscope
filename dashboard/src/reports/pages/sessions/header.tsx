@@ -120,7 +120,7 @@ function SessionsHeader({
                 }}
               />
             </span>
-            {usage.sizeText.replace(' of ', ' / ')} ⓘ
+            {usage.sizeText.replace(' of ', ' / ').replaceAll(/ (KiB|MiB|GiB|B)\b/g, '$1')} ⓘ
           </summary>
           <p className="max-w-80 [overflow-wrap:anywhere]">
             <span className="text-ink">

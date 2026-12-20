@@ -86,7 +86,7 @@ describe('Reports Compare view', () => {
     expect(screen.getByText('Database queries')).toBeTruthy();
     expect(screen.getByText(/^To confirm:/)).toBeTruthy();
 
-    expect(screen.getByRole('heading', { level: 2, name: 'Good to know' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Notes' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Technical comparison' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Show details/ }));

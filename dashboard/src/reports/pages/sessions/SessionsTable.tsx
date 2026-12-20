@@ -138,7 +138,9 @@ export function SessionsTable({ sessions, selected, onSelect, detail }: Sessions
                   </span>
                 </th>
                 <td className={`${CELL} max-sm:hidden`}>
-                  <span className="block whitespace-nowrap text-ink-strong">{row.appBuildText}</span>
+                  <span className="block whitespace-nowrap text-ink-strong" title={row.appBuildText}>
+                    {row.versionText}
+                  </span>
                 </td>
                 <td className="px-2 border-t border-divider text-center">
                   {count?.timed ? (
@@ -157,22 +159,30 @@ export function SessionsTable({ sessions, selected, onSelect, detail }: Sessions
                   )}
                 </td>
                 <td className={`${CELL} text-right whitespace-nowrap text-ink max-sm:hidden`}>
-                  {row.durationText}
+                  {row.durationText.replace(/ (min|s|h)$/, '$1')}
                 </td>
                 <td className={`${CELL} text-right whitespace-nowrap text-ink max-md:hidden`}>
-                  {row.sizeText}
+                  {row.sizeText.replace(/ (KiB|MiB|GiB|B)$/, '$1')}
                 </td>
                 <td
                   title={row.comparable.description}
                   className={`${CELL} text-xs leading-5 text-ink-muted max-md:hidden`}
                 >
                   {row.comparable.kind === 'not_comparable' ? (
-                    <details>
-                      <summary className="cursor-pointer">No</summary>
+                    <details onClick={(event) => event.stopPropagation()}>
+                      <summary className="cursor-pointer" aria-label="Not comparable">
+                        ≠
+                      </summary>
                       {row.comparable.text}
                     </details>
                   ) : (
-                    row.comparable.text
+                    <span role="img" aria-label={row.comparable.text}>
+                      {row.comparable.kind === 'selected'
+                        ? '●'
+                        : row.comparable.kind === 'comparable'
+                          ? '✓'
+                          : '—'}
+                    </span>
                   )}
                 </td>
               </tr>

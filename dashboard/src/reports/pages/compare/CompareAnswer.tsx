@@ -60,7 +60,7 @@ function ChangeFigure({
       <span className={`figure-hero ${mainRow.verdict === 'slower' ? 'text-slow' : 'text-ink-strong'}`}>
         {formatSignedDeltaPlain(mainRow.deltaMedianMs, { estimated: mainRow.isEstimated })}
       </span>
-      <div className="space-y-0.5 pb-0.5 text-sm">
+      <div className="flex items-center gap-2 text-sm">
         <VerdictLabel verdict={mainRow.verdict} label={mainRow.verdictLabel} isLoud />
         <details>
           <summary aria-label="Visit counts and versions" className="cursor-pointer text-xs">

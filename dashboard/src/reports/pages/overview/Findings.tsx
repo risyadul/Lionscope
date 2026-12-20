@@ -87,9 +87,13 @@ function FindingRow({
       }`}
     >
       <div className="flex min-w-0 items-start gap-2.5">
-        <span className="mt-1 shrink-0" title={REPORT_STATUS_LABELS[finding.status]}>
+        <span
+          className="mt-1 shrink-0"
+          role="img"
+          aria-label={REPORT_STATUS_LABELS[finding.status]}
+          title={REPORT_STATUS_LABELS[finding.status]}
+        >
           <StatusIcon status={finding.status} />
-          <span className="sr-only">{REPORT_STATUS_LABELS[finding.status]}. </span>
         </span>
         <div className="min-w-0">
           <details>
@@ -207,9 +211,7 @@ export function Findings({ analysis, startups, buildScreenHref, onOpenScreen }: 
 
       {measured.length > 0 && (
         <div aria-labelledby="findings-measured-heading">
-          <h3 id="findings-measured-heading" className="sr-only">
-            Measured
-          </h3>
+          <h3 id="findings-measured-heading" className="sr-only" aria-label="Measured" />
           <ol className="mt-1">
             {measured.map((finding) => (
               <FindingRow
@@ -229,9 +231,7 @@ export function Findings({ analysis, startups, buildScreenHref, onOpenScreen }: 
 
       {suspected.length > 0 && (
         <div aria-labelledby="findings-suspected-heading" className={measured.length > 0 ? 'mt-4' : 'mt-2'}>
-          <h3 id="findings-suspected-heading" className="sr-only">
-            Suspected — not proven
-          </h3>
+          <h3 id="findings-suspected-heading" className="sr-only" aria-label="Suspected — not proven" />
           <ol className="mt-1">
             {suspected.map((finding) => (
               <FindingRow

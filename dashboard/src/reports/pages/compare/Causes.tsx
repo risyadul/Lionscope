@@ -11,12 +11,8 @@ import { buildCauseGroups } from '../../lib/compareModel.ts';
 function CauseRow({ driver }: { driver: ComparisonDriver }) {
   const estimated = driver.evidence !== 'MEASURED';
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-3">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3">
       <dt className="min-w-0 text-ink">{driver.label}</dt>
-      <dd className="text-xs whitespace-nowrap text-ink-muted">
-        {formatMsPlain(driver.beforeWaitingMs, { estimated })} to{' '}
-        {formatMsPlain(driver.afterWaitingMs, { estimated })}
-      </dd>
       <dd className="min-w-[56px] text-right font-semibold whitespace-nowrap text-ink-strong">
         {formatSignedDeltaPlain(driver.deltaWaitingMs, { estimated })}
       </dd>
@@ -77,7 +73,14 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
                 <summary className="cursor-pointer" aria-label={group.label + ' evidence'}>
                   ⓘ
                 </summary>
-                Average waiting time per step.{' '}
+                Average waiting time per step.
+                {group.causes.map((driver) => (
+                  <p key={driver.category}>
+                    {driver.label} ·{' '}
+                    {formatMsPlain(driver.beforeWaitingMs, { estimated: driver.evidence === 'SUSPECTED' })} →{' '}
+                    {formatMsPlain(driver.afterWaitingMs, { estimated: driver.evidence === 'SUSPECTED' })}
+                  </p>
+                ))}
                 {isSuspected && group.confirmNote ? (
                   <p className="mt-1.5 text-xs text-ink-muted">To confirm: {group.confirmNote}</p>
                 ) : group.averageDeltaMs !== null && group.deltaMedianMs !== null ? (

@@ -270,13 +270,18 @@ export function SessionDetailPanel({
         </div>
       ) : analysis ? (
         <>
-          <details className="mt-3 text-xs text-ink-muted">
-            <summary className="cursor-pointer">Summary</summary>
+          <details className="peer mt-3 text-xs text-ink-muted">
+            <summary className="cursor-pointer" aria-label="Session summary">
+              Summary ⓘ
+            </summary>
             <p>{analysis.headline}</p>
             <p>{formatSessionStartTime(session.startedAt)}</p>
           </details>
           {topScreens.length > 0 && (
-            <ul className="mt-1" aria-label="Slowest screens by median time to ready">
+            <ul
+              className="mt-1 max-sm:hidden peer-open:block"
+              aria-label="Slowest screens by median time to ready"
+            >
               {topScreens.map((screen) => (
                 <li key={screen.screenKey}>
                   <button

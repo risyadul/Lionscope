@@ -11,7 +11,7 @@ import { StatusLabel } from '../../console/index.ts';
 import type { ReportsSessionListItem } from '../../lib/api.ts';
 import { BreakdownBar } from './BreakdownBar.tsx';
 import { buildBreakdown, explainAverage, formatOverlapCaption } from './breakdownModel.ts';
-import { buildSlowestChangeLink } from './overviewViewModel.ts';
+import { buildOtherScreenCounts, buildSlowestChangeLink } from './overviewViewModel.ts';
 
 export interface SlowestScreenProps {
   analysis: SessionReportAnalysis;
@@ -63,6 +63,8 @@ export function SlowestScreen({
     }
   }
 
+  const minutes = analysis.lateFramesByMinute;
+  const peak = minutes.reduce((max, m) => Math.max(max, m.lateFrames), 1);
   const hasStabilityFailures = analysis.crashesCount > 0 || analysis.anrsCount > 0;
 
   return (
@@ -113,6 +115,12 @@ export function SlowestScreen({
             <p>
               {screen ? formatSlowestScreenHeadline(screen) : analysis.headline}. Median on a typical visit
               with ready timing.
+            </p>
+            <p>
+              Other screens ·{' '}
+              {buildOtherScreenCounts(analysis.screens, slowestKey)
+                .map((c) => c.label)
+                .join(', ') || 'None'}
             </p>
             {changeLink && <p>{changeLink.text}</p>}
             {screen && (
@@ -188,8 +196,33 @@ export function SlowestScreen({
             Late frames
           </div>
           <strong>{lateFrames.latePercent === null ? NOT_AVAILABLE_YET : lateFrames.valueLabel}</strong>
+          {minutes.length > 0 && (
+            <svg aria-hidden width="76" height="22" viewBox="0 0 76 22">
+              {minutes.slice(-15).map((m, index) => {
+                const h = (m.lateFrames / peak) * 22;
+                return (
+                  <rect
+                    key={m.minuteIndex}
+                    x={index * 5}
+                    width={3}
+                    y={22 - h}
+                    height={h}
+                    fill="var(--accent)"
+                  />
+                );
+              })}
+            </svg>
+          )}
           <StatusLabel status={lateFrames.status} />
-          <Help label="Frame totals">{lateFramesSubtitle}</Help>
+          <Help label="Frame totals">
+            <p>{lateFramesSubtitle}</p>
+            {minutes.length > 0 && (
+              <p>
+                The chart shows late frames per minute for the last {Math.min(minutes.length, 15)} recorded
+                buckets.
+              </p>
+            )}
+          </Help>
         </section>
       </div>
       {hasStabilityFailures && (

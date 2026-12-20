@@ -1,3 +1,4 @@
+import { Help } from '../../console/Help.tsx';
 import { useMemo, useState } from 'react';
 import {
   NOT_AVAILABLE_YET,
@@ -82,6 +83,10 @@ export function VisitsPanel({ analysis, resolvedTheme, buildScreenHref, onOpenSc
           <h2 id="visits-heading" className="text-base font-semibold text-ink-strong">
             Visit timeline
           </h2>
+          <Help label="Reading the timeline">
+            Dashed lines mark 1.0 s and 1.5 s. A square marks a slow visit, a diamond a slightly slow visit
+            and a ring an OK visit. Bright bars mark minutes when the highlighted screen opened.
+          </Help>
           <span className="text-xs text-ink-muted">
             {formatVisitCountPhrase(timedCount, timedCount + untimedCount)}
             {untimedCount > 0 && `, ${untimedCount.toLocaleString('en')} more without a time`}
@@ -134,16 +139,13 @@ export function VisitsPanel({ analysis, resolvedTheme, buildScreenHref, onOpenSc
                   <button
                     key={item.id}
                     type="button"
+                    title={formatVisitCountPhrase(item.timedCount, item.totalCount)}
+                    aria-label={item.label}
                     aria-pressed={activeRange.id === item.id}
                     onClick={() => setRangeId(item.id)}
                     className={TOGGLE}
                   >
-                    {item.label}
-                    {item.isSubset && (
-                      <span className="hidden">
-                        {formatVisitCountPhrase(item.timedCount, item.totalCount)}
-                      </span>
-                    )}
+                    {item.label === 'Whole session' ? 'All' : item.label.replace('5 min', '5m')}
                   </button>
                 ))}
               </div>

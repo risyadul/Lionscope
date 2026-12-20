@@ -1,5 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { REPORT_STATUS_LABELS, analyzeRecordedSession, formatMsPlain } from '@lionscope/protocol/reports';
+import {
+  createTruncationMarker,
+  REPORT_STATUS_LABELS,
+  analyzeRecordedSession,
+  formatMsPlain,
+} from '@lionscope/protocol/reports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
 import { RECORDER_OFF_HELP } from '../src/reports/console/index.ts';
@@ -36,6 +41,19 @@ afterEach(() => {
 });
 
 describe('Reports Sessions view (R16)', () => {
+  it('explains partial details only for the selected recording', async () => {
+    const recordings = buildAllSessions().map((r) =>
+      r.header.id === AFTER_ID
+        ? { ...r, truncations: [createTruncationMarker('max_visits', 5000, { dropped: 3 })] }
+        : r,
+    );
+    fakeApi({ recordings });
+    await openSessions(AFTER_ID, recordings);
+    fireEvent.click(screen.getByRole('button', { name: 'Partial details' }));
+    expect(await screen.findByText(/3 dropped/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Lantern route check' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Partial details' })).toBeNull());
+  });
   it('lists sessions with storage summary, next-to-remove session, top screens, and keyboard row selection', async () => {
     fakeApi();
     await openSessions();
@@ -56,6 +74,7 @@ describe('Reports Sessions view (R16)', () => {
     );
 
     const afterAnalysis = analyzeRecordedSession(buildAfterSession());
+    fireEvent.click(screen.getByLabelText('Session summary'));
     const slowest = screen.getByRole('list', { name: 'Slowest screens by median time to ready' });
     const items = within(slowest).getAllByRole('listitem');
     expect(items).toHaveLength(3);

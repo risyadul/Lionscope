@@ -48,7 +48,7 @@ export function ComparisonResult({
       {comparison.comparability.notices.length > 0 && (
         <section aria-labelledby="notes-heading" className="flex gap-2 text-sm">
           <h2 id="notes-heading" className="font-semibold text-ink-strong">
-            Good to know
+            Notes
           </h2>
           <details>
             <summary aria-label="Comparison notices" className="cursor-pointer text-xs text-ink-muted">
