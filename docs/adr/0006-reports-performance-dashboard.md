@@ -12,6 +12,8 @@ workspace in the Profiler view switch), builds on the per-screen visits, spans, 
 settings of [ADR 0004](0004-enable-permissions-by-default-with-live-settings.md) (Storage read and Network
 bodies).
 
+The [visual Reports v2 amendment](#amendment-2026-12-21--visual-reports-v2) defines the current presentation.
+
 Amended 2026-12-17 (epic #177, issues #168–#176): before Reports ships, the UI and parts of the analysis move to the
 Console redesign; see
 [Amendment 2026-12-17: Console UI and analysis updates](#amendment-2026-12-17-console-ui-and-analysis-updates).
@@ -434,6 +436,20 @@ R10 ∥ R11 ∥ R12 run in parallel, then R13 ∥ R14 ∥ R15 ∥ R16 ∥ R17, w
 verification across `320 / 390 / 768 / 1024 / 1440 px` (`320 px` stays supported; `390 px` replaces `430 px` for Reports
 only) in both dark and light themes: keyboard traversal with visible focus, WCAG AA contrast, zero horizontal page
 overflow, zero CSP violations and zero `<style>` elements under production CSP, and before/after synthetic screenshots.
+
+## Amendment 2026-12-21 — visual Reports v2
+
+R20 (#191) supersedes the sidebar, narrative summaries, neutral series colours and inline visit expansion
+from the Console amendment. The [design contract](../../DESIGN.md) specifies horizontal navigation,
+four overview metrics, aligned plots, category bars, a separate visit waterfall with a selected-step panel,
+session meters and paired comparison bars. Short disclosures retain measurement context and caveats.
+A shareable `details=1` flag on Screens leaves old links valid.
+
+Retain the separate Vite entry, static CSS, Base UI CSP provider, loopback API, data bounds and protocol
+analysis. R19 startup, merged late-frame and read-resolved detail semantics still apply. The sessions list
+does not contain slow-visit counts. Sessions therefore reads additional recordings sequentially, caches only
+counts for the current listing and cancels pending work on navigation. This costs extra local reads while
+keeping existing recordings and server versions compatible.
 
 ## Future work
 

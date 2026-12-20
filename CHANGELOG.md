@@ -396,6 +396,10 @@ recorded about it`, and isolated `Delete this session…` confirmation dialog; s
 
 ### Changed
 
+- Reports R20 (#191) replaces the Console sidebar with horizontal navigation, visual timing summaries,
+  screen wait bars and a shareable visit waterfall. Sessions shows storage and slow-visit meters.
+  Compare pairs screen timings with signed deltas and changed-step evidence. Existing recordings still load.
+
 - Server and dashboard: upgrade a pre-welcome placeholder visit (and lower its open screen span's start when a
   single-screen startup replay begins earlier) when the Protocol 16 visit id arrives, discard both the placeholder
   visit and its open screen span on a multi-screen startup replay, broadcast an authoritative `screens` resync on both

@@ -6,29 +6,63 @@ whether a change made it faster. It is its own page at `http://localhost:8701/re
 link in the Profiler top bar; **Live Profiler** in the Reports menu goes back. The decision behind it is
 [ADR 0006](../adr/0006-reports-performance-dashboard.md).
 
-Reports has four views in a single post-session Console workbench (system, light, and dark themes, keyboard navigation with visible focus, responsive layouts from `320 px` to `1440 px`, and strict `style-src 'self'` CSP with no runtime `<style>` injection):
+The top bar links to four views. Use the question mark to check the timing thresholds, or select a
+measurement for more context. The theme follows the system unless you choose Light or Dark.
 
-- **Overview**: opens with the slowest screen (or a lower-median **Sometimes slow** highlight) and hero time to ready, a `Where its time goes` breakdown bar (showing overlapping steps and time with no recorded step) plus a change link to Compare against the previous comparable non-imported build when one exists (for example, `"0.70 s faster than 2.3.0"`), a compact **App start / Late frames / Other screens** summary (plus **Stability** when crashes or ANRs occurred), one raised canvas panel pairing **How long each visit took to be ready** across named zoom windows (`Whole session`, `First 5 min`, `Last 5 min`) and screen/status filters with a 200-row paged accessible table (`Show table`) and synced **Late frames per minute** bars, slowest-first screen ranking (marking estimates with `~`), and **What to look at first** separating `Measured` and `Suspected — not proven` findings with startup step details.
+### Overview
+
+Check app start, the slowest screen, slow visits among timed visits and the late-frame rate. The two charts
+share a clock. Move through visits with the arrow keys and press Enter to inspect a screen. **Show table**
+lists the same data. In **Screen ranking**, the number is the typical visit and the coloured bar shows the
+average waiting time. Separate lanes indicate overlap. Stripes show unattributed time.
+
+Expand a **Bottlenecks** row for the evidence and how to confirm a suspicion. Use **See steps** for a slow
+launch. A cluster of late frames can link to several screens that opened together. Its estimated cost
+describes frames, not time spent waiting for a screen.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/reports-overview-dark.png">
-  <img width="880" alt="Reports Overview in Console layout (synthetic app com.example.lantern): slowest screen hero timing, breakdown bar with unrecorded gap, App start and Late frames summary, combined visit scatter and late-frames canvas chart, screen ranking, and Measured vs Suspected findings" src="../images/reports-overview-light.png">
+  <img width="880" alt="Synthetic session with four metrics, aligned visit and late-frame plots, ranked screens and bottlenecks" src="../images/reports-overview-light.png">
 </picture>
 
-- **Screens**: searchable (`Find a screen`) and sortable per-screen table with inline visit bars (`Each visit`) above a single raised detail panel showing **Where the time goes** (waiting path, parallel work, and unexplained time), **Why** (`Measured` and `Suspected` separated), **What to try**, and collapsible **Show details** (`Every step of one visit, on one time axis`: visit selector, TTID/TTFD/stalls/late frames, virtualised multi-thread `Step by step` waterfall with search, thread filter, start/longest order, waiting-path filter, short-sibling grouping, inline step facts and step zoom, plus collapsible **Time per function** that marks matching steps in the waterfall).
+### Screens and Show details
 
-<img width="880" alt="Reports Screens view with synthetic data (com.example.details): sortable Screens table above Orders detail panel, expanded Show details virtualised multi-thread waterfall, and Time per function highlighting matching steps" src="../images/reports-screens.png">
+Search or sort the table, then select a row to see average wait by category. **Evidence & advice** includes
+work that ran in parallel and the parts of a visit that could not be explained. The visit strip samples up
+to 12 visits and includes the fastest and slowest timed visits.
 
-- **Sessions**: sessions table showing app version, build, device, length, size, `Kept` / `Imported` / lifecycle status, and **Can be compared** eligibility against the selected session (with storage budget, oldest unkept eviction candidate, `Recorder off` notice when disabled, and **Import a session** in the header) beside a sticky detail panel (`Rename`, top slowest screens, **Open overview**, **Compare with**, **Keep** toggle, **Export**, collapsible **Everything recorded about it**, and isolated **Delete this session…** confirmation).
+<img width="880" alt="Synthetic Orders screen with visit markers and average wait by category" src="../images/reports-screens.png">
 
-<img width="880" alt="Reports Sessions view with synthetic data: store usage header, recorded sessions list with compatibility status, and sticky session detail panel with Open overview, Compare with, Keep switch, Export, and isolated Delete" src="../images/reports-sessions.png">
+**Show details** opens a separate view. Choose **Typical visit** or **Slowest visit** when both are available.
+Search by step or library, filter by thread or select **Critical path** for steps on the waiting path.
+Thick bars show self wait, thin lines show child wait and stripes indicate non-blocking work. Use the arrow
+keys in the waterfall and Enter to inspect a step. Escape closes the inspector. Expand **Time per function**
+and pick a function to mark matching steps. A stopped app, stopped recording or missing step data can leave
+a visit without a waterfall.
 
-- **Compare**: plain answer-first headline and hero timing delta above a compact **App start / Late frames / Same setup** summary, **Every screen, before and after** bar-diff comparison table (or **These two cannot be compared** table listing every setup difference), same-direction drivers separated into `Measured` and `Suspected` (**What probably drove it**, with **Open screen** links back to Screens), and collapsed **Show details** (`Every number side by side`). Imported copies are never auto-picked as a default baseline (though selectable manually in the pickers), and opening a link whose `After` session was deleted lets you recover or prompts cleanly rather than pairing an older, imported, or incompatible session.
+<img width="880" alt="Synthetic visit waterfall with steps on several threads and the selected step inspector" src="../images/reports-details.png">
 
-<img width="880" alt="Reports Compare view with synthetic data (com.example.lantern 2.3.0 vs 2.4.0): plain answer-first verdict, hero delta, App start and Late frames summary, Every screen before-and-after bar diff table, and Measured vs Suspected drivers" src="../images/reports-compare.png">
+### Sessions
 
-The view, session, screen and compared pair live in the page address
-(`?menu=…&session=…&screen=…&before=…&after=…`), so a link opens the same view, also after a reload.
+Open the storage meter to see the next session due for removal. **Partial details** explains capture limits.
+Each slow-visit bar shows the fraction of timed visits above 1.5 seconds. A dash means counts are unavailable.
+A bookmark marks a kept recording. Imported copies carry an **Imported** badge. Select a session to rename,
+keep, export or delete it. Deletion requires confirmation. Use **Overview** or choose another session to compare.
+
+<img width="880" alt="Synthetic sessions with slow visit meters, storage use and session actions" src="../images/reports-sessions.png">
+
+### Compare
+
+Choose **Before** and **After** or swap the two. Check the signed changes above the paired timing bars.
+Open the information controls for sample sizes and explanations. **Changed steps** lists changes to average
+waiting time that move in the same direction as the screen. Expand the evidence for offsetting work.
+Imported copies can be chosen manually. If a linked session was deleted, use the pickers to recover the pair.
+
+<img width="880" alt="Synthetic before and after sessions with signed changes and evidence for changed steps" src="../images/reports-compare.png">
+
+The view, session, screen and comparison pair are in the address
+(`?menu=…&session=…&screen=…&before=…&after=…`). **Show details** adds `details=1` to Screens.
+Links, reload and browser Back and Forward preserve these selections.
 
 ## Sessions are recorded automatically
 
@@ -150,8 +184,7 @@ Every claim in Reports carries one of two labels:
   slow app start is MEASURED from its TTID, which needs no spans.
 - **SUSPECTED · NOT PROVEN**: the claim rests on approximate, sampled or interval-based data, or on a time
   correlation, such as late frames clustering in the minutes a screen opened, a time to ready estimated without a
-  fully drawn report, or main-thread work sampled by the stall watchdog. These panels have a dashed border and say
-  **What would confirm it**: usually Show details, a call to `Lionscope.reportFullyDrawn()` or
+  fully drawn report, or main-thread work sampled by the stall watchdog. The evidence badge has a dashed border. Expand the finding for confirmation steps: usually Show details, a call to `Lionscope.reportFullyDrawn()` or
   `Activity.reportFullyDrawn()`, or a [system trace](system-trace.md).
 
 Reports never invents a number. A metric with no data reads **Not available yet** (for example a screen without a

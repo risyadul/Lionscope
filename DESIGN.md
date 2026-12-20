@@ -108,8 +108,7 @@ because navigation, the emulator and a row editor are visible together.
   Optional** card on API 29+ (with Capture/Stop) or **System trace · Unavailable** on API 28 and below (capture
   and export hidden).
 - **Reports standalone page (`/reports`, [ADR 0006](docs/adr/0006-reports-performance-dashboard.md)):** separate
-  Vite entry (`dashboard/reports.html` + `dashboard/src/reports/main.tsx`). Its Console implementation (R11–R18,
-  epic `#177`) is defined in [Reports](#reports); R18 (`#176`) retired the legacy `--r-*` kit and styles once every page moved.
+  Vite entry (`dashboard/reports.html` + `dashboard/src/reports/main.tsx`). The [Reports design](#reports) covers the R20 layout and themes.
   The **Live Profiler** link (`/`) stays
   in the Reports shell at every width (below `1024 px` it may sit in a menu; `44 px` below `640 px` or on coarse
   pointers).
@@ -131,121 +130,64 @@ For `/reports`, theme tokens, contrast/colour-vision rules, and CSP constraints 
 
 ## Reports
 
-> **Status:** Complete (epic `#177`, issues `#168`–`#176`). R12 (`#170`) analysis rules, plain comparison sentences,
-> and the unified Reports time format are implemented in `protocol/src/reports/analysis/`; R11 (`#169`) Tailwind CSS
-> v4 tokens (`palette.css` / `tailwind.css`), `shadcn/ui` Base UI (`base-nova`) primitives under `<CSPProvider
-disableStyleElements>`, shared `ConsoleShell`, compact `SessionHeader`, page-neutral console components, and the
-> redesigned Overview (R13, `#171`), Screens (R14, `#172`), Show details waterfall and Time per function (R15, `#173`),
-> Sessions (R16, `#174`), and Compare (R17, `#175`) views are integrated in `dashboard/src/reports/`. R15 removed
-> `FlameCanvas`, and R18 (`#176`) removed the legacy `dashboard/src/reports/ui/` kit, dead CSS/tokens,
-> `overviewModel.ts`, and `@tanstack/react-table` while keeping the Live Profiler bundle unchanged.
+R20 (#191, [ADR 0006](docs/adr/0006-reports-performance-dashboard.md)) uses a horizontal navigation bar.
+The reticle, four destinations, Live Profiler link, reading guide and theme control stay reachable down to 320 px.
+Below 1024 px navigation wraps under the brand. Keep one DOM instance per action and a skip link to main.
+Session, screen and comparison picks live in the URL. Show details adds `details=1` to Screens and supports
+Back, Forward and reload.
 
-Reports (`/reports`) is Lionscope's standalone post-session Console workbench ([ADR 0006](docs/adr/0006-reports-performance-dashboard.md),
-epic `#177`, issues `#168`–`#176`). It uses a separate Vite entry (`dashboard/reports.html` +
-`dashboard/src/reports/main.tsx`) so the Profiler bundle and styles never load Reports code, and keeps shareable,
-reload-safe URL state (`?menu=overview|screens|sessions|compare&session=&screen=&before=&after=`).
+- **Overview** pairs four metrics with aligned uPlot canvases. The timeline uses status shapes, dashed
+  thresholds, keyboard selection, filters and an accessible paged table. Screen ranking bars encode mean wait
+  by category on a common scale. Labels show median readiness. Keep overlapping steps on separate lanes.
+  Bottlenecks retain the unit of impact, startup phases and all affected screen links.
+- **Screens** shows a sortable latency table with a visit strip, selecting up to 12 points including the
+  extremes. The selected row opens a category breakdown and optional evidence and advice.
+- **Show details** uses the retained visit slots. Thick bars show self wait, thin lines span waiting children
+  and hatching identifies non-blocking work. Keep the selected step beside the virtual tree on desktop and
+  below it on phones. Function times start collapsed.
+- **Sessions** shows recording state, capacity, a bookmark for kept sessions, import provenance and slow visits
+  as a fraction of timed visits. Use the selected session panel for mutations and confirm deletion.
+- **Compare** places signed changes above paired bars. Only show deltas when analysis permits a verdict.
+  Keep same-direction drivers in Changed steps and explain offsets separately.
 
-- **Console shell and navigation:** sticky `176 px` left sidebar at `1024 px` and above (reticle brand mark, four
-  views — Overview, Screens, Sessions, Compare — contextual Status or Compare Verdict legend); collapses into a compact
-  top bar below `1024 px`. The **Live Profiler** link (`/`) stays in the shell at every width (below `1024 px` it may
-  sit in a menu; `44 px` below `640 px` or on coarse pointers).
-- **Page-specific headers:** Overview and Screens carry the session picker, compact app/device/length/visit summary,
-  recording status, Session info, and Export; Sessions carries storage use, next-to-remove session, visible
-  recorder-off notice when off, and Import; Compare carries Before/After pickers and Swap. Sessions and Compare omit
-  the redundant global session picker, Session info, and Export.
-- **One raised panel per page:** each view places its primary workspace inside one `--panel` (`8 px` radius) on
-  `--canvas`, leaving surrounding summaries and headings unboxed rather than using multi-card grids:
-  - **Overview:** slowest screen first (hero figure, breakdown bar including time with no recorded step, and link to the
-    previous comparable build when available), compact App start / Late frames / Other screens summary, the visits +
-    late-frames chart panel (`VisitsPanel`, rendered on canvas in production and verified with `10,000` visits,
-    with named time ranges, legend status filters, and an accessible table alternative), screen ranking, and
-    Measured / Suspected findings kept apart.
-  - **Screens:** sortable and searchable screen table (`ScreensTable`) above one `ScreenDetail` panel showing "Where the
-    time goes" (including unexplained time), Measured and Suspected claims apart, "What to try" advice, and collapsible
-    **Show details** with the virtualised `VisitWaterfall` and collapsed-by-default `FunctionTimesTable`.
-  - **Sessions:** sessions table (`SessionsTable`) beside a sticky detail panel (`SessionPanel`) ordered frequent-to-rare:
-    what the session says, Open overview, Compare with, Keep switch and Export, collapsible "Everything recorded about
-    it", and Delete isolated at the bottom (opening an `alertdialog` with Cancel focused, returning focus to Delete on
-    Escape/Cancel and moving focus to the outcome notice after deletion).
-  - **Compare:** one plain answer first (`CompareAnswer`) plus App start, Late frames (judged only with at least
-    `1,000` frames per side), and shared setup summary above the `ChangeTable` panel (or `NotComparable` notice listing
-    every difference) and same-direction step causes, with technical comparison details collapsed underneath.
-- **Data honesty:** presentation components render `protocol/src/reports/analysis/` output without recomputing verdicts
-  or inventing numbers. Missing values read `Not available yet`, small samples read `Not enough data`, and an imported
-  copy is never auto-selected as the default `before` session.
+Keep methodology, counts, confirmation steps and extended metadata available through labelled help controls,
+native disclosures and evidence tooltips. Preserve the protocol's units, uncertainty markers and verdicts.
+On the three-record browser fixture the default views must use at least 60% fewer words than R19 at 390 and
+1440 px in both themes, measured from the full body text with the same records and selections.
 
 ### Tokens and theme
 
-Each token role has one job, and the three roles never share a token:
+Use `styles/palette.css` and its tested mirror `paletteTokens.ts` under `dashboard/src/reports/`.
+System follows the OS. Explicit overrides use `lionscope.reports.theme` and update the theme-color metadata.
+Repaint canvases on palette changes, including changes from another tab.
 
-- **Interaction (`--accent*`):** links, current navigation bar, selected controls, and `:focus-visible` outlines.
-- **Status (`--slow*`, `--mid*`, `--ok*`, `--none`):** performance status and comparison slowdowns only, always paired
-  with a geometric shape and a word. Strong colour is reserved strictly for problems and interactive links;
-  `--slow-fill` + `--slow-fill-ink` is reserved for the one loud headline or selected problem on a page.
-- **Neutral data (`--data-1`, `--data-2`, `--data-line`, `--track`, `--grid`):** measured durations and chart geometry
-  that are not a verdict. Off-waiting-path and unexplained work use diagonal `--data-line` stripes (`.bar-striped`) so
-  they stay distinct from solid waiting-path bars without colour.
-- **Brand dot (`--brand-dot`):** belongs exclusively to the reticle logo mark and encodes nothing.
+| Role                          | Dark                              | Light                             |
+| ----------------------------- | --------------------------------- | --------------------------------- |
+| Canvas / panel                | `#101216` / `#171A20`             | `#F5F7FA` / `#FFFFFF`             |
+| Strong / secondary text       | `#F2F4FA` / `#ADB7C7`             | `#161E2C` / `#4C5B6F`             |
+| Action / API                  | `#86B6FF`                         | `#135AB6`                         |
+| Database / layout             | `#4ED3C2` / `#B597FF`             | `#08766F` / `#7451B3`             |
+| Main thread / third-party SDK | `#E7B570` / `#ED90C5`             | `#8C5B13` / `#A0387C`             |
+| Slow / mid / OK marks         | `#FF897E` / `#F4BE57` / `#5FD5AE` | `#B22A21` / `#AB6F00` / `#086C53` |
 
-In shadcn/ui's Tailwind theme mapping, `accent` and `accent-foreground` map to hover surfaces (`--hover` /
-`--ink-strong`), while the interactive `--accent` role maps to `link`, `primary`, and `ring`; never use Tailwind's
-`accent` utilities for links or focus rings.
-
-Theme follows OS preference by default and switches via `:root[data-theme]` (**System / Light / Dark**, persisted in
-`localStorage` under `lionscope.reports.theme` with `<meta name="theme-color">` synced).
-
-| Role            | Dark (Neutral) | Light     | Lowest contrast (Dark / Light)                    | Needed  |
-| --------------- | -------------- | --------- | ------------------------------------------------- | ------- |
-| `canvas`        | `#141414`      | `#eff1f4` | Surface or decoration                             | —       |
-| `panel`         | `#202020`      | `#ffffff` | Surface or decoration                             | —       |
-| `raised`        | `#2c2c2c`      | `#e6e9ee` | Surface or decoration                             | —       |
-| `hover`         | `#373737`      | `#dbe0e7` | Surface or decoration                             | —       |
-| `overlay`       | `#2a2a2a`      | `#ffffff` | Surface or decoration                             | —       |
-| `divider`       | `#343434`      | `#d5dae1` | Surface or decoration                             | —       |
-| `accent-wash`   | `#2c2c2c`      | `#dfe4eb` | Surface or decoration (active nav wash)           | —       |
-| `slow-zone`     | `#2a1e1d`      | `#fdf3f2` | Surface or decoration                             | —       |
-| `slow-fill`     | `#ff5d52`      | `#b5160f` | Surface backing `slow-fill-ink` (loud slow badge) | —       |
-| `track`         | `#2c2c2c`      | `#e6e9ee` | Surface or decoration                             | —       |
-| `grid`          | `#2e2e2e`      | `#e8ebef` | Surface or decoration                             | —       |
-| `brand-dot`     | `#f0434b`      | `#d7262f` | Logo mark only                                    | —       |
-| `ink-strong`    | `#fafafa`      | `#0c1219` | `11.41:1` / `14.18:1` on `hover`                  | `4.5:1` |
-| `ink`           | `#dedede`      | `#232c37` | `8.85:1` / `10.65:1` on `hover`                   | `4.5:1` |
-| `ink-muted`     | `#a8a8a8`      | `#505c6a` | `5.01:1` / `5.14:1` on `hover`                    | `4.5:1` |
-| `accent`        | `#86b1fa`      | `#0a59ad` | `5.49:1` / `5.20:1` on `hover`                    | `4.5:1` |
-| `slow-text`     | `#ff8f86`      | `#9c140e` | `6.33:1` / `6.85:1` on `raised`                   | `4.5:1` |
-| `mid-text`      | `#e9c06d`      | `#7a4d00` | `8.13:1` / `5.97:1` on `raised`                   | `4.5:1` |
-| `ok-text`       | `#b6b6b6`      | `#4a5663` | `6.89:1` / `6.16:1` on `raised`                   | `4.5:1` |
-| `accent-ink`    | `#0f1d36`      | `#ffffff` | `7.75:1` / `6.90:1` on `accent`                   | `4.5:1` |
-| `slow-fill-ink` | `#240503`      | `#ffffff` | `6.32:1` / `6.80:1` on `slow-fill`                | `4.5:1` |
-| `control-line`  | `#7b7b7b`      | `#76818f` | `3.30:1` / `3.25:1` on `raised`                   | `3:1`   |
-| `slow`          | `#ff5d52`      | `#b5160f` | `3.93:1` / `5.13:1` on `hover`                    | `3:1`   |
-| `mid`           | `#e3ae42`      | `#ab6f00` | `5.89:1` / `3.16:1` on `hover`                    | `3:1`   |
-| `ok`            | `#8e8e8e`      | `#75808c` | `3.63:1` / `3.03:1` on `hover`                    | `3:1`   |
-| `none`          | `#8a8a8a`      | `#75808c` | `4.05:1` / `3.30:1` on `raised`                   | `3:1`   |
-| `data-1`        | `#b0b0b0`      | `#3f4a56` | `6.44:1` / `7.42:1` on `raised`                   | `3:1`   |
-| `data-2`        | `#787878`      | `#78828d` | `3.16:1` / `3.21:1` on `raised`                   | `3:1`   |
-| `data-line`     | `#8a8a8a`      | `#75808c` | `4.05:1` / `3.30:1` on `track`                    | `3:1`   |
-
-Colour-vision separation across all eight role pairs (`slow/mid`, `slow/ok`, `mid/ok`, `slow/data-1`, `mid/data-1`,
-`accent/mid`, `accent/slow`, `accent/data-1`) requires an OKLab × 100 distance of at least `10` for normal vision and
-`6` for simulated protanopia and deuteranopia (prototype worst cases: dark `11.6` normal / `8.6` protan on `slow/ok` /
-`9.0` deutan on `slow/mid`; light `14.3` normal / `9.9` protan on `slow/data-1` / `9.3` deutan on `slow/mid`).
+Require at least 4.5:1 text and 3:1 graphical contrast. Use `#885305` for light-theme mid text.
+The lighter amber marker preserves simulated protan/deutan separation from red. Keep the OKLab minimums of
+10 normally and 6 under simulation for the tested pairs. Category keys pair colours with labels and values.
+Unattributed time uses diagonal hatching.
 
 ### Density and typography
 
 Reports uses self-hosted `IBM Plex Sans` (`--font-ui`, with `font-variant-numeric: tabular-nums`) for UI and prose,
 and `IBM Plex Mono` (`--font-code`) for screen keys and function/method names. Type steps are `12 px` (`0.75rem`,
 labels, meta, axes, waterfall), `13 px` (`0.8125rem`, default body, controls, tables), `15 px` (`0.9375rem`, section
-headings, brand), `22 px` (`1.375rem`, page/screen headings and detail figures), and `64 px` (`4rem`, `.figure-hero`,
-used once per page for the primary answer). Corner radii are `3 px` (badges and bars), `4 px` (controls and active
-navigation items), and `8 px` (panels and dialogs).
+headings, brand), `22 px` (`1.375rem`, page/screen headings and detail figures), and responsive metric values up to `34 px`. Use tabular numerals. Panel corners are 8–10 px.
 
-| Element                                                  | Desktop mouse                                      | Narrow (`< 640 px`) or coarse pointer                                              | Purpose                                                 |
-| -------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Console sidebar / top bar                                | `176 px` sticky rail (`>= 1024 px`), `32 px` items | Top bar (`< 1024 px`), `44 px` touch items                                         | Compact navigation without stealing table width         |
-| Primary buttons, default selects, inputs, screen rows    | `32 px`                                            | `44 px` min-height (`.touch-target`), `16 px` input text below `640 px`            | Dense desktop alignment with accessible touch targets   |
-| Compact toolbar buttons, small selects, waterfall search | `28 px`                                            | `44 px` min-height (`.touch-target`), `16 px` input text for search below `640 px` | High-density detail toolbars                            |
-| Visit waterfall rows                                     | `28 px` wide mouse / `44 px` wide coarse           | `52 px` narrow (`< 640 px` container, bar under name); `28 px` sticky axis         | Multi-thread timeline alignment and readable phone rows |
+| Element                                                  | Desktop mouse                            | Narrow (`< 640 px`) or coarse pointer                                              | Purpose                                                 |
+| -------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Horizontal top bar                                       | `62 px` navigation items                 | Top bar (`< 1024 px`), `44 px` touch items                                         | Compact navigation without stealing table width         |
+| Primary buttons, default selects, inputs, screen rows    | `32 px`                                  | `44 px` min-height (`.touch-target`), `16 px` input text below `640 px`            | Dense desktop alignment with accessible touch targets   |
+| Compact toolbar buttons, small selects, waterfall search | `28 px`                                  | `44 px` min-height (`.touch-target`), `16 px` input text for search below `640 px` | High-density detail toolbars                            |
+| Visit waterfall rows                                     | `36 px` wide mouse / `44 px` wide coarse | `52 px` narrow (`< 640 px` container, bar under name); `28 px` sticky axis         | Multi-thread timeline alignment and readable phone rows |
 
 Reports stays supported at `320`, `390`, `768`, `1024`, and `1440 px` (`390 px` replaces `430 px` for Reports only;
 Profiler widths do not change), with zero horizontal page overflow (wide tables scroll internally inside their
@@ -289,8 +231,7 @@ Compare verdicts pair a fixed `12 × 12` path with plain text:
 - **Honesty rule:** **Not enough data** and **Not comparable** views must never contain the words "slower" or "faster".
 
 Evidence labels carry no status hue (`--control-line` + `--ink`): **Measured** uses a solid outline with a tooltip
-explaining direct timing on the waiting path; **Suspected** uses a dashed outline with a tooltip and visible "To
-confirm:" guidance. Estimated time-to-ready figures carry a `~` prefix. Session state labels (`Recording`, `Complete`,
+explaining direct timing on the waiting path; **Suspected** uses a dashed outline with a tooltip and expandable confirmation guidance. Estimated time-to-ready figures carry a `~` prefix. Session state labels (`Recording`, `Complete`,
 `Interrupted`) and `Kept` / `Imported` tags are neutral (no status colour).
 
 ### Time format
@@ -323,7 +264,7 @@ block.
   bind popups to `--overlay`, darken dialog backdrops without blur, set `alignItemWithTrigger={false}` on
   `SelectContent`, and wrap the app root in `<CSPProvider disableStyleElements>` with `.base-ui-disable-scrollbar` CSS
   so Base UI never injects `<style>` elements under CSP.
-- **Our own:** domain-specific Console views, waterfall, canvas charts, tables, status/verdict/evidence indicators, and
+- **Our own:** domain-specific Reports views, waterfall, canvas charts, tables, status/verdict/evidence indicators, and
   workflows built on top of stock/adapted primitives. Keep pure UI view-model helpers (`waterfallModel`, `functionTimes`,
   `timelineModel`, `breakdownModel`, `useSortedRows`) separate from React components, while session analysis,
   comparisons, comparison sentences, and time formatting remain in `protocol/src/reports/analysis/`.
@@ -361,19 +302,19 @@ For changes to the components below, keep the matching browser checks meaningful
 - **Profiler ↔ Reports links:** the top-bar Reports link and the Reports shell's Live Profiler link at every
   viewport: inside the viewport (below `1024 px` Live Profiler may sit in a menu), not overlapping the brand,
   Permissions or server link, touch-sized where required, keyboard-reachable and opening their page with Enter.
-- **Reports shared checks (R11–R17, `#169`–`#175`):** verified at `320`, `390`, `768`, `1024`, and `1440 px` (`320 px`
+- **Reports shared checks (R20, `#191`):** verified at `320`, `390`, `768`, `1024`, and `1440 px` (`320 px`
   stays supported; `390 px` replaces `430 px` for Reports only) in dark and light themes under production
   `CONTENT_SECURITY_POLICY`: `0` CSP violations, `0` `<style>` elements, keyboard traversal with visible focus, WCAG AA
   contrast, and zero horizontal page overflow (wide tables scroll internally).
 - **Reports shell & UI kit (R11, `#169`):** Profiler bundle and styles unchanged, System/Light/Dark override,
-  `?menu=&session=&screen=&before=&after=` reload survival, unknown-session recovery, popups/selects under CSP,
-  self-hosted fonts, Live Profiler reachable at every width, and legacy pages working inside the new shell.
+  `?menu=&session=&screen=&details=&before=&after=` reload survival, unknown-session recovery, popups/selects under CSP,
+  self-hosted fonts, Live Profiler reachable at every width, and the pre-redesign recording loading in every view.
 - **Reports Overview (R13, `#171`):** exact fidelity to R12 output, slowest-screen hero above the fold at `390 px`,
   previous comparable build link, canvas chart tested with `10,000` visits plus named time ranges, legend filters, and
   accessible table, Measured and Suspected findings apart, and empty/recording/partial states.
 - **Reports Screens & Show details (R14 `#172`, R15 `#173`):** table sort/search, keyboard row selection, `?screen=`
   reload survival, unexplained time / Measured vs Suspected / advice, virtualised `VisitWaterfall` tested at the
-  `1,500`-step limit (ARIA tree keyboard walk, filters, search, inline facts, zoom), and `FunctionTimesTable` marking
+  `1,500`-step limit (ARIA tree keyboard walk, filters, search, step inspector, zoom), and `FunctionTimesTable` marking
   steps and scrolling to first match.
 - **Reports Sessions (R16, `#174`):** storage use / next-to-remove / recorder-off, keyboard row selection, inline
   Rename, Keep switch, Export, Import validation errors, Delete `alertdialog` focus path (Cancel focused, focus back to
