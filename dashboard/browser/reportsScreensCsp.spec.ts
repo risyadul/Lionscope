@@ -33,6 +33,7 @@ test('Screens redesigned view, open evidence tooltips, search, and Show details 
   await expect(page.getByRole('heading', { level: 2, name: 'Orders' })).toBeVisible();
   await assertCleanCspState(page, cspViolations, 'Screens initial load');
 
+  await page.getByText('Evidence & advice').click();
   const measuredBadge = page.getByRole('button', { name: /^Measured:/ }).first();
   await focusViaKeyboardTab(page, measuredBadge, 30);
   const tooltip = page.locator('[data-slot="tooltip-content"]');

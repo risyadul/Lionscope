@@ -1,4 +1,4 @@
-import { formatAxisTimePlain } from '@lionscope/protocol/reports';
+import { formatMsPlain, formatAxisTimePlain } from '@lionscope/protocol/reports';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   stepKey,
@@ -53,14 +53,13 @@ interface WaterfallTreeProps {
 
 /**
  * Virtualised ARIA tree with one tab stop. Rows have fixed height so only visible rows + overscan render;
- * the inline StepFacts panel renders as a sibling of the tree so the tree holds treeitems only.
+ * the Selected step panel renders as a sibling of the tree so the tree holds treeitems only.
  */
 export function WaterfallTree(props: WaterfallTreeProps) {
   const { tree, rows, range, canToggle, label, onToggle, onZoom, highlightedIds, isCompact } = props;
   const baseId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
-  const factsRef = useRef<HTMLDivElement>(null);
   const pointerFocusRef = useRef(false);
   const lastScrolledHighlightsRef = useRef<ReadonlySet<number> | null>(null);
   const [viewport, setViewport] = useState({ width: 1_000, height: 560, scrollTop: 0 });
@@ -71,7 +70,6 @@ export function WaterfallTree(props: WaterfallTreeProps) {
   );
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const [factsPx, setFactsPx] = useState(0);
 
   const isNarrow = viewport.width < NARROW_PX;
   const widePx = isCoarse ? ROW_PX.touch : ROW_PX.wide;
@@ -83,16 +81,16 @@ export function WaterfallTree(props: WaterfallTreeProps) {
   const openRow = openIndex >= 0 ? rows[openIndex] : undefined;
   const openNode = openRow?.type === 'step' ? openRow.node : null;
   const openParent = openNode ? (tree.parentById.get(openNode.span.id) ?? null) : null;
-  const effectiveFactsPx = openNode ? factsPx : 0;
+
   const factsId = `${baseId}-facts`;
 
-  const topOf = (index: number) => index * rowPx + (openNode && index > openIndex ? effectiveFactsPx : 0);
-  const contentPx = rows.length * rowPx + effectiveFactsPx;
+  const topOf = (index: number) => index * rowPx;
+  const contentPx = rows.length * rowPx;
   const minTop = viewport.scrollTop - rowPx * (OVERSCAN_ROWS + 1);
   const maxTop = viewport.scrollTop + viewport.height + rowPx * OVERSCAN_ROWS;
   const rendered: { row: WaterfallRow; top: number }[] = [];
   for (let index = 0; index < rows.length; index += 1) {
-    const top = index * rowPx + (openNode && index > openIndex ? effectiveFactsPx : 0);
+    const top = topOf(index);
     if (index === activeIndex || (top > minTop && top < maxTop)) {
       rendered.push({ row: rows[index]!, top });
     }
@@ -114,17 +112,6 @@ export function WaterfallTree(props: WaterfallTreeProps) {
     return () => observer.disconnect();
   }, []);
 
-  useLayoutEffect(() => {
-    const facts = factsRef.current;
-    if (!facts) return;
-    const measure = () => setFactsPx(facts.offsetHeight);
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(facts);
-    return () => observer.disconnect();
-  }, [openKey]);
-
   const reveal = (topPx: number, heightPx: number) => {
     const scroller = scrollRef.current;
     if (!scroller) return;
@@ -136,26 +123,11 @@ export function WaterfallTree(props: WaterfallTreeProps) {
     }
   };
 
-  const openTopPx = openIndex >= 0 ? openIndex * rowPx : 0;
-  useEffect(() => {
-    const scroller = scrollRef.current;
-    if (openKey === null || effectiveFactsPx <= 0 || !scroller) return;
-    const clientHeight = scroller.clientHeight || viewport.height;
-    const visiblePx = Math.max(rowPx, clientHeight - HEADER_PX);
-    if (openTopPx < scroller.scrollTop) scroller.scrollTop = openTopPx;
-    else if (openTopPx + rowPx + effectiveFactsPx > scroller.scrollTop + visiblePx) {
-      scroller.scrollTop = Math.min(openTopPx, openTopPx + rowPx + effectiveFactsPx - visiblePx);
-    }
-  }, [effectiveFactsPx, openKey, openTopPx, rowPx, viewport.height]);
-
   const firstHighlightedIndex =
     highlightedIds.size > 0
       ? rows.findIndex((row) => row.type === 'step' && highlightedIds.has(row.node.span.id))
       : -1;
-  const firstHighlightedPx =
-    firstHighlightedIndex >= 0
-      ? firstHighlightedIndex * rowPx + (openNode && firstHighlightedIndex > openIndex ? effectiveFactsPx : 0)
-      : 0;
+  const firstHighlightedPx = firstHighlightedIndex >= 0 ? firstHighlightedIndex * rowPx : 0;
   useEffect(() => {
     if (highlightedIds.size === 0 || highlightedIds === lastScrolledHighlightsRef.current) return;
     lastScrolledHighlightsRef.current = highlightedIds;
@@ -169,6 +141,7 @@ export function WaterfallTree(props: WaterfallTreeProps) {
     const row = rows[index];
     if (!row) return;
     setActiveKey(row.key);
+    setOpenKey(null);
     reveal(topOf(index), rowPx);
   };
   const activate = (row: WaterfallRow) => {
@@ -246,135 +219,146 @@ export function WaterfallTree(props: WaterfallTreeProps) {
   const axisColumn = isNarrow ? 'col-start-2' : 'col-start-4';
 
   return (
-    <div
-      ref={scrollRef}
-      style={{ scrollPaddingTop: HEADER_PX }}
-      onScroll={(event) => {
-        const { scrollTop } = event.currentTarget;
-        setViewport((prev) => ({ ...prev, scrollTop }));
-      }}
-      className={`relative overflow-x-hidden overflow-y-auto border-y border-divider ${isCompact ? 'max-h-[340px]' : 'max-h-[min(70vh,620px)]'}`}
-    >
+    <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_268px]">
       <div
-        aria-hidden="true"
-        style={{ height: HEADER_PX }}
-        className={`sticky top-0 z-20 grid items-center border-b border-divider bg-panel px-2 text-xs text-ink-muted ${columns}`}
+        ref={scrollRef}
+        style={{ scrollPaddingTop: HEADER_PX }}
+        onScroll={(event) => {
+          const { scrollTop } = event.currentTarget;
+          setViewport((prev) => ({ ...prev, scrollTop }));
+        }}
+        className={`relative overflow-x-hidden overflow-y-auto border-y border-divider ${isCompact ? 'max-h-[340px]' : 'max-h-[min(70vh,620px)]'}`}
       >
-        {!isNarrow && (
-          <>
-            <span className="pl-11">Step</span>
-            <span className="text-right">Duration</span>
-            <span className="pl-4">Thread</span>
-          </>
-        )}
-        <span className={`relative h-full ${axisColumn}`}>
-          {ticks.filter(hasRoomForLabel).map((t) => (
-            <span
-              key={t.ms}
-              style={{ left: `${t.pct}%` }}
-              className="absolute top-1.5 pl-1 whitespace-nowrap"
-            >
-              {formatAxisTimePlain(t.ms, tickStepMs)}
-            </span>
-          ))}
-          {readyPct !== null && (
-            <span
-              style={
-                readyLeftSide
-                  ? { right: `${100 - readyPct}%`, width: READY_LABEL_PX }
-                  : { left: `${readyPct}%`, width: READY_LABEL_PX }
-              }
-              className={`absolute top-1.5 font-medium text-ink-strong ${readyLeftSide ? 'pr-1.5 text-right' : 'pl-1.5 text-left'}`}
-            >
-              Ready
-            </span>
-          )}
-        </span>
-      </div>
-
-      <div style={{ height: contentPx }} className="relative">
-        {!isNarrow && (
-          <div aria-hidden="true" className={`pointer-events-none absolute inset-0 grid px-2 ${columns}`}>
-            <span className={`relative h-full ${axisColumn}`}>
-              {ticks.map((t) => (
-                <span
-                  key={t.ms}
-                  style={{ left: `${t.pct}%` }}
-                  className="absolute inset-y-0 w-px bg-[var(--grid)]"
-                />
-              ))}
-            </span>
-          </div>
-        )}
-
         <div
-          ref={treeRef}
-          role="tree"
-          tabIndex={0}
-          aria-label={label}
-          aria-activedescendant={active ? `${baseId}-${active.key}` : undefined}
-          onPointerDown={() => {
-            if (document.activeElement !== treeRef.current) {
-              pointerFocusRef.current = true;
-            }
-          }}
-          onFocus={() => {
-            const fromPointer = pointerFocusRef.current;
-            pointerFocusRef.current = false;
-            if (!fromPointer) reveal(topOf(activeIndex), rowPx);
-          }}
-          onKeyDown={handleKeyDown}
-          className="group/tree absolute inset-0 outline-none"
+          aria-hidden="true"
+          style={{ height: HEADER_PX }}
+          className={`sticky top-0 z-20 grid items-center border-b border-divider bg-panel px-2 text-xs text-ink-muted ${columns}`}
         >
-          {rendered.map(({ row, top }) => (
-            <WaterfallRowView
-              key={row.key}
-              id={`${baseId}-${row.key}`}
-              row={row}
-              top={top}
-              height={rowPx}
-              range={range}
-              readyPct={isNarrow ? readyPct : null}
-              isNarrow={isNarrow}
-              isActive={row === active}
-              isHighlighted={row.type === 'step' && highlightedIds.has(row.node.span.id)}
-              factsId={row === openRow ? factsId : null}
-              canToggle={canToggle}
-              onActivate={() => activate(row)}
-              onToggle={() => {
-                setActiveKey(row.key);
-                onToggle(row.key);
-              }}
-            />
-          ))}
+          {!isNarrow && (
+            <>
+              <span className="pl-11">Step</span>
+              <span className="text-right">Duration</span>
+              <span className="pl-4">Thread</span>
+            </>
+          )}
+          <span className={`relative h-full ${axisColumn}`}>
+            {ticks.filter(hasRoomForLabel).map((t) => (
+              <span
+                key={t.ms}
+                style={{ left: `${t.pct}%` }}
+                className="absolute top-1.5 pl-1 whitespace-nowrap"
+              >
+                {formatAxisTimePlain(t.ms, tickStepMs)}
+              </span>
+            ))}
+            {readyPct !== null && (
+              <span
+                style={
+                  readyLeftSide
+                    ? { right: `${100 - readyPct}%`, width: READY_LABEL_PX }
+                    : { left: `${readyPct}%`, width: READY_LABEL_PX }
+                }
+                className={`absolute top-1.5 font-medium text-ink-strong ${readyLeftSide ? 'pr-1.5 text-right' : 'pl-1.5 text-left'}`}
+              >
+                Ready
+              </span>
+            )}
+          </span>
         </div>
 
-        {!isNarrow && readyPct !== null && (
-          <div aria-hidden="true" className={`pointer-events-none absolute inset-0 grid px-2 ${columns}`}>
-            <span className={`relative h-full ${axisColumn}`}>
-              <span
-                style={{ left: `${readyPct}%` }}
-                className="absolute inset-y-0 w-px bg-[var(--ink-muted)]"
+        <div style={{ height: contentPx }} className="relative">
+          {!isNarrow && (
+            <div aria-hidden="true" className={`pointer-events-none absolute inset-0 grid px-2 ${columns}`}>
+              <span className={`relative h-full ${axisColumn}`}>
+                {ticks.map((t) => (
+                  <span
+                    key={t.ms}
+                    style={{ left: `${t.pct}%` }}
+                    className="absolute inset-y-0 w-px bg-[var(--grid)]"
+                  />
+                ))}
+              </span>
+            </div>
+          )}
+
+          <div
+            ref={treeRef}
+            role="tree"
+            tabIndex={0}
+            aria-label={label}
+            aria-activedescendant={active ? `${baseId}-${active.key}` : undefined}
+            onPointerDown={() => {
+              if (document.activeElement !== treeRef.current) {
+                pointerFocusRef.current = true;
+              }
+            }}
+            onFocus={() => {
+              const fromPointer = pointerFocusRef.current;
+              pointerFocusRef.current = false;
+              if (!fromPointer) reveal(topOf(activeIndex), rowPx);
+            }}
+            onKeyDown={handleKeyDown}
+            className="group/tree absolute inset-0 outline-none"
+          >
+            {rendered.map(({ row, top }) => (
+              <WaterfallRowView
+                key={row.key}
+                id={`${baseId}-${row.key}`}
+                row={row}
+                top={top}
+                height={rowPx}
+                range={range}
+                readyPct={isNarrow ? readyPct : null}
+                isNarrow={isNarrow}
+                isActive={row === active}
+                isHighlighted={row.type === 'step' && highlightedIds.has(row.node.span.id)}
+                factsId={row === openRow ? factsId : null}
+                canToggle={canToggle}
+                onActivate={() => activate(row)}
+                onToggle={() => {
+                  setActiveKey(row.key);
+                  onToggle(row.key);
+                }}
               />
-            </span>
+            ))}
+          </div>
+
+          {!isNarrow && readyPct !== null && (
+            <div aria-hidden="true" className={`pointer-events-none absolute inset-0 grid px-2 ${columns}`}>
+              <span className={`relative h-full ${axisColumn}`}>
+                <span
+                  style={{ left: `${readyPct}%` }}
+                  className="absolute inset-y-0 w-px bg-[var(--ink-muted)]"
+                />
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="min-w-0 border-divider lg:border-l lg:pl-3">
+        <h4 className="text-xs text-ink-muted mb-2">Selected step</h4>
+        {!openNode && active?.type === 'step' && (
+          <div className="space-y-3">
+            <p className="font-mono font-semibold break-all">{active.node.span.name}</p>
+            <p>{formatMsPlain(active.node.span.durationMs)}</p>
+            <button className="link touch-target" onClick={() => activate(active)}>
+              Inspect step
+            </button>
           </div>
         )}
-
         {openNode && (
           <div
-            ref={factsRef}
             id={factsId}
             role="region"
             aria-label={`Facts about ${openNode.span.name}`}
             aria-live="polite"
-            style={{ top: topOf(openIndex) + rowPx }}
+
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.stopPropagation();
                 closeFacts();
               }
             }}
-            className="absolute inset-x-0 z-10"
           >
             <StepFacts
               node={openNode}

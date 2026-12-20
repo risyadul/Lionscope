@@ -78,6 +78,7 @@ export interface ReportsShellProps {
   onRetryDetail: () => void;
   onRefreshOverview: () => void;
   onOpenScreen: (screenKey: string | null, sessionId?: string) => void;
+  onDetails?: (screen: string, details: boolean) => void;
   onSelectScreen: (screenKey: string) => void;
   onOpenCompare: (beforeId: string, afterId: string) => void;
   onSessionsChanged: () => void;
@@ -107,6 +108,7 @@ export function ReportsShell({
   onRefreshOverview,
   onOpenScreen,
   onSelectScreen,
+  onDetails,
   onOpenCompare,
   onSessionsChanged,
   onSessionDeleted,
@@ -220,6 +222,8 @@ export function ReportsShell({
             <ScreensPageSlot
               missingSessionId={missingSessionId}
               screenKey={route.screen}
+              details={route.details}
+              onDetails={onDetails}
               resolvedTheme={resolvedTheme}
               sessionsState={sessionsState}
               activeSession={activeSession}

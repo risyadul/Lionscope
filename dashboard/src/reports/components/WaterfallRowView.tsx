@@ -41,7 +41,7 @@ function Bar({ row, range, readyPct }: BarProps) {
   };
   const isInRange = ({ startMs, endMs }: TimeSpan) => endMs >= range.startMs && startMs <= range.endMs;
   const hasGaps = row.blocks.length !== 1 || (isWaiting && row.isExpanded);
-  const solid = row.hasLongestWait ? 'bg-[var(--data-1)]' : 'bg-[var(--data-2)]';
+  const solid = row.hasLongestWait ? 'bg-link' : 'bg-[var(--db)]';
 
   return (
     <span className="relative block h-3 overflow-hidden">

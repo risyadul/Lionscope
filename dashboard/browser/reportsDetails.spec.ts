@@ -233,7 +233,7 @@ test('Show details renders cleanly at 320, 390, 768, 1024, and 1440 px in light 
         for (const label of ['Visit shown in details', 'Thread', 'Order']) {
           expect((await box(page.getByRole('combobox', { name: label }))).height).toBeGreaterThanOrEqual(44);
         }
-        expect((await box(page.getByText('Waiting path only'))).height).toBeGreaterThanOrEqual(44);
+        expect((await box(page.getByText('Critical path'))).height).toBeGreaterThanOrEqual(44);
         expect(
           (await box(page.getByRole('button', { name: /^Time per function/ }))).height,
         ).toBeGreaterThanOrEqual(44);
@@ -345,9 +345,9 @@ test('Show details supports ARIA tree keyboard walk, filters, zoom, visit switch
   await expect(page.getByText(/No step matches\./)).toBeVisible();
   await page.getByRole('button', { name: 'Show all steps' }).click();
 
-  await page.getByText('Waiting path only').click();
+  await page.getByText('Critical path').click();
   await expect(page.getByRole('treeitem', { name: /ran alongside|ran after/i })).toHaveCount(0);
-  await page.getByText('Waiting path only').click();
+  await page.getByText('Critical path').click();
 
   await page.getByRole('combobox', { name: 'Order' }).click();
   await page.getByRole('option', { name: 'Longest first' }).click();

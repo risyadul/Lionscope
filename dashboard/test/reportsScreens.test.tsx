@@ -129,6 +129,7 @@ describe('Reports Screens redesigned view', () => {
 
     // Selected screen detail (Orders by default)
     expect(screen.getByRole('heading', { level: 2, name: 'Orders' })).toBeTruthy();
+    fireEvent.click(screen.getByText('Evidence & advice'));
     const timings = screen.getByLabelText('Timings for Orders');
     expect(timings.textContent).toContain('2.26 s');
     expect(timings.textContent).toContain('2.18 s');
@@ -153,7 +154,8 @@ describe('Reports Screens redesigned view', () => {
 
     // Outer Show details disclosure has the updated subtitle and loads R15 ScreenDetails lazily on click
     const detailsTrigger = screen.getByRole('button', { name: /Show details/ });
-    expect(detailsTrigger.textContent).toContain('Every step of one visit, on one time axis');
+    expect(detailsTrigger.textContent).toContain('Show details');
+    expect(screen.getByText('Unattributed')).toBeTruthy();
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/detail'))).toBe(false);
 
     fireEvent.click(detailsTrigger);
@@ -227,6 +229,7 @@ describe('Reports Screens redesigned view', () => {
     );
     render(<ReportsApp />);
     await screen.findByRole('heading', { level: 2, name: 'Inbox' });
+    fireEvent.click(screen.getByText('Evidence & advice'));
     expect(
       screen.getByRole('heading', { level: 3, name: /Where the time goes.*average of 2 timed visits/ }),
     ).toBeTruthy();

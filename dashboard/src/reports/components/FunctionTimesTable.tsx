@@ -55,9 +55,9 @@ export function FunctionTimesTable({
           aria-hidden="true"
         />
         <span className="font-semibold whitespace-nowrap text-ink-strong">Time per function</span>
-        <span className="text-ink-muted max-sm:hidden">{subtitle}</span>
       </CollapsibleTrigger>
       <CollapsibleContent className="pt-1">
+        <p className="text-xs text-ink-muted">{subtitle}</p>
         {notes.length > 0 && (
           <ul className="mb-2 list-disc space-y-1 pl-5 text-xs leading-relaxed text-ink-muted">
             {notes.map((note) => (

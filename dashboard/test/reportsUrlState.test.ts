@@ -11,6 +11,13 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
+it('keeps the details drilldown on refresh without dropping unrelated parameters', () => {
+  const query = '?extra=x&menu=screens&details=1&session=s&screen=cart';
+  const state = parseReportsUrlState(query);
+  expect(state.details).toBe(true);
+  expect(serializeReportsUrlState(state, query)).toBe(query);
+  expect(serializeReportsUrlState({ ...state, menu: 'overview' }, query)).not.toContain('details=');
+});
 describe('Reports URL state', () => {
   it('parses defaults and falls back to overview on invalid menus', () => {
     expect(parseReportsUrlState('')).toEqual({

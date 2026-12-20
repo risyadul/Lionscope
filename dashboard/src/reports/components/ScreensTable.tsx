@@ -2,7 +2,7 @@ import { NoValue, SortHeader, StatusLabel, moveBetweenRows, useSortedRows } from
 import type { ScreensTableRow } from '../lib/screensModel.ts';
 import { VisitStrip } from './VisitStrip.tsx';
 
-type SortKey = 'label' | 'medianMs' | 'slowestMs' | 'visitCount';
+type SortKey = 'label' | 'fastestMs' | 'medianMs' | 'slowestMs' | 'visitCount';
 
 const LABEL_CELL = 'relative border-t border-divider px-3 py-0 text-left font-normal';
 const CELL = 'border-t border-divider px-3 py-0 whitespace-nowrap';
@@ -26,9 +26,13 @@ export function ScreensTable({ rows, scaleMs, selectedKey, onSelect }: ScreensTa
   const sorting = { sort, onSort: setSort };
 
   return (
-    <div role="region" aria-label="Screens and actions in this session" className="relative overflow-x-auto">
+    <div
+      role="region"
+      aria-label="Screens and actions in this session"
+      className="report-panel relative overflow-x-auto"
+    >
       <table className="w-full border-collapse text-sm">
-        <thead className="text-xs">
+        <thead className="bg-raised text-xs">
           <tr>
             <SortHeader column="label" label="Screen" {...sorting} />
             <th scope="col" className="px-3 pb-1.5 text-left font-normal text-ink-muted">
@@ -43,6 +47,7 @@ export function ScreensTable({ rows, scaleMs, selectedKey, onSelect }: ScreensTa
             <th scope="col" className="px-3 pb-1.5 text-left font-normal text-ink-muted max-lg:hidden">
               Takes the most time
             </th>
+            <SortHeader column="fastestMs" label="Fastest" isNumeric className="max-lg:hidden" {...sorting} />
           </tr>
         </thead>
         <tbody onKeyDown={(event) => moveBetweenRows(event, onSelect)}>
@@ -52,7 +57,7 @@ export function ScreensTable({ rows, scaleMs, selectedKey, onSelect }: ScreensTa
               <tr
                 key={row.screenKey}
                 onClick={() => onSelect(row.screenKey)}
-                className={`h-8 cursor-pointer ${isSelected ? 'bg-raised' : 'hover:bg-raised'}`}
+                className={`h-14 cursor-pointer ${isSelected ? 'bg-wash' : 'hover:bg-raised'}`}
               >
                 <th scope="row" className={LABEL_CELL}>
                   {isSelected && (
@@ -98,6 +103,7 @@ export function ScreensTable({ rows, scaleMs, selectedKey, onSelect }: ScreensTa
                     <NoValue />
                   )}
                 </td>
+                <td className={`${CELL} text-right max-lg:hidden`}>{row.fastestText ?? <NoValue />}</td>
               </tr>
             );
           })}

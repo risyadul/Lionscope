@@ -206,7 +206,7 @@ export function ReportsApp() {
 
   const handleSelectMenu = useCallback(
     (menu: ReportsMenu) => {
-      updateRoute({ menu });
+      updateRoute({ menu, details: false });
     },
     [updateRoute],
   );
@@ -317,6 +317,7 @@ export function ReportsApp() {
           onRefreshOverview={handleRefreshOverview}
           onOpenScreen={handleOpenScreen}
           onSelectScreen={handleSelectScreen}
+          onDetails={(screen, details) => updateRoute({ screen, details })}
           onOpenCompare={handleOpenCompare}
           onSessionsChanged={handleRefreshOverview}
           onSessionDeleted={handleSessionDeleted}

@@ -176,13 +176,13 @@ describe('Reports Show details (ScreenDetails, VisitWaterfall, StepFacts, Functi
     fireEvent.click(screen.getByRole('button', { name: 'Show all steps' }));
     expect(await screen.findByRole('tree')).toBeTruthy();
 
-    fireEvent.click(screen.getByLabelText('Waiting path only'));
+    fireEvent.click(screen.getByLabelText('Critical path'));
     expect(
       within(screen.getByRole('tree'))
         .getAllByRole('treeitem')
         .every((el) => !/ran alongside|ran after/i.test(el.getAttribute('aria-label') ?? '')),
     ).toBe(true);
-    fireEvent.click(screen.getByLabelText('Waiting path only'));
+    fireEvent.click(screen.getByLabelText('Critical path'));
 
     // Switch Thread filter via Base UI Select
     await pickSelectOption('Thread', new RegExp(`^thread ${DB_THREAD}`));

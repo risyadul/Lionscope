@@ -33,10 +33,10 @@ const ORDER_LABELS: Readonly<Record<WaterfallOrder, string>> = {
 };
 
 const LEGEND = [
-  { label: 'Longest wait', swatch: 'h-2.5 rounded-[2px] bg-[var(--data-1)]' },
-  { label: 'The screen waited', swatch: 'h-2.5 rounded-[2px] bg-[var(--data-2)]' },
-  { label: 'Waiting on a step inside', swatch: 'h-0.5 bg-[var(--data-2)]' },
-  { label: 'Added no waiting', swatch: 'h-2.5 rounded-[2px] bar-striped' },
+  { label: 'Longest wait', swatch: 'h-2.5 rounded-[2px] bg-link' },
+  { label: 'Self wait', swatch: 'h-2.5 rounded-[2px] bg-[var(--db)]' },
+  { label: 'Child wait', swatch: 'h-0.5 bg-[var(--data-2)]' },
+  { label: 'Non-blocking', swatch: 'h-2.5 rounded-[2px] bar-striped' },
 ] as const;
 
 interface VisitWaterfallProps {
@@ -93,10 +93,10 @@ export function VisitWaterfall({ visit, detail, spans }: VisitWaterfallProps) {
   };
 
   return (
-    <div>
+    <div className="report-panel p-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h4 className="mr-auto text-base font-semibold text-ink-strong">
-          Step by step{' '}
+          Visit waterfall{' '}
           <span className="text-xs font-normal text-ink-muted" role="status">
             {matches
               ? `${pluralize(matches.size, 'step')} of ${spans.length}, ${formatMsPlain(matchedOwnMs ?? 0)} of their own time`
@@ -167,7 +167,7 @@ export function VisitWaterfall({ visit, detail, spans }: VisitWaterfallProps) {
               aria-hidden="true"
             />
           </span>
-          Waiting path only
+          Critical path
         </label>
       </div>
 
