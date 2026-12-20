@@ -10,6 +10,7 @@ import type {
 import { EvidenceLabel, StatusLabel, formatReadyTimePlain } from '../console/index.ts';
 
 import {
+  type ScreensTableRow,
   buildScreenBreakdown,
   buildScreenClaimPanels,
   buildScreenParallelOnly,
@@ -20,6 +21,7 @@ import {
 import type { ResolvedReportsTheme } from '../lib/theme.ts';
 import { ScreenDetails } from './ScreenDetails.tsx';
 import { Button } from '../primitives/index.ts';
+import { VisitStrip } from './VisitStrip.tsx';
 import { BreakdownRows, ParallelRows } from './BreakdownRows.tsx';
 
 const SECTION_HEADING = 'text-base font-semibold text-ink-strong';
@@ -51,6 +53,8 @@ function ClaimsGroup({ claims, level }: { claims: readonly ScreenClaim[]; level:
 }
 
 export interface ScreenDetailProps {
+  row: ScreensTableRow | undefined;
+  scaleMs: number;
   detailsOpen: boolean;
   setDetailsOpen: (open: boolean) => void;
   sessionId: string;
@@ -61,6 +65,8 @@ export interface ScreenDetailProps {
 
 /** Selected-screen panel: timings, Where the time goes, Why (Measured/Suspected), What to try, and Show details. */
 export function ScreenDetail({
+  row,
+  scaleMs,
   detailsOpen,
   setDetailsOpen,
   sessionId,
@@ -126,6 +132,39 @@ export function ScreenDetail({
           Show details <ArrowRight />
         </Button>
       </div>
+      <div className="mt-3 lg:hidden">
+        {screen.readyVisitCount > 0 && (
+          <dl
+            aria-label={`Timings for ${screen.label}`}
+            className="flex flex-wrap gap-x-3 justify-between gap-y-2"
+          >
+            {timingFacts.map((fact, index) => (
+              <div key={fact.label}>
+                <dt className="text-xs text-ink-muted">{fact.label}</dt>
+                <dd className={index === 0 ? 'text-sm font-semibold text-ink-strong' : 'text-sm text-ink'}>
+                  {formatReadyTimePlain(fact.value, isEstimated)}
+                </dd>
+              </div>
+            ))}
+            <div>
+              <dt className="text-xs text-ink-muted">Visits</dt>
+              <dd className="text-sm text-ink">{screen.visitCount}</dd>
+            </div>
+          </dl>
+        )}
+
+        {row && row.readyVisitCount > 0 && (
+          <div className="md:hidden">
+            <VisitStrip
+              visits={row.visits}
+              readyVisitCount={row.readyVisitCount}
+              scaleMs={scaleMs}
+              ariaLabel={row.visitsAriaLabel}
+              sampledNote={row.visitsSampledNote}
+            />
+          </div>
+        )}
+      </div>
       {average && (
         <div className="my-4">
           <div className="mb-2 flex justify-between text-ink-muted">
@@ -137,22 +176,6 @@ export function ScreenDetail({
       <details className="mt-3">
         <summary className="touch-target cursor-pointer text-link text-xs">Evidence &amp; advice</summary>
         <p className="my-2 font-mono text-xs break-all text-ink-muted">{screen.screenKey}</p>
-        {screen.readyVisitCount > 0 && (
-          <dl aria-label={`Timings for ${screen.label}`} className="flex flex-wrap gap-x-7 gap-y-2">
-            {timingFacts.map((fact, index) => (
-              <div key={fact.label}>
-                <dt className="text-xs text-ink-muted">{fact.label}</dt>
-                <dd className={index === 0 ? 'text-lg font-semibold text-ink-strong' : 'text-lg text-ink'}>
-                  {formatReadyTimePlain(fact.value, isEstimated)}
-                </dd>
-              </div>
-            ))}
-            <div>
-              <dt className="text-xs text-ink-muted">Visits</dt>
-              <dd className="text-lg text-ink">{screen.visitCount}</dd>
-            </div>
-          </dl>
-        )}
         <div className="mt-4 grid gap-x-9 gap-y-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
           <div className="min-w-0">
             <h3 className={SECTION_HEADING}>

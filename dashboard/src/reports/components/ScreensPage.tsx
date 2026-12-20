@@ -179,6 +179,8 @@ function ScreensLoadedView({
       </div>
       {screen && (
         <ScreenDetail
+          row={allRows.find((row) => row.screenKey === screen.screenKey)}
+          scaleMs={scaleMs}
           key={`${analysis.sessionId}:${screen.screenKey}`}
           sessionId={analysis.sessionId}
           analysis={analysis}

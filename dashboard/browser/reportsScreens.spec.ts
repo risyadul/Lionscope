@@ -197,6 +197,12 @@ test('Screens renders across 320, 390, 768, 1024, and 1440 px in light and dark 
       await expect(page.getByRole('region', { name: 'Screens and actions in this session' })).toBeVisible();
       await expect(page.getByRole('heading', { level: 2, name: 'Orders' })).toBeVisible();
 
+      if (viewport.width < 768) {
+        await expect(page.getByLabel('Timings for Orders')).toBeVisible();
+        await expect(page.locator('section[aria-labelledby="screen-heading"] [data-visit-id]')).toHaveCount(
+          3,
+        );
+      }
       await saveShot(page, `screens-${scheme}-${viewport.width}.png`);
 
       await assertNoHorizontalOverflow(page);
