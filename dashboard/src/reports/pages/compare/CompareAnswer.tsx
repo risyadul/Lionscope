@@ -1,11 +1,12 @@
+import { ScreenName } from '../../components/ScreenName.tsx';
 import { Help } from '../../console/Help.tsx';
 import {
   COMPARISON_MIN_VISITS_PER_SIDE,
   formatMsPlain,
   formatReadyTimePlain,
-  formatSignedDeltaPlain,
   type SessionComparisonAnalysis,
 } from '@lionscope/protocol/reports';
+import { formatDelta } from '../../lib/formatDelta.ts';
 import { VerdictLabel } from '../../console/index.ts';
 import type { ReportsSessionListItem } from '../../lib/api.ts';
 import {
@@ -59,7 +60,7 @@ function ChangeFigure({
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <span className={`figure-hero ${mainRow.verdict === 'slower' ? 'text-slow' : 'text-ink-strong'}`}>
-        {formatSignedDeltaPlain(mainRow.deltaMedianMs, { estimated: mainRow.isEstimated })}
+        {formatDelta(mainRow.deltaMedianMs, { estimated: mainRow.isEstimated })}
       </span>
       <div className="inline-flex items-center gap-1 text-sm">
         <VerdictLabel verdict={mainRow.verdict} label={mainRow.verdictLabel} isLoud />
@@ -192,7 +193,7 @@ export function CompareAnswer({ comparison, before, after, onOpenScreen }: Compa
       <section aria-labelledby="answer-heading" className="min-w-0">
         <div>
           <h1 className="text-lg font-semibold text-ink-strong" aria-label={headline} id="answer-heading">
-            {title ?? headline}
+            <ScreenName label={title ?? headline} />
           </h1>
           <Help label="Comparison explanation">
             <p>{headline}</p>

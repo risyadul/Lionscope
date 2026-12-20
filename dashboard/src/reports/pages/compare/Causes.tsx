@@ -1,10 +1,11 @@
+import { ScreenName } from '../../components/ScreenName.tsx';
 import { Help } from '../../console/Help.tsx';
 import {
   formatMsPlain,
-  formatSignedDeltaPlain,
   type ComparisonDriver,
   type SessionComparisonAnalysis,
 } from '@lionscope/protocol/reports';
+import { formatDelta } from '../../lib/formatDelta.ts';
 import { EvidenceLabel } from '../../console/index.ts';
 import type { ReportsSessionListItem } from '../../lib/api.ts';
 import { buildCauseGroups } from '../../lib/compareModel.ts';
@@ -15,7 +16,7 @@ function CauseRow({ driver }: { driver: ComparisonDriver }) {
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3">
       <dt className="min-w-0 text-ink">{driver.label}</dt>
       <dd className="min-w-[56px] text-right font-semibold whitespace-nowrap text-ink-strong">
-        {formatSignedDeltaPlain(driver.deltaWaitingMs, { estimated })}
+        {formatDelta(driver.deltaWaitingMs, { estimated })}
       </dd>
     </div>
   );
@@ -51,7 +52,7 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="min-w-0 font-semibold text-ink-strong [overflow-wrap:anywhere]">
-                  {group.label}
+                  <ScreenName label={group.label} />
                 </h3>
                 <span className="inline-flex items-center gap-1">
                   <EvidenceLabel level={group.evidence} />
@@ -71,14 +72,14 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
                       <p className="mt-1.5 text-xs text-ink-muted">To confirm: {group.confirmNote}</p>
                     ) : group.averageDeltaMs !== null && group.deltaMedianMs !== null ? (
                       <p className="mt-1.5 text-xs text-ink-muted">
-                        Together the average visit changed by {formatSignedDeltaPlain(group.averageDeltaMs)}.
-                        The {formatSignedDeltaPlain(group.deltaMedianMs)} above is for a typical visit.
+                        Together the average visit changed by {formatDelta(group.averageDeltaMs)}. The{' '}
+                        {formatDelta(group.deltaMedianMs)} above is for a typical visit.
                       </p>
                     ) : null}
                     {group.offsets.map((offset) => (
                       <p key={offset.category} className="mt-1 text-xs text-ink-muted">
                         {offset.label} went the other way (
-                        {formatSignedDeltaPlain(offset.deltaWaitingMs, {
+                        {formatDelta(offset.deltaWaitingMs, {
                           estimated: offset.evidence !== 'MEASURED',
                         })}
                         ) and hid part of the change.

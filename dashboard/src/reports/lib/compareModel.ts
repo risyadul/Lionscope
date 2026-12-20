@@ -18,7 +18,6 @@ import {
   checkSessionHeaderComparability,
   formatMsPlain,
   formatReadyTimePlain,
-  formatSignedDeltaPlain,
   type ComparisonDriver,
   type EvidenceLevel,
   type MetricDelta,
@@ -28,6 +27,7 @@ import {
   type ScreenComparisonVerdict,
   type SessionComparisonAnalysis,
 } from '@lionscope/protocol/reports';
+import { formatDelta } from './formatDelta.ts';
 import { formatSessionOptionLabel, type ReportsSessionListItem } from './api.ts';
 import {
   findPreviousComparableSession,
@@ -310,12 +310,12 @@ export function buildAppStartSummary(comparison: SessionComparisonAnalysis): Com
       note = `${formatMsPlain(delta.before)} before. No launches with a time to initial display in the after session.`;
     }
   } else {
-    note = `${formatMsPlain(delta.before)} before (${formatSignedDeltaPlain(delta.delta)}). From ${beforeCount} and ${afterCount} ${launchType} starts.`;
+    note = `${formatMsPlain(delta.before)} before (${formatDelta(delta.delta)}). From ${beforeCount} and ${afterCount} ${launchType} starts.`;
   }
 
   return {
     label: 'App start',
-    delta: isDecidedDirection(delta.direction) ? formatSignedDeltaPlain(delta.delta) : null,
+    delta: isDecidedDirection(delta.direction) ? formatDelta(delta.delta) : null,
     value,
     hasValue,
     verdict: metricDirectionToVerdict(delta.direction),
@@ -448,7 +448,7 @@ export function buildCompareRows(
       afterText,
       beforeOpened: row.before !== null,
       afterOpened: row.after !== null,
-      deltaText: decided ? formatSignedDeltaPlain(row.deltaMedianMs, { estimated: row.isEstimated }) : null,
+      deltaText: decided ? formatDelta(row.deltaMedianMs, { estimated: row.isEstimated }) : null,
       deltaTone: row.verdict === 'slower' ? 'slow' : row.verdict === 'faster' ? 'faster' : 'neutral',
       verdict: row.verdict,
       verdictLabel: row.verdictLabel,
@@ -598,7 +598,7 @@ export function buildTechnicalRows(comparison: SessionComparisonAnalysis): Techn
       metric: `${row.label} · typical (median)`,
       before: row.before ? formatReadyTimePlain(row.before.medianTimeToReadyMs, bEst) : 'not opened',
       after: row.after ? formatReadyTimePlain(row.after.medianTimeToReadyMs, aEst) : 'not opened',
-      delta: decided ? formatSignedDeltaPlain(row.deltaMedianMs, { estimated: row.isEstimated }) : null,
+      delta: decided ? formatDelta(row.deltaMedianMs, { estimated: row.isEstimated }) : null,
     });
     rows.push({
       key: `${row.screenKey}:p90`,
@@ -619,9 +619,7 @@ export function buildTechnicalRows(comparison: SessionComparisonAnalysis): Techn
   for (const type of ['cold', 'warm', 'hot'] as const) {
     const delta = comparison.startupDeltas[type];
     if (delta.before === null && delta.after === null) continue;
-    rows.push(
-      metricRow(`startup:${type}`, `App start, ${type} (TTID)`, delta, formatMsPlain, formatSignedDeltaPlain),
-    );
+    rows.push(metricRow(`startup:${type}`, `App start, ${type} (TTID)`, delta, formatMsPlain, formatDelta));
   }
 
   const beforeFrames = comparison.before.tiles.lateFrames;

@@ -1,3 +1,4 @@
+import { ScreenName } from './ScreenName.tsx';
 import { NoValue, SortHeader, StatusLabel, moveBetweenRows, useSortedRows } from '../console/index.ts';
 import type { ScreensTableRow } from '../lib/screensModel.ts';
 import { VisitStrip } from './VisitStrip.tsx';
@@ -31,7 +32,7 @@ export function ScreensTable({ rows, scaleMs, selectedKey, onSelect }: ScreensTa
       aria-label="Screens and actions in this session"
       className="report-panel relative overflow-x-auto"
     >
-      <table className="w-full border-collapse text-sm">
+      <table className="w-full border-collapse text-sm max-[360px]:[&_td]:px-1.5 max-[360px]:[&_th]:px-1.5">
         <thead className="bg-raised text-xs">
           <tr>
             <SortHeader column="label" label="Screen" {...sorting} />
@@ -73,7 +74,7 @@ export function ScreensTable({ rows, scaleMs, selectedKey, onSelect }: ScreensTa
                     }}
                     className={`touch-target min-h-8 max-w-[8.5rem] py-1 text-left [overflow-wrap:anywhere] focus-visible:outline-offset-[-2px] sm:max-w-[14rem] md:min-w-[7rem] lg:max-w-xs ${isSelected ? 'font-semibold' : 'font-medium'} text-ink-strong`}
                   >
-                    {row.label}
+                    <ScreenName label={row.label} />
                   </button>
                 </th>
                 <td className={CELL}>
