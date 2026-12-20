@@ -75,7 +75,7 @@ export interface ScreenRankingProps {
   onOpenScreen: (screenKey: string) => void;
 }
 
-/** Screens ranked slowest first: mean wait on a common time scale beside median readiness. */
+/** Screens ranked slowest first: median readiness on a common scale, coloured by mean wait shares. */
 export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: ScreenRankingProps) {
   const scaleSvgRef = useRef<SVGSVGElement>(null);
   const [trackWidthPx, setTrackWidthPx] = useState<number | null>(null);
@@ -94,11 +94,9 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
   }, [screens.length]);
 
   const rows = screens.map((screen) => ({ screen, model: buildBreakdown(screen) }));
-  const maxSlowest = rows.reduce(
-    (max, { screen, model }) => Math.max(max, screen.slowestTimeToReadyMs ?? 0, model?.scaleMs ?? 0),
-    0,
-  );
-  const scaleMs = Math.max(TIME_TO_READY_SLOW_THRESHOLD_MS, maxSlowest) * 1.03;
+  const scaleMs =
+    Math.max(TIME_TO_READY_SLOW_THRESHOLD_MS, ...screens.map((screen) => screen.medianTimeToReadyMs ?? 0)) *
+    1.03;
   const thresholdLabels = buildRankingThresholdLabels(scaleMs, trackWidthPx);
 
   return (
@@ -113,8 +111,8 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
       ) : (
         <>
           <Help label="Reading screen ranking">
-            Bars show average waiting time. Stripes mark unattributed time. Separate lanes overlap. Numbers
-            show typical ready times, slowest first.
+            Bar length and number show the typical time to ready, slowest first. Colours show each category’s
+            share of average wait. Stripes mark unattributed time. Separate lanes overlap.
           </Help>
           <div
             className="mt-2 grid grid-cols-[104px_minmax(0,1fr)_62px] gap-3 text-xs text-ink-muted sm:grid-cols-[112px_minmax(0,1fr)_62px]"
@@ -181,7 +179,11 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
                         ))}
                       </svg>
                       {model ? (
-                        <WaitTrack model={model} scaleMs={scaleMs} />
+                        <WaitTrack
+                          model={model}
+                          scaleMs={scaleMs}
+                          medianMs={screen.medianTimeToReadyMs ?? 0}
+                        />
                       ) : (
                         <span className="text-center text-ink-muted">—</span>
                       )}

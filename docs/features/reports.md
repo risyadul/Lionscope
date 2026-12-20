@@ -13,8 +13,9 @@ measurement for more context. The theme follows the system unless you choose Lig
 
 Check app start, the slowest screen, slow visits among timed visits and the late-frame rate. The two charts
 share a clock. Move through visits with the arrow keys and press Enter to inspect a screen. **Show table**
-lists the same data. In **Screen ranking**, the number is the typical visit and the coloured bar shows the
-average waiting time. Separate lanes indicate overlap. Stripes show unattributed time.
+lists the same data. In **Screen ranking**, the number and bar length show the typical time to ready.
+Colours show each category’s share of the average wait. Hover over a segment for its average time.
+Separate lanes indicate overlap. Stripes show unattributed time.
 
 Expand a **Bottlenecks** row for the evidence and how to confirm a suspicion. Use **See steps** for a slow
 launch. A cluster of late frames can link to several screens that opened together. Its estimated cost
