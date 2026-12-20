@@ -49,7 +49,7 @@ interface RowBase {
   readonly startMs: number;
   readonly endMs: number;
   /**
-   * Full-height parts of the bar. On the waiting path that is the time no row underneath shows already.
+   * A waiting step keeps its own segments even when its children are filtered or collapsed.
    * Other work keeps one unbroken bar, because stripes cut into slivers would look solid.
    */
   readonly blocks: readonly TimeSpan[];
@@ -377,7 +377,7 @@ export function buildWaterfallRows(tree: WaterfallTree, options: RowOptions): Wa
     const children = visible(node.children);
     const isExpanded = children.length > 0 && (isSearching || expandedKeys.has(key));
     const covered =
-      isExpanded && node.path === 'waiting' ? children.filter((c) => c.path === 'waiting').map(spanOf) : [];
+      node.path === 'waiting' ? node.children.filter((c) => c.path === 'waiting').map(spanOf) : [];
     rows.push({
       type: 'step',
       key,

@@ -40,7 +40,9 @@ function Bar({ row, range, readyPct }: BarProps) {
     return { left: `min(${left}%, 100% - ${minPx}px)`, width: `max(${minPx}px, ${right - left}%)` };
   };
   const isInRange = ({ startMs, endMs }: TimeSpan) => endMs >= range.startMs && startMs <= range.endMs;
-  const hasGaps = row.blocks.length !== 1 || (isWaiting && row.isExpanded);
+  const hasGaps =
+    row.blocks.length !== 1 ||
+    (isWaiting && row.type === 'step' && row.node.children.some((child) => child.path === 'waiting'));
   const solid = row.hasLongestWait ? 'bg-link' : 'bg-[var(--db)]';
 
   return (
@@ -102,7 +104,7 @@ export function WaterfallRowView(props: WaterfallRowViewProps) {
   const depth = Math.min(row.level - 1, maxLevels);
   const childCount = row.type === 'group' ? row.nodes.length : row.childCount;
   const thread = row.type === 'step' ? formatThread(row.node.span.thread) : '';
-  const rowBackground = isHighlighted || factsId ? 'bg-raised' : 'hover:bg-raised';
+  const rowBackground = isHighlighted || factsId || isActive ? 'bg-wash' : 'hover:bg-raised';
   const isMuted = row.type === 'group' || row.isContext;
 
   const name = (
@@ -154,7 +156,7 @@ export function WaterfallRowView(props: WaterfallRowViewProps) {
       aria-details={factsId ?? undefined}
       onClick={onActivate}
       style={{ top, height }}
-      className={`absolute inset-x-0 cursor-pointer px-2 text-xs ${rowBackground} ${
+      className={`absolute inset-x-0 cursor-pointer px-2 text-xs border-b border-divider ${rowBackground} ${
         isActive
           ? 'group-focus-visible/tree:z-10 group-focus-visible/tree:outline-2 group-focus-visible/tree:-outline-offset-2 group-focus-visible/tree:outline-link'
           : ''

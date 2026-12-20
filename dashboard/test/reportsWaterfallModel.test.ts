@@ -401,7 +401,9 @@ describe('Reports VisitWaterfall tree, grouping, filtering, and blocks', () => {
     expect(ordersActivityCollapsed).toMatchObject({
       type: 'step',
       isExpanded: false,
-      blocks: [{ startMs: 0, endMs: 180 }],
+      startMs: 0,
+      endMs: 180,
+      durationMs: 180,
     });
 
     const expandedRows = buildWaterfallRows(tree, {
@@ -423,6 +425,7 @@ describe('Reports VisitWaterfall tree, grouping, filtering, and blocks', () => {
     ]);
     // Expanded parent waiting bar subtracts waiting children (inflate 20..110, short group members 120..156).
     const onCreateExpanded = expandedRows[0]!;
+    expect(ordersActivityCollapsed.blocks).toEqual(onCreateExpanded.blocks);
     expect(onCreateExpanded.blocks).toEqual([
       { startMs: 0, endMs: 20 },
       { startMs: 110, endMs: 120 },

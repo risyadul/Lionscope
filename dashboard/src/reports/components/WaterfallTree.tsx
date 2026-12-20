@@ -10,7 +10,7 @@ import { StepFacts } from './StepFacts.tsx';
 import { NARROW_COLUMNS, WIDE_COLUMNS, WaterfallRowView } from './WaterfallRowView.tsx';
 
 const NARROW_PX = 640;
-const ROW_PX = { wide: 28, touch: 44, narrow: 52 } as const;
+const ROW_PX = { wide: 36, touch: 44, narrow: 52 } as const;
 const HEADER_PX = 28;
 const OVERSCAN_ROWS = 6;
 const ROWS_ABOVE_HIGHLIGHT = 3;
@@ -152,6 +152,8 @@ export function WaterfallTree(props: WaterfallTreeProps) {
   const closeFacts = () => {
     setOpenKey(null);
     treeRef.current?.focus({ preventScroll: true });
+    // On narrow screens Close can be a viewport below the tree.
+    scrollRef.current?.scrollIntoView?.({ block: 'nearest' });
     reveal(topOf(activeIndex), rowPx);
   };
 
@@ -340,7 +342,20 @@ export function WaterfallTree(props: WaterfallTreeProps) {
         {!openNode && active?.type === 'step' && (
           <div className="space-y-3">
             <p className="font-mono font-semibold break-all">{active.node.span.name}</p>
-            <p>{formatMsPlain(active.node.span.durationMs)}</p>
+            <dl className="space-y-2 text-xs">
+              {(
+                [
+                  ['Start', active.node.span.startOffsetMs],
+                  ['Duration', active.node.span.durationMs],
+                  ['Self wait', active.node.span.waitingMs],
+                ] as const
+              ).map(([name, ms]) => (
+                <div key={name} className="flex justify-between border-t border-divider pt-2">
+                  <dt className="text-ink-muted">{name}</dt>
+                  <dd>{formatMsPlain(ms)}</dd>
+                </div>
+              ))}
+            </dl>
             <button className="link touch-target" onClick={() => activate(active)}>
               Inspect step
             </button>
@@ -352,7 +367,6 @@ export function WaterfallTree(props: WaterfallTreeProps) {
             role="region"
             aria-label={`Facts about ${openNode.span.name}`}
             aria-live="polite"
-
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.stopPropagation();
