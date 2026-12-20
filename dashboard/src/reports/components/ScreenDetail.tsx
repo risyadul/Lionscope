@@ -18,7 +18,7 @@ import {
   describeSingleVisit,
 } from '../lib/screensModel.ts';
 import type { ResolvedReportsTheme } from '../lib/theme.ts';
-import { ScreenDetails } from '../pages/details/index.tsx';
+import { ScreenDetails } from './ScreenDetails.tsx';
 import { Button } from '../primitives/index.ts';
 import { BreakdownRows, ParallelRows } from './BreakdownRows.tsx';
 

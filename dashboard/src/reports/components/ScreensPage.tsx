@@ -176,7 +176,7 @@ function ScreensLoadedView({
             screen instead.
           </p>
         )}
-      </div>{' '}
+      </div>
       {screen && (
         <ScreenDetail
           key={`${analysis.sessionId}:${screen.screenKey}`}

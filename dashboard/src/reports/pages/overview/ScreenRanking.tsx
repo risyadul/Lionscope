@@ -75,7 +75,7 @@ export interface ScreenRankingProps {
   onOpenScreen: (screenKey: string) => void;
 }
 
-/** Screens ranked slowest first: typical-visit bar plus whisker out to the slowest visit. */
+/** Screens ranked slowest first: mean wait on a common time scale beside median readiness. */
 export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: ScreenRankingProps) {
   const scaleSvgRef = useRef<SVGSVGElement>(null);
   const [trackWidthPx, setTrackWidthPx] = useState<number | null>(null);
@@ -93,9 +93,9 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
     return () => observer.disconnect();
   }, [screens.length]);
 
-  const maxSlowest = screens.reduce(
-    (max, item) =>
-      Math.max(max, Math.max(item.slowestTimeToReadyMs ?? 0, buildBreakdown(item)?.scaleMs ?? 0)),
+  const rows = screens.map((screen) => ({ screen, model: buildBreakdown(screen) }));
+  const maxSlowest = rows.reduce(
+    (max, { screen, model }) => Math.max(max, screen.slowestTimeToReadyMs ?? 0, model?.scaleMs ?? 0),
     0,
   );
   const scaleMs = Math.max(TIME_TO_READY_SLOW_THRESHOLD_MS, maxSlowest) * 1.03;
@@ -136,8 +136,7 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
             </svg>
           </div>
           <ul className="-mx-2">
-            {screens.map((screen) => {
-              const model = buildBreakdown(screen);
+            {rows.map(({ screen, model }) => {
               const isEstimated = screen.timeToReadyEvidence !== 'MEASURED';
               const readyText =
                 screen.medianTimeToReadyMs === null

@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import type { SessionComparisonAnalysis } from '@lionscope/protocol/reports';
 import {
   ConsoleShell,
+  SessionHeader,
   ErrorView,
   LoadingView,
   type ReportsPageHeaderContext,
@@ -13,29 +14,36 @@ import type { ReportsSessionListItem } from '../lib/api.ts';
 import type { ReportsThemeMode, ResolvedReportsTheme } from '../lib/theme.ts';
 import type { ReportsMenu, ReportsRouteState } from '../lib/urlState.ts';
 import { buildCompareHeader } from '../pages/compare/header.tsx';
-import { buildOverviewHeader } from '../pages/overview/header.tsx';
-import { OverviewPageSlot } from '../pages/overview/index.tsx';
-import { buildScreensHeader } from '../pages/screens/header.tsx';
+import { OverviewPage } from './OverviewPage.tsx';
 import { buildSessionsHeader } from '../pages/sessions/header.tsx';
 import { Button } from '../primitives/index.ts';
 
 // Non-Overview views load on first navigation so the initial Reports entry keeps code-splitting.
-const ScreensPageSlot = lazy(() =>
-  import('../pages/screens/index.tsx').then((module) => ({ default: module.ScreensPageSlot })),
+const ScreensPage = lazy(() =>
+  import('./ScreensPage.tsx').then((module) => ({ default: module.ScreensPage })),
 );
-const SessionsPageSlot = lazy(() =>
-  import('../pages/sessions/index.tsx').then((module) => ({ default: module.SessionsPageSlot })),
+const SessionsPage = lazy(() =>
+  import('./SessionsPage.tsx').then((module) => ({ default: module.SessionsPage })),
 );
-const ComparePageSlot = lazy(() =>
-  import('../pages/compare/index.tsx').then((module) => ({ default: module.ComparePageSlot })),
+const ComparePage = lazy(() =>
+  import('./ComparePage.tsx').then((module) => ({ default: module.ComparePage })),
 );
 
 function resolvePageHeader(route: ReportsRouteState, ctx: ReportsPageHeaderContext): ReportsPageHeaderResult {
   switch (route.menu) {
     case 'overview':
-      return buildOverviewHeader(ctx);
     case 'screens':
-      return buildScreensHeader(ctx);
+      return {
+        header: (
+          <SessionHeader
+            session={ctx.headerSession}
+            sessions={ctx.sessions}
+            detail={ctx.headerDetail}
+            placeholder={ctx.sessionPlaceholder}
+            onSelect={ctx.onSelectSession}
+          />
+        ),
+      };
     case 'sessions':
       return buildSessionsHeader(ctx);
     case 'compare':
@@ -200,9 +208,8 @@ export function ReportsShell({
           </div>
         )}
 
-        {route.menu === 'overview' && (
-          <OverviewPageSlot
-            missingSessionId={missingSessionId}
+        {route.menu === 'overview' && missingSessionId === null && (
+          <OverviewPage
             route={route}
             resolvedTheme={resolvedTheme}
             sessionsState={sessionsState}
@@ -217,10 +224,9 @@ export function ReportsShell({
           />
         )}
 
-        {route.menu === 'screens' && (
+        {route.menu === 'screens' && missingSessionId === null && (
           <Suspense fallback={<LoadingView label="Loading screens…" />}>
-            <ScreensPageSlot
-              missingSessionId={missingSessionId}
+            <ScreensPage
               screenKey={route.screen}
               details={route.details}
               onDetails={onDetails}
@@ -236,7 +242,7 @@ export function ReportsShell({
 
         {route.menu === 'sessions' && (
           <Suspense fallback={<LoadingView label="Loading sessions…" />}>
-            <SessionsPageSlot
+            <SessionsPage
               sessionsState={sessionsState}
               activeSession={activeSession}
               detailState={sessionDetailState}
@@ -253,7 +259,7 @@ export function ReportsShell({
 
         {route.menu === 'compare' && (
           <Suspense fallback={<LoadingView label="Loading the comparison…" />}>
-            <ComparePageSlot
+            <ComparePage
               route={route}
               sessionsState={sessionsState}
               onChangePair={onChangeComparePair}

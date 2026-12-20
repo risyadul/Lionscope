@@ -16,7 +16,7 @@ export interface ScreensTableProps {
   onSelect: (screenKey: string) => void;
 }
 
-/** Sortable, keyboard-navigable Screens table matching the Console Screens design. */
+/** Sortable, keyboard-navigable Screens table with per-visit status markers. */
 export function ScreensTable({ rows, scaleMs, selectedKey, onSelect }: ScreensTableProps) {
   const { sort, setSort, sorted } = useSortedRows<ScreensTableRow, SortKey>(
     rows,

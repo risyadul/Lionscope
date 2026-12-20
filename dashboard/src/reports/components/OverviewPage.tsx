@@ -36,7 +36,7 @@ export interface OverviewPageProps {
   onOpenCompare: (beforeId: string, afterId: string) => void;
 }
 
-/** Reports Overview page rendering R12 analysis output inside the R11 Console shell (ADR 0006). */
+/** Overview renders the selected recording and its previous comparable run. */
 export function OverviewPage({
   route,
   resolvedTheme,

@@ -24,7 +24,7 @@ export interface SlowestScreenProps {
   onOpenCompare: (beforeId: string, afterId: string) => void;
 }
 
-/** Answers Overview's first question: slowest screen + hero figure, breakdown, comparison link, and summary list. */
+/** Four summary metrics and details for the highlighted screen. */
 export function SlowestScreen({
   analysis,
   activeSession,

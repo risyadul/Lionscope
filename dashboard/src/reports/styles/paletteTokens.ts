@@ -1,6 +1,6 @@
 /**
- * Approved Reports console palette definitions, WCAG AA contrast matrix, and OKLab CVD checks
- * for `palette.css` (R11, issue #169).
+ * Reports palette definitions, WCAG AA contrast matrix, and OKLab CVD checks
+ * for `palette.css`.
  */
 
 export const REPORTS_PALETTE_LIGHT = {

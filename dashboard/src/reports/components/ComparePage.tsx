@@ -148,7 +148,7 @@ function MissingSessionView({
   );
 }
 
-/** Reports Compare page: Console answer-first comparison, screens table, causes, and technical details. */
+/** Reports Compare page: metric strip, paired bars, changed steps, and technical details. */
 export function ComparePage({
   route,
   sessionsState,

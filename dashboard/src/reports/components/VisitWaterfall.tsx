@@ -45,7 +45,7 @@ interface VisitWaterfallProps {
   spans: readonly PreparedDetailSpan[];
 }
 
-/** Multi-thread virtualised waterfall with filters, zoom, inline facts, and Time per function. */
+/** Multi-thread virtualised waterfall with filters, zoom, a step inspector, and Time per function. */
 export function VisitWaterfall({ visit, detail, spans }: VisitWaterfallProps) {
   const tree = useMemo(() => buildWaterfallTree(spans, visit), [spans, visit]);
   const threads = useMemo(() => listThreads(spans), [spans]);

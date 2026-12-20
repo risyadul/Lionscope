@@ -154,7 +154,7 @@ export function ConsoleShell({
       : `Color theme: ${REPORTS_THEME_LABELS[themeMode]}. Switch to ${REPORTS_THEME_LABELS[nextTheme]}`;
 
   return (
-    <div className="flex min-h-dvh flex-1 flex-col bg-canvas text-ink ">
+    <div className="flex min-h-dvh flex-1 flex-col bg-canvas text-ink">
       <a
         href="#reports-main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-panel focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-ink-strong focus:ring-2 focus:ring-ring"
@@ -219,8 +219,11 @@ export function ConsoleShell({
       <div className="report-wrap flex min-w-0 flex-1 flex-col">
         {header && (
           <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-2 sm:px-5 lg:min-h-16 lg:pt-3">
-            {(menu === 'overview' || menu === 'compare') && (
+            {menu === 'overview' && (
               <h1 className="text-2xl font-semibold text-ink-strong">{REPORTS_MENU_LABELS[menu]}</h1>
+            )}
+            {menu === 'compare' && (
+              <span className="text-2xl font-semibold text-ink-strong">{REPORTS_MENU_LABELS[menu]}</span>
             )}
             {header}
           </header>

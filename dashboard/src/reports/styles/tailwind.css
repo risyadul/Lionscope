@@ -139,9 +139,9 @@
   display: none;
 }
 
-/* The one oversized number on the page. */
+/* Primary metric in Overview and Compare. */
 .figure-hero {
-  font-size: 4rem;
+  font-size: 2rem;
   line-height: 0.95;
   letter-spacing: -0.03em;
   font-weight: 600;
