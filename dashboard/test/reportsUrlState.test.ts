@@ -56,6 +56,19 @@ describe('Reports URL state', () => {
     );
   });
 
+  it('opens the fallback screen on the first explicit details request from a stale details URL', () => {
+    window.history.replaceState(null, '', '/reports?menu=screens&session=ses_a&screen=removed&details=1');
+    const { result } = renderHook(() => useReportsUrlState());
+
+    act(() => result.current.updateRoute({ screen: 'fallback', details: true }));
+    expect(result.current.route).toMatchObject({ screen: 'fallback', details: true });
+    expect(window.location.search).toBe('?menu=screens&details=1&session=ses_a&screen=fallback');
+
+    act(() => result.current.updateRoute({ screen: 'another' }));
+    expect(result.current.route.details).toBeUndefined();
+    expect(window.location.search).not.toContain('details=');
+  });
+
   it('syncs hook state via history pushState and popstate events', () => {
     window.history.replaceState(null, '', '/reports?menu=screens&session=ses_a&screen=main');
     const { result } = renderHook(() => useReportsUrlState());

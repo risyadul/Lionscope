@@ -97,10 +97,11 @@ export function useReportsUrlState() {
   const updateRoute = useCallback((updater: ReportsRouteUpdater, options?: { replace?: boolean }) => {
     const prev = routeRef.current;
     const next = typeof updater === 'function' ? { ...updater(prev) } : { ...prev, ...updater };
+    const explicitDetails = typeof updater === 'object' && 'details' in updater;
     if (
       next.menu !== prev.menu ||
       (next.session !== prev.session && prev.session !== null) ||
-      (next.screen !== prev.screen && next.details === prev.details)
+      (next.screen !== prev.screen && !explicitDetails && next.details === prev.details)
     )
       delete next.details;
     routeRef.current = next;
