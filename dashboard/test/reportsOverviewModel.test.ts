@@ -348,11 +348,25 @@ describe('R13 Overview view models', () => {
     const screen = analyzeRecordedSession(session).screens[0]!;
     const model = buildBreakdown(screen)!;
     expect(model.segments[0]?.isEstimated).toBe(true);
+    expect(model.segments.find((s) => s.kind === 'unexplained')).toMatchObject({
+      isEstimated: true,
+      durationMs: 650,
+      evidence: 'SUSPECTED',
+    });
     const caption = explainAverage(screen, model);
     expect(caption).toContain('timed visit');
     expect(caption).toContain('~1.55 s');
   });
 
+  it('renders timed visits without captured steps as fully unattributed, leaving untimed visits blank', () => {
+    const screen = analyzeRecordedSession(
+      makeSession({ visits: [makeVisit(1, 'main', 0, 1250, { breakdown: {} })] }),
+    ).screens[0]!;
+    expect(buildBreakdown(screen)?.segments).toEqual([
+      expect.objectContaining({ kind: 'unexplained', durationMs: 1250, startMs: 0 }),
+    ]);
+    expect(buildBreakdown({ ...screen, meanTimeToReadyMs: null })).toBeNull();
+  });
   it('buildNamedTimeRanges detects clusters, falls back to First/Last 5 min for long sessions, and handles 10,000 visits cleanly', () => {
     const homeKey = 'activity:com.example.fieldnotes.HomeActivity:Home';
     const clustered = analyzeRecordedSession(

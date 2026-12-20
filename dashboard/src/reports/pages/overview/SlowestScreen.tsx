@@ -156,7 +156,7 @@ export function SlowestScreen({
                       {explainAverage(screen, breakdown)}
                       {overlapCaption ? ` ${overlapCaption}` : ''}
                       {unexplainedSegment
-                        ? ` Striped: ${formatMsPlain(unexplainedSegment.durationMs)} with no step recorded.`
+                        ? ` Striped: ${formatMsPlain(unexplainedSegment.durationMs, { estimated: unexplainedSegment.isEstimated })} with no step recorded.`
                         : ''}
                     </p>
                   </>
