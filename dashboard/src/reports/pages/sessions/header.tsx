@@ -1,7 +1,7 @@
 import { Help } from '../../console/Help.tsx';
 import { describeSessionTruncations } from '../../console/index.ts';
 import { useRef, useState, type ChangeEvent } from 'react';
-import { Upload } from 'lucide-react';
+import { ChevronDown, Upload } from 'lucide-react';
 import {
   RecorderOffNotice,
   type ReportsPageHeaderContext,
@@ -102,7 +102,14 @@ function SessionsHeader({
         </span>
       )}
       {partial && (
-        <Help label="Partial details" trigger={<span className="text-mid-text">Partial details</span>}>
+        <Help
+          label="Partial details"
+          trigger={
+            <span className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md border border-mid-text/50 px-2 text-sm text-mid-text hover:bg-raised">
+              Partial details <ChevronDown aria-hidden size={14} />
+            </span>
+          }
+        >
           {partial}
         </Help>
       )}
