@@ -39,6 +39,7 @@ export function DeleteSession({
     <>
       <Button
         ref={triggerRef}
+        aria-label={isDeleting ? 'Deleting…' : 'Delete this session…'}
         type="button"
         variant="ghost"
         disabled={isDisabled}
@@ -48,7 +49,7 @@ export function DeleteSession({
         }}
         className="-ml-2.5 text-slow-text hover:text-slow-text"
       >
-        {isDeleting ? 'Deleting…' : 'Delete this session…'}
+        {isDeleting ? 'Deleting…' : 'Delete'}
       </Button>
       <AlertDialog open={isOpen} onOpenChange={setIsOpen}>
         <AlertDialogContent

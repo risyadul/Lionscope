@@ -250,7 +250,6 @@ export function SessionDetailPanel({
       )}
 
       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-muted">
-        <span>{formatSessionStartTime(session.startedAt)}</span>
         <SessionState status={session.status} kept={session.kept} imported={imported} />
       </div>
 
@@ -271,7 +270,11 @@ export function SessionDetailPanel({
         </div>
       ) : analysis ? (
         <>
-          <h3 className="mt-4 font-semibold text-ink-strong">{analysis.headline}</h3>
+          <details className="mt-3 text-xs text-ink-muted">
+            <summary className="cursor-pointer">Summary</summary>
+            <p>{analysis.headline}</p>
+            <p>{formatSessionStartTime(session.startedAt)}</p>
+          </details>
           {topScreens.length > 0 && (
             <ul className="mt-1" aria-label="Slowest screens by median time to ready">
               {topScreens.map((screen) => (
@@ -304,13 +307,17 @@ export function SessionDetailPanel({
         </p>
       )}
 
-      <Button type="button" onClick={() => onOpenOverview(session.id)} className="mt-2.5">
-        Open overview
+      <Button
+        type="button"
+        onClick={() => onOpenOverview(session.id)}
+        className="mt-2.5"
+        aria-label="Open overview"
+      >
+        Overview
       </Button>
 
       {others.length > 0 && (
         <div className="mt-4 border-t border-divider pt-3">
-          <h3 className="mb-1.5 font-semibold text-ink-strong">Compare with</h3>
           <div className="flex flex-wrap gap-2">
             <SessionPicker
               label="Compare with"
@@ -356,7 +363,6 @@ export function SessionDetailPanel({
           />
           <span>
             <span className="block font-medium text-ink-strong">Keep</span>
-            <span className="block text-xs text-ink-muted">Never removed automatically</span>
           </span>
         </label>
         <Button type="button" variant="outline" disabled={busy} onClick={() => void handleExport()}>
@@ -380,6 +386,7 @@ export function SessionDetailPanel({
         <CollapsibleTrigger
           render={
             <button
+              aria-label="Everything recorded about it"
               type="button"
               className="group touch-target -mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-[4px] px-2 py-1.5 text-left font-semibold text-ink-strong hover:bg-raised"
             />
@@ -389,7 +396,7 @@ export function SessionDetailPanel({
             className="size-4 shrink-0 text-ink-muted transition-transform group-data-panel-open:rotate-180"
             aria-hidden="true"
           />
-          Everything recorded about it
+          Details
         </CollapsibleTrigger>
         <CollapsibleContent className="pt-1.5 pb-1">
           <SessionFacts session={session} detail={detail} imported={importedAt ?? (imported ? true : null)} />

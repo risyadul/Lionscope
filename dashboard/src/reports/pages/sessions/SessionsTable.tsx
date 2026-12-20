@@ -1,11 +1,15 @@
-import { useMemo } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import { SortHeader, moveBetweenRows, useSortedRows } from '../../console/index.ts';
-import type { ReportsSessionListItem } from '../../lib/api.ts';
+import {
+  fetchReportsSession,
+  type ReportsSessionListItem,
+  type ReportsSessionDetailResponse,
+} from '../../lib/api.ts';
 import { buildSessionsTableRows, type SessionsTableRow } from '../../lib/sessionsModel.ts';
 import { SessionState } from './SessionState.tsx';
 
 type SortKey = 'startedAt' | 'durationMs' | 'sizeBytes';
-const CELL = 'border-t border-divider px-3 py-1.5 align-top';
+const CELL = 'border-t border-divider px-3 py-1.5 align-middle';
 
 const valueOf = (row: SessionsTableRow, key: SortKey) => {
   switch (key) {
@@ -18,14 +22,61 @@ const valueOf = (row: SessionsTableRow, key: SortKey) => {
   }
 };
 
+function counts({ analysis }: ReportsSessionDetailResponse) {
+  return analysis.screens.reduce(
+    (sum, s) => ({ slow: sum.slow + s.slowVisitCount, timed: sum.timed + s.readyVisitCount }),
+    { slow: 0, timed: 0 },
+  );
+}
+
+// Listing metadata contains no analysis. Read one recording at a time and
+// retain only the two counters, keyed by the current listing snapshot.
+function useSlowVisits(
+  sessions: SessionsTableProps['sessions'],
+  selected: SessionsTableProps['selected'],
+  detail: SessionsTableProps['detail'],
+) {
+  const cache = useRef(new WeakMap<ReportsSessionListItem, ReturnType<typeof counts>>());
+  const [values, setValues] = useState(new Map<ReportsSessionListItem, ReturnType<typeof counts>>());
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      for (const session of sessions) {
+        if (session === selected || cache.current.has(session)) continue;
+        try {
+          const result = await fetchReportsSession(session.id, controller.signal);
+          if (controller.signal.aborted) return;
+          const value = counts(result);
+          cache.current.set(session, value);
+          setValues((prev) =>
+            new Map([...prev].filter(([item]) => sessions.includes(item))).set(session, value),
+          );
+        } catch {
+          if (controller.signal.aborted) return;
+        }
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [sessions, selected]);
+  return new Map(
+    sessions.map((item) => [
+      item.id,
+      item === selected && detail?.session.header.id === item.id ? counts(detail) : values.get(item),
+    ]),
+  );
+}
+
 export interface SessionsTableProps {
+  detail: ReportsSessionDetailResponse | null;
   sessions: readonly ReportsSessionListItem[];
   selected: ReportsSessionListItem | null;
   onSelect: (sessionId: string) => void;
 }
 
 /** Sortable list of recorded sessions with keyboard row selection and responsive columns. */
-export function SessionsTable({ sessions, selected, onSelect }: SessionsTableProps) {
+export function SessionsTable({ sessions, selected, onSelect, detail }: SessionsTableProps) {
+  const visits = useSlowVisits(sessions, selected, detail);
   const rows = useMemo(() => buildSessionsTableRows(sessions, selected), [sessions, selected]);
   const { sort, setSort, sorted } = useSortedRows<SessionsTableRow, SortKey>(
     rows,
@@ -37,27 +88,31 @@ export function SessionsTable({ sessions, selected, onSelect }: SessionsTablePro
   return (
     <div className="min-w-0 overflow-x-auto" role="region" aria-label="Recorded sessions" tabIndex={0}>
       <table className="w-full border-collapse text-sm">
-        <thead className="text-xs">
+        <thead className="bg-raised text-xs">
           <tr>
             <SortHeader column="startedAt" label="Session" {...sorting} />
             <th scope="col" className="px-3 pb-1.5 text-left font-normal text-ink-muted max-sm:hidden">
-              App and device
+              Version
             </th>
-            <SortHeader column="durationMs" label="Length" isNumeric {...sorting} />
+            <th scope="col" className="px-2 font-normal text-ink-muted">
+              Slow visits
+            </th>
+            <SortHeader column="durationMs" label="Length" className="max-sm:hidden" isNumeric {...sorting} />
             <SortHeader column="sizeBytes" label="Size" isNumeric className="max-md:hidden" {...sorting} />
             <th scope="col" className="px-3 pb-1.5 text-left font-normal text-ink-muted max-md:hidden">
-              Can be compared
+              Comparable
             </th>
           </tr>
         </thead>
         <tbody onKeyDown={(event) => moveBetweenRows(event, onSelect)}>
           {sorted.map((row) => {
+            const count = visits.get(row.id);
             const isSelected = selected !== null && row.id === selected.id;
             return (
               <tr
                 key={row.id}
                 onClick={() => onSelect(row.id)}
-                className={`cursor-pointer ${isSelected ? 'bg-raised' : 'hover:bg-raised'}`}
+                className={`h-14 cursor-pointer ${isSelected ? 'bg-wash' : 'hover:bg-raised'}`}
               >
                 <th scope="row" className={`${CELL} relative text-left font-normal`}>
                   {isSelected && (
@@ -66,6 +121,7 @@ export function SessionsTable({ sessions, selected, onSelect }: SessionsTablePro
                   <button
                     type="button"
                     data-row={row.id}
+                    title={row.startText}
                     aria-pressed={isSelected}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -78,25 +134,46 @@ export function SessionsTable({ sessions, selected, onSelect }: SessionsTablePro
                     {row.title}
                   </button>
                   <span className="flex flex-wrap items-center gap-x-2 text-xs text-ink-muted">
-                    <span>{row.startText}</span>
                     <SessionState status={row.status} kept={row.kept} imported={row.imported} />
                   </span>
                 </th>
                 <td className={`${CELL} max-sm:hidden`}>
                   <span className="block whitespace-nowrap text-ink-strong">{row.appBuildText}</span>
-                  <span className="block text-xs whitespace-nowrap text-ink-muted">
-                    {row.deviceShortText}
-                  </span>
                 </td>
-                <td className={`${CELL} text-right whitespace-nowrap text-ink`}>{row.durationText}</td>
+                <td className="px-2 border-t border-divider text-center">
+                  {count?.timed ? (
+                    <span
+                      className="inline-flex items-center gap-2"
+                      role="img"
+                      aria-label={count.slow + ' slow of ' + count.timed + ' timed visits'}
+                    >
+                      <span className="micro">
+                        <span style={{ width: (count.slow / count.timed) * 100 + '%' }} />
+                      </span>
+                      {count.slow}
+                    </span>
+                  ) : (
+                    <span aria-label="Slow visits unavailable">—</span>
+                  )}
+                </td>
+                <td className={`${CELL} text-right whitespace-nowrap text-ink max-sm:hidden`}>
+                  {row.durationText}
+                </td>
                 <td className={`${CELL} text-right whitespace-nowrap text-ink max-md:hidden`}>
                   {row.sizeText}
                 </td>
                 <td
                   title={row.comparable.description}
-                  className={`${CELL} w-[164px] text-xs leading-5 text-ink-muted max-md:hidden lg:w-[190px]`}
+                  className={`${CELL} text-xs leading-5 text-ink-muted max-md:hidden`}
                 >
-                  {row.comparable.text}
+                  {row.comparable.kind === 'not_comparable' ? (
+                    <details>
+                      <summary className="cursor-pointer">No</summary>
+                      {row.comparable.text}
+                    </details>
+                  ) : (
+                    row.comparable.text
+                  )}
                 </td>
               </tr>
             );

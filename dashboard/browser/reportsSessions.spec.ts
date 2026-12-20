@@ -82,6 +82,9 @@ test('Sessions lists the real store with imported marker, R2 facts, contrast, an
   }
 
   await expect(page.getByRole('heading', { level: 2, name: 'Lantern route check again' })).toBeVisible();
+  await page.getByText('Summary', { exact: true }).click();
+  const slowCount = afterAnalysis.screens.reduce((sum, s) => sum + s.slowVisitCount, 0);
+  await expect(afterRow.getByRole('img', { name: new RegExp('^' + slowCount + ' slow of ') })).toBeVisible();
   await expect(page.getByText(afterAnalysis.headline, { exact: true })).toBeVisible();
   const slowest = page
     .getByRole('list', { name: 'Slowest screens by median time to ready' })
@@ -188,7 +191,7 @@ test('fits 320, 390, 768, 1024, and 1440 px in dark and light with Recorder off 
         expect(await textContrast(fullAlert)).toBeGreaterThanOrEqual(4.5);
         await assertNoHorizontalOverflow(page);
 
-        const storageBox = await box(page.locator('header p'));
+        const storageBox = await box(page.locator('header summary[aria-label="Storage usage"]'));
         const recorderBox = await box(recorderButtons);
         const importButton = page.getByRole('button', { name: 'Import a session' });
         const importBox = await box(importButton);

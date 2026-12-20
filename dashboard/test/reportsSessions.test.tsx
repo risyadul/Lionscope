@@ -59,6 +59,10 @@ describe('Reports Sessions view (R16)', () => {
     const slowest = screen.getByRole('list', { name: 'Slowest screens by median time to ready' });
     const items = within(slowest).getAllByRole('listitem');
     expect(items).toHaveLength(3);
+    const slow = afterAnalysis.screens.reduce((sum, s) => sum + s.slowVisitCount, 0);
+    expect(
+      await within(table).findAllByRole('img', { name: new RegExp('^' + slow + ' slow of ') }),
+    ).not.toHaveLength(0);
     const expected = afterAnalysis.screens.filter((s) => s.medianTimeToReadyMs !== null).slice(0, 3);
     for (let i = 0; i < 3; i++) {
       expect(items[i]!.textContent).toContain(expected[i]!.label);
