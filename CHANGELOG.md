@@ -409,6 +409,10 @@ recorded about it`, and isolated `Delete this session…` confirmation dialog; s
 
 ### Fixed
 
+- Reports R21 (#193) keeps long screen names clear of comparison bars, aligns ranking bars with typical
+  times, distinguishes startup types and makes signed estimates easier to read. Visit details fit more
+  thread and timing information, and Sessions makes partial capture details easier to find.
+
 - Reports recorder and analysis end-to-end fixes (R19, `#187`):
   - Track every closed visit in Show details slot selection and write a minimal detail record with `noStepsReason`
     (`app_stopped`, `session_stopped`, or `no_steps_recorded`) when a visit closes without trace spans, rendering a
