@@ -6,16 +6,19 @@ export function Help({
   label,
   children,
   trigger,
+  description,
 }: {
   label: string;
   children: ReactNode;
   trigger?: ReactNode;
+  description?: string;
 }) {
   return (
     <Popover>
       <PopoverTrigger
-        className="touch-target inline-flex shrink-0 items-center justify-center rounded px-1 text-ink-muted hover:text-link"
+        className={`touch-target touch-target-icon inline-flex max-w-full shrink-0 items-center justify-center rounded text-ink-muted hover:text-link ${trigger ? '' : 'px-1'}`}
         aria-label={label}
+        aria-description={description}
       >
         {trigger ?? <CircleHelp aria-hidden size={15} />}
       </PopoverTrigger>

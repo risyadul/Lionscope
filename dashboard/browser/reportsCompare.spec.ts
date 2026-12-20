@@ -1,3 +1,4 @@
+import { assertDisclosureTargets } from './reportsDisclosures.ts';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -62,10 +63,24 @@ function buildPhoneSessionForSpec() {
   return buildAllSessions().find((item) => item.header.id === PHONE_ID)!;
 }
 
+async function checkHelp(page: Page, label: string, expected: string | RegExp) {
+  const trigger = page.getByRole('button', { name: label, exact: true });
+  await trigger.click();
+  const popup = page.getByRole('dialog', { name: label, exact: true });
+  await expect(popup).toBeVisible();
+  await expect(popup).toContainText(expected);
+  await assertNoHorizontalOverflow(page);
+  expect(await page.locator('style').count()).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(popup).toBeHidden();
+}
+
 async function assertNoDirectionWordsInCompareUi(page: Page) {
   const mainText = (await page.getByRole('main').textContent()) ?? '';
   const headerText = (await page.locator('header').textContent()) ?? '';
   expect(mainText).not.toMatch(/\b(slower|faster)\b/i);
+  for (const popup of await page.getByRole('dialog').all())
+    await expect(popup).not.toContainText(/\b(slower|faster)\b/i);
   expect(headerText).not.toMatch(/\b(slower|faster)\b/i);
 }
 
@@ -88,17 +103,19 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
 
   await expect(page.getByRole('heading', { level: 1, name: comparable.verdict.headline })).toBeVisible();
   await expect(page.locator('.figure-hero')).toHaveText('~+0.40 s');
-  for (const label of [
-    'Comparison explanation',
-    'App start calculation',
-    'Late frames calculation',
-    'Search evidence',
-    'Comparison notices',
-  ])
-    await page.getByLabel(label, { exact: true }).click();
-  await expect(page.getByText('Pixel 8 (emulator), API 35, Wi-Fi, debuggable build')).toBeVisible();
-  await expect(page.getByText('1.40 s before (+0.50 s). From 3 and 3 cold starts.')).toBeVisible();
-  await expect(page.getByText('3.0% before (+2.0 pp). From 1,200 and 1,200 frames.')).toBeVisible();
+  await assertDisclosureTargets(page);
+  await checkHelp(page, 'Comparison explanation', 'Pixel 8 (emulator), API 35, Wi-Fi, debuggable build');
+  await checkHelp(page, 'Visit counts and versions', '~0.91 s in 2.3.0, ~1.31 s in 2.4.0');
+  await checkHelp(page, 'App start calculation', '1.40 s before (+0.50 s). From 3 and 3 cold starts.');
+  await checkHelp(page, 'Late frames calculation', '3.0% before (+2.0 pp). From 1,200 and 1,200 frames.');
+  await checkHelp(page, 'Reading the bars', 'Time to ready on a typical visit.');
+  const verdict = page.getByRole('button', { name: 'Search verdict' });
+  const verdictGap = await verdict.evaluate((button) => {
+    const icon = button.querySelector(':scope > span > svg')!;
+    return icon.getBoundingClientRect().left - icon.previousElementSibling!.getBoundingClientRect().right;
+  });
+  expect(verdictGap).toBeGreaterThanOrEqual(4);
+  await checkHelp(page, 'Search verdict', 'Its times are estimates');
 
   const table = page.getByRole('region', { name: 'Per-screen comparison' });
   const bodyRows = table.locator('tbody tr');
@@ -107,7 +124,7 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
   for (let i = 0; i < comparable.screens.length; i++) {
     const r2 = comparable.screens[i]!;
     const cells = bodyRows.nth(i).locator('th, td');
-    await expect(cells.nth(0).locator('button')).toHaveText(r2.label);
+    await expect(cells.nth(0).getByRole('button', { name: r2.label, exact: true })).toHaveText(r2.label);
     if (r2.before) {
       await expect(cells.nth(2)).toContainText(
         formatReadyTimePlain(r2.before.medianTimeToReadyMs, r2.before.timeToReadyEvidence === 'SUSPECTED'),
@@ -128,9 +145,9 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
   await expect(page.getByRole('heading', { level: 2, name: 'Changed steps' })).toBeVisible();
   await expect(page.getByText('API requests', { exact: true })).toBeVisible();
   await expect(page.getByText('Database queries', { exact: true })).toBeVisible();
-  await expect(page.getByText(/^To confirm:/)).toBeVisible();
+  await checkHelp(page, 'Search evidence', /To confirm:/);
   for (const notice of comparable.comparability.notices) {
-    await expect(page.getByText(notice.message, { exact: false })).toBeVisible();
+    await checkHelp(page, 'Comparison notices', notice.message);
   }
 
   await page.getByRole('button', { name: /Show details/ }).click();
@@ -143,7 +160,7 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
       header.getByRole('combobox', { name: 'After session' }),
       header.getByRole('button', { name: 'Swap before and after' }),
       page.getByRole('button', { name: /Show details/ }),
-      bodyRows.nth(0).locator('th button'),
+      bodyRows.nth(0).getByRole('button', { name: comparable.screens[0]!.label, exact: true }),
       page.getByRole('button', { name: 'Open screen' }).first(),
     ]) {
       expect((await box(target)).height).toBeGreaterThanOrEqual(44);
@@ -196,6 +213,7 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
           const heroBox = await box(page.locator('.figure-hero'));
           expect(heroBox.y + heroBox.height).toBeLessThanOrEqual(844);
         }
+        await assertDisclosureTargets(page);
         const tableMetrics = await page
           .getByRole('region', { name: 'Per-screen comparison' })
           .evaluate((el) => {
@@ -240,6 +258,7 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
         for (const reason of notComparable.comparability.reasons) {
           await expect(diffTable).toContainText(reason.title);
         }
+        await assertDisclosureTargets(page);
         const diffMetrics = await diffTable.evaluate((el) => {
           const right = el.getBoundingClientRect().right + 1;
           const clipped = Array.from(el.querySelectorAll('th, td')).some(
@@ -255,6 +274,8 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
         await assertNoHorizontalOverflow(page);
       }
     }
+    for (const reason of notComparable.comparability.reasons)
+      await checkHelp(page, reason.title + ' explanation', reason.message);
     await page.getByRole('button', { name: 'Compare with Lantern route check · 2.3.0' }).click();
     await expect(page.getByRole('region', { name: 'Per-screen comparison' })).toBeVisible();
 
@@ -287,9 +308,12 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
           ),
         );
         await expect(page.getByRole('heading', { level: 1, name: /Not enough data/ })).toBeVisible();
-        await page.getByLabel('App start calculation').click();
-        await page.getByLabel('Late frames calculation').click();
+        await checkHelp(page, 'Comparison explanation', 'A screen needs 3 timed visits in both sessions.');
+        await page.getByRole('button', { name: 'App start calculation' }).click();
         await expect(page.getByText('4.76 s before. 1 cold start in each, needs 3.')).toBeVisible();
+        await assertNoDirectionWordsInCompareUi(page);
+        await page.keyboard.press('Escape');
+        await page.getByRole('button', { name: 'Late frames calculation' }).click();
         await expect(page.getByText('3.5% before. Only 400 frames on one side, needs 1,000.')).toBeVisible();
         await assertNoDirectionWordsInCompareUi(page);
         await assertNoHorizontalOverflow(page);
@@ -300,7 +324,9 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(url(sdkVsAdbServer, `menu=compare&before=${BEFORE_ID}&after=${AFTER_ID}`));
     await expect(page.getByRole('main')).toContainText('Not comparable');
-    await expect(page.getByRole('main')).toContainText(
+    await checkHelp(
+      page,
+      'App start calculation',
       'Different measurement source: app start was measured by the Lionscope SDK in the before session and by adb in the after session.',
     );
 

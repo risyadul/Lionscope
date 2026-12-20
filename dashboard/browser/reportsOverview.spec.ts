@@ -1,3 +1,4 @@
+import { assertDisclosureTargets } from './reportsDisclosures.ts';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -1029,6 +1030,10 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
   const findingsSection = page.locator('section', {
     has: page.getByRole('heading', { name: 'Bottlenecks' }),
   });
+  await assertDisclosureTargets(page);
+  await findingsSection.getByRole('button', { name: 'Bottleneck methodology' }).click();
+  await expect(page.getByRole('dialog', { name: 'Bottleneck methodology' })).toContainText(/Extra wait/);
+  await page.keyboard.press('Escape');
   await expect(findingsSection.getByRole('heading', { name: 'Measured' })).toBeVisible();
   const suspectedGroup = findingsSection.locator('[aria-labelledby="findings-suspected-heading"]');
   await expect(suspectedGroup.getByRole('heading', { name: 'Suspected — not proven' })).toBeVisible();

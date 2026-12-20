@@ -270,9 +270,12 @@ export function SessionDetailPanel({
         </div>
       ) : analysis ? (
         <>
-          <details className="peer mt-3 text-xs text-ink-muted">
-            <summary className="cursor-pointer" aria-label="Session summary">
-              Summary ⓘ
+          <details className="peer group mt-3 text-xs text-ink-muted">
+            <summary
+              className="touch-target inline-flex items-center gap-1 cursor-pointer"
+              aria-label="Session summary"
+            >
+              Summary <ChevronDown aria-hidden size={14} className="group-open:rotate-180" />
             </summary>
             <p>{analysis.headline}</p>
             <p>{formatSessionStartTime(session.startedAt)}</p>

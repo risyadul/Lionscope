@@ -1,3 +1,4 @@
+import { Help } from '../../console/Help.tsx';
 import { NOT_AVAILABLE_YET, type SessionComparisonAnalysis } from '@lionscope/protocol/reports';
 import { formatSessionOptionLabel, type ReportsSessionListItem } from '../../lib/api.ts';
 import { defaultBeforeFor } from '../../lib/compareModel.ts';
@@ -55,13 +56,10 @@ export function NotComparable({ comparison, after, sessions, onPickBefore }: Not
                     scope="row"
                     className="py-2 pr-2 text-left align-top font-medium break-words text-ink-strong [overflow-wrap:anywhere] sm:pr-3"
                   >
-                    {reason.title}
-                    <details className="text-xs font-normal text-ink-muted">
-                      <summary className="cursor-pointer" aria-label={reason.title + ' explanation'}>
-                        ⓘ
-                      </summary>
-                      {reason.message}
-                    </details>
+                    <div className="flex items-center gap-1">
+                      <span>{reason.title}</span>
+                      <Help label={reason.title + ' explanation'}>{reason.message}</Help>
+                    </div>
                   </th>
                   <td className="py-2 pr-2 align-top break-words [overflow-wrap:anywhere] sm:pr-3">
                     {reason.beforeValue ?? NOT_AVAILABLE_YET}

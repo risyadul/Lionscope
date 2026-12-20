@@ -1,3 +1,4 @@
+import { assertDisclosureTargets } from './reportsDisclosures.ts';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -200,6 +201,8 @@ test('Show details renders cleanly at 320, 390, 768, 1024, and 1440 px in light 
       expect(res!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
       await page.evaluate(() => document.fonts.ready);
 
+      await expect(page.getByText('Evidence & advice')).toBeVisible();
+      await assertDisclosureTargets(page);
       await page.getByRole('button', { name: /Show details/ }).click();
       await expect(page.getByRole('tree')).toBeVisible();
       await page.waitForTimeout(80);

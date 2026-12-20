@@ -252,7 +252,7 @@
   .reports-nav nav a {
     position: absolute;
     top: 0;
-    right: 84px;
+    right: 108px;
   }
   .reports-nav nav a svg {
     display: none;
@@ -343,18 +343,9 @@
 .compare-metrics {
   grid-template-columns: 1.4fr 1fr 1fr;
 }
-.compare-metrics section > div {
-  width: auto;
-}
-.compare-metrics section > div:first-child {
-  width: 100%;
-}
 .compare-metrics .figure-hero {
   font-size: 32px;
   line-height: 1.1;
-}
-.compare-metrics details[open] {
-  width: 100%;
 }
 #reports-main summary {
   list-style: none;

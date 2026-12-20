@@ -1,3 +1,4 @@
+import { Help } from '../../console/Help.tsx';
 import {
   formatMsPlain,
   formatSignedDeltaPlain,
@@ -49,8 +50,42 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
               className={`border-l-2 border-control-line pl-3 ${isSuspected ? 'border-dashed' : ''}`}
             >
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-semibold text-ink-strong">{group.label}</h3>
-                <EvidenceLabel level={group.evidence} />
+                <h3 className="min-w-0 font-semibold text-ink-strong [overflow-wrap:anywhere]">
+                  {group.label}
+                </h3>
+                <span className="inline-flex items-center gap-1">
+                  <EvidenceLabel level={group.evidence} />
+                  <Help label={group.label + ' evidence'}>
+                    Average waiting time per step.
+                    {group.causes.map((driver) => (
+                      <p key={driver.category}>
+                        {driver.label} ·{' '}
+                        {formatMsPlain(driver.beforeWaitingMs, {
+                          estimated: driver.evidence === 'SUSPECTED',
+                        })}{' '}
+                        →{' '}
+                        {formatMsPlain(driver.afterWaitingMs, { estimated: driver.evidence === 'SUSPECTED' })}
+                      </p>
+                    ))}
+                    {isSuspected && group.confirmNote ? (
+                      <p className="mt-1.5 text-xs text-ink-muted">To confirm: {group.confirmNote}</p>
+                    ) : group.averageDeltaMs !== null && group.deltaMedianMs !== null ? (
+                      <p className="mt-1.5 text-xs text-ink-muted">
+                        Together the average visit changed by {formatSignedDeltaPlain(group.averageDeltaMs)}.
+                        The {formatSignedDeltaPlain(group.deltaMedianMs)} above is for a typical visit.
+                      </p>
+                    ) : null}
+                    {group.offsets.map((offset) => (
+                      <p key={offset.category} className="mt-1 text-xs text-ink-muted">
+                        {offset.label} went the other way (
+                        {formatSignedDeltaPlain(offset.deltaWaitingMs, {
+                          estimated: offset.evidence !== 'MEASURED',
+                        })}
+                        ) and hid part of the change.
+                      </p>
+                    ))}
+                  </Help>
+                </span>
                 <button
                   type="button"
                   onClick={() => onOpenScreen(group.screenKey, after.id)}
@@ -69,36 +104,6 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
               ) : (
                 <p className="mt-1.5">No recorded step explains this change.</p>
               )}
-              <details className="text-xs text-ink-muted">
-                <summary className="cursor-pointer" aria-label={group.label + ' evidence'}>
-                  ⓘ
-                </summary>
-                Average waiting time per step.
-                {group.causes.map((driver) => (
-                  <p key={driver.category}>
-                    {driver.label} ·{' '}
-                    {formatMsPlain(driver.beforeWaitingMs, { estimated: driver.evidence === 'SUSPECTED' })} →{' '}
-                    {formatMsPlain(driver.afterWaitingMs, { estimated: driver.evidence === 'SUSPECTED' })}
-                  </p>
-                ))}
-                {isSuspected && group.confirmNote ? (
-                  <p className="mt-1.5 text-xs text-ink-muted">To confirm: {group.confirmNote}</p>
-                ) : group.averageDeltaMs !== null && group.deltaMedianMs !== null ? (
-                  <p className="mt-1.5 text-xs text-ink-muted">
-                    Together the average visit changed by {formatSignedDeltaPlain(group.averageDeltaMs)}. The{' '}
-                    {formatSignedDeltaPlain(group.deltaMedianMs)} above is for a typical visit.
-                  </p>
-                ) : null}
-                {group.offsets.map((offset) => (
-                  <p key={offset.category} className="mt-1 text-xs text-ink-muted">
-                    {offset.label} went the other way (
-                    {formatSignedDeltaPlain(offset.deltaWaitingMs, {
-                      estimated: offset.evidence !== 'MEASURED',
-                    })}
-                    ) and hid part of the change.
-                  </p>
-                ))}
-              </details>
             </li>
           );
         })}

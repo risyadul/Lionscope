@@ -355,8 +355,10 @@ describe('Redesigned Reports Overview view', () => {
 
     // 5. Bottlenecks keeps Measured and Suspected apart, uses estimated frame cost (not extra wait), and exposes See steps
     const findingsSection = screen.getByRole('heading', { name: 'Bottlenecks' }).closest('section')!;
+    fireEvent.click(within(findingsSection).getByRole('button', { name: 'Bottleneck methodology' }));
+    const legend = await screen.findByRole('dialog', { name: 'Bottleneck methodology' });
     expect(
-      within(findingsSection).getByText(
+      within(legend).getByText(
         'Extra wait: time past 1.0 s across visits, or past the app-start limit across launches; late-frame values are estimated costs',
       ),
     ).toBeTruthy();
@@ -510,10 +512,12 @@ describe('Redesigned Reports Overview view', () => {
     render(<ReportsApp />);
 
     const findingsSection = (await screen.findByRole('heading', { name: 'Bottlenecks' })).closest('section')!;
+    fireEvent.click(within(findingsSection).getByRole('button', { name: 'Bottleneck methodology' }));
+    const legend = await screen.findByRole('dialog', { name: 'Bottleneck methodology' });
     expect(
-      within(findingsSection).getByText('Extra wait: time past the app-start limit across launches'),
+      within(legend).getByText('Extra wait: time past the app-start limit across launches'),
     ).toBeTruthy();
-    expect(within(findingsSection).queryByText(/1\.0 s/)).toBeNull();
+    expect(within(legend).queryByText(/1\.0 s/)).toBeNull();
 
     fireEvent.click(within(findingsSection).getByRole('button', { name: 'See steps' }));
     const popover = (await screen.findByText('App start, step by step')).closest(

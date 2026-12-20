@@ -1,3 +1,4 @@
+import { Help } from '../../console/Help.tsx';
 import {
   REPORT_STATUS_LABELS,
   formatMsPlain,
@@ -97,7 +98,7 @@ function FindingRow({
         </span>
         <div className="min-w-0">
           <details>
-            <summary className="cursor-pointer text-sm font-semibold [overflow-wrap:anywhere]">
+            <summary className="touch-target touch-target-icon inline-flex items-center gap-1 cursor-pointer text-sm font-semibold [overflow-wrap:anywhere]">
               {finding.kind === 'slow_startup'
                 ? 'App start'
                 : (finding.screenKeys?.length ?? 0) > 1
@@ -197,16 +198,11 @@ export function Findings({ analysis, startups, buildScreenHref, onOpenScreen }: 
 
   return (
     <section className="p-4 min-w-0" aria-labelledby="findings-heading">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <div className="flex items-center gap-1">
         <h2 id="findings-heading" className="text-base font-semibold text-ink-strong">
           Bottlenecks
         </h2>
-        <details className="text-xs text-ink-muted">
-          <summary aria-label="Bottleneck methodology" className="cursor-pointer">
-            ?
-          </summary>
-          {legendText}
-        </details>
+        <Help label="Bottleneck methodology">{legendText}</Help>
       </div>
 
       {measured.length > 0 && (

@@ -1,3 +1,4 @@
+import { Help } from '../console/Help.tsx';
 import type { SessionComparisonAnalysis } from '@lionscope/protocol/reports';
 import type { ReportsSessionListItem } from '../lib/api.ts';
 import { Causes } from '../pages/compare/Causes.tsx';
@@ -46,20 +47,17 @@ export function ComparisonResult({
         <Causes comparison={comparison} after={after} onOpenScreen={onOpenScreen} />
       </div>
       {comparison.comparability.notices.length > 0 && (
-        <section aria-labelledby="notes-heading" className="flex gap-2 text-sm">
+        <section aria-labelledby="notes-heading" className="flex items-center gap-1 text-sm">
           <h2 id="notes-heading" className="font-semibold text-ink-strong">
             Notes
           </h2>
-          <details>
-            <summary aria-label="Comparison notices" className="cursor-pointer text-xs text-ink-muted">
-              ⓘ
-            </summary>
+          <Help label="Comparison notices">
             <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
               {comparison.comparability.notices.map((notice) => (
                 <li key={notice.code}>{notice.message}</li>
               ))}
             </ul>
-          </details>
+          </Help>
         </section>
       )}
       <CompareDetails comparison={comparison} />

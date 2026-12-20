@@ -171,7 +171,10 @@ export function SessionsTable({ sessions, selected, onSelect, detail }: Sessions
                 >
                   {row.comparable.kind === 'not_comparable' ? (
                     <details onClick={(event) => event.stopPropagation()}>
-                      <summary className="cursor-pointer" aria-label="Not comparable">
+                      <summary
+                        className="touch-target touch-target-icon inline-flex items-center justify-center cursor-pointer"
+                        aria-label="Not comparable"
+                      >
                         ≠
                       </summary>
                       {row.comparable.text}

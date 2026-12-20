@@ -1,3 +1,5 @@
+import { CircleHelp } from 'lucide-react';
+import { Help } from '../../console/Help.tsx';
 import {
   TIME_TO_READY_OK_MAX_MS,
   TIME_TO_READY_SLOW_THRESHOLD_MS,
@@ -66,6 +68,27 @@ function SideTime({ text }: { text: string | null }) {
   return text === null ? <NoValue /> : <>{text}</>;
 }
 
+function RowVerdict({ row }: { row: CompareTableRow }) {
+  const verdict = (
+    <VerdictLabel verdict={row.verdict} label={row.verdictLabel} className="whitespace-normal max-sm:gap-1" />
+  );
+  if (!row.note) return verdict;
+  return (
+    <Help
+      label={row.label + ' verdict'}
+      description={row.verdictLabel}
+      trigger={
+        <span className="inline-flex min-w-0 items-center gap-2 text-left max-sm:gap-1">
+          {verdict}
+          <CircleHelp aria-hidden size={15} className="shrink-0" />
+        </span>
+      }
+    >
+      {row.note}
+    </Help>
+  );
+}
+
 export interface ChangeTableProps {
   comparison: SessionComparisonAnalysis;
   before: ReportsSessionListItem;
@@ -83,20 +106,17 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
 
   return (
     <section aria-labelledby="changes-heading" className="min-w-0 rounded-[8px] bg-panel px-2 pt-3 pb-2">
-      <div className="px-2">
+      <div className="flex items-center gap-1 px-2">
         <h2 id="changes-heading" className="text-base font-semibold text-ink-strong">
           Typical visit
         </h2>
-        <details className="text-xs text-ink-muted">
-          <summary aria-label="Reading the bars" className="cursor-pointer">
-            ⓘ
-          </summary>
+        <Help label="Reading the bars">
           <p>
             Time to ready on a typical visit. Thin bar: before. Thick bar: after.
             {hasSlower && ' Red: time added.'}
             {hasFaster && ' Dashed: time saved.'}
           </p>
-        </details>
+        </Help>
       </div>
       {rows.length === 0 ? (
         <p className="px-2 pt-3 pb-2 text-sm text-ink-muted">Neither session recorded a screen visit.</p>
@@ -161,11 +181,7 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                         {row.label}
                       </button>
                       <span className="block pb-1 md:hidden">
-                        <VerdictLabel
-                          verdict={row.verdict}
-                          label={row.verdictLabel}
-                          className="whitespace-normal"
-                        />
+                        <RowVerdict row={row} />
                       </span>
                       <span className="block sm:hidden">
                         <ChangeBar row={row} scaleMs={scaleMs} />
@@ -192,15 +208,7 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                       {row.deltaText === null ? <span aria-label="No verdict">–</span> : row.deltaText}
                     </td>
                     <td className={`${CELL} pl-4 max-md:hidden`}>
-                      <VerdictLabel verdict={row.verdict} label={row.verdictLabel} />
-                      {row.note && (
-                        <details className="inline-block text-xs text-ink-muted">
-                          <summary aria-label={row.label + ' verdict'} className="cursor-pointer">
-                            ⓘ
-                          </summary>
-                          {row.note}
-                        </details>
-                      )}
+                      <RowVerdict row={row} />
                     </td>
                   </tr>
                 );

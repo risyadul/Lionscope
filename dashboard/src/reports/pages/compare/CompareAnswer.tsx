@@ -1,3 +1,4 @@
+import { Help } from '../../console/Help.tsx';
 import {
   COMPARISON_MIN_VISITS_PER_SIDE,
   formatMsPlain,
@@ -56,16 +57,13 @@ function ChangeFigure({
   const visitNoun = hasUntimed ? 'timed visits' : 'visits';
 
   return (
-    <div className="mt-2 flex flex-wrap items-end gap-x-3.5 gap-y-2">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <span className={`figure-hero ${mainRow.verdict === 'slower' ? 'text-slow' : 'text-ink-strong'}`}>
         {formatSignedDeltaPlain(mainRow.deltaMedianMs, { estimated: mainRow.isEstimated })}
       </span>
-      <div className="flex items-center gap-2 text-sm">
+      <div className="inline-flex items-center gap-1 text-sm">
         <VerdictLabel verdict={mainRow.verdict} label={mainRow.verdictLabel} isLoud />
-        <details>
-          <summary aria-label="Visit counts and versions" className="cursor-pointer text-xs">
-            ?
-          </summary>
+        <Help label="Visit counts and versions">
           <p>
             {beforeText} in {sideName(before, after)}, {afterText} in {sideName(after, before)}
           </p>
@@ -73,7 +71,7 @@ function ChangeFigure({
             on a typical visit, from {mainRow.before.readyVisitCount} and {mainRow.after.readyVisitCount}{' '}
             {visitNoun}
           </p>
-        </details>
+        </Help>
       </div>
     </div>
   );
@@ -165,16 +163,15 @@ function Explanation({ comparison, before, after, onOpenScreen }: CompareAnswerP
 function MetricRow({ summary }: { summary: CompareMetricSummary }) {
   return (
     <section>
-      <div>{summary.label}</div>
+      <div>
+        <span>{summary.label}</span>
+        <Help label={summary.label + ' calculation'}>
+          <span>{summary.value}</span>
+          <p>{summary.note}</p>
+        </Help>
+      </div>
       {summary.delta && <strong>{summary.delta}</strong>}
       <VerdictLabel verdict={summary.verdict} label={summary.verdictLabel} />
-      <details>
-        <summary className="cursor-pointer text-ink-muted" aria-label={summary.label + ' calculation'}>
-          ⓘ
-        </summary>
-        <span>{summary.value}</span>
-        <p>{summary.note}</p>
-      </details>
     </section>
   );
 }
@@ -193,18 +190,17 @@ export function CompareAnswer({ comparison, before, after, onOpenScreen }: Compa
   return (
     <div className="metrics compare-metrics">
       <section aria-labelledby="answer-heading" className="min-w-0">
-        <h1 className="text-lg font-semibold text-ink-strong" aria-label={headline} id="answer-heading">
-          {title ?? headline}
-        </h1>
+        <div>
+          <h1 className="text-lg font-semibold text-ink-strong" aria-label={headline} id="answer-heading">
+            {title ?? headline}
+          </h1>
+          <Help label="Comparison explanation">
+            <p>{headline}</p>
+            <Explanation comparison={comparison} before={before} after={after} onOpenScreen={onOpenScreen} />
+            <p>{buildSameSetupSummary(comparison)}</p>
+          </Help>
+        </div>
         <ChangeFigure comparison={comparison} before={before} after={after} />
-        <details>
-          <summary className="cursor-pointer text-ink-muted" aria-label="Comparison explanation">
-            ⓘ
-          </summary>
-          <p>{headline}</p>
-          <Explanation comparison={comparison} before={before} after={after} onOpenScreen={onOpenScreen} />
-          <p>{buildSameSetupSummary(comparison)}</p>
-        </details>
       </section>
       <MetricRow summary={buildAppStartSummary(comparison)} />
       <MetricRow summary={buildLateFramesSummary(comparison)} />

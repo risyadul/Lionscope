@@ -1,3 +1,4 @@
+import { assertDisclosureTargets } from './reportsDisclosures.ts';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -82,6 +83,7 @@ test('Sessions lists the real store with imported marker, R2 facts, contrast, an
   }
 
   await expect(page.getByRole('heading', { level: 2, name: 'Lantern route check again' })).toBeVisible();
+  await assertDisclosureTargets(page);
   await page.getByLabel('Session summary').click();
   const slowCount = afterAnalysis.screens.reduce((sum, s) => sum + s.slowVisitCount, 0);
   await expect(afterRow.getByRole('img', { name: new RegExp('^' + slowCount + ' slow of ') })).toBeVisible();
@@ -191,6 +193,7 @@ test('fits 320, 390, 768, 1024, and 1440 px in dark and light with Recorder off 
         expect(await textContrast(fullAlert)).toBeGreaterThanOrEqual(4.5);
         await assertNoHorizontalOverflow(page);
 
+        await assertDisclosureTargets(page);
         const storageBox = await box(page.locator('header summary[aria-label="Storage usage"]'));
         const recorderBox = await box(recorderButtons);
         const importButton = page.getByRole('button', { name: 'Import a session' });
