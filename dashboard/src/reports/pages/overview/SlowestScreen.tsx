@@ -1,3 +1,5 @@
+import { Help } from '../../console/Help.tsx';
+import { ArrowUpRight, Flame, Hourglass, Monitor, ChartColumn } from 'lucide-react';
 import {
   NOT_AVAILABLE_YET,
   formatMsPlain,
@@ -9,7 +11,7 @@ import { StatusLabel } from '../../console/index.ts';
 import type { ReportsSessionListItem } from '../../lib/api.ts';
 import { BreakdownBar } from './BreakdownBar.tsx';
 import { buildBreakdown, explainAverage, formatOverlapCaption } from './breakdownModel.ts';
-import { buildOtherScreenCounts, buildSlowestChangeLink } from './overviewViewModel.ts';
+import { buildSlowestChangeLink } from './overviewViewModel.ts';
 
 export interface SlowestScreenProps {
   analysis: SessionReportAnalysis;
@@ -43,7 +45,8 @@ export function SlowestScreen({
   const startup = analysis.tiles.startup;
   const primaryStartup = analysis.startups.primary;
   const lateFrames = analysis.tiles.lateFrames;
-  const otherCounts = buildOtherScreenCounts(analysis.screens, screen?.screenKey ?? null);
+  const slow = analysis.screens.reduce((sum, row) => sum + row.slowVisitCount, 0);
+  const timed = analysis.screens.reduce((sum, row) => sum + row.readyVisitCount, 0);
 
   let startupSubtitle = 'No app startup recorded';
   if (primaryStartup && primaryStartup.measuredTtidCount > 0 && primaryStartup.vitalsLimitMs !== null) {
@@ -63,149 +66,137 @@ export function SlowestScreen({
   const hasStabilityFailures = analysis.crashesCount > 0 || analysis.anrsCount > 0;
 
   return (
-    <div className="grid items-start gap-x-10 gap-y-5 md:grid-cols-2 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1.25fr)_300px]">
-      <section aria-labelledby="slowest-heading" className="min-w-0">
-        <h1 id="slowest-heading" className="text-lg font-semibold break-words text-ink-strong">
-          {screen ? formatSlowestScreenHeadline(screen) : analysis.headline}
-        </h1>
-        {screen && screen.medianTimeToReadyMs !== null ? (
-          <div className="mt-2 flex flex-wrap items-end gap-x-3.5 gap-y-2">
-            <span
-              className={`figure-hero whitespace-nowrap ${
-                screen.status === 'slow' ? 'text-slow' : 'text-ink-strong'
-              }`}
-            >
-              {analysis.tiles.slowestScreen.valueLabel}
-            </span>
-            <div className="min-w-0 space-y-0.5 pb-0.5 text-sm">
-              <StatusLabel status={screen.status} isLoud />
-              <p>
-                {screen.readyVisitCount < screen.visitCount
-                  ? 'on a typical timed visit'
-                  : 'on a typical visit'}
-              </p>
-              {changeLink && (
-                <a
-                  href={buildCompareHref(changeLink.beforeId, changeLink.afterId)}
-                  onClick={(event) => {
-                    if (
-                      event.metaKey ||
-                      event.ctrlKey ||
-                      event.shiftKey ||
-                      event.altKey ||
-                      event.button !== 0
-                    ) {
-                      return;
-                    }
-                    event.preventDefault();
-                    onOpenCompare(changeLink.beforeId, changeLink.afterId);
-                  }}
-                  className="link touch-target inline-flex items-center text-left"
-                >
-                  {changeLink.text}
-                </a>
-              )}
-            </div>
+    <>
+      <div className="metrics">
+        <section>
+          <div>
+            <Flame />
+            App start
           </div>
-        ) : (
-          <div className="mt-2 space-y-1 text-sm">
-            <StatusLabel status="unavailable" />
-            <p className="text-ink-muted">
-              {analysis.screens.length === 0
-                ? 'No screen visits recorded yet'
-                : `${analysis.screens.length} ${analysis.screens.length === 1 ? 'screen' : 'screens'} without ready timing`}
-            </p>
+          <strong>{startup.ttidMs === null ? NOT_AVAILABLE_YET : startup.valueLabel}</strong>
+          <StatusLabel status={startup.status} />
+          <Help label="App start timing">{startupSubtitle}</Help>
+        </section>
+        <section aria-labelledby="slowest-heading">
+          <div>
+            <Monitor />
+            Slowest screen
           </div>
-        )}
-      </section>
-
-      {screen && (
-        <section aria-labelledby="where-heading" className="min-w-0">
-          <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h2 id="where-heading" className="text-base font-semibold text-ink-strong">
-              Where its time goes
-            </h2>
+          <strong className={screen?.status === 'slow' ? 'figure-hero text-slow-text' : 'figure-hero'}>
+            {analysis.tiles.slowestScreen.valueLabel}
+          </strong>
+          <h2
+            id="slowest-heading"
+            aria-label={screen ? formatSlowestScreenHeadline(screen) : analysis.headline}
+          >
+            {screen?.label ?? analysis.headline}
+          </h2>
+          {screen && <StatusLabel status={screen.status} />}
+          {changeLink && (
             <a
-              href={buildScreenHref(screen.screenKey)}
+              title={changeLink.text}
+              aria-label={changeLink.text}
+              href={buildCompareHref(changeLink.beforeId, changeLink.afterId)}
               onClick={(event) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
                   return;
                 }
                 event.preventDefault();
-                onOpenScreen(screen.screenKey);
+                onOpenCompare(changeLink.beforeId, changeLink.afterId);
               }}
-              className="link touch-target inline-flex items-center text-sm"
+              className="link touch-target inline-flex items-center text-left"
             >
-              Open {screen.label}
+              <ArrowUpRight size={16} />
             </a>
+          )}
+          <Help label="Slowest screen timing">
+            <p>
+              {screen ? formatSlowestScreenHeadline(screen) : analysis.headline}. Median on a typical visit
+              with ready timing.
+            </p>
+            {changeLink && <p>{changeLink.text}</p>}
+            {screen && (
+              <section aria-labelledby="where-heading" className="min-w-0">
+                <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                  <h2 id="where-heading" className="text-base font-semibold text-ink-strong">
+                    Where its time goes
+                  </h2>
+                  <a
+                    href={buildScreenHref(screen.screenKey)}
+                    onClick={(event) => {
+                      if (
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey ||
+                        event.button !== 0
+                      ) {
+                        return;
+                      }
+                      event.preventDefault();
+                      onOpenScreen(screen.screenKey);
+                    }}
+                    className="link touch-target inline-flex items-center text-sm"
+                  >
+                    Open {screen.label}
+                  </a>
+                </div>
+                {breakdown ? (
+                  <>
+                    <BreakdownBar model={breakdown} screenLabel={screen.label} />
+                    <p className="mt-1.5 text-xs text-ink-muted">
+                      {explainAverage(screen, breakdown)}
+                      {overlapCaption ? ` ${overlapCaption}` : ''}
+                      {unexplainedSegment
+                        ? ` Striped: ${formatMsPlain(unexplainedSegment.durationMs)} with no step recorded.`
+                        : ''}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-xs text-ink-muted">
+                    {screen.readyVisitCount === 0
+                      ? `${NOT_AVAILABLE_YET} — no timed visits were recorded for ${screen.label}.`
+                      : `No waiting-path breakdown was recorded for ${screen.label}.`}
+                  </p>
+                )}
+              </section>
+            )}
+          </Help>
+        </section>
+        <section>
+          <div>
+            <Hourglass />
+            Slow visits
           </div>
-          {breakdown ? (
+          {timed ? (
             <>
-              <BreakdownBar model={breakdown} screenLabel={screen.label} />
-              <p className="mt-1.5 text-xs text-ink-muted">
-                {explainAverage(screen, breakdown)}
-                {overlapCaption ? ` ${overlapCaption}` : ''}
-                {unexplainedSegment
-                  ? ` Striped: ${formatMsPlain(unexplainedSegment.durationMs)} with no step recorded.`
-                  : ''}
-              </p>
+              <strong>
+                {slow}
+                <small> / {timed}</small>
+              </strong>
+              <span className="micro" role="img" aria-label={slow + ' slow of ' + timed + ' timed visits'}>
+                <span style={{ width: (slow / timed) * 100 + '%' }} />
+              </span>
             </>
           ) : (
-            <p className="text-xs text-ink-muted">
-              {screen.readyVisitCount === 0
-                ? `${NOT_AVAILABLE_YET} — no timed visits were recorded for ${screen.label}.`
-                : `No waiting-path breakdown was recorded for ${screen.label}.`}
-            </p>
+            NOT_AVAILABLE_YET
           )}
         </section>
+        <section>
+          <div>
+            <ChartColumn />
+            Late frames
+          </div>
+          <strong>{lateFrames.latePercent === null ? NOT_AVAILABLE_YET : lateFrames.valueLabel}</strong>
+          <StatusLabel status={lateFrames.status} />
+          <Help label="Frame totals">{lateFramesSubtitle}</Help>
+        </section>
+      </div>
+      {hasStabilityFailures && (
+        <p role="status" className="text-sm text-slow-text">
+          Stability · {analysis.tiles.stability.valueLabel}
+        </p>
       )}
-
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm md:col-span-2 xl:col-span-1">
-        <dt className="text-ink-muted">App start</dt>
-        <dd className="min-w-0">
-          <span className="flex flex-wrap items-center gap-2">
-            {startup.ttidMs !== null && (
-              <span className="font-semibold text-ink-strong">{startup.valueLabel}</span>
-            )}
-            <StatusLabel status={startup.status} />
-          </span>
-          <span className="block text-xs text-ink-muted">{startupSubtitle}</span>
-        </dd>
-
-        <dt className="text-ink-muted">Late frames</dt>
-        <dd className="min-w-0">
-          <span className="flex flex-wrap items-center gap-2">
-            {lateFrames.latePercent !== null && (
-              <span className="font-semibold text-ink-strong">{lateFrames.valueLabel}</span>
-            )}
-            <StatusLabel status={lateFrames.status} />
-          </span>
-          <span className="block text-xs text-ink-muted">{lateFramesSubtitle}</span>
-        </dd>
-
-        <dt className="text-ink-muted">Other screens</dt>
-        <dd className="min-w-0 text-ink">
-          {otherCounts.length > 0 ? (
-            otherCounts.map((item, index) => (
-              <span key={item.status}>
-                {index > 0 ? ', ' : ''}
-                {item.label}
-              </span>
-            ))
-          ) : (
-            <span className="text-ink-muted">
-              {analysis.screens.length === 0 ? 'No screens recorded yet' : 'None'}
-            </span>
-          )}
-        </dd>
-
-        {hasStabilityFailures && (
-          <>
-            <dt className="text-ink-muted">Stability</dt>
-            <dd className="min-w-0 font-semibold text-slow-text">{analysis.tiles.stability.valueLabel}</dd>
-          </>
-        )}
-      </dl>
-    </div>
+    </>
   );
 }

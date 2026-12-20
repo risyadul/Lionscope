@@ -919,7 +919,7 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
     (s) => s.screenKey === expectedAnalysis.tiles.slowestScreen.screenKey,
   )!;
   const slowestHeading = page.getByRole('heading', {
-    level: 1,
+    level: 2,
     name: formatSlowestScreenHeadline(slowestScreen),
   });
   await expect(slowestHeading).toBeVisible();
@@ -933,7 +933,8 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
     expectedAnalysis.tiles.slowestScreen.valueLabel,
   );
   await expect(slowestSection).toContainText(slowestScreen.statusLabel);
-  await expect(slowestSection).toContainText('on a typical visit');
+  await page.getByRole('button', { name: 'Slowest screen timing' }).click();
+  await expect(page.getByText(/Median on a typical visit/)).toBeVisible();
 
   const invoiceComp = expectedComparison.screens.find((s) => s.screenKey === INVOICE_KEY)!;
   const compareText = `${formatMsPlain(Math.abs(invoiceComp.deltaMedianMs!))} ${invoiceComp.verdict} than 3.1.0`;
@@ -947,11 +948,15 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
   await expect(whereSection).toContainText(/Striped: .* with no step recorded\./);
   await expect(whereSection.getByRole('link', { name: 'Open Invoice' })).toBeVisible();
 
+  await page.keyboard.press('Escape');
   // Compact App start / Late frames / Other screens <dl>
   await expect(
     page.getByText(expectedAnalysis.tiles.startup.valueLabel, { exact: true }).first(),
   ).toBeVisible();
+  await page.getByRole('button', { name: 'App start timing' }).click();
   await expect(page.getByText('Cold start, limit 5.00 s')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Frame totals' }).click();
   await expect(page.getByText(expectedAnalysis.tiles.lateFrames.valueLabel)).toBeVisible();
   await expect(
     page.getByText(
@@ -959,11 +964,12 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
     ),
   ).toBeVisible();
 
+  await page.keyboard.press('Escape');
   // 2. One raised panel with timed-visit count, named time ranges, status filter toggles, Screen select, and synchronized uPlot canvases
   const timedCount = expectedAnalysis.visitTimeline.filter((v) => v.timeToReadyMs !== null).length;
   const untimedCount = expectedAnalysis.visitTimeline.length - timedCount;
   const visitsSection = page.locator('section', {
-    has: page.getByRole('heading', { name: 'How long each visit took to be ready' }),
+    has: page.getByRole('heading', { name: 'Visit timeline' }),
   });
   await expect(visitsSection).toContainText(
     `${timedCount} timed visits, ${untimedCount} more without a time`,
@@ -1002,7 +1008,7 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
 
   // 3. Screens slowest first: ~ on estimated Inventory, Sometimes slow on Receipt, NoValue on unready ComposeShopActivity
   const rankingSection = page.locator('section', {
-    has: page.getByRole('heading', { name: 'Screens, slowest first' }),
+    has: page.getByRole('heading', { name: 'Screen ranking' }),
   });
   for (const scr of expectedAnalysis.screens) {
     const rowLink = rankingSection.locator(`a[href*="screen=${encodeURIComponent(scr.screenKey)}"]`);
@@ -1019,9 +1025,9 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
   await expect(rankingSection).toContainText('Sometimes slow');
   await expect(rankingSection).toContainText('~');
 
-  // 4. What to look at first: Measured and Suspected apart, late-frame finding shows estimated frame cost, See steps Popover works
+  // 4. Bottlenecks: Measured and Suspected apart, late-frame finding shows estimated frame cost, See steps Popover works
   const findingsSection = page.locator('section', {
-    has: page.getByRole('heading', { name: 'What to look at first' }),
+    has: page.getByRole('heading', { name: 'Bottlenecks' }),
   });
   await expect(findingsSection.getByRole('heading', { name: 'Measured' })).toBeVisible();
   const suspectedGroup = findingsSection.locator('[aria-labelledby="findings-suspected-heading"]');
@@ -1136,9 +1142,11 @@ test('Overview renders redesigned R13 console layout with real R12 metrics, uPlo
   );
   if (isTouchOrNarrow) {
     expect((await bounds(compareLink)).height).toBeGreaterThanOrEqual(44);
-    expect(
-      (await bounds(whereSection.getByRole('link', { name: 'Open Invoice' }))).height,
-    ).toBeGreaterThanOrEqual(44);
+    await page.getByRole('button', { name: 'Slowest screen timing' }).click();
+    await expect
+      .poll(async () => (await bounds(whereSection.getByRole('link', { name: 'Open Invoice' }))).height)
+      .toBeGreaterThanOrEqual(44);
+    await page.keyboard.press('Escape');
     expect(
       (await bounds(rankingSection.locator(`a[href*="screen=${encodeURIComponent(INVOICE_KEY)}"]`))).height,
     ).toBeGreaterThanOrEqual(44);
@@ -1196,6 +1204,7 @@ test('Overview renders overlapping breakdown bars from 0 s without summing steps
   await page.goto(`${mainServer!.baseUrl}/reports?menu=overview&session=ses_field_overlap`);
   await page.evaluate(() => document.fonts.ready);
 
+  await page.getByRole('button', { name: 'Slowest screen timing' }).click();
   const overlapFigure = page.locator('figure[data-layout="overlapping"]');
   await expect(overlapFigure).toBeVisible();
   await expect(overlapFigure.locator('ol svg rect')).toHaveCount(2);
@@ -1220,6 +1229,7 @@ test('Overview shows recording-in-progress, Not available yet, honest Not enough
   await page.goto(`${mainServer!.baseUrl}/reports?menu=overview&session=ses_field_live`);
   await expect(page.getByText(/Recording in progress\./)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh' })).toBeVisible();
+  await page.getByRole('button', { name: 'App start timing' }).click();
   await expect(page.getByText('Launch type not available yet')).toBeVisible();
   expect(await page.getByText(/Not available yet/).count()).toBeGreaterThanOrEqual(4);
   await expect(page.getByRole('link', { name: /than|compare/i })).toHaveCount(0);
@@ -1364,7 +1374,7 @@ test('Overview timeline canvas stays usable with 10,000 visits across range swit
     await page.evaluate(() => document.fonts.ready);
 
     const visitsSection = page.locator('section', {
-      has: page.getByRole('heading', { name: 'How long each visit took to be ready' }),
+      has: page.getByRole('heading', { name: 'Visit timeline' }),
     });
     await expect(visitsSection).toContainText('9,800 timed visits, 200 more without a time');
 

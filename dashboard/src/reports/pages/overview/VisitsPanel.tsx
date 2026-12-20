@@ -80,7 +80,7 @@ export function VisitsPanel({ analysis, resolvedTheme, buildScreenHref, onOpenSc
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <h2 id="visits-heading" className="text-base font-semibold text-ink-strong">
-            How long each visit took to be ready
+            Visit timeline
           </h2>
           <span className="text-xs text-ink-muted">
             {formatVisitCountPhrase(timedCount, timedCount + untimedCount)}
@@ -140,7 +140,7 @@ export function VisitsPanel({ analysis, resolvedTheme, buildScreenHref, onOpenSc
                   >
                     {item.label}
                     {item.isSubset && (
-                      <span className="font-normal text-ink-muted max-sm:hidden">
+                      <span className="hidden">
                         {formatVisitCountPhrase(item.timedCount, item.totalCount)}
                       </span>
                     )}

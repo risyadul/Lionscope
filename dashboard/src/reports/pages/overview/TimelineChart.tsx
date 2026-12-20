@@ -934,7 +934,7 @@ export function TimelineChart({
       )}
 
       <div className="mt-2 mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 className="text-sm font-medium text-ink-strong">Late frames per minute</h3>
+        <h3 className="text-sm font-medium text-ink-strong">Late frames / min</h3>
         {highlightedScreenLabel && hasBuckets && (
           <p className="flex items-center gap-1.5 text-xs text-ink-muted">
             <svg width="10" height="10" aria-hidden="true">

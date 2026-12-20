@@ -1,3 +1,6 @@
+import { Help } from '../../console/Help.tsx';
+import { WaitTrack } from './BreakdownBar.tsx';
+import { buildBreakdown } from './breakdownModel.ts';
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
   NOT_AVAILABLE_YET,
@@ -5,10 +8,9 @@ import {
   TIME_TO_READY_SLOW_THRESHOLD_MS,
   formatAxisTimePlain,
   formatReadyTimePlain,
-  type ReportStatus,
   type ScreenAnalysis,
 } from '@lionscope/protocol/reports';
-import { NoValue, StatusGlyph, StatusLabel } from '../../console/index.ts';
+import { NoValue, StatusLabel } from '../../console/index.ts';
 
 const MIN_SEPARATE_LINE_GAP_PX = 4;
 
@@ -67,40 +69,6 @@ export function buildRankingThresholdLabels(
   ];
 }
 
-const BAR_FILL: Readonly<Record<ReportStatus, string>> = {
-  slow: 'var(--slow)',
-  sometimes_slow: 'var(--ok)',
-  a_bit_slow: 'var(--mid)',
-  ok: 'var(--ok)',
-  unavailable: 'none',
-};
-
-function RangeBar({ screen, scaleMs }: { screen: ScreenAnalysis; scaleMs: number }) {
-  const pct = (ms: number) => `${Math.min(100, Math.max(0, (ms / scaleMs) * 100)).toFixed(2)}%`;
-  const medianMs = screen.medianTimeToReadyMs;
-  const slowestMs = screen.slowestTimeToReadyMs;
-  return (
-    <svg width="100%" height="20" aria-hidden="true" className="block overflow-visible">
-      {[TIME_TO_READY_OK_MAX_MS, TIME_TO_READY_SLOW_THRESHOLD_MS].map((ms) => (
-        <line key={ms} x1={pct(ms)} x2={pct(ms)} y1={-12} y2={32} stroke="var(--divider)" />
-      ))}
-      {medianMs !== null && slowestMs !== null && (
-        <>
-          <line x1={pct(medianMs)} x2={pct(slowestMs)} y1={10} y2={10} stroke="var(--ink-muted)" />
-          <rect width={pct(medianMs)} y={5} height={10} rx={2} fill={BAR_FILL[screen.status]} />
-          {slowestMs > TIME_TO_READY_SLOW_THRESHOLD_MS ? (
-            <svg x={pct(slowestMs)} y={10} className="overflow-visible">
-              <StatusGlyph status="slow" cx={0} cy={0} r={3.5} />
-            </svg>
-          ) : (
-            <line x1={pct(slowestMs)} x2={pct(slowestMs)} y1={6} y2={14} stroke="var(--ink-muted)" />
-          )}
-        </>
-      )}
-    </svg>
-  );
-}
-
 export interface ScreenRankingProps {
   screens: readonly ScreenAnalysis[];
   buildScreenHref: (screenKey: string) => string;
@@ -126,16 +94,17 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
   }, [screens.length]);
 
   const maxSlowest = screens.reduce(
-    (max, item) => Math.max(max, item.slowestTimeToReadyMs ?? item.medianTimeToReadyMs ?? 0),
+    (max, item) =>
+      Math.max(max, Math.max(item.slowestTimeToReadyMs ?? 0, buildBreakdown(item)?.scaleMs ?? 0)),
     0,
   );
   const scaleMs = Math.max(TIME_TO_READY_SLOW_THRESHOLD_MS, maxSlowest) * 1.03;
   const thresholdLabels = buildRankingThresholdLabels(scaleMs, trackWidthPx);
 
   return (
-    <section aria-labelledby="ranking-heading" className="min-w-0 pt-3">
-      <h2 id="ranking-heading" className="text-base font-semibold text-ink-strong">
-        Screens, slowest first
+    <section aria-labelledby="ranking-heading" className="min-w-0 p-4">
+      <h2 id="ranking-heading" className="inline text-base font-semibold text-ink-strong">
+        Screen ranking
       </h2>
       {screens.length === 0 ? (
         <p className="mt-1.5 text-xs text-ink-muted">
@@ -143,7 +112,10 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
         </p>
       ) : (
         <>
-          <p className="text-xs text-ink-muted">Bar: typical visit. Line: up to the slowest visit.</p>
+          <Help label="Reading screen ranking">
+            Bars show average waiting time. Stripes mark unattributed time. Separate lanes overlap. Numbers
+            show typical ready times, slowest first.
+          </Help>
           <div
             className="mt-2 grid grid-cols-[104px_minmax(0,1fr)_62px] gap-3 text-xs text-ink-muted sm:grid-cols-[112px_minmax(0,1fr)_62px]"
             aria-hidden="true"
@@ -165,6 +137,7 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
           </div>
           <ul className="-mx-2">
             {screens.map((screen) => {
+              const model = buildBreakdown(screen);
               const isEstimated = screen.timeToReadyEvidence !== 'MEASURED';
               const readyText =
                 screen.medianTimeToReadyMs === null
@@ -195,7 +168,25 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
                       </span>
                       <StatusLabel status={screen.status} />
                     </span>
-                    <RangeBar screen={screen} scaleMs={scaleMs} />
+                    <span className="relative block">
+                      <svg className="absolute inset-0 overflow-visible" width="100%" height="20" aria-hidden>
+                        {[TIME_TO_READY_OK_MAX_MS, TIME_TO_READY_SLOW_THRESHOLD_MS].map((ms) => (
+                          <line
+                            key={ms}
+                            x1={(ms / scaleMs) * 100 + '%'}
+                            x2={(ms / scaleMs) * 100 + '%'}
+                            y1="-12"
+                            y2="24"
+                            stroke="var(--divider)"
+                          />
+                        ))}
+                      </svg>
+                      {model ? (
+                        <WaitTrack model={model} scaleMs={scaleMs} />
+                      ) : (
+                        <span className="text-center text-ink-muted">—</span>
+                      )}
+                    </span>{' '}
                     <span className="text-right text-sm font-semibold whitespace-nowrap text-ink-strong">
                       {screen.medianTimeToReadyMs === null ? <NoValue /> : readyText}
                     </span>
