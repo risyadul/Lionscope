@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useRef } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { SortHeader, moveBetweenRows, useSortedRows } from '../../console/index.ts';
 import {
   fetchReportsSession,
@@ -36,35 +36,36 @@ function useSlowVisits(
   selected: SessionsTableProps['selected'],
   detail: SessionsTableProps['detail'],
 ) {
-  const cache = useRef(new WeakMap<ReportsSessionListItem, ReturnType<typeof counts>>());
-  const [values, setValues] = useState(new Map<ReportsSessionListItem, ReturnType<typeof counts>>());
-  useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      for (const session of sessions) {
-        if (session === selected || cache.current.has(session)) continue;
-        try {
-          const result = await fetchReportsSession(session.id, controller.signal);
-          if (controller.signal.aborted) return;
-          const value = counts(result);
-          cache.current.set(session, value);
-          setValues((prev) =>
-            new Map([...prev].filter(([item]) => sessions.includes(item))).set(session, value),
-          );
-        } catch {
-          if (controller.signal.aborted) return;
-        }
-      }
+  type Meter = ReturnType<typeof counts> | null;
+  const [values, setValues] = useState(() => new Map<ReportsSessionListItem, Meter>());
+
+  // The root already fetched this recording. Retain its counts when selection changes.
+  if (selected && detail?.session.header.id === selected.id) {
+    const current = counts(detail);
+    const previous = values.get(selected);
+    if (previous?.slow !== current.slow || previous.timed !== current.timed) {
+      setValues(new Map([...values].filter(([item]) => sessions.includes(item))).set(selected, current));
     }
-    void load();
+  }
+
+  // One pending row at a time. A failed read stays unavailable until the next listing.
+  const pending = sessions.find((item) => item !== selected && !values.has(item));
+  useEffect(() => {
+    if (!pending) return;
+    const controller = new AbortController();
+    const save = (value: Meter) => {
+      if (!controller.signal.aborted) {
+        setValues((prev) =>
+          new Map([...prev].filter(([item]) => sessions.includes(item))).set(pending, value),
+        );
+      }
+    };
+    fetchReportsSession(pending.id, controller.signal)
+      .then((result) => save(counts(result)))
+      .catch(() => save(null));
     return () => controller.abort();
-  }, [sessions, selected]);
-  return new Map(
-    sessions.map((item) => [
-      item.id,
-      item === selected && detail?.session.header.id === item.id ? counts(detail) : values.get(item),
-    ]),
-  );
+  }, [pending, sessions]);
+  return new Map(sessions.map((item) => [item.id, values.get(item)]));
 }
 
 export interface SessionsTableProps {

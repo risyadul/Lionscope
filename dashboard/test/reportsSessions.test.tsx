@@ -54,6 +54,23 @@ describe('Reports Sessions view (R16)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lantern route check' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Partial details' })).toBeNull());
   });
+  it('keeps the initial row meter when switching sessions without fetching its detail again', async () => {
+    const { calls } = fakeApi();
+    await openSessions();
+    const table = within(screen.getByRole('region', { name: 'Recorded sessions' }));
+    const initial = table.getByRole('button', { name: 'Lantern route check again' }).closest('tr')!;
+    const meter = () => within(initial).getByRole('img', { name: /slow of .* timed visits/ });
+    const label = meter().getAttribute('aria-label');
+    const reads = () =>
+      calls.filter(({ method, url }) => method === 'GET' && url === '/api/reports/sessions/' + AFTER_ID);
+    expect(reads()).toHaveLength(1);
+
+    fireEvent.click(table.getByRole('button', { name: 'Lantern route check' }));
+    expect(meter().getAttribute('aria-label')).toBe(label);
+    await screen.findByRole('heading', { level: 2, name: 'Lantern route check' });
+    expect(reads()).toHaveLength(1);
+  });
+
   it('lists sessions with storage summary, next-to-remove session, top screens, and keyboard row selection', async () => {
     fakeApi();
     await openSessions();
