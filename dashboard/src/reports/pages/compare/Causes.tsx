@@ -39,11 +39,11 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
   if (groups.length === 0) return null;
 
   return (
-    <section aria-labelledby="causes-heading" className="min-w-0 pt-3">
+    <section aria-labelledby="causes-heading" className="min-w-0 p-4">
       <h2 id="causes-heading" className="text-base font-semibold text-ink-strong">
-        What probably drove it
+        Changed steps
       </h2>
-      <p className="text-xs text-ink-muted">Waiting time per step, on an average visit</p>
+
       <ul className="mt-2.5 space-y-5 text-sm">
         {groups.map((group) => {
           const isSuspected = group.evidence === 'SUSPECTED';
@@ -59,8 +59,9 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
                   type="button"
                   onClick={() => onOpenScreen(group.screenKey, after.id)}
                   className="link touch-target ml-auto"
+                  aria-label="Open screen"
                 >
-                  Open screen
+                  <span aria-hidden>→</span>
                 </button>
               </div>
               {group.causes.length > 0 ? (
@@ -72,23 +73,29 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
               ) : (
                 <p className="mt-1.5">No recorded step explains this change.</p>
               )}
-              {isSuspected && group.confirmNote ? (
-                <p className="mt-1.5 text-xs text-ink-muted">To confirm: {group.confirmNote}</p>
-              ) : group.averageDeltaMs !== null && group.deltaMedianMs !== null ? (
-                <p className="mt-1.5 text-xs text-ink-muted">
-                  Together the average visit changed by {formatSignedDeltaPlain(group.averageDeltaMs)}. The{' '}
-                  {formatSignedDeltaPlain(group.deltaMedianMs)} above is for a typical visit.
-                </p>
-              ) : null}
-              {group.offsets.map((offset) => (
-                <p key={offset.category} className="mt-1 text-xs text-ink-muted">
-                  {offset.label} went the other way (
-                  {formatSignedDeltaPlain(offset.deltaWaitingMs, {
-                    estimated: offset.evidence !== 'MEASURED',
-                  })}
-                  ) and hid part of the change.
-                </p>
-              ))}
+              <details className="text-xs text-ink-muted">
+                <summary className="cursor-pointer" aria-label={group.label + ' evidence'}>
+                  ⓘ
+                </summary>
+                Average waiting time per step.{' '}
+                {isSuspected && group.confirmNote ? (
+                  <p className="mt-1.5 text-xs text-ink-muted">To confirm: {group.confirmNote}</p>
+                ) : group.averageDeltaMs !== null && group.deltaMedianMs !== null ? (
+                  <p className="mt-1.5 text-xs text-ink-muted">
+                    Together the average visit changed by {formatSignedDeltaPlain(group.averageDeltaMs)}. The{' '}
+                    {formatSignedDeltaPlain(group.deltaMedianMs)} above is for a typical visit.
+                  </p>
+                ) : null}
+                {group.offsets.map((offset) => (
+                  <p key={offset.category} className="mt-1 text-xs text-ink-muted">
+                    {offset.label} went the other way (
+                    {formatSignedDeltaPlain(offset.deltaWaitingMs, {
+                      estimated: offset.evidence !== 'MEASURED',
+                    })}
+                    ) and hid part of the change.
+                  </p>
+                ))}
+              </details>
             </li>
           );
         })}

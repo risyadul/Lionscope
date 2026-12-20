@@ -85,13 +85,18 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
     <section aria-labelledby="changes-heading" className="min-w-0 rounded-[8px] bg-panel px-2 pt-3 pb-2">
       <div className="px-2">
         <h2 id="changes-heading" className="text-base font-semibold text-ink-strong">
-          Every screen, before and after
+          Typical visit
         </h2>
-        <p className="text-xs text-ink-muted">
-          Time to ready on a typical visit. Thin bar: before. Thick bar: after.
-          {hasSlower && ' Red: time added.'}
-          {hasFaster && ' Dashed: time saved.'}
-        </p>
+        <details className="text-xs text-ink-muted">
+          <summary aria-label="Reading the bars" className="cursor-pointer">
+            ⓘ
+          </summary>
+          <p>
+            Time to ready on a typical visit. Thin bar: before. Thick bar: after.
+            {hasSlower && ' Red: time added.'}
+            {hasFaster && ' Dashed: time saved.'}
+          </p>
+        </details>
       </div>
       {rows.length === 0 ? (
         <p className="px-2 pt-3 pb-2 text-sm text-ink-muted">Neither session recorded a screen visit.</p>
@@ -137,7 +142,7 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                   Change
                 </th>
                 <th scope="col" className={`${HEAD} pl-4 max-md:hidden`}>
-                  What it means
+                  Verdict
                 </th>
               </tr>
             </thead>
@@ -146,7 +151,7 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                 const isDecided = row.verdict === 'slower' || row.verdict === 'faster';
                 const targetSessionId = row.verdict === 'before_only' ? before.id : after.id;
                 return (
-                  <tr key={row.screenKey} className="h-11">
+                  <tr key={row.screenKey} className="h-14">
                     <th scope="row" className={`${CELL} text-left font-normal`}>
                       <button
                         type="button"
@@ -162,6 +167,9 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                           className="whitespace-normal"
                         />
                       </span>
+                      <span className="block sm:hidden">
+                        <ChangeBar row={row} scaleMs={scaleMs} />
+                      </span>
                     </th>
                     <td className={`${CELL} max-sm:hidden`}>
                       <ChangeBar row={row} scaleMs={scaleMs} />
@@ -174,14 +182,25 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                     </td>
                     <td
                       className={`${CELL} text-right whitespace-nowrap ${
-                        isDecided ? 'font-semibold text-ink-strong' : 'text-ink-muted'
+                        isDecided
+                          ? row.verdict === 'slower'
+                            ? 'font-semibold text-slow-text'
+                            : 'font-semibold text-ink-strong'
+                          : 'text-ink-muted'
                       }`}
                     >
                       {row.deltaText === null ? <span aria-label="No verdict">–</span> : row.deltaText}
                     </td>
                     <td className={`${CELL} pl-4 max-md:hidden`}>
                       <VerdictLabel verdict={row.verdict} label={row.verdictLabel} />
-                      {row.note && <span className="block text-xs text-ink-muted">{row.note}</span>}
+                      {row.note && (
+                        <details className="inline-block text-xs text-ink-muted">
+                          <summary aria-label={row.label + ' verdict'} className="cursor-pointer">
+                            ⓘ
+                          </summary>
+                          {row.note}
+                        </details>
+                      )}
                     </td>
                   </tr>
                 );

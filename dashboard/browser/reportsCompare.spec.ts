@@ -88,6 +88,14 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
 
   await expect(page.getByRole('heading', { level: 1, name: comparable.verdict.headline })).toBeVisible();
   await expect(page.locator('.figure-hero')).toHaveText('~+0.40 s');
+  for (const label of [
+    'Comparison explanation',
+    'App start calculation',
+    'Late frames calculation',
+    'Search evidence',
+    'Comparison notices',
+  ])
+    await page.getByLabel(label, { exact: true }).click();
   await expect(page.getByText('Pixel 8 (emulator), API 35, Wi-Fi, debuggable build')).toBeVisible();
   await expect(page.getByText('1.40 s before (+0.50 s). From 3 and 3 cold starts.')).toBeVisible();
   await expect(page.getByText('3.0% before (+2.0 pp). From 1,200 and 1,200 frames.')).toBeVisible();
@@ -117,7 +125,7 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
     await expect(viewportWidth < 768 ? cells.nth(0) : cells.nth(5)).toContainText(r2.verdictLabel);
   }
 
-  await expect(page.getByRole('heading', { level: 2, name: 'What probably drove it' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Changed steps' })).toBeVisible();
   await expect(page.getByText('API requests')).toBeVisible();
   await expect(page.getByText('Database queries', { exact: true })).toBeVisible();
   await expect(page.getByText(/^To confirm:/)).toBeVisible();
@@ -242,7 +250,7 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
         expect(diffMetrics.scrollWidth).toBeLessThanOrEqual(diffMetrics.clientWidth + 1);
         expect(diffMetrics.clipped).toBe(false);
         await expect(page.getByRole('region', { name: 'Per-screen comparison' })).toHaveCount(0);
-        await expect(page.getByRole('heading', { name: 'What probably drove it' })).toHaveCount(0);
+        await expect(page.getByRole('heading', { name: 'Changed steps' })).toHaveCount(0);
         await assertNoDirectionWordsInCompareUi(page);
         await assertNoHorizontalOverflow(page);
       }
@@ -259,8 +267,9 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
           url(noChangeServer, `menu=compare&before=${NO_CHANGE_BEFORE_ID}&after=${NO_CHANGE_AFTER_ID}`),
         );
         await expect(page.getByRole('heading', { level: 1, name: /No real change/ })).toBeVisible();
+        await page.getByLabel('Comparison explanation').click();
         await expect(page.getByRole('button', { name: 'open Checkout' })).toBeVisible();
-        await expect(page.getByRole('heading', { name: 'What probably drove it' })).toHaveCount(0);
+        await expect(page.getByRole('heading', { name: 'Changed steps' })).toHaveCount(0);
         await assertNoDirectionWordsInCompareUi(page);
         await assertNoHorizontalOverflow(page);
       }
@@ -278,6 +287,8 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
           ),
         );
         await expect(page.getByRole('heading', { level: 1, name: /Not enough data/ })).toBeVisible();
+        await page.getByLabel('App start calculation').click();
+        await page.getByLabel('Late frames calculation').click();
         await expect(page.getByText('4.76 s before. 1 cold start in each, needs 3.')).toBeVisible();
         await expect(page.getByText('3.5% before. Only 400 frames on one side, needs 1,000.')).toBeVisible();
         await assertNoDirectionWordsInCompareUi(page);

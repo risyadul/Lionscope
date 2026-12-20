@@ -81,7 +81,7 @@ describe('Reports Compare view', () => {
         .map((r) => within(r).getByRole('rowheader').querySelector('button')?.textContent),
     ).toEqual(['Search', 'Checkout', 'Home', 'Settings', 'Profile', 'Help']);
 
-    expect(screen.getByRole('heading', { level: 2, name: 'What probably drove it' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Changed steps' })).toBeTruthy();
     expect(screen.getByText('API requests')).toBeTruthy();
     expect(screen.getByText('Database queries')).toBeTruthy();
     expect(screen.getByText(/^To confirm:/)).toBeTruthy();
@@ -101,9 +101,7 @@ describe('Reports Compare view', () => {
     openCompare(`&before=${OFFSET_BEFORE_ID}&after=${OFFSET_AFTER_ID}`);
     await screen.findByRole('heading', { level: 1, name: 'Checkout got 0.40 s slower.' });
 
-    const causesRegion = screen
-      .getByRole('heading', { level: 2, name: 'What probably drove it' })
-      .closest('section')!;
+    const causesRegion = screen.getByRole('heading', { level: 2, name: 'Changed steps' }).closest('section')!;
     const causeDl = causesRegion.querySelector('dl')!;
     expect(causeDl.textContent).toContain('API requests');
     expect(causeDl.textContent).toContain('+0.55 s');
@@ -120,7 +118,7 @@ describe('Reports Compare view', () => {
     openCompare(`&before=${NO_CHANGE_BEFORE_ID}&after=${NO_CHANGE_AFTER_ID}`);
     await screen.findByRole('heading', { level: 1, name: 'No real change across 2 comparable screens.' });
     expect(screen.getByText(/Both sessions ran 2\.3\.0, so this is what you would expect\./)).toBeTruthy();
-    expect(screen.queryByRole('heading', { level: 2, name: 'What probably drove it' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Changed steps' })).toBeNull();
     expect(screen.queryByText(/No screen got faster or slower/)).toBeNull();
     expect(screen.getByRole('main').textContent).not.toMatch(/\b(slower|faster)\b/i);
     expect(document.querySelector('header')!.textContent).not.toMatch(/\b(slower|faster)\b/i);
@@ -132,6 +130,7 @@ describe('Reports Compare view', () => {
     openCompare(`&before=${NO_CHANGE_BEFORE_ID}&after=${NO_CHANGE_AFTER_ID}`);
     await screen.findByRole('heading', { level: 1, name: 'No real change across 2 comparable screens.' });
     expect(screen.getByText(/Expected a difference\?/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Comparison explanation'));
     expect(screen.getByRole('button', { name: 'open Checkout' })).toBeTruthy();
     expect(screen.getByRole('main').textContent).not.toMatch(/\b(slower|faster)\b/i);
   });
@@ -146,7 +145,7 @@ describe('Reports Compare view', () => {
     expect(screen.getByText(/Home is closest: it needs 1 more visit\./)).toBeTruthy();
     expect(screen.getByText('4.76 s before. 1 cold start in each, needs 3.')).toBeTruthy();
     expect(screen.getByText('3.5% before. Only 400 frames on one side, needs 1,000.')).toBeTruthy();
-    expect(screen.queryByRole('heading', { level: 2, name: 'What probably drove it' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Changed steps' })).toBeNull();
     expect(screen.getByRole('main').textContent).not.toMatch(/\b(slower|faster)\b/i);
     expect(document.querySelector('header')!.textContent).not.toMatch(/\b(slower|faster)\b/i);
   });
@@ -176,7 +175,7 @@ describe('Reports Compare view', () => {
       expect(within(diffTable).getByText(reason)).toBeTruthy();
     }
     expect(screen.queryByRole('region', { name: 'Per-screen comparison' })).toBeNull();
-    expect(screen.queryByRole('heading', { level: 2, name: 'What probably drove it' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Changed steps' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Show details/ })).toBeNull();
     expect(screen.getByRole('main').textContent).not.toMatch(/\b(slower|faster)\b/i);
     expect(document.querySelector('header')!.textContent).not.toMatch(/\b(slower|faster)\b/i);

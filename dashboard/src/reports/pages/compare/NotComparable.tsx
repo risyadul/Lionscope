@@ -17,13 +17,14 @@ export function NotComparable({ comparison, after, sessions, onPickBefore }: Not
 
   return (
     <section aria-labelledby="answer-heading" className="max-w-3xl">
-      <h1 id="answer-heading" className="text-lg font-semibold text-ink-strong">
-        These two cannot be compared
+      <h1
+        aria-label="These two cannot be compared"
+        id="answer-heading"
+        className="text-lg font-semibold text-ink-strong"
+      >
+        ≠ Not comparable
       </h1>
-      <p className="mt-1.5 max-w-[68ch] text-sm">
-        They were recorded on different setups. A difference in speed would say more about the setup than
-        about the app, so no times are compared.
-      </p>
+      <p className="mt-1.5 max-w-[68ch] text-sm">Different recording setups.</p>
 
       <div className="mt-4 rounded-[8px] bg-panel px-3 pt-3 pb-2 sm:px-4">
         <h2 className="text-base font-semibold text-ink-strong">What is different</h2>
@@ -55,7 +56,12 @@ export function NotComparable({ comparison, after, sessions, onPickBefore }: Not
                     className="py-2 pr-2 text-left align-top font-medium break-words text-ink-strong [overflow-wrap:anywhere] sm:pr-3"
                   >
                     {reason.title}
-                    <span className="mt-0.5 block text-xs font-normal text-ink-muted">{reason.message}</span>
+                    <details className="text-xs font-normal text-ink-muted">
+                      <summary className="cursor-pointer" aria-label={reason.title + ' explanation'}>
+                        ⓘ
+                      </summary>
+                      {reason.message}
+                    </details>
                   </th>
                   <td className="py-2 pr-2 align-top break-words [overflow-wrap:anywhere] sm:pr-3">
                     {reason.beforeValue ?? NOT_AVAILABLE_YET}

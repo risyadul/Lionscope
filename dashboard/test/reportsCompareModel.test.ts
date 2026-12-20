@@ -358,6 +358,7 @@ describe('Imported copy exclusion and before/after pair resolution', () => {
 describe('App start, late frames, rows, causes, and technical details', () => {
   it('computes app start summaries for decided, under-3-launch, and SDK vs adb cases', () => {
     expect(buildAppStartSummary(comparable)).toEqual({
+      delta: '+0.50 s',
       label: 'App start',
       value: '1.90 s',
       hasValue: true,
@@ -369,6 +370,7 @@ describe('App start, late frames, rows, causes, and technical details', () => {
     const [ncAfter, ncBefore] = buildNoChangePair();
     const oneLaunch = compareRecordedSessions(ncBefore, ncAfter);
     expect(buildAppStartSummary(oneLaunch)).toEqual({
+      delta: null,
       label: 'App start',
       value: '4.76 s',
       hasValue: true,
@@ -380,6 +382,7 @@ describe('App start, late frames, rows, causes, and technical details', () => {
     const [adbAfter, sdkBefore] = buildSdkVsAdbStartPair();
     const mixedSources = compareRecordedSessions(sdkBefore, adbAfter);
     expect(buildAppStartSummary(mixedSources)).toEqual({
+      delta: null,
       label: 'App start',
       value: '1.90 s',
       hasValue: true,
@@ -391,6 +394,7 @@ describe('App start, late frames, rows, causes, and technical details', () => {
 
   it('enforces the 1,000-frame minimum and formats late frame summaries', () => {
     expect(buildLateFramesSummary(comparable)).toEqual({
+      delta: '+2.0 pp',
       label: 'Late frames',
       value: '5.0%',
       hasValue: true,
@@ -402,6 +406,7 @@ describe('App start, late frames, rows, causes, and technical details', () => {
     const [fewAfter, fewBefore] = buildNotEnoughDataPair();
     const shortFrames = compareRecordedSessions(fewBefore, fewAfter);
     expect(buildLateFramesSummary(shortFrames)).toEqual({
+      delta: null,
       label: 'Late frames',
       value: '6.5%',
       hasValue: true,
@@ -413,6 +418,7 @@ describe('App start, late frames, rows, causes, and technical details', () => {
     const [ncAfter, ncBefore] = buildNoChangePair();
     const steady = compareRecordedSessions(ncBefore, ncAfter);
     expect(buildLateFramesSummary(steady)).toEqual({
+      delta: '0.0 pp',
       label: 'Late frames',
       value: '3.5%',
       hasValue: true,
