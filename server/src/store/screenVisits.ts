@@ -28,7 +28,11 @@ export interface ScreenVisitRecord {
   readonly endMonoNs: string | null;
   /** True when the enter timestamp fell back to wall-clock ms without `monoNs` or a clock anchor. */
   readonly approximate: boolean;
+  /** Non-normal close cause (omitted for normal screen transitions so recorded visit shapes stay unchanged). */
+  readonly closeReason?: ScreenVisitCloseReason;
 }
+
+export type ScreenVisitCloseReason = 'app_stopped' | 'session_stopped';
 
 export interface RecordScreenVisitInput {
   start: number;
@@ -178,7 +182,11 @@ export class ScreenVisitStore {
   }
 
   /** Close the currently active visit (on background, link drop, or session stop). */
-  close(end: number, endMonoNs: string | null = null): ScreenVisitRecord | null {
+  close(
+    end: number,
+    endMonoNs: string | null = null,
+    closeReason?: ScreenVisitCloseReason,
+  ): ScreenVisitRecord | null {
     const index = this.entries.length - 1;
     if (index < this.head) return null;
     const open = this.entries[index];
@@ -188,6 +196,7 @@ export class ScreenVisitStore {
       end: Math.max(end, open.start),
       endMonoNs:
         open.startMonoNs !== null && endMonoNs !== null ? clampMonoNs(endMonoNs, open.startMonoNs) : null,
+      ...(closeReason !== undefined ? { closeReason } : {}),
     };
     this.entries[index] = closed;
     this.entryMonoBounds[index] = this.parseMonoBounds(closed);

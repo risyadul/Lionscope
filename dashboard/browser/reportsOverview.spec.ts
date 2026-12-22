@@ -543,6 +543,55 @@ function buildFixtures() {
     truncations: [],
   };
 
+  const mergedClusterHeader = makeHeader({
+    id: 'ses_merged_cluster',
+    title: 'Merged late-frame cluster check',
+    startedAt: 1_765_706_000_000,
+    endedAt: 1_765_706_180_000,
+  });
+  const mergedClusterSession: RecordedSessionV1 = {
+    header: mergedClusterHeader,
+    visits: [
+      makeVisit(1, INVENTORY_KEY, 4_000, 420),
+      makeVisit(2, RECEIPT_KEY, 16_000, 390),
+      makeVisit(3, SEARCH_KEY, 32_000, 410),
+    ],
+    startups: [],
+    buckets: [
+      {
+        type: 'bucket',
+        atMs: 0,
+        frames: { total: 600, late: 29, frozen: 0 },
+        cpuPercent: { mean: 21, max: 42 },
+        memoryPssKbMax: 162_000,
+        stallCount: 0,
+        screen: INVENTORY_KEY,
+      },
+      {
+        type: 'bucket',
+        atMs: 60_000,
+        frames: { total: 600, late: 2, frozen: 0 },
+        cpuPercent: { mean: 14, max: 25 },
+        memoryPssKbMax: 158_000,
+        stallCount: 0,
+        screen: 'activity:Other:Other',
+      },
+      {
+        type: 'bucket',
+        atMs: 120_000,
+        frames: { total: 600, late: 2, frozen: 0 },
+        cpuPercent: { mean: 14, max: 25 },
+        memoryPssKbMax: 158_000,
+        stallCount: 0,
+        screen: 'activity:Other:Other',
+      },
+    ],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+
   return {
     currSession,
     prevSession,
@@ -552,6 +601,7 @@ function buildFixtures() {
     smallPrev,
     slow3Session,
     slow5Session,
+    mergedClusterSession,
   };
 }
 
@@ -830,6 +880,7 @@ test.beforeAll(async () => {
       fixtures.smallPrev,
       fixtures.slow3Session,
       fixtures.slow5Session,
+      fixtures.mergedClusterSession,
     ],
     fixtures.liveSession.header.id,
   );
@@ -1462,4 +1513,40 @@ test('Overview ranking shows both 1.0 s and 1.5 s labels for 3 s and 5 s slowest
     await page.keyboard.press('Escape');
     await expect(popover).toBeHidden();
   }
+});
+
+test('Overview merges co-opened screens in one late-frame finding without overflowing at desktop and narrow viewports', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'mouse-light' && info.project.name !== 'mouse-dark',
+    'Verifies light/dark contrast and responsive layout on merged late-frame cluster finding',
+  );
+  const cspViolations = await attachCspTracker(page);
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  for (const viewport of [
+    { width: 1280, height: 860 },
+    { width: 390, height: 844 },
+  ] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto(`${mainServer!.baseUrl}/reports?menu=overview&session=ses_merged_cluster`);
+    await page.evaluate(() => document.fonts.ready);
+
+    const suspectedGroup = page.locator('[aria-labelledby="findings-suspected-heading"]');
+    await expect(suspectedGroup).toBeVisible();
+    await expect(suspectedGroup.getByRole('listitem')).toHaveCount(1);
+    await expect(suspectedGroup).toContainText('Inventory, Receipt, and Search');
+    await expect(suspectedGroup).toContainText('To confirm:');
+    await expect(suspectedGroup.getByRole('button', { name: 'See steps' })).toHaveCount(0);
+    await expect(suspectedGroup.getByRole('link', { name: 'Open Inventory' })).toBeVisible();
+    await expect(suspectedGroup.getByRole('link', { name: 'Open Receipt' })).toBeVisible();
+    await expect(suspectedGroup.getByRole('link', { name: 'Open Search' })).toBeVisible();
+
+    await assertNoHorizontalOverflow(page);
+  }
+
+  expect(cspViolations).toEqual([]);
+  expect(pageErrors).toEqual([]);
 });

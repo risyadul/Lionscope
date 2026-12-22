@@ -13,7 +13,9 @@ import {
   ORDERS_KEY,
   ORDERS_MEDIAN_VISIT,
   ORDERS_SLOWEST_VISIT,
+  STOPPED_VISIT_SCREEN_KEY,
   buildDetailsSession,
+  buildStoppedVisitDetailsSession,
 } from './reportsDetailsFixtures.ts';
 
 function renderScreenDetails(
@@ -372,6 +374,44 @@ describe('Reports Show details (ScreenDetails, VisitWaterfall, StepFacts, Functi
 
     renderScreenDetails(buildDetailsSession(), ORDERS_KEY, {
       detailOverride: (detail) => ({ ...detail, spans: [] }),
+    });
+    expect(
+      await screen.findByText(/Not available yet\. No steps were recorded for this visit\./),
+    ).toBeTruthy();
+  });
+
+  it('shows plain-language reasons when visits close without steps', async () => {
+    const stoppedSession = buildStoppedVisitDetailsSession();
+    renderScreenDetails(stoppedSession, STOPPED_VISIT_SCREEN_KEY);
+    expect(await screen.findByText(/The app stopped before detailed step timings were sent/)).toBeTruthy();
+    expect(screen.queryByRole('tree')).toBeNull();
+    expect(screen.queryByText(/Only this visit has step-by-step timings\./)).toBeNull();
+    cleanup();
+
+    renderScreenDetails(buildDetailsSession(), ORDERS_KEY, {
+      detailOverride: (detail) => ({
+        ...detail,
+        labels: [],
+        libraries: [],
+        spans: [],
+        methodStats: null,
+        ...({ noStepsReason: 'session_stopped' } as Partial<RecordedDetailRecord>),
+      }),
+    });
+    expect(
+      await screen.findByText(/Recording stopped before detailed step timings finished sending/),
+    ).toBeTruthy();
+    cleanup();
+
+    renderScreenDetails(buildDetailsSession(), ORDERS_KEY, {
+      detailOverride: (detail) => ({
+        ...detail,
+        labels: [],
+        libraries: [],
+        spans: [],
+        methodStats: null,
+        ...({ noStepsReason: 'no_steps_recorded' } as Partial<RecordedDetailRecord>),
+      }),
     });
     expect(
       await screen.findByText(/Not available yet\. No steps were recorded for this visit\./),

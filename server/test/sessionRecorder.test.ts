@@ -8,11 +8,13 @@ import {
   DEFAULT_PERMISSIONS,
   DEFAULT_SDK_OPTIONS,
   type ClockAnchor,
+  type FrameBreakdownSample,
   type Permissions,
   type ScreenRef,
   type SdkSpan,
 } from '@lionscope/protocol';
 import {
+  analyzeRecordedSession,
   DB_LABEL_HIDDEN,
   parseRecordedSessionHeader,
   parseRecordedSessionJsonl,
@@ -33,6 +35,20 @@ import {
   type RecorderNotice,
   type RecorderSessionSource,
 } from '../src/reports/sessionRecorder.ts';
+import { summarizeFrames } from '@lionscope/protocol/insights';
+import {
+  selectDetailSlotsForRecordedVisit,
+  selectDetailSlotsForVisit,
+} from '../src/reports/detailBuilder.ts';
+import { accumulateFrameSample, computeVisitTimeToReady } from '../src/reports/recordBuilders.ts';
+import {
+  MAX_RECENT_SAMPLES,
+  applyFrameSample,
+  createBucketAccumulator,
+  createSampleWindows,
+  pruneSampleWindows,
+} from '../src/reports/recorderBuffers.ts';
+import type { ScreenDetailTracker } from '../src/reports/recorderTypes.ts';
 import { SessionWriter } from '../src/reports/sessionWriter.ts';
 import { ClockAnchorMapper } from '../src/store/clockAnchor.ts';
 import { SessionStore } from '../src/store/sessionStore.ts';
@@ -62,6 +78,11 @@ const SCREEN_CART: ScreenRef = {
   kind: 'fragment',
   className: `${PKG}.CartFragment`,
   name: 'Cart',
+};
+const SCREEN_CATALOG: ScreenRef = {
+  kind: 'activity',
+  className: `${PKG}.CatalogActivity`,
+  name: 'Catalog',
 };
 
 function createFakeSource(
@@ -1074,7 +1095,7 @@ describe('SessionRecorder', () => {
       now,
       useBucketTimer: false,
       startupSettleMs: 0,
-      maxQueueEntries: 2,
+      maxQueueEntries: 4,
       onNotice: (n) => notices.push(n),
     });
     const qId = smallQueueRecorder.startRecording(qSrc.source, makeBaseMeta());
@@ -1091,11 +1112,12 @@ describe('SessionRecorder', () => {
     const qValidated = await readAndValidateSession(qDir, qId!);
     const overflowMarker = qValidated.combined.truncations.find((t) => t.reason === 'write_queue_overflow');
     expect(overflowMarker).toBeDefined();
-    expect(overflowMarker?.limit).toBe(2);
+    expect(overflowMarker?.limit).toBe(4);
     expect(overflowMarker?.limitKind).toBe('count');
     expect(overflowMarker?.dropped).toBeGreaterThanOrEqual(1);
 
-    // Starting a new healthy session clears the prior sticky overflow notice.
+    // Starting a new healthy session clears the prior sticky overflow notice (one closed visit emits
+    // up to 3 synchronous records: visit + slowest detail + median alias, fitting below limit 4).
     const nextSrc = createFakeSource(clock + 20_000, now);
     const nextId = smallQueueRecorder.startRecording(nextSrc.source, makeBaseMeta());
     nextSrc.store.appendScreen(clock + 20_010, SCREEN_HOME, { visit: 1 });
@@ -1451,5 +1473,642 @@ describe('SessionRecorder', () => {
       notice: { code: 'reports_write_error' },
     });
     await recorderC.close();
+  });
+
+  it('tracks step-less and force-stopped visits in detail slots with plain noStepsReason', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_760_000_000;
+    const { store, source, mapper, anchorAt } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 5_000,
+    });
+
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    // Visit 1: 2 s with a recorded span (becomes median).
+    const a1 = anchorAt(clock);
+    store.appendScreen(clock, SCREEN_HOME, { visit: 1, linkId: 1, monoNs: a1.monoNs, approximate: false });
+    store.spans.addBatch(
+      1,
+      {
+        type: 'spans',
+        seq: 1,
+        anchor: a1,
+        dropped: 0,
+        spans: [
+          {
+            id: 1,
+            visit: 1,
+            kind: 'lifecycle',
+            name: 'HomeActivity.onCreate',
+            lib: 'app',
+            thread: 'main',
+            startNs: a1.monoNs,
+            durNs: '2000000000',
+          },
+        ],
+      },
+      mapper,
+    );
+    clock += 2_000;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+
+    // Visit 2: 30 s ended by app stop with zero spans and null methodStats, plus a frame sample giving it a
+    // ready time slower than Visit 1's 2 s (must become slowest in both Screens and Show details).
+    clock += 500;
+    const visit2Start = clock;
+    const a2 = anchorAt(visit2Start);
+    store.appendScreen(visit2Start, SCREEN_HOME, {
+      visit: 2,
+      linkId: 1,
+      monoNs: a2.monoNs,
+      approximate: false,
+    });
+    store.append('frames', {
+      ts: visit2Start + 3_500,
+      frameCount: 4,
+      jankCount: 0,
+      slowCount: 0,
+      fps: 60,
+      p50Ms: 8,
+      p90Ms: 16,
+      p99Ms: 16,
+      maxMs: 16,
+      frameIntervalMs: 16.67,
+      frameIntervalSource: 'reported',
+      durationsMs: [8, 10, 12, 16],
+      source: 'sdk',
+    });
+    clock += 30_000;
+    (store.closeScreen as (end: number, endMonoNs?: string | null, reason?: string) => void)(
+      clock,
+      anchorAt(clock).monoNs,
+      'app_stopped',
+    );
+
+    // Separate screen with NO timed visits: falls back to open duration (`session_stopped` vs `no_steps_recorded`).
+    clock += 500;
+    const a3 = anchorAt(clock);
+    store.appendScreen(clock, SCREEN_CART, { visit: 3, linkId: 1, monoNs: a3.monoNs, approximate: false });
+    clock += 200;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+    clock += 500;
+    const a4 = anchorAt(clock);
+    store.appendScreen(clock, SCREEN_CART, { visit: 4, linkId: 1, monoNs: a4.monoNs, approximate: false });
+    clock += 4_000;
+    (store.closeScreen as (end: number, endMonoNs?: string | null, reason?: string) => void)(
+      clock,
+      anchorAt(clock).monoNs,
+      'session_stopped',
+    );
+
+    await recorder.stopRecording();
+    const { combined } = await readAndValidateSession(dir, id!);
+    const analysis = analyzeRecordedSession(combined);
+    const homeScreen = analysis.screens.find((s) => s.screenKey.endsWith('.HomeActivity:Home'));
+    const cartScreen = analysis.screens.find((s) => s.screenKey.endsWith('.CartFragment:Cart'));
+    expect(homeScreen?.slowestTimeToReadyMs).toBe(3_500);
+    expect(homeScreen?.detailVisitIds).toEqual({ slowest: 2, median: 1 });
+    expect(cartScreen?.slowestTimeToReadyMs).toBeNull();
+    expect(cartScreen?.detailVisitIds).toEqual({ slowest: 4, median: 3 });
+
+    const homeDetails = combined.details.filter((d) => d.screenKey.endsWith('.HomeActivity:Home'));
+    const homeSlowest = homeDetails.find((d) => d.slot === 'slowest') as
+      (RecordedSessionV1['details'][number] & { noStepsReason?: string }) | undefined;
+    const homeMedian = homeDetails.find((d) => d.slot === 'median');
+    expect(homeSlowest?.visitId).toBe(2);
+    expect(homeSlowest?.spans).toEqual([]);
+    expect(homeSlowest?.noStepsReason).toBe('app_stopped');
+    expect(homeMedian?.visitId).toBe(1);
+
+    const cartDetails = combined.details.filter((d) => d.screenKey.endsWith('.CartFragment:Cart'));
+    const cartMedian = cartDetails.find((d) => d.slot === 'median') as
+      (RecordedSessionV1['details'][number] & { noStepsReason?: string }) | undefined;
+    const cartSlowest = cartDetails.find((d) => d.slot === 'slowest') as
+      (RecordedSessionV1['details'][number] & { noStepsReason?: string }) | undefined;
+    expect(cartMedian?.visitId).toBe(3);
+    expect(cartMedian?.noStepsReason).toBe('no_steps_recorded');
+    expect(cartSlowest?.visitId).toBe(4);
+    expect(cartSlowest?.noStepsReason).toBe('session_stopped');
+    await recorder.close();
+  });
+
+  it('ranks Show details slots by timeToReadyMs among timed visits even when an untimed visit is longer', async () => {
+    // Pure tracker transition: untimed fallback slots are replaced once a timed visit arrives,
+    // and later untimed visits do not enter `scores` or displace timed slots.
+    const tracker: ScreenDetailTracker = { hasTimedVisit: false, scores: [], slowest: null, median: null };
+    expect(selectDetailSlotsForRecordedVisit(tracker, 1, null, 30_000)).toEqual(['slowest', 'median']);
+    expect(tracker.hasTimedVisit).toBe(false);
+    expect(selectDetailSlotsForRecordedVisit(tracker, 2, 300, 400)).toEqual(['slowest', 'median']);
+    expect(tracker.hasTimedVisit).toBe(true);
+    expect(selectDetailSlotsForRecordedVisit(tracker, 3, 400, 500)).toEqual(['slowest']);
+    expect(selectDetailSlotsForRecordedVisit(tracker, 4, 500, 600)).toEqual(['slowest']);
+    expect(selectDetailSlotsForRecordedVisit(tracker, 5, null, 60_000)).toEqual([]);
+    expect(tracker.scores).toEqual([300, 400, 500]);
+    expect(tracker.slowest?.visitId).toBe(4);
+
+    // End-to-end SessionRecorder: both "timed then untimed 30 s" (Home) and
+    // "untimed 30 s first then timed" (Catalog) match `Screens` slowest & median.
+    const dir = await makeTempDir();
+    let clock = 1_765_765_000_000;
+    const { store, source, mapper, anchorAt } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      lateSpanGraceMs: 0,
+    });
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    let nextSpanSeq = 1;
+    const addTimedVisit = (visitId: number, screen: ScreenRef, readyMs: number) => {
+      const a = anchorAt(clock);
+      store.appendScreen(clock, screen, { visit: visitId, linkId: 1, monoNs: a.monoNs, approximate: false });
+      store.spans.addBatch(
+        1,
+        {
+          type: 'spans',
+          seq: nextSpanSeq++,
+          anchor: a,
+          dropped: 0,
+          spans: [
+            {
+              id: visitId * 10,
+              visit: visitId,
+              kind: 'api',
+              name: `GET https://api.example.com/v1/items/${visitId}`,
+              lib: 'app',
+              thread: 'main',
+              startNs: a.monoNs,
+              durNs: String(readyMs * 1_000_000),
+            },
+          ],
+        },
+        mapper,
+      );
+      clock += readyMs + 50;
+      store.closeScreen(clock, anchorAt(clock).monoNs);
+      clock += 200;
+    };
+
+    const addUntimedLongVisit = (visitId: number, screen: ScreenRef, openDurationMs: number) => {
+      const a = anchorAt(clock);
+      store.appendScreen(clock, screen, { visit: visitId, linkId: 1, monoNs: a.monoNs, approximate: false });
+      clock += openDurationMs;
+      store.closeScreen(clock, anchorAt(clock).monoNs);
+      clock += 200;
+    };
+
+    // Home: 300, 400, 500 ms timed visits then untimed 30 s visit.
+    addTimedVisit(1, SCREEN_HOME, 300);
+    addTimedVisit(2, SCREEN_HOME, 400);
+    addTimedVisit(3, SCREEN_HOME, 500);
+    addUntimedLongVisit(4, SCREEN_HOME, 30_000);
+
+    // Catalog: untimed 30 s visit first, then 300, 400, 500 ms timed visits.
+    addUntimedLongVisit(5, SCREEN_CATALOG, 30_000);
+    addTimedVisit(6, SCREEN_CATALOG, 300);
+    addTimedVisit(7, SCREEN_CATALOG, 400);
+    addTimedVisit(8, SCREEN_CATALOG, 500);
+
+    await recorder.stopRecording();
+    const { combined } = await readAndValidateSession(dir, id!);
+    const analyzed = analyzeRecordedSession(combined);
+
+    const homeAnalysis = analyzed.screens.find((s) => s.screenKey.endsWith('.HomeActivity:Home'));
+    expect(homeAnalysis?.slowestTimeToReadyMs).toBe(500);
+    expect(homeAnalysis?.medianTimeToReadyMs).toBe(400);
+    expect(homeAnalysis?.detailVisitIds).toEqual({ slowest: 3, median: 2 });
+
+    const catalogAnalysis = analyzed.screens.find((s) => s.screenKey.endsWith('.CatalogActivity:Catalog'));
+    expect(catalogAnalysis?.slowestTimeToReadyMs).toBe(500);
+    expect(catalogAnalysis?.medianTimeToReadyMs).toBe(400);
+    expect(catalogAnalysis?.detailVisitIds).toEqual({ slowest: 8, median: 7 });
+
+    const rawHomeDetails = combined.details.filter((d) => d.screenKey.endsWith('.HomeActivity:Home'));
+    expect(rawHomeDetails.find((d) => d.slot === 'slowest')?.visitId).toBe(3);
+    expect(rawHomeDetails.find((d) => d.slot === 'median')?.visitId).toBe(2);
+    const rawCatalogDetails = combined.details.filter((d) =>
+      d.screenKey.endsWith('.CatalogActivity:Catalog'),
+    );
+    expect(rawCatalogDetails.find((d) => d.slot === 'slowest')?.visitId).toBe(8);
+    expect(rawCatalogDetails.find((d) => d.slot === 'median')?.visitId).toBe(7);
+    await recorder.close();
+  });
+
+  it('keeps initial median alias on an exact 2-visit tie and resolves true median in [276, 249.5, 49, 2139, 288]', async () => {
+    const tracker: ScreenDetailTracker = { hasTimedVisit: true, scores: [], slowest: null, median: null };
+    expect(selectDetailSlotsForVisit(tracker, 1, 276)).toEqual(['slowest', 'median']);
+    expect(selectDetailSlotsForVisit(tracker, 2, 249.5)).toEqual([]);
+    expect(selectDetailSlotsForVisit(tracker, 3, 49)).toEqual([]);
+    expect(selectDetailSlotsForVisit(tracker, 4, 2139)).toEqual(['slowest']);
+    expect(selectDetailSlotsForVisit(tracker, 5, 288)).toEqual([]);
+    expect(tracker.slowest?.visitId).toBe(4);
+    expect(tracker.median?.visitId).toBe(1);
+
+    const dir = await makeTempDir();
+    let clock = 1_765_770_000_000;
+    const { store, source, mapper, anchorAt } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+    });
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    const readyTimes = [276, 249.5, 49, 2139, 288];
+    for (let i = 0; i < readyTimes.length; i += 1) {
+      const visitNum = i + 1;
+      const readyMs = readyTimes[i]!;
+      const enterAnchor = anchorAt(clock);
+      store.appendScreen(clock, SCREEN_HOME, {
+        visit: visitNum,
+        linkId: 1,
+        monoNs: enterAnchor.monoNs,
+        approximate: false,
+      });
+      store.spans.addBatch(
+        1,
+        {
+          type: 'spans',
+          seq: visitNum,
+          anchor: enterAnchor,
+          dropped: 0,
+          spans: [
+            {
+              id: visitNum * 10,
+              visit: visitNum,
+              kind: 'api',
+              name: `GET https://api.example.com/step/${visitNum}`,
+              lib: 'app',
+              thread: 'main',
+              startNs: enterAnchor.monoNs,
+              durNs: String(Math.round(readyMs * 1_000_000)),
+            },
+          ],
+        },
+        mapper,
+      );
+      clock += Math.ceil(readyMs) + 40;
+      store.closeScreen(clock, anchorAt(clock).monoNs);
+      clock += 200;
+    }
+
+    await recorder.stopRecording();
+    const { combined } = await readAndValidateSession(dir, id!);
+    expect(combined.details.find((d) => d.slot === 'slowest')?.visitId).toBe(4);
+    expect(combined.details.find((d) => d.slot === 'median')?.visitId).toBe(1);
+    await recorder.close();
+  });
+
+  it('collects delayed frames and sdk_breakdown samples on grace release for short visits while bounding sample memory', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_780_000_000;
+    const { store, source, anchorAt } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      lateSpanGraceMs: 80,
+    });
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    // Short 650 ms visit closes before SDK frames/breakdown buckets finish flushing.
+    const t0 = clock;
+    store.appendScreen(t0, SCREEN_CART, {
+      visit: 1,
+      linkId: 1,
+      monoNs: anchorAt(t0).monoNs,
+      approximate: false,
+    });
+    clock = t0 + 650;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+
+    // Samples stamped inside [t0, t0 + 650] arrive AFTER closeScreen, within grace.
+    clock = t0 + 700;
+    store.append('frames', {
+      ts: t0 + 500,
+      frameCount: 12,
+      jankCount: 1,
+      slowCount: 2,
+      fps: 60,
+      p50Ms: 8,
+      p90Ms: 22,
+      p99Ms: 30,
+      maxMs: 32,
+      frameIntervalMs: 16.67,
+      frameIntervalSource: 'reported',
+      durationsMs: [8, 22, 32],
+      source: 'sdk',
+    });
+    store.append('breakdown', {
+      ts: t0 + 480,
+      screen: 'Cart',
+      frameCount: 12,
+      jankCount: 1,
+      slowCount: 2,
+      meanStageMs: {
+        input: 1,
+        animation: 2,
+        layout: 4,
+        draw: 5,
+        sync: 1,
+        command: 1,
+        swap: 1,
+        delay: 0,
+        gpu: 1,
+      },
+      p90TotalMs: 22,
+      maxTotalMs: 32,
+      frameIntervalMs: 16.67,
+    });
+    clock = t0 + 800;
+
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await recorder.stopRecording();
+
+    const { combined } = await readAndValidateSession(dir, id!);
+    expect(combined.visits).toHaveLength(1);
+    const v = combined.visits[0]!;
+    expect(v.frames).toEqual({ total: 12, late: 1, frozen: 0 });
+    expect(v.timeToReadyMs).toBe(480);
+    expect(v.timeToReadyConfidence).toBe('approximate');
+
+    // Screen matching in sdk_breakdown fallback ignores another screen's breakdown sample.
+    const cartVisit = store.visits.list()[0]!;
+    const breakdownSamples: FrameBreakdownSample[] = [
+      {
+        ts: t0 + 300,
+        screen: 'Home',
+        frameCount: 5,
+        jankCount: 0,
+        slowCount: 0,
+        meanStageMs: {
+          input: 0,
+          animation: 0,
+          layout: 0,
+          draw: 0,
+          sync: 0,
+          command: 0,
+          swap: 0,
+          delay: 0,
+          gpu: 0,
+        },
+        p90TotalMs: 18,
+        maxTotalMs: 18,
+        frameIntervalMs: 16.67,
+      },
+      {
+        ts: t0 + 450,
+        screen: 'Cart',
+        frameCount: 5,
+        jankCount: 0,
+        slowCount: 0,
+        meanStageMs: {
+          input: 0,
+          animation: 0,
+          layout: 0,
+          draw: 0,
+          sync: 0,
+          command: 0,
+          swap: 0,
+          delay: 0,
+          gpu: 0,
+        },
+        p90TotalMs: 18,
+        maxTotalMs: 18,
+        frameIntervalMs: 16.67,
+      },
+    ];
+    const matchingBreakdownReady = computeVisitTimeToReady(cartVisit, [], [], [], [], [], breakdownSamples);
+    expect(matchingBreakdownReady).toEqual({ ms: 450, confidence: 'approximate' });
+
+    // Bounded sample window check: rings never retain > MAX_RECENT_SAMPLES entries and empty when settled.
+    const windows = createSampleWindows();
+    const dummyBucket = createBucketAccumulator();
+    for (let i = 0; i < MAX_RECENT_SAMPLES + 50; i += 1) {
+      applyFrameSample(dummyBucket, windows, {
+        ts: t0 + i,
+        frameCount: 1,
+        jankCount: 0,
+        slowCount: 0,
+        fps: 60,
+        p50Ms: 5,
+        p90Ms: 5,
+        p99Ms: 5,
+        maxMs: 5,
+        frameIntervalMs: 16.67,
+        frameIntervalSource: 'reported',
+        durationsMs: [5],
+        source: 'sdk',
+      });
+    }
+    expect(windows.frames.items.length - windows.frames.head).toBeLessThanOrEqual(MAX_RECENT_SAMPLES);
+    pruneSampleWindows(windows, undefined);
+    expect(windows.frames.items).toHaveLength(0);
+    await recorder.close();
+  });
+
+  it('aligns recorded late frames with live summarizeFrames jankCount while tracking frozen independently', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_790_000_000;
+    const t0 = clock;
+    const { store, source, anchorAt } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      lateSpanGraceMs: 0,
+    });
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    const samples = [
+      {
+        ts: t0 + 200,
+        frameCount: 10,
+        jankCount: 0,
+        slowCount: 1,
+        fps: 60,
+        p50Ms: 8,
+        p90Ms: 18,
+        p99Ms: 800,
+        maxMs: 800,
+        frameIntervalMs: 16.67,
+        frameIntervalSource: 'reported' as const,
+        durationsMs: [800, 12],
+        source: 'sdk' as const,
+      },
+      {
+        ts: t0 + 700,
+        frameCount: 10,
+        jankCount: 2,
+        slowCount: 2,
+        fps: 60,
+        p50Ms: 10,
+        p90Ms: 40,
+        p99Ms: 750,
+        maxMs: 750,
+        frameIntervalMs: 16.67,
+        frameIntervalSource: 'reported' as const,
+        durationsMs: [750, 40],
+        source: 'sdk' as const,
+      },
+    ];
+
+    const directAcc = { total: 0, late: 0, frozen: 0 };
+    for (const s of samples) accumulateFrameSample(s, directAcc);
+    const liveSummary = summarizeFrames(samples, t0, t0 + 1_000);
+    expect(directAcc.late).toBe(liveSummary.jankFrames);
+    expect(directAcc.frozen).toBe(2);
+
+    store.appendScreen(t0, SCREEN_HOME, {
+      visit: 1,
+      linkId: 1,
+      monoNs: anchorAt(t0).monoNs,
+      approximate: false,
+    });
+    store.append('frames', samples[0]!);
+    store.append('frames', samples[1]!);
+    clock = t0 + 1_000;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+
+    await recorder.stopRecording();
+    const { combined } = await readAndValidateSession(dir, id!);
+    expect(combined.visits[0]?.frames).toEqual({
+      total: liveSummary.renderedFrames,
+      late: liveSummary.jankFrames,
+      frozen: 2,
+    });
+    expect(combined.buckets[0]?.frames).toEqual({
+      total: liveSummary.renderedFrames,
+      late: liveSummary.jankFrames,
+      frozen: 2,
+    });
+    await recorder.close();
+  });
+
+  it('preserves delayed visit samples when subsequent visits open and close within the grace window', async () => {
+    const dir = await makeTempDir();
+    let clock = 1_765_795_000_000;
+    const t0 = clock;
+    const { store, source, anchorAt } = createFakeSource(clock, () => clock);
+    const recorder = new SessionRecorder({
+      dir,
+      now: () => clock,
+      useBucketTimer: false,
+      startupSettleMs: 0,
+      lateSpanGraceMs: 120,
+    });
+    const id = recorder.startRecording(source, makeBaseMeta());
+    expect(id).not.toBeNull();
+
+    // Visit 1 (Cart): short 650 ms visit closes before its frame/breakdown samples arrive.
+    store.appendScreen(t0, SCREEN_CART, {
+      visit: 1,
+      linkId: 1,
+      monoNs: anchorAt(t0).monoNs,
+      approximate: false,
+    });
+    clock = t0 + 650;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+
+    // Visit 2 (Home) opens immediately, while Visit 1's samples arrive late within grace.
+    clock = t0 + 660;
+    store.appendScreen(clock, SCREEN_HOME, {
+      visit: 2,
+      linkId: 1,
+      monoNs: anchorAt(clock).monoNs,
+      approximate: false,
+    });
+    clock = t0 + 690;
+    store.append('frames', {
+      ts: t0 + 500,
+      frameCount: 12,
+      jankCount: 1,
+      slowCount: 2,
+      fps: 60,
+      p50Ms: 8,
+      p90Ms: 22,
+      p99Ms: 30,
+      maxMs: 32,
+      frameIntervalMs: 16.67,
+      frameIntervalSource: 'reported',
+      durationsMs: [8, 22, 32],
+      source: 'sdk',
+    });
+    store.append('breakdown', {
+      ts: t0 + 480,
+      screen: 'Cart',
+      frameCount: 12,
+      jankCount: 1,
+      slowCount: 2,
+      meanStageMs: {
+        input: 1,
+        animation: 2,
+        layout: 4,
+        draw: 5,
+        sync: 1,
+        command: 1,
+        swap: 1,
+        delay: 0,
+        gpu: 1,
+      },
+      p90TotalMs: 22,
+      maxTotalMs: 32,
+      frameIntervalMs: 16.67,
+    });
+    clock = t0 + 700;
+    store.append('frames', {
+      ts: t0 + 700,
+      frameCount: 8,
+      jankCount: 0,
+      slowCount: 0,
+      fps: 60,
+      p50Ms: 7,
+      p90Ms: 12,
+      p99Ms: 14,
+      maxMs: 14,
+      frameIntervalMs: 16.67,
+      frameIntervalSource: 'reported',
+      durationsMs: [7, 12],
+      source: 'sdk',
+    });
+
+    // Visit 3 (Catalog) opens and closes inside Visit 1's grace window, triggering pruneSampleWindows twice
+    // (once with currentOpen = Visit 3 starting at t0 + 710, then with currentOpen = undefined).
+    clock = t0 + 710;
+    store.appendScreen(clock, SCREEN_CATALOG, {
+      visit: 3,
+      linkId: 1,
+      monoNs: anchorAt(clock).monoNs,
+      approximate: false,
+    });
+    clock = t0 + 730;
+    store.closeScreen(clock, anchorAt(clock).monoNs);
+
+    // Advance past grace and let delayed-visit timers settle before stopping.
+    clock = t0 + 950;
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    await recorder.stopRecording();
+
+    const { combined } = await readAndValidateSession(dir, id!);
+    expect(combined.visits.map((v) => v.visitId)).toEqual([1, 2, 3]);
+    expect(combined.visits[0]?.frames).toEqual({ total: 12, late: 1, frozen: 0 });
+    expect(combined.visits[0]?.timeToReadyMs).toBe(480);
+    expect(combined.visits[1]?.frames).toEqual({ total: 8, late: 0, frozen: 0 });
+    expect(combined.visits[2]?.frames).toEqual({ total: 0, late: 0, frozen: 0 });
+    await recorder.close();
   });
 });

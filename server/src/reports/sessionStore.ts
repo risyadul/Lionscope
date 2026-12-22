@@ -537,7 +537,7 @@ export class RecordedSessionStore {
     const portableSession: RecordedSessionV1 = { ...session, header: stripImportedMarker(session.header) };
     const rawJson = JSON.stringify({
       ...portableSession,
-      details: compactLatestDetails(portableSession.details),
+      details: compactLatestDetails(portableSession.details, portableSession.visits),
     });
     const sizeBytes = Buffer.byteLength(rawJson, 'utf8');
     if (sizeBytes > this.maxSessionBytes) {

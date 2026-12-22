@@ -405,6 +405,23 @@ recorded about it`, and isolated `Delete this session…` confirmation dialog; s
 
 ### Fixed
 
+- Reports recorder and analysis end-to-end fixes (R19, `#187`):
+  - Track every closed visit in Show details slot selection and write a minimal detail record with `noStepsReason`
+    (`app_stopped`, `session_stopped`, or `no_steps_recorded`) when a visit closes without trace spans, rendering a
+    plain-language empty state in Show details when steps are absent.
+  - Keep the initial `median` slot alias on an exact two-visit tie in `selectDetailSlotsForVisit`, rank Show details
+    `slowest` and `median` slots by `timeToReadyMs` among timed visits in both the live recorder and reader (matching
+    `Screens` and falling back to visit duration only when a screen has no timed visits), and resolve slots on read
+    and export/import so sessions already on disk (including `cd89480` builds) resolve accurately while preserving
+    single-slot records.
+  - Defer `frames`, `breakdown`, `stalls`, and `inflates` sample collection until delayed visit release after the `2 s`
+    late-span grace window while bounding sample rings (`2,048` entries) and pruning at the earliest open or delayed
+    visit start, and add the matching `sdk_breakdown` readiness fallback before first-frame fallback.
+  - Align recorded visit and bucket `late` frame counts strictly with live `get_summary` `jankCount` while counting
+    `frozen` (`>= 700 ms`) independently up to `total`.
+  - Compute `detectLateFrameClusters` rates over covered minute duration, require at least `60 s` of covered baseline
+    before flagging clusters, merge screens sharing identical opening minutes into one `SUSPECTED` finding naming all
+    covered screens (keeping per-screen suspected claims), and avoid rendering startup steps on multi-screen clusters.
 - Method-label asset truncation on large apps (`#126`): compacts `assets/lionscope/method-labels.tsv` to deterministic
   `v2` TSV with interned library, package, and class tables, drops parameter descriptors when a method name is not
   overloaded among probed methods in its class (keeping full descriptors on overloads), orders rows by retention

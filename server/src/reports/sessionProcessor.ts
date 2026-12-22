@@ -19,7 +19,7 @@ import type { ScreenVisitRecord } from '../store/screenVisits.ts';
 import type { StoredSpan } from '../store/spanStore.ts';
 import {
   buildDetailRecord,
-  selectDetailSlotsForVisit,
+  selectDetailSlotsForRecordedVisit,
   updateDetailWithMethodStats,
 } from './detailBuilder.ts';
 import {
@@ -31,6 +31,7 @@ import {
 } from './recordBuilders.ts';
 import {
   MAX_PENDING_WORK_SPANS,
+  clearSampleWindows,
   cloneBucketAccumulator,
   flushBucketToRecords,
   mergeSpansBySeqId,
@@ -166,6 +167,7 @@ export class SessionProcessor {
     recording.pendingWorkHead = 0;
     recording.pendingVisitById.clear();
     recording.pendingWorkSpans = 0;
+    clearSampleWindows(recording.samples);
     this.resolveWaiters(recording);
   }
 
@@ -323,6 +325,7 @@ export class SessionProcessor {
       packageName: recording.header.app.packageName,
       visitSpans,
       frames: item.frames,
+      breakdowns: item.breakdowns,
       stalls: item.stalls,
       inflates: item.inflates,
       startups: item.startups,
@@ -360,16 +363,14 @@ export class SessionProcessor {
     methodStats: StoredMethodStats | null,
     storageReadAllowed: boolean,
   ): void {
-    if (visitSpans.length === 0 && methodStats === null) return;
-
-    const scoreMs = readyMs ?? Math.max(0, (visit.end ?? visit.start) - visit.start);
+    const durationMs = Math.max(0, (visit.end ?? visit.start) - visit.start);
     let tracker = recording.detailTrackers.get(screenKey);
     if (!tracker) {
-      tracker = { scores: [], slowest: null, median: null };
+      tracker = { hasTimedVisit: false, scores: [], slowest: null, median: null };
       recording.detailTrackers.set(screenKey, tracker);
     }
 
-    const slotsToWrite = selectDetailSlotsForVisit(tracker, visit.id, scoreMs);
+    const slotsToWrite = selectDetailSlotsForRecordedVisit(tracker, visit.id, readyMs, durationMs);
     if (slotsToWrite.length === 0) return;
 
     // The payload is written once; another slot this visit fills gets a small alias that readers resolve to it.

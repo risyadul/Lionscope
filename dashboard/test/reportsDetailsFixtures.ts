@@ -28,6 +28,9 @@ export const DEEP_NESTING_SESSION_ID = 'ses_details_deep40';
 export const DEEP_NESTING_VISIT_ID = 201;
 export const DEEP_NESTING_SCREEN_KEY = `activity:${DETAILS_PKG}.CheckoutActivity:Checkout`;
 
+export const STOPPED_VISIT_SESSION_ID = 'ses_details_stopped';
+export const STOPPED_VISIT_SCREEN_KEY = `activity:${DETAILS_PKG}.PaymentActivity:Payment`;
+
 export function makeDetailsHeader(overrides: Partial<RecordedSessionHeader> = {}): RecordedSessionHeader {
   return {
     type: 'header',
@@ -574,6 +577,89 @@ export function buildDeepNestingDetailsSession(depth = 40): RecordedSessionV1 {
         spans,
         spansTruncated: false,
         methodStats: null,
+      },
+    ],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+}
+
+/** Synthetic session whose slowest visit ended when the app stopped without sending step timings. */
+export function buildStoppedVisitDetailsSession(): RecordedSessionV1 {
+  const base = buildDetailsSession();
+  const baseDetail = base.details.find((d) => d.slot === 'slowest')!;
+  return {
+    header: makeDetailsHeader({
+      id: STOPPED_VISIT_SESSION_ID,
+      title: 'Force-stopped checkout session',
+    }),
+    visits: [
+      visit(1, 2_000, 1_120, 460, 190, {
+        screenKey: ORDERS_KEY,
+        label: 'Orders',
+        durationMs: 1_520,
+      }),
+      visit(2, 12_000, 30_000, 0, 0, {
+        screenKey: ORDERS_KEY,
+        label: 'Orders',
+        timeToReadyConfidence: 'approximate',
+        durationMs: 30_000,
+        frames: { total: 420, late: 4, frozen: 0 },
+        breakdown: {
+          main_thread: { waitingMs: 1_200, parallelMs: 0, confidence: 'approximate' },
+        },
+      }),
+      visit(3, 50_000, 18_400, 0, 0, {
+        screenKey: STOPPED_VISIT_SCREEN_KEY,
+        label: 'Payment',
+        timeToReadyConfidence: 'approximate',
+        durationMs: 18_400,
+        frames: { total: 180, late: 2, frozen: 0 },
+        breakdown: {},
+      }),
+    ],
+    startups: [],
+    buckets: [
+      {
+        type: 'bucket',
+        atMs: 0,
+        frames: { total: 600, late: 6, frozen: 0 },
+        cpuPercent: { mean: 16, max: 38 },
+        memoryPssKbMax: 164_000,
+        stallCount: 0,
+        screen: ORDERS_KEY,
+      },
+    ],
+    details: [
+      {
+        ...baseDetail,
+        visitId: 1,
+        slot: 'median',
+      },
+      {
+        type: 'detail',
+        visitId: 2,
+        screenKey: ORDERS_KEY,
+        slot: 'slowest',
+        labels: [],
+        libraries: [],
+        spans: [],
+        spansTruncated: false,
+        methodStats: null,
+        ...({ noStepsReason: 'app_stopped' } as Partial<RecordedDetailRecord>),
+      },
+      {
+        type: 'detail',
+        visitId: 3,
+        screenKey: STOPPED_VISIT_SCREEN_KEY,
+        slot: 'slowest',
+        labels: [],
+        libraries: [],
+        spans: [],
+        spansTruncated: false,
+        methodStats: null,
+        ...({ noStepsReason: 'app_stopped' } as Partial<RecordedDetailRecord>),
       },
     ],
     crashes: [],
