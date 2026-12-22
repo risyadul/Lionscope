@@ -409,10 +409,10 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   const detailsTrigger = page.getByRole('button', { name: /Show details/ });
   await tabUntilFocused(page, detailsTrigger);
   await page.keyboard.press('Enter');
-  await expect(page.getByText('Ready (idle)')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Session details' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Hide details/ })).toBeVisible();
 
-  const compareNav = page.getByRole('button', { name: 'Compare' });
+  const compareNav = page.getByRole('button', { name: 'Compare', exact: true });
   await tabUntilFocused(page, compareNav, 'backward');
   await page.keyboard.press('Enter');
   await expect(compareNav).toHaveAttribute('aria-current', 'page');

@@ -9,7 +9,13 @@ import {
   type ReportsSessionListItem,
   type ReportsSessionListResponse,
 } from './lib/api.ts';
+import {
+  reconcileCompareSession,
+  resolveHeaderSession,
+  routeForSelectedSession,
+} from './lib/compareModel.ts';
 import { findPreviousComparableSession } from './lib/overviewModel.ts';
+import { listingWithoutSession, neighbourAfterDelete, routeAfterDelete } from './lib/sessionsModel.ts';
 import { useReportsTheme } from './lib/theme.ts';
 import { useReportsUrlState, type ReportsMenu } from './lib/urlState.ts';
 import { ReportsCspProvider, ReportsTooltipProvider, type TimeRangePreset } from './ui/index.ts';
@@ -86,9 +92,21 @@ export function ReportsApp() {
 
   useEffect(() => {
     if (sessionsState.status === 'ready' && route.session === null && sessions.length > 0) {
-      updateRoute({ session: sessions[0]!.id }, { replace: true });
+      // On Compare the header describes the "after" session, so a shared compare link selects it.
+      const compareAfter =
+        route.menu === 'compare' && route.after !== null && sessions.some((item) => item.id === route.after)
+          ? route.after
+          : null;
+      updateRoute({ session: compareAfter ?? sessions[0]!.id }, { replace: true });
     }
-  }, [sessionsState.status, route.session, sessions, updateRoute]);
+  }, [sessionsState.status, route.session, route.menu, route.after, sessions, updateRoute]);
+
+  const readySessions = sessionsState.status === 'ready' ? sessions : null;
+  const compareSessionFix = reconcileCompareSession(route, readySessions);
+  useEffect(() => {
+    if (compareSessionFix !== null) updateRoute({ session: compareSessionFix }, { replace: true });
+  }, [compareSessionFix, updateRoute]);
+  const headerSession = resolveHeaderSession(route, readySessions, activeSession);
 
   const activeSessionId = activeSession?.id ?? null;
   const detailKey = activeSessionId ? `${activeSessionId}:${detailReloadCount}` : null;
@@ -198,7 +216,7 @@ export function ReportsApp() {
 
   const handleSelectSession = useCallback(
     (sessionId: string) => {
-      updateRoute({ session: sessionId });
+      updateRoute((prev) => routeForSelectedSession(prev, sessionId));
     },
     [updateRoute],
   );
@@ -226,6 +244,38 @@ export function ReportsApp() {
       updateRoute({ menu: 'compare', screen: null, before: beforeId, after: afterId });
     },
     [updateRoute],
+  );
+
+  const handleOpenOverview = useCallback(
+    (sessionId: string) => {
+      updateRoute({ menu: 'overview', session: sessionId, screen: null });
+    },
+    [updateRoute],
+  );
+
+  const handleChangeComparePair = useCallback(
+    (beforeId: string | null, afterId: string | null) => {
+      updateRoute((prev) => ({
+        ...prev,
+        before: beforeId,
+        after: afterId,
+        session: afterId ?? prev.session,
+      }));
+    },
+    [updateRoute],
+  );
+
+  const handleSessionDeleted = useCallback(
+    (sessionId: string) => {
+      const nextId = neighbourAfterDelete(sessions, sessionId);
+      setSessionsState((prev) =>
+        prev.data ? { ...prev, data: listingWithoutSession(prev.data, sessionId) } : prev,
+      );
+      updateRoute((prev) => routeAfterDelete(prev, sessionId, nextId));
+      setReloadCount((count) => count + 1);
+      setDetailReloadCount((count) => count + 1);
+    },
+    [sessions, updateRoute],
   );
 
   const handleRetryLoad = useCallback(() => {
@@ -257,6 +307,7 @@ export function ReportsApp() {
           onCycleTheme={cycleTheme}
           sessionsState={sessionsState}
           activeSession={activeSession}
+          headerSession={headerSession}
           missingSessionId={missingSessionId}
           sessionDetailState={sessionDetailState}
           previousComparable={previousComparable}
@@ -267,6 +318,10 @@ export function ReportsApp() {
           onOpenScreen={handleOpenScreen}
           onSelectScreen={handleSelectScreen}
           onOpenCompare={handleOpenCompare}
+          onSessionsChanged={handleRefreshOverview}
+          onSessionDeleted={handleSessionDeleted}
+          onOpenOverview={handleOpenOverview}
+          onChangeComparePair={handleChangeComparePair}
         />
       </ReportsTooltipProvider>
     </ReportsCspProvider>
