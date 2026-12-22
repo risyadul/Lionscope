@@ -1,0 +1,5 @@
+ConnectivityService:
+  Active default network: none
+
+Current Networks:
+  No active networks

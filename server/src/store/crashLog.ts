@@ -98,6 +98,7 @@ const threadKey = (entry: LogEntry): string => `${entry.pid}:${entry.tid}`;
  */
 export class CrashLog {
   private readonly crashes: AppCrash[] = [];
+  private readonly listeners = new Set<(crash: AppCrash) => void>();
   /** Reports still taking lines, by the logging `pid:tid`. */
   private readonly open = new Map<string, OpenBlock>();
 
@@ -105,6 +106,13 @@ export class CrashLog {
     private readonly packageName: string,
     private readonly maxCrashes = MAX_CRASHES,
   ) {}
+
+  subscribe(listener: (crash: AppCrash) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
 
   add(entries: readonly LogEntry[]): void {
     for (const entry of entries) this.addEntry(entry);
@@ -264,6 +272,16 @@ export class CrashLog {
     };
     this.crashes.push(crash);
     if (this.crashes.length > this.maxCrashes) this.crashes.shift();
+    if (this.listeners.size > 0) {
+      const copy: AppCrash = { ...crash, stack: [...crash.stack] };
+      for (const listener of this.listeners) {
+        try {
+          listener(copy);
+        } catch {
+          // Store subscribers must never break crash ingestion.
+        }
+      }
+    }
     return crash;
   }
 }

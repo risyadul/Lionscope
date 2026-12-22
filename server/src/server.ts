@@ -35,6 +35,9 @@ import { TokenBucket } from './net/tokenBucket.ts';
 import { createStaticHandler, resolveDashboardDir } from './http/staticFiles.ts';
 import { buildAllowedOrigins, createWsGateway, isAllowedHost } from './http/wsGateway.ts';
 import type { WsGateway } from './http/wsGateway.ts';
+import { RecorderSettings, SessionRecorder, type RecorderSettingsValue } from './reports/sessionRecorder.ts';
+import { probeAppMetadata } from './session/appMetadata.ts';
+import type { ProfilingSession } from './session/profilingSession.ts';
 import { SessionManager } from './session/sessionManager.ts';
 import { StorageService } from './storage/storageService.ts';
 import { storageConsentOf } from './storage/consent.ts';
@@ -49,6 +52,18 @@ import type { SystemTraceServiceOptions } from './perfetto/systemTraceService.ts
 
 export interface LionscopeServerOptions {
   savePermissions?: (permissions: Readonly<Permissions>) => Promise<void>;
+  /** Override where recorded session JSONL/meta files are stored (defaults in CLI via `defaultReportsSessionsDir()`). */
+  reportsDir?: string;
+  /** Enable automatic JSONL session recording (defaults to `true` when `reportsDir` is set, `false` otherwise). */
+  recordSessions?: boolean;
+  /** Persists live changes to `recorderSettings`. */
+  saveRecorderSettings?: (value: Readonly<RecorderSettingsValue>) => Promise<void>;
+  /** Override the app metadata & network type probe (tests). */
+  probeAppMetadata?: typeof probeAppMetadata;
+  /** Override store session count limit for automatic recording (tests). */
+  maxStoredSessions?: number;
+  /** Override store byte limit for automatic recording (tests). */
+  maxStoreBytes?: number;
   /** Private CLI lifecycle control; absent on foreground and MCP-owned servers. */
   daemon?: DaemonControl;
   /** 0 picks a free port (tests). */
@@ -86,6 +101,8 @@ export interface LionscopeServerOptions {
 
 export interface LionscopeServer {
   readonly permissions: PermissionSettings;
+  readonly recorderSettings: RecorderSettings;
+  readonly sessionRecorder: SessionRecorder;
   listen(): Promise<AddressInfo>;
   close(): Promise<void>;
   readonly address: AddressInfo | null;
@@ -175,6 +192,33 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
   );
   let lastSessionSerial: string | null = null;
   let lastSessionStartedAt: number | null = null;
+  let activeRecordedSession: ProfilingSession | null = null;
+  let activeProbeAbort: AbortController | null = null;
+  let lastSdkMetaKey: string | null = null;
+  let sessionMocksActive = false;
+  const initialRecordSessions = options.recordSessions ?? options.reportsDir !== undefined;
+  const runMetadataProbe = options.probeAppMetadata ?? probeAppMetadata;
+
+  const sessionRecorder = new SessionRecorder({
+    ...(options.reportsDir !== undefined ? { dir: options.reportsDir } : {}),
+    enabled: initialRecordSessions,
+    permissions: () => permissions.value,
+    ...(options.maxStoredSessions !== undefined ? { maxStoredSessions: options.maxStoredSessions } : {}),
+    ...(options.maxStoreBytes !== undefined ? { maxStoreBytes: options.maxStoreBytes } : {}),
+    onNotice: (notice) => {
+      gateway?.broadcast({ type: 'error', code: notice.code, message: notice.message });
+    },
+  });
+  const recorderSettings = new RecorderSettings(
+    { enabled: initialRecordSessions },
+    {
+      ...(options.saveRecorderSettings ? { save: options.saveRecorderSettings } : {}),
+      changed: (value) => {
+        sessionRecorder.setEnabled(value.enabled);
+      },
+    },
+  );
+
   const manager: SessionManager = new SessionManager({
     adb: options.adb,
     broadcast: (message) => {
@@ -203,6 +247,51 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
           }
           void systemTrace.onSessionStarted(message.session.serial);
         }
+        const recorded = activeRecordedSession;
+        const sdk = message.session.sdk;
+        if (
+          recorded !== null &&
+          message.session.status !== 'idle' &&
+          message.session.status !== 'error' &&
+          sdk &&
+          (sdk.connected || sdk.sdkVersion !== null)
+        ) {
+          const sdkOptions = sdk.options ?? null;
+          const refreshRateHz = recorded.sdkRefreshRateHz;
+          const sdkApiLevel = recorded.deviceFacts.apiLevel === null ? sdk.apiLevel : null;
+          const key = JSON.stringify([sdk.sdkVersion, sdkOptions, refreshRateHz, sdkApiLevel]);
+          if (key !== lastSdkMetaKey) {
+            lastSdkMetaKey = key;
+            try {
+              sessionRecorder.updateMetadata({
+                app: { sdkVersion: sdk.sdkVersion, sdkOptions },
+                ...(refreshRateHz !== null || sdkApiLevel !== null
+                  ? {
+                      device: {
+                        ...(refreshRateHz !== null ? { refreshRateHz } : {}),
+                        ...(sdkApiLevel !== null ? { apiLevel: sdkApiLevel } : {}),
+                      },
+                    }
+                  : {}),
+              });
+            } catch (error: unknown) {
+              log.warn(`Session recorder metadata update failed: ${errorMessage(error)}`);
+            }
+          }
+        }
+      }
+      if (
+        message.type === 'networkMocks' &&
+        activeRecordedSession !== null &&
+        !sessionMocksActive &&
+        message.mocks.rules.some((rule) => rule.enabled)
+      ) {
+        sessionMocksActive = true;
+        try {
+          sessionRecorder.updateMetadata({ network: { mocksActive: true } });
+        } catch (error: unknown) {
+          log.warn(`Session recorder mock metadata update failed: ${errorMessage(error)}`);
+        }
       }
       gateway?.broadcast(message);
     },
@@ -213,6 +302,85 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     inspectLinks,
     storageConsent,
     onStorageWriteResult: (target, message) => storage.onLateResult(target, message),
+    onSessionStarted: (session) => {
+      activeProbeAbort?.abort();
+      activeProbeAbort = null;
+      activeRecordedSession = session;
+      lastSdkMetaKey = null;
+      sessionMocksActive = session.networkMocks.rules.some((rule) => rule.enabled);
+      try {
+        const device = manager.getDevices().find((candidate) => candidate.serial === session.serial);
+        const emulatorInfo = emulators
+          .getEmulators()
+          .find((candidate) => candidate.serial === session.serial);
+        const facts = session.deviceFacts;
+        const recordedId = sessionRecorder.startRecording(session.recorderSource(), {
+          app: { packageName: session.packageName },
+          device: {
+            model: device?.model ?? null,
+            apiLevel: facts.apiLevel,
+            emulator: isEmulatorSerial(session.serial),
+            renderer: emulatorInfo?.renderer ?? null,
+            refreshRateHz: session.sdkRefreshRateHz,
+            cores: facts.coresMeasured ? facts.cores : null,
+          },
+          network: { mocksActive: sessionMocksActive },
+        });
+        if (recordedId !== null) {
+          const abort = new AbortController();
+          activeProbeAbort = abort;
+          void runMetadataProbe(options.adb, session.serial, session.packageName, {
+            signal: abort.signal,
+          })
+            .then((meta) => {
+              if (activeRecordedSession !== session || abort.signal.aborted) return;
+              sessionRecorder.updateMetadata({
+                app: {
+                  versionName: meta.versionName,
+                  versionCode: meta.versionCode,
+                  debuggable: meta.debuggable,
+                },
+                network: { type: meta.networkType },
+              });
+            })
+            .catch((error: unknown) => {
+              log.warn(`App metadata probe failed: ${errorMessage(error)}`);
+            });
+        }
+      } catch (error: unknown) {
+        activeRecordedSession = null;
+        log.warn(`Session recorder start failed: ${errorMessage(error)}`);
+      }
+    },
+    onSessionReady: (session) => {
+      if (activeRecordedSession !== session) return;
+      try {
+        const facts = session.deviceFacts;
+        sessionRecorder.updateMetadata({
+          device: {
+            apiLevel: facts.apiLevel,
+            cores: facts.coresMeasured ? facts.cores : null,
+          },
+        });
+      } catch (error: unknown) {
+        log.warn(`Session recorder ready update failed: ${errorMessage(error)}`);
+      }
+    },
+    onSessionStopped: (session) => {
+      if (activeRecordedSession !== session) return;
+      activeProbeAbort?.abort();
+      activeProbeAbort = null;
+      activeRecordedSession = null;
+      lastSdkMetaKey = null;
+      sessionMocksActive = false;
+      try {
+        void sessionRecorder.stopRecording().catch((error: unknown) => {
+          log.warn(`Session recorder stop failed: ${errorMessage(error)}`);
+        });
+      } catch (error: unknown) {
+        log.warn(`Session recorder stop failed: ${errorMessage(error)}`);
+      }
+    },
   });
   const storage: StorageService = new StorageService({
     consent: storageConsent,
@@ -295,6 +463,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     storage,
     wireless,
     systemTrace,
+    sessionRecorder,
   };
   const agentHttp = createAgentHttp({
     ctx: agent,
@@ -394,6 +563,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     allowedOrigins: () => allowedOrigins,
     pingIntervalMs: options.pingIntervalMs,
     delegatedPaths: new Set([SCREEN_WS_PATH]),
+    recorderStatus: () => sessionRecorder.status(),
   });
   const screenGateway = createScreenGateway({
     server,
@@ -410,6 +580,8 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
 
   return {
     permissions,
+    recorderSettings,
+    sessionRecorder,
     manager,
     emulators,
     systemTrace,
@@ -445,6 +617,11 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
           }
         }
       }
+      if (options.reportsDir !== undefined || options.recordSessions === true) {
+        await sessionRecorder.recoverInterrupted().catch((error: unknown) => {
+          log.warn(`Reports recovery failed: ${errorMessage(error)}`);
+        });
+      }
       manager.startDevicePolling();
       void emulators.refresh();
       // Servers an earlier, killed Lionscope left on physical devices (emulators never run scrcpy).
@@ -459,6 +636,9 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       return bound;
     },
     async close() {
+      activeProbeAbort?.abort();
+      activeProbeAbort = null;
+      activeRecordedSession = null;
       // Restore device settings and "Don't keep activities" before shutting down Lionscope-owned emulators.
       await Promise.all([
         systemTrace.close(),
@@ -473,6 +653,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
         manager.close(),
         agentHttp.close(),
       ]);
+      await sessionRecorder.close();
       viewEdits.close();
       wireless.close();
       await deviceGateway.close();

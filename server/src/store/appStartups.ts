@@ -152,6 +152,7 @@ function formatMarkerDetail(
  */
 export class AppStartups {
   private readonly entries: TrackedRun[] = [];
+  private readonly listeners = new Set<(run: AppStartupRun) => void>();
   private readonly adbGens: AdbProcessGeneration[] = [];
   /** Bounded FIFO set of contradicted `${pid}:${token}` keys (pruned alongside `adbGens`). */
   private readonly contradictedTokens = new Set<string>();
@@ -161,6 +162,13 @@ export class AppStartups {
   private currentAdbGen: AdbProcessGeneration | null = null;
 
   constructor(private readonly options: AppStartupsOptions) {}
+
+  subscribe(listener: (run: AppStartupRun) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
 
   /** Oldest first; shallow copies. Pure read with no side effects. */
   list(): AppStartupRun[] {
@@ -717,7 +725,9 @@ export class AppStartups {
     if (deferEmit) return deferred;
     let emittedAny = false;
     for (const entry of deferred) {
-      this.options.emit({ type: 'appStartup', run: this.cloneRun(entry.run) });
+      const copy = this.cloneRun(entry.run);
+      this.options.emit({ type: 'appStartup', run: copy });
+      this.notifyListeners(copy);
       emittedAny = true;
     }
     if (emittedAny) this.reconcileMarkers();
@@ -760,7 +770,9 @@ export class AppStartups {
         entry.run.processStartTicks !== procStartTime
       ) {
         entry.run.processStartTicks = procStartTime;
-        this.options.emit({ type: 'appStartup', run: this.cloneRun(entry.run) });
+        const copy = this.cloneRun(entry.run);
+        this.options.emit({ type: 'appStartup', run: copy });
+        this.notifyListeners(copy);
       }
     }
   }
@@ -772,7 +784,9 @@ export class AppStartups {
     for (const entry of this.entries) {
       if (entry.adbGen === gen && entry.run.source === 'adb' && entry.run.processStartTicks !== null) {
         entry.run.processStartTicks = null;
-        this.options.emit({ type: 'appStartup', run: this.cloneRun(entry.run) });
+        const copy = this.cloneRun(entry.run);
+        this.options.emit({ type: 'appStartup', run: copy });
+        this.notifyListeners(copy);
       }
     }
   }
@@ -909,10 +923,13 @@ export class AppStartups {
     }
     if (!evictedIds.has(entry.run.id)) {
       this.options.emit({ type: 'appStartup', run: copy });
+      this.notifyListeners(copy);
     }
     for (const changed of deferredChanged) {
       if (!evictedIds.has(changed.run.id)) {
-        this.options.emit({ type: 'appStartup', run: this.cloneRun(changed.run) });
+        const changedCopy = this.cloneRun(changed.run);
+        this.options.emit({ type: 'appStartup', run: changedCopy });
+        this.notifyListeners(changedCopy);
       }
     }
     this.applyMarkerActions(evictedActions);
@@ -965,8 +982,20 @@ export class AppStartups {
   private publish(entry: TrackedRun): AppStartupRun {
     const copy = this.cloneRun(entry.run);
     this.options.emit({ type: 'appStartup', run: copy });
+    this.notifyListeners(copy);
     this.reconcileMarkers();
     return copy;
+  }
+
+  private notifyListeners(run: AppStartupRun): void {
+    if (this.listeners.size === 0) return;
+    for (const listener of this.listeners) {
+      try {
+        listener(run);
+      } catch {
+        // Store subscribers must never break startup tracking.
+      }
+    }
   }
 
   /**

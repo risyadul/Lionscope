@@ -117,6 +117,7 @@ export class SpanStore {
   private readonly maxSpans: number;
   private readonly maxBytes: number;
   private readonly pendingHttpRefs = new Map<number, Map<number, InternalSpan[]>>();
+  private readonly batchListeners = new Set<(spans: readonly StoredSpan[]) => void>();
   private items: InternalSpan[] = [];
   private head = 0;
   private nextSeqId = 1;
@@ -130,6 +131,13 @@ export class SpanStore {
     this.maxSpans = options.maxSpans ?? MAX_SPANS;
     this.maxBytes = options.maxBytes ?? MAX_SPAN_STORE_BYTES;
     this.libraryTable = new LibraryTable({ packageName: options.packageName ?? '' });
+  }
+
+  subscribeBatch(listener: (spans: readonly StoredSpan[]) => void): () => void {
+    this.batchListeners.add(listener);
+    return () => {
+      this.batchListeners.delete(listener);
+    };
   }
 
   /** Live spans currently held (without triggering clock pruning). */
@@ -188,6 +196,7 @@ export class SpanStore {
   ): number {
     this.droppedCount += batch.dropped;
     const cutoff = this.options.now() - this.options.windowMs;
+    const addedItems: InternalSpan[] | null = this.batchListeners.size > 0 ? [] : null;
     let accepted = 0;
 
     for (const span of batch.spans) {
@@ -234,12 +243,24 @@ export class SpanStore {
         recordBytes,
       };
       this.items.push(item);
+      if (addedItems) addedItems.push(item);
       if (sdkRefHttp !== null && refHttp === null) {
         this.trackPendingHttpRef(linkId, sdkRefHttp, item);
       }
       this.recordBytesTotal += recordBytes;
       this.seenCount += 1;
       accepted += 1;
+    }
+
+    if (addedItems && addedItems.length > 0 && this.batchListeners.size > 0) {
+      const materialized = addedItems.map((item) => this.materialize(item));
+      for (const listener of this.batchListeners) {
+        try {
+          listener(materialized);
+        } catch {
+          // Store subscribers must never break span ingestion.
+        }
+      }
     }
 
     this.prune();

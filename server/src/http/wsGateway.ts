@@ -27,6 +27,7 @@ import type { WirelessService } from '../device/wirelessService.ts';
 import type { InspectorService } from '../inspector/inspectorService.ts';
 import type { LocationService } from '../location/locationService.ts';
 import type { ViewEditOutcome, ViewEdits } from '../inspector/viewEdits.ts';
+import type { RecorderStatus } from '../reports/sessionRecorder.ts';
 import type { SessionManager } from '../session/sessionManager.ts';
 import { STORAGE_MESSAGES } from '../storage/storageService.ts';
 import type { StorageService } from '../storage/storageService.ts';
@@ -166,6 +167,8 @@ export interface WsGatewayOptions {
   pingIntervalMs?: number;
   /** Paths whose upgrades another listener on `server` answers (the screen socket). */
   delegatedPaths?: ReadonlySet<string>;
+  /** Current automatic session recorder status (surfaces active store/write notices on connect). */
+  recorderStatus?: () => RecorderStatus;
 }
 
 export interface WsGateway {
@@ -598,6 +601,10 @@ export function createWsGateway(options: WsGatewayOptions): WsGateway {
     if (inspection) send(ws, { type: 'inspection', snapshot: inspection });
     send(ws, { type: 'inspectorSelection', selection: inspector.selection });
     send(ws, { type: 'locations', locations: options.locations?.getLocations() ?? [] });
+    const recorderNotice = options.recorderStatus?.().notice;
+    if (recorderNotice) {
+      send(ws, { type: 'error', code: recorderNotice.code, message: recorderNotice.message });
+    }
   });
 
   const pingTimer = setInterval(() => {

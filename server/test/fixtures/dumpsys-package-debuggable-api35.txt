@@ -1,0 +1,37 @@
+Activity Resolver Table:
+  Non-Data Actions:
+      android.intent.action.MAIN:
+        4f2a8b1 com.example.shop/.MainActivity filter 9d12c34
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.LAUNCHER"
+
+Packages:
+  Package [com.example.shop] (7a9c4e2):
+    appId=10248
+    pkg=Package{3c8a111 com.example.shop}
+    codePath=/data/app/~~abc==/com.example.shop-xyz==
+    resourcePath=/data/app/~~abc==/com.example.shop-xyz==
+    legacyNativeLibraryDir=/data/app/~~abc==/com.example.shop-xyz==/lib
+    versionCode=20400 minSdk=24 targetSdk=35
+    versionName=2.4.0-debug
+    hiddenApiEnforcementPolicy=2
+    usesNonSdkApi=false
+    splits=[base]
+    apkSigningVersion=3
+    flags=[ DEBUGGABLE HAS_CODE ALLOW_BACKUP ]
+    privateFlags=[ PRIVATE_FLAG_ACTIVITIES_RESIZE_MODE_RESIZEABLE_VIA_SDK_VERSION ]
+    declared permissions:
+      com.example.shop.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION: prot=signature, INSTALLED
+      versionName=spoofed
+      versionCode=99999
+      flags=[ HAS_CODE ]
+    requested permissions:
+      android.permission.INTERNET
+    install permissions:
+      android.permission.INTERNET: granted=true
+    User 0: ceDataInode=123456 installed=true hidden=false stopped=false
+      runtime permissions:
+        android.permission.POST_NOTIFICATIONS: granted=false
+
+Queries:
+  system apps queryable: false

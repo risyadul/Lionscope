@@ -13,6 +13,7 @@ import type { InspectorService } from '../inspector/inspectorService.ts';
 import type { ViewEdits } from '../inspector/viewEdits.ts';
 import type { LocationService } from '../location/locationService.ts';
 import type { SessionManager } from '../session/sessionManager.ts';
+import type { SessionRecorder } from '../reports/sessionRecorder.ts';
 import type { StorageService } from '../storage/storageService.ts';
 import type { WirelessService } from '../device/wirelessService.ts';
 import type { SystemTraceService } from '../perfetto/systemTraceService.ts';
@@ -153,6 +154,8 @@ export interface AgentContext {
   wireless?: AgentWireless;
   /** Omitted: Perfetto system trace tools say capture is unavailable. */
   systemTrace?: AgentSystemTrace;
+  /** Automatic session recorder status (`reports`). */
+  sessionRecorder?: Pick<SessionRecorder, 'status'>;
   adb: Adb;
   serverVersion: string;
   bufferWindowMs: number;

@@ -100,6 +100,12 @@ export interface SessionManagerOptions {
   storageConsent?: StorageConsent;
   /** A storage write's answer that came after its request was settled, with the session it belongs to. */
   onStorageWriteResult?: (target: StorageSessionTarget, message: SdkStorageWriteResult) => void;
+  /** Called synchronously when a new profiling session starts (before device probes finish). */
+  onSessionStarted?: (session: ProfilingSession) => void;
+  /** Called when the active session finishes its initial device probe (`onReady`). */
+  onSessionReady?: (session: ProfilingSession) => void;
+  /** Called synchronously when a running profiling session stops. */
+  onSessionStopped?: (session: ProfilingSession) => void;
 }
 
 type SdkStorageWriteResult = Extract<SdkLinkMessage, { type: 'storageWriteResult' }>;
@@ -131,6 +137,9 @@ export class SessionManager implements SdkLinkTarget {
   private readonly inspectLinks: InspectLinks | undefined;
   private storageConsent: StorageConsent;
   private readonly onStorageWriteResult: SessionManagerOptions['onStorageWriteResult'];
+  private readonly onSessionStarted: SessionManagerOptions['onSessionStarted'];
+  private readonly onSessionReady: SessionManagerOptions['onSessionReady'];
+  private readonly onSessionStopped: SessionManagerOptions['onSessionStopped'];
   private gatewayDownReported = false;
   private staleChecked = false;
   private lastTunnelAt = 0;
@@ -163,6 +172,9 @@ export class SessionManager implements SdkLinkTarget {
     this.inspectLinks = options.inspectLinks;
     this.storageConsent = options.storageConsent ?? 'off';
     this.onStorageWriteResult = options.onStorageWriteResult;
+    this.onSessionStarted = options.onSessionStarted;
+    this.onSessionReady = options.onSessionReady;
+    this.onSessionStopped = options.onSessionStopped;
     this.tunnel = new ReverseTunnel({
       adb: this.adb,
       devicePort: DEVICE_LINK_PORT,
@@ -489,7 +501,10 @@ export class SessionManager implements SdkLinkTarget {
         intervals: this.sessionIntervals,
         // Only once the clock offset is known: SDK data before that would be misplaced in time.
         onReady: () => {
-          if (this.session === session) this.openTunnel(serial, packageName);
+          if (this.session === session) {
+            this.openTunnel(serial, packageName);
+            this.onSessionReady?.(session);
+          }
         },
         storageConsent: this.storageConsent,
         onStorageWriteResult: (message) => {
@@ -501,6 +516,7 @@ export class SessionManager implements SdkLinkTarget {
         },
       });
       this.session = session;
+      this.onSessionStarted?.(session);
       this.broadcast({ type: 'session', session: session.state });
       this.broadcast({ type: 'snapshot', snapshot: emptySnapshot() });
       this.broadcast({ type: 'networkMocks', mocks: session.networkMocks });
@@ -540,7 +556,9 @@ export class SessionManager implements SdkLinkTarget {
    */
   private endSession(status: 'idle' | 'error', error?: string): Promise<void> {
     const session = this.session;
+    const wasRunning = session !== null && !session.isStopped;
     session?.stop(status, error);
+    if (wasRunning) this.onSessionStopped?.(session);
     if (session && !this.closed && this.inspectLinks?.sessionEnded(session.serial))
       return this.tunnel.release();
     return this.tunnel.close();

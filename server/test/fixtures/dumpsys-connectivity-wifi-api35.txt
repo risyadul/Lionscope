@@ -1,0 +1,10 @@
+ConnectivityService:
+  Active default network: 100
+  Active default network capabilities: [ Transports: WIFI Capabilities: INTERNET&NOT_METERED&TRUSTED&NOT_VPN&VALIDATED&NOT_ROAMING ]
+
+Current Networks:
+  NetworkAgentInfo{network{100}  handle{432902426637}  ni{WIFI CONNECTED extra: (none)}  NetworkCapabilities: [ Transports: WIFI Capabilities: INTERNET&NOT_METERED&TRUSTED&NOT_VPN&VALIDATED ]  lp{{InterfaceName: wlan0 LinkAddresses: [192.168.1.42/24]}}}
+  NetworkAgentInfo{network{101}  handle{437197393933}  ni{MOBILE[LTE] CONNECTED}  NetworkCapabilities: [ Transports: CELLULAR Capabilities: INTERNET&TRUSTED&NOT_VPN&VALIDATED ]  lp{{InterfaceName: rmnet_data0}}}
+
+Network Requests:
+  NetworkRequest [ REQUEST id=1, [ Capabilities: INTERNET&NOT_RESTRICTED ] ]

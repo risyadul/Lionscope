@@ -9,6 +9,7 @@ import { createLionscopeServer } from '../server.ts';
 import type { LionscopeServer } from '../server.ts';
 import type { DaemonControl } from '../http/daemonControl.ts';
 import { mergePermissions, permissionSettings } from '../permissions.ts';
+import { defaultReportsSessionsDir, recorderSettings } from '../reports/sessionRecorder.ts';
 
 /**
  * Hard cap for a clean exit. Shutting down the emulators this server booted takes up to ~5 s (1 s for a boot or
@@ -22,6 +23,7 @@ export async function startLionscope(
   daemon?: DaemonControl,
 ): Promise<LionscopeServer> {
   let settings = permissionSettings(config.port);
+  let recSettings = recorderSettings(config.port);
   const permissions = config.permissionOverrides
     ? mergePermissions(
         config.port === 0 ? DEFAULT_PERMISSIONS : await settings.load(),
@@ -33,6 +35,8 @@ export async function startLionscope(
         storageRead: config.allowStorageRead,
         storageWrite: config.allowStorageRead && config.allowStorageWrite,
       };
+  const recordSessions =
+    config.recordSessionsOverride ?? (config.port === 0 ? true : (await recSettings.load()).enabled);
   if (config.dev && IS_BUNDLE) {
     log.warn('Dev mode widens the WebSocket origin allowlist to the Vite dev server (localhost:5173)');
   }
@@ -57,12 +61,19 @@ export async function startLionscope(
     allowStorageRead: permissions.storageRead,
     allowStorageWrite: permissions.storageWrite,
     savePermissions: (value) => settings.save(value),
+    reportsDir: defaultReportsSessionsDir(),
+    recordSessions,
+    saveRecorderSettings: (value) => recSettings.save(value),
     daemon,
   });
   try {
     const address = await server.listen();
-    if (config.port === 0) settings = permissionSettings(address.port);
+    if (config.port === 0) {
+      settings = permissionSettings(address.port);
+      recSettings = recorderSettings(address.port);
+    }
     if (Object.keys(config.permissionOverrides ?? {}).length) await settings.save(permissions);
+    if (config.recordSessionsCliOverride !== undefined) await recSettings.save({ enabled: recordSessions });
     log.info(`Lionscope running at http://localhost:${address.port}`);
     if (server.deviceAddress) log.info(`SDK gateway on ${config.host}:${server.deviceAddress.port}`);
     if (config.dev)
@@ -78,6 +89,7 @@ export async function startLionscope(
           : 'Storage inspector: the app storage is readable (dashboard and AI agents)',
       );
     }
+    if (!recordSessions) log.info('Automatic session recording is disabled');
   } catch (error) {
     await server.close().catch(() => undefined);
     throw new Error(`Cannot listen on ${config.host}:${config.port}: ${errorMessage(error)}`, {
