@@ -14,6 +14,8 @@ import {
   NOT_AVAILABLE_YET,
   REPORT_STATUS_LABELS,
   STARTUP_VITALS_LIMITS_MS,
+  TIME_FORMAT_SECONDS_FROM_MS,
+  TIME_FORMAT_WHOLE_MS_FROM_MS,
   TIME_TO_READY_OK_MAX_MS,
   TIME_TO_READY_SLOW_THRESHOLD_MS,
   type MetricDeadband,
@@ -110,6 +112,27 @@ export function classifyTimeToReadyStatus(timeToReadyMs: number | null): ReportS
 }
 
 /**
+ * Classifies a screen against ADR 0006 §5 + R12 thresholds (first match wins):
+ * - `'unavailable'` when median time-to-ready is missing/invalid
+ * - `'slow'` when typical (median) visit is `> 1500 ms`
+ * - `'sometimes_slow'` when typical visit is not slow but `slowVisitCount > 0`
+ * - `'a_bit_slow'` when median is `1000..1500 ms`
+ * - `'ok'` otherwise (`< 1000 ms`)
+ */
+export function classifyScreenStatus(
+  medianTimeToReadyMs: number | null,
+  slowVisitCount: number,
+): ReportStatus {
+  if (medianTimeToReadyMs === null || !Number.isFinite(medianTimeToReadyMs) || medianTimeToReadyMs < 0) {
+    return 'unavailable';
+  }
+  if (medianTimeToReadyMs > TIME_TO_READY_SLOW_THRESHOLD_MS) return 'slow';
+  if (Number.isFinite(slowVisitCount) && slowVisitCount > 0) return 'sometimes_slow';
+  if (medianTimeToReadyMs >= TIME_TO_READY_OK_MAX_MS) return 'a_bit_slow';
+  return 'ok';
+}
+
+/**
  * Classifies startup TTID (ms) against Android vitals limits:
  * - `cold >= 5000 ms`, `warm >= 2000 ms`, `hot >= 1500 ms` → `'slow'`, else `'ok'`.
  * - `'unknown'` launch type or `ttidMs === null` → `'unavailable'` (`"Not available yet"`), never guessed.
@@ -148,10 +171,11 @@ const STATUS_SEVERITY_RANK: Readonly<Record<ReportStatus, number>> = {
   unavailable: 0,
   ok: 1,
   a_bit_slow: 2,
-  slow: 3,
+  sometimes_slow: 3,
+  slow: 4,
 };
 
-/** Returns the worst status among `statuses` (`slow > a_bit_slow > ok > unavailable`). */
+/** Returns the worst status among `statuses` (`slow > sometimes_slow > a_bit_slow > ok > unavailable`). */
 export function worstReportStatus(statuses: readonly ReportStatus[]): ReportStatus {
   let worst: ReportStatus = 'unavailable';
   for (const status of statuses) {
@@ -271,19 +295,78 @@ export function computeMetricDelta(
   };
 }
 
-/** Formats a non-negative duration (ms) in plain English (`420 ms` or `1.62 s`). */
-export function formatMsPlain(ms: number | null): string {
-  if (ms === null || !Number.isFinite(ms)) return NOT_AVAILABLE_YET;
-  const normalized = normalizeZero(ms);
-  if (Math.abs(normalized) < 1_000) return `${Math.round(normalized)} ms`;
-  return `${(normalized / 1_000).toFixed(2)} s`;
+export interface FormatTimeOptions {
+  /** Prepends `~` when the value or delta includes an estimated duration. */
+  estimated?: boolean;
 }
 
-/** Formats a signed duration delta (ms) in plain English (`+250 ms`, `-1.20 s`, `0 ms`). */
-export function formatSignedDeltaPlain(deltaMs: number | null): string {
-  if (deltaMs === null || !Number.isFinite(deltaMs)) return NOT_AVAILABLE_YET;
+const MINUS_SIGN = '\u2212';
+
+function formatTimeMagnitude(size: number): string {
+  if (size === 0) return '0 s';
+  if (Math.round(size) >= TIME_FORMAT_SECONDS_FROM_MS) {
+    return `${(Math.round(size / 10) / 100).toFixed(2)} s`;
+  }
+  if (size >= TIME_FORMAT_WHOLE_MS_FROM_MS) {
+    return `${Math.round(size)} ms`;
+  }
+  const rounded = Math.round(size * 10) / 10;
+  if (rounded === 0) return '0 s';
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)} ms`;
+}
+
+/**
+ * Formats a duration (ms) in plain English: seconds with two decimals from `0.1 s` (100 ms) up,
+ * milliseconds below that (`45 ms`, `1.4 ms`, `0 s`), using U+2212 `−` for negative values and
+ * optionally prefixed with `~` when estimated.
+ */
+export function formatMsPlain(ms: number | null | undefined, options?: FormatTimeOptions): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return NOT_AVAILABLE_YET;
+  const normalized = normalizeZero(ms);
+  const body = formatTimeMagnitude(Math.abs(normalized));
+  const negative = normalized < 0 && body !== '0 s';
+  return `${options?.estimated ? '~' : ''}${negative ? MINUS_SIGN : ''}${body}`;
+}
+
+/** Formats time-to-ready in plain English, prefixing `~` when `estimated` is true. */
+export function formatReadyTimePlain(ms: number | null | undefined, estimated = false): string {
+  return formatMsPlain(ms, estimated ? { estimated: true } : undefined);
+}
+
+/**
+ * Formats a signed duration delta (ms) in plain English (`+0.31 s`, `−0.70 s`, `+40 ms`, `0 s`),
+ * using U+2212 `−` for negative deltas and an optional `~` prefix for estimated changes.
+ */
+export function formatSignedDeltaPlain(
+  deltaMs: number | null | undefined,
+  options?: FormatTimeOptions,
+): string {
+  if (deltaMs === null || deltaMs === undefined || !Number.isFinite(deltaMs)) return NOT_AVAILABLE_YET;
   const normalized = normalizeZero(deltaMs);
-  if (normalized === 0) return '0 ms';
-  const sign = normalized > 0 ? '+' : '-';
-  return `${sign}${formatMsPlain(Math.abs(normalized))}`;
+  const body = formatTimeMagnitude(Math.abs(normalized));
+  if (body === '0 s') return options?.estimated ? '~0 s' : '0 s';
+  const sign = normalized > 0 ? '+' : MINUS_SIGN;
+  return `${options?.estimated ? '~' : ''}${sign}${body}`;
+}
+
+/** Formats chart axis ticks consistently in seconds, using only as many decimals as `stepMs` needs. */
+export function formatAxisTimePlain(ms: number, stepMs: number): string {
+  if (!Number.isFinite(ms)) return NOT_AVAILABLE_YET;
+  const normalized = normalizeZero(ms);
+  if (normalized === 0) return '0 s';
+  let decimals = 2;
+  if (Number.isFinite(stepMs) && stepMs > 0) {
+    const stepSec = Math.abs(stepMs) / 1_000;
+    decimals = 3;
+    for (let d = 0; d <= 3; d += 1) {
+      const scaled = stepSec * 10 ** d;
+      if (Math.abs(scaled - Math.round(scaled)) < 1e-6) {
+        decimals = d;
+        break;
+      }
+    }
+  }
+  const rounded = normalizeZero(Number((normalized / 1_000).toFixed(decimals)));
+  if (rounded === 0) return '0 s';
+  return `${rounded < 0 ? MINUS_SIGN : ''}${Math.abs(rounded).toFixed(decimals)} s`;
 }

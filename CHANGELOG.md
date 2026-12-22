@@ -47,7 +47,19 @@ start` and `Displayed` written as one row where the Profiler's own association p
     last 200 observed startup runs, skipped past the session byte limit; an interrupted session keeps whichever
     complete version of its file was in place). A screen's time to ready uses SDK startups only. Compare's app start
     uses the same 3-launch and `max(100 ms, 10 %)` rules, and reads Not comparable when one session was measured by
-    the SDK and the other by adb.
+    the SDK and the other by adb. Under `#170`, screens with median `<= 1.5 s` and at least one visit `> 1.5 s` get
+    the `Sometimes slow` status; Findings rank by total extra wait over `1 s` across every ready visit plus estimated
+    late-frame cost, exposing typed `impact` (`extra_wait` with `extraWaitMs`/`extraWaitLabel`, vs
+    `estimated_late_frame_cost` with `estimatedCostMs`/`estimatedCostLabel`); screen summaries expose `meanTimeToReadyMs`,
+    per-visit `unexplainedWaitingMs` and `overlapWaitingMs`, and detail-derived `breakdownStepOrder`; durations `>= 0.1 s`
+    use seconds with two decimals (`0.10 s`) while shorter spans stay in ms (`0 s` for zero), with Unicode minus `−` for
+    negatives and `~` prefixes on estimated times across tiles and sentences; `slowestScreen` stays ordered by highest median
+    while lower-median `Sometimes slow` screens are returned in `sometimesSlowScreens` (with `timeToReadyEvidence` and
+    `isEstimated`) and named in the headline; OK-screen headlines describe typical visits and name slower visits (`>= 1.0 s`)
+    rather than claiming every visit was OK, while noting untimed visits accurately; Compare causes only include steps that
+    moved in the same direction as the screen (separating offsetting changes), late-frame comparison requires at least
+    `1,000` frames per side, and comparison headlines and driver headings name the main screen (softened with `probably` and
+    `Probably faster`/`Probably slower` for estimated timings).
   - **Store and API** (`#152`): loopback `/api/reports/*` (list, read with analysis, visit detail, rename, keep,
     delete, export, import) behind the dashboard's Host/Origin checks, an `X-Lionscope-Report: 1` mutation header,
     streaming `8 MiB` / `64 KiB` body caps and `10 s` body timeouts (store, header and import validator ported from

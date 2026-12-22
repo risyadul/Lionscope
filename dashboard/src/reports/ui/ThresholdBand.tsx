@@ -17,6 +17,7 @@ export interface StatusChipProps {
 const TONE_CLASS: Readonly<Record<StatusChipTone, string>> = {
   ok: 'r-status-chip--ok',
   a_bit_slow: 'r-status-chip--mid',
+  sometimes_slow: 'r-status-chip--slow',
   slow: 'r-status-chip--slow',
   good: 'r-status-chip--good',
   unavailable: 'r-status-chip--unavailable',

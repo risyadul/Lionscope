@@ -76,10 +76,10 @@ test('Compare renders the R2 comparison of a comparable pair at every width and 
   const tiles = page.getByRole('group', { name: 'Comparison highlights' }).locator('.r-cmp-tile');
   await expect(tiles).toHaveCount(5);
   await expect(tiles.nth(0)).toContainText('Search');
-  await expect(tiles.nth(0)).toContainText('+400 ms');
-  await expect(tiles.nth(1)).toContainText('-700 ms');
+  await expect(tiles.nth(0)).toContainText('+0.40 s');
+  await expect(tiles.nth(1)).toContainText('−0.70 s');
   await expect(tiles.nth(3)).toContainText('App start (cold)');
-  await expect(tiles.nth(3)).toContainText('+500 ms');
+  await expect(tiles.nth(3)).toContainText('+0.50 s');
 
   for (const driver of comparable.measuredDrivers) {
     await expect(page.getByText(driver.summary.replace(`${driver.screenLabel}: `, ''))).toBeVisible();
@@ -96,7 +96,7 @@ test('Compare renders the R2 comparison of a comparable pair at every width and 
   await page.getByRole('button', { name: 'Show details' }).click();
   const technical = page.getByRole('region', { name: 'Technical comparison' });
   await expect(technical.getByRole('row', { name: /App start \(cold\) · median TTID/ })).toContainText(
-    '+500 ms',
+    '+0.50 s',
   );
 
   const viewportWidth = page.viewportSize()!.width;

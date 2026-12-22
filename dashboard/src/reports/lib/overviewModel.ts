@@ -115,11 +115,11 @@ export interface OverviewComparisonStripModel {
   fallbackText: string | null;
 }
 
-/** Splits an R2 formatted value (`"1.62 s"`, `"540 ms"`, `"8.3%"`) into numeric value and unit without rounding. */
+/** Splits an R2 formatted value (`"1.62 s"`, `"~1.29 s"`, `"540 ms"`, `"8.3%"`) into numeric value and unit without rounding. */
 export function splitFormattedMetric(label: string): { value: string; unit?: string } | null {
   const trimmed = label.trim();
   if (!trimmed || trimmed === NOT_AVAILABLE_YET) return null;
-  const match = /^(-?\d+(?:\.\d+)?)\s*(ms|s|%)?$/.exec(trimmed);
+  const match = /^(~?[-\u2212]?\d+(?:\.\d+)?)\s*(ms|s|%)?$/.exec(trimmed);
   if (!match?.[1]) return { value: trimmed };
   return match[2] ? { value: match[1], unit: match[2] } : { value: match[1] };
 }
@@ -130,6 +130,7 @@ function statusToTileTone(status: ReportStatus): StatTileTone {
       return 'ok';
     case 'a_bit_slow':
       return 'a_bit_slow';
+    case 'sometimes_slow':
     case 'slow':
       return 'slow';
     default:
@@ -143,6 +144,7 @@ function statusToSparkTone(status: ReportStatus): SparklineTone {
       return 'ok';
     case 'a_bit_slow':
       return 'a_bit_slow';
+    case 'sometimes_slow':
     case 'slow':
       return 'slow';
     default:
@@ -378,6 +380,7 @@ export function buildOverviewStatTiles(
   // 3. Slow screens count
   const measuredScreens = analysis.screens.filter((s) => s.status !== 'unavailable');
   const slowCount = analysis.screens.filter((s) => s.status === 'slow').length;
+  const sometimesSlowCount = analysis.screens.filter((s) => s.status === 'sometimes_slow').length;
   const aBitSlowCount = analysis.screens.filter((s) => s.status === 'a_bit_slow').length;
   const unmeasuredCount = analysis.screens.length - measuredScreens.length;
 
@@ -390,7 +393,7 @@ export function buildOverviewStatTiles(
   if (measuredScreens.length > 0) {
     slowScreensValue = String(slowCount);
     slowScreensUnit = `of ${measuredScreens.length}`;
-    slowScreensTone = statusToTileTone(slowestScreen.status);
+    slowScreensTone = statusToTileTone(sometimesSlowCount > 0 ? 'sometimes_slow' : slowestScreen.status);
     slowScreensSpark = capSparklineBars(
       measuredScreens.map((screen) => ({
         value: screen.medianTimeToReadyMs!,
@@ -398,7 +401,12 @@ export function buildOverviewStatTiles(
         label: `${screen.label}: ${formatMsPlain(screen.medianTimeToReadyMs)}`,
       })),
     );
-    if (aBitSlowCount > 0) {
+    if (sometimesSlowCount > 0) {
+      slowScreensSubtitle = `${sometimesSlowCount} sometimes slow`;
+      if (aBitSlowCount > 0) {
+        slowScreensSubtitle += ` · ${aBitSlowCount} more a bit slow`;
+      }
+    } else if (aBitSlowCount > 0) {
       slowScreensSubtitle =
         slowCount > 0 ? `${aBitSlowCount} more a bit slow` : `${aBitSlowCount} a bit slow`;
     } else if (slowCount === 0) {

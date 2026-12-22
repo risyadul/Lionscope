@@ -131,8 +131,10 @@ For `/reports`, theme tokens, contrast/colour-vision rules, and CSP constraints 
 
 ## Reports
 
-> **Status:** Approved redesign target (epic `#177`, issues `#168`–`#176`). R11–R18 build it; until a page moves,
-> its existing `--r-*` implementation and browser specs remain the reference (pre-redesign contract at `cd89480`).
+> **Status:** Approved redesign target (epic `#177`, issues `#168`–`#176`). R12 (`#170`) analysis rules, plain
+> comparison sentences, and the unified Reports time format are implemented in `protocol/src/reports/analysis/`;
+> R11 and R13–R18 build the Console UI and pages, and until a page moves, its existing `--r-*` implementation and
+> browser specs remain the reference (pre-redesign UI contract at `cd89480`).
 
 Reports (`/reports`) is Lionscope's standalone post-session Console workbench ([ADR 0006](docs/adr/0006-reports-performance-dashboard.md),
 epic `#177`, issues `#168`–`#176`). It uses a separate Vite entry (`dashboard/reports.html` +

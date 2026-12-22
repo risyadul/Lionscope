@@ -4,6 +4,7 @@
  *
  * Strictly dependency-free (no I/O, no `Date.now()`, no `zod`).
  */
+import { isThirdPartyLibrary } from '../../insights/screenSummary.ts';
 import {
   BREAKDOWN_CATEGORIES,
   resolveLatestDetails,
@@ -24,12 +25,13 @@ import {
   STALLS_CONFIRM_NOTE,
   TIME_TO_READY_APPROXIMATE_CONFIRM_NOTE,
   TIME_TO_READY_OK_MAX_MS,
+  TIME_TO_READY_SLOW_THRESHOLD_MS,
   type EvidenceLevel,
   type ReportStatus,
 } from './constants.ts';
 import type { LateFrameClusterSignal } from './findings.ts';
 import {
-  classifyTimeToReadyStatus,
+  classifyScreenStatus,
   compareCodePoints,
   computeMedian,
   computeTimingDistribution,
@@ -100,17 +102,22 @@ export interface ScreenAnalysis {
   visitCount: number;
   readyVisitCount: number;
   medianTimeToReadyMs: number | null;
+  meanTimeToReadyMs: number | null;
   p90TimeToReadyMs: number | null;
   fastestTimeToReadyMs: number | null;
   slowestTimeToReadyMs: number | null;
+  slowVisitCount: number;
   status: ReportStatus;
   statusLabel: string;
   timeToReadyEvidence: EvidenceLevel | null;
   timeToReadyConfirmNote: string | null;
   excessOverOkMs: number | null;
   userTimeLostMs: number;
+  unexplainedWaitingMs: number | null;
+  overlapWaitingMs: number | null;
   sparklineMs: (number | null)[];
   breakdown: ScreenBreakdownCategoryAnalysis[];
+  breakdownStepOrder: BreakdownCategory[] | null;
   biggestTimeCost: BiggestTimeCost | null;
   biggestTimeCostLabel: string;
   claims: ScreenClaim[];
@@ -123,6 +130,33 @@ export interface ScreenAnalysis {
 const CATEGORY_ORDER: ReadonlyMap<BreakdownCategory, number> = new Map(
   BREAKDOWN_CATEGORIES.map((category, index) => [category, index]),
 );
+
+/**
+ * Maps a compact recorded span to its breakdown category using the exact same rules as
+ * `server/src/reports/recordBuilders.ts`.
+ */
+export function mapCompactSpanToBreakdownCategory(
+  span: Pick<RecordedCompactSpan, 'kind' | 'libIdx' | 'attribution'>,
+  libraries: readonly string[],
+  packageName?: string | null,
+): BreakdownCategory {
+  switch (span.kind) {
+    case 'api':
+      return 'api';
+    case 'db':
+      return 'db';
+    case 'inflate':
+      return 'inflate';
+    case 'image':
+      return 'image';
+    default:
+      if (isThirdPartyLibrary(libraries[span.libIdx], packageName)) return 'third_party_sdk';
+      if (span.attribution === 'main_thread') {
+        return 'main_thread';
+      }
+      return 'other';
+  }
+}
 
 /**
  * Labels a single span `MEASURED` only when it is measured, causal, and on the waiting path;
@@ -244,9 +278,14 @@ function compareBreakdownEntries(
   return (CATEGORY_ORDER.get(a.category) ?? 0) - (CATEGORY_ORDER.get(b.category) ?? 0);
 }
 
-function buildScreenBreakdown(visits: readonly RecordedVisitRecord[]): ScreenBreakdownCategoryAnalysis[] {
+function buildScreenBreakdown(
+  visits: readonly RecordedVisitRecord[],
+  readyVisits: readonly RecordedVisitRecord[],
+): ScreenBreakdownCategoryAnalysis[] {
   const visitCount = visits.length;
   if (visitCount === 0) return [];
+  const waitingDivisor = readyVisits.length > 0 ? readyVisits.length : visitCount;
+  const readySet = readyVisits.length > 0 ? new Set(readyVisits) : null;
 
   const totals = new Map<
     BreakdownCategory,
@@ -276,30 +315,35 @@ function buildScreenBreakdown(visits: readonly RecordedVisitRecord[]): ScreenBre
   }
 
   for (const visit of visits) {
+    const includeWaitingSample = readySet === null || readySet.has(visit);
     for (const category of BREAKDOWN_CATEGORIES) {
       const acc = totals.get(category)!;
       const entry = visit.breakdown[category];
       const waitingMs =
-        entry !== undefined && Number.isFinite(entry.waitingMs) && entry.waitingMs > 0 ? entry.waitingMs : 0;
+        includeWaitingSample && entry !== undefined && Number.isFinite(entry.waitingMs) && entry.waitingMs > 0
+          ? entry.waitingMs
+          : 0;
       const parallelMs =
         entry !== undefined && Number.isFinite(entry.parallelMs) && entry.parallelMs > 0
           ? entry.parallelMs
           : 0;
 
-      acc.waitingSamples.push(waitingMs);
-      acc.parallelSamples.push(parallelMs);
-      acc.totalWaitingMs += waitingMs;
-      acc.totalParallelMs += parallelMs;
-      totalScreenWaitingMs += waitingMs;
+      if (includeWaitingSample) {
+        acc.waitingSamples.push(waitingMs);
+        acc.totalWaitingMs += waitingMs;
+        totalScreenWaitingMs += waitingMs;
 
-      if (waitingMs > 0 && entry !== undefined) {
-        acc.visitsWithWaiting += 1;
-        if (classifyBreakdownEntryEvidence(entry, visit.timeToReadyConfidence) === 'MEASURED') {
-          acc.measuredWaitingMs += waitingMs;
-        } else {
-          acc.approximateWaitingMs += waitingMs;
+        if (waitingMs > 0 && entry !== undefined) {
+          acc.visitsWithWaiting += 1;
+          if (classifyBreakdownEntryEvidence(entry, visit.timeToReadyConfidence) === 'MEASURED') {
+            acc.measuredWaitingMs += waitingMs;
+          } else {
+            acc.approximateWaitingMs += waitingMs;
+          }
         }
       }
+      acc.parallelSamples.push(parallelMs);
+      acc.totalParallelMs += parallelMs;
     }
   }
 
@@ -327,7 +371,7 @@ function buildScreenBreakdown(visits: readonly RecordedVisitRecord[]): ScreenBre
       label: BREAKDOWN_CATEGORY_LABELS[category],
       shortLabel: BREAKDOWN_CATEGORY_SHORT_LABELS[category],
       totalWaitingMs: normalizeZero(acc.totalWaitingMs),
-      meanWaitingMs: normalizeZero(acc.totalWaitingMs / visitCount),
+      meanWaitingMs: normalizeZero(acc.totalWaitingMs / waitingDivisor),
       medianWaitingMs: computeMedian(acc.waitingSamples) ?? 0,
       totalParallelMs: normalizeZero(acc.totalParallelMs),
       meanParallelMs: normalizeZero(acc.totalParallelMs / visitCount),
@@ -345,8 +389,86 @@ function buildScreenBreakdown(visits: readonly RecordedVisitRecord[]): ScreenBre
   return rows;
 }
 
+interface ScreenDetailRecords {
+  median: RecordedDetailRecord | null;
+  slowest: RecordedDetailRecord | null;
+}
+
+function deriveBreakdownStepOrder(
+  sortedVisits: readonly RecordedVisitRecord[],
+  detailRecords: ScreenDetailRecords | undefined,
+  waitingCategories: readonly BreakdownCategory[],
+  packageName?: string | null,
+): BreakdownCategory[] | null {
+  if (waitingCategories.length === 0 || !detailRecords) return null;
+  const visitById = new Map(sortedVisits.map((v) => [v.visitId, v]));
+
+  for (const candidate of [detailRecords.median, detailRecords.slowest]) {
+    if (!candidate || candidate.spansTruncated) continue;
+    const visit = visitById.get(candidate.visitId);
+    if (
+      !visit ||
+      visit.timeToReadyMs === null ||
+      !Number.isFinite(visit.timeToReadyMs) ||
+      visit.timeToReadyMs < 0
+    ) {
+      continue;
+    }
+
+    const earliestStart = new Map<BreakdownCategory, number>();
+    for (const span of candidate.spans) {
+      const split = splitSpanSelfTimeByReadiness(span, span.selfMs, visit.timeToReadyMs);
+      if (split.waitingMs <= 0) continue;
+      const category = mapCompactSpanToBreakdownCategory(span, candidate.libraries, packageName);
+      const prev = earliestStart.get(category);
+      if (prev === undefined || span.startOffsetMs < prev) {
+        earliestStart.set(category, span.startOffsetMs);
+      }
+    }
+
+    if (waitingCategories.every((cat) => earliestStart.has(cat))) {
+      return [...waitingCategories].sort(
+        (a, b) =>
+          earliestStart.get(a)! - earliestStart.get(b)! ||
+          (CATEGORY_ORDER.get(a) ?? 0) - (CATEGORY_ORDER.get(b) ?? 0),
+      );
+    }
+  }
+
+  return null;
+}
+
+function computePerVisitWaitingReconciliation(readyVisits: readonly RecordedVisitRecord[]): {
+  unexplainedWaitingMs: number | null;
+  overlapWaitingMs: number | null;
+} {
+  if (readyVisits.length === 0) {
+    return { unexplainedWaitingMs: null, overlapWaitingMs: null };
+  }
+  let totalUnexplainedMs = 0;
+  let totalOverlapMs = 0;
+  for (const visit of readyVisits) {
+    const readyMs = visit.timeToReadyMs as number;
+    let visitWaitingMs = 0;
+    for (const category of BREAKDOWN_CATEGORIES) {
+      const entry = visit.breakdown[category];
+      if (entry !== undefined && Number.isFinite(entry.waitingMs) && entry.waitingMs > 0) {
+        visitWaitingMs += entry.waitingMs;
+      }
+    }
+    totalUnexplainedMs += Math.max(0, readyMs - visitWaitingMs);
+    totalOverlapMs += Math.max(0, visitWaitingMs - readyMs);
+  }
+  return {
+    unexplainedWaitingMs: normalizeZero(totalUnexplainedMs / readyVisits.length),
+    overlapWaitingMs: normalizeZero(totalOverlapMs / readyVisits.length),
+  };
+}
+
 function buildScreenClaims(
   label: string,
+  visitCount: number,
+  readyVisitCount: number,
   medianTimeToReadyMs: number | null,
   timeToReadyEvidence: EvidenceLevel | null,
   timeToReadyConfirmNote: string | null,
@@ -355,14 +477,18 @@ function buildScreenClaims(
   clusters: readonly LateFrameClusterSignal[],
 ): ScreenClaim[] {
   const claims: ScreenClaim[] = [];
+  const hasUntimed = readyVisitCount < visitCount;
+  const visitNoun = hasUntimed ? 'timed visit' : 'visit';
+  const visitsNoun = hasUntimed ? 'timed visits' : 'visits';
 
   for (const item of breakdown) {
     if (item.totalWaitingMs <= 0) continue;
+    const estimated = item.evidence !== 'MEASURED';
     claims.push({
       id: `breakdown:${item.category}`,
       evidence: item.evidence,
       title: `${item.label} on the waiting path`,
-      summary: `${formatMsPlain(item.totalWaitingMs)} total across ${item.visitsWithWaiting} visit${item.visitsWithWaiting === 1 ? '' : 's'} (${Math.round(item.waitingSharePercent)}% of waiting time, ${formatMsPlain(item.meanWaitingMs)} avg per visit).`,
+      summary: `${formatMsPlain(item.totalWaitingMs, { estimated })} total across ${item.visitsWithWaiting} ${item.visitsWithWaiting === 1 ? visitNoun : visitsNoun} (${Math.round(item.waitingSharePercent)}% of waiting time, ${formatMsPlain(item.meanWaitingMs, { estimated })} avg per ${visitNoun}).`,
       confirmNote: item.confirmNote,
       category: item.category,
     });
@@ -373,7 +499,7 @@ function buildScreenClaims(
       id: 'time_to_ready_approximate',
       evidence: 'SUSPECTED',
       title: 'Estimated time-to-ready',
-      summary: `Median ${formatMsPlain(medianTimeToReadyMs)} includes visits without a measured causal ready signal.`,
+      summary: `Median ${formatMsPlain(medianTimeToReadyMs, { estimated: true })} includes visits without a measured causal ready signal.`,
       confirmNote: timeToReadyConfirmNote ?? TIME_TO_READY_APPROXIMATE_CONFIRM_NOTE,
       category: null,
     });
@@ -396,7 +522,7 @@ function buildScreenClaims(
       id: 'main_thread_stalls',
       evidence: 'SUSPECTED',
       title: `${stalls.count} main-thread stall${stalls.count === 1 ? '' : 's'}`,
-      summary: `Main thread blocked for ${formatMsPlain(stalls.blockedMs)} across visits to ${label}.`,
+      summary: `Main thread blocked for ${formatMsPlain(stalls.blockedMs, { estimated: true })} across visits to ${label}.`,
       confirmNote: STALLS_CONFIRM_NOTE,
       category: 'main_thread',
     });
@@ -424,6 +550,7 @@ export function analyzeScreens(
   visits: readonly RecordedVisitRecord[],
   details: readonly RecordedDetailRecord[],
   lateFrameClusters: readonly LateFrameClusterSignal[] = [],
+  packageName = '',
 ): ScreenAnalysis[] {
   const visitsByScreen = new Map<string, RecordedVisitRecord[]>();
   for (const visit of visits) {
@@ -434,11 +561,19 @@ export function analyzeScreens(
 
   const latestDetails = resolveLatestDetails(details);
   const detailsByScreen = new Map<string, ScreenDetailVisitRefs>();
+  const detailRecordsByScreen = new Map<string, ScreenDetailRecords>();
   for (const detail of latestDetails) {
     const refs = detailsByScreen.get(detail.screenKey) ?? { slowest: null, median: null };
-    if (detail.slot === 'slowest') refs.slowest = detail.visitId;
-    else refs.median = detail.visitId;
+    const records = detailRecordsByScreen.get(detail.screenKey) ?? { slowest: null, median: null };
+    if (detail.slot === 'slowest') {
+      refs.slowest = detail.visitId;
+      records.slowest = detail;
+    } else {
+      refs.median = detail.visitId;
+      records.median = detail;
+    }
     detailsByScreen.set(detail.screenKey, refs);
+    detailRecordsByScreen.set(detail.screenKey, records);
   }
 
   const clustersByScreen = new Map<string, LateFrameClusterSignal[]>();
@@ -459,8 +594,13 @@ export function analyzeScreens(
     );
     const readyValues = readyVisits.map((v) => v.timeToReadyMs as number);
     const dist = computeTimingDistribution(readyValues);
+    const meanTimeToReadyMs =
+      readyValues.length > 0
+        ? normalizeZero(readyValues.reduce((sum, value) => sum + value, 0) / readyValues.length)
+        : null;
+    const slowVisitCount = readyValues.filter((value) => value > TIME_TO_READY_SLOW_THRESHOLD_MS).length;
 
-    const status = classifyTimeToReadyStatus(dist.medianMs);
+    const status = classifyScreenStatus(dist.medianMs, slowVisitCount);
     const statusLabel = statusLabelOf(status);
 
     let timeToReadyEvidence: EvidenceLevel | null = null;
@@ -477,10 +617,9 @@ export function analyzeScreens(
         : dist.medianMs >= TIME_TO_READY_OK_MAX_MS
           ? normalizeZero(dist.medianMs - TIME_TO_READY_OK_MAX_MS)
           : 0;
-    const userTimeLostMs =
-      dist.medianMs !== null && dist.medianMs > TIME_TO_READY_OK_MAX_MS
-        ? normalizeZero(dist.count * (dist.medianMs - TIME_TO_READY_OK_MAX_MS))
-        : 0;
+    const userTimeLostMs = normalizeZero(
+      readyValues.reduce((sum, ms) => sum + Math.max(0, ms - TIME_TO_READY_OK_MAX_MS), 0),
+    );
 
     const sparklineMs = sortedVisits.map((v) =>
       v.timeToReadyMs !== null && Number.isFinite(v.timeToReadyMs) && v.timeToReadyMs >= 0
@@ -488,7 +627,17 @@ export function analyzeScreens(
         : null,
     );
 
-    const breakdown = buildScreenBreakdown(sortedVisits);
+    const breakdown = buildScreenBreakdown(sortedVisits, readyVisits);
+    const { unexplainedWaitingMs, overlapWaitingMs } = computePerVisitWaitingReconciliation(readyVisits);
+    const waitingCategories = breakdown
+      .filter((item) => item.totalWaitingMs > 0)
+      .map((item) => item.category);
+    const breakdownStepOrder = deriveBreakdownStepOrder(
+      sortedVisits,
+      detailRecordsByScreen.get(screenKey),
+      waitingCategories,
+      packageName,
+    );
     const topWaiting = breakdown.find((item) => item.totalWaitingMs > 0) ?? null;
     const biggestTimeCost: BiggestTimeCost | null =
       topWaiting === null
@@ -532,6 +681,8 @@ export function analyzeScreens(
     const screenClusters = clustersByScreen.get(screenKey) ?? [];
     const claims = buildScreenClaims(
       label,
+      sortedVisits.length,
+      dist.count,
       dist.medianMs,
       timeToReadyEvidence,
       timeToReadyConfirmNote,
@@ -551,17 +702,22 @@ export function analyzeScreens(
       visitCount: sortedVisits.length,
       readyVisitCount: dist.count,
       medianTimeToReadyMs: dist.medianMs,
+      meanTimeToReadyMs,
       p90TimeToReadyMs: dist.p90Ms,
       fastestTimeToReadyMs: dist.fastestMs,
       slowestTimeToReadyMs: dist.slowestMs,
+      slowVisitCount,
       status,
       statusLabel,
       timeToReadyEvidence,
       timeToReadyConfirmNote,
       excessOverOkMs,
       userTimeLostMs,
+      unexplainedWaitingMs,
+      overlapWaitingMs,
       sparklineMs,
       breakdown,
+      breakdownStepOrder,
       biggestTimeCost,
       biggestTimeCostLabel: biggestTimeCost?.label ?? NOT_AVAILABLE_YET,
       claims,
