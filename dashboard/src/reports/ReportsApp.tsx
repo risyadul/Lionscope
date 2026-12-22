@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { compareRecordedSessions } from '@lionscope/protocol/reports';
 import { ReportsShell } from './components/ReportsShell.tsx';
 import {
+  fetchReportsSession,
   fetchReportsSessions,
+  toRecordedSessionV1,
+  type ReportsSessionDetailResponse,
   type ReportsSessionListItem,
   type ReportsSessionListResponse,
 } from './lib/api.ts';
+import { findPreviousComparableSession } from './lib/overviewModel.ts';
 import { useReportsTheme } from './lib/theme.ts';
 import { useReportsUrlState, type ReportsMenu } from './lib/urlState.ts';
 import { ReportsCspProvider, ReportsTooltipProvider, type TimeRangePreset } from './ui/index.ts';
@@ -15,17 +20,38 @@ interface SessionsLoadState {
   error: string | null;
 }
 
+export interface SessionDetailLoadState {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  sessionId: string | null;
+  data: ReportsSessionDetailResponse | null;
+  error: string | null;
+}
+
 /** Root application component for the standalone `/reports` page (ADR 0006 §7). */
 export function ReportsApp() {
   const { route, updateRoute } = useReportsUrlState();
   const { mode: themeMode, resolved: resolvedTheme, cycleTheme } = useReportsTheme();
-  const [timeRange, setTimeRange] = useState<TimeRangePreset>('whole');
+  const [timeRangeState, setTimeRangeState] = useState<{
+    sessionId: string | null;
+    preset: TimeRangePreset;
+  }>({ sessionId: null, preset: 'whole' });
   const [reloadCount, setReloadCount] = useState(0);
+  const [detailReloadCount, setDetailReloadCount] = useState(0);
   const [sessionsState, setSessionsState] = useState<SessionsLoadState>({
     status: 'loading',
     data: null,
     error: null,
   });
+  const [detailResult, setDetailResult] = useState<{
+    key: string;
+    status: 'ready' | 'error';
+    data: ReportsSessionDetailResponse | null;
+    error: string | null;
+  } | null>(null);
+  const [prevDetailState, setPrevDetailState] = useState<{
+    sessionId: string;
+    data: ReportsSessionDetailResponse;
+  } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -64,6 +90,105 @@ export function ReportsApp() {
     }
   }, [sessionsState.status, route.session, sessions, updateRoute]);
 
+  const activeSessionId = activeSession?.id ?? null;
+  const detailKey = activeSessionId ? `${activeSessionId}:${detailReloadCount}` : null;
+  const timeRange: TimeRangePreset =
+    timeRangeState.sessionId === activeSessionId ? timeRangeState.preset : 'whole';
+
+  const handleTimeRangeChange = useCallback(
+    (preset: TimeRangePreset) => {
+      setTimeRangeState({ sessionId: activeSessionId, preset });
+    },
+    [activeSessionId],
+  );
+
+  useEffect(() => {
+    if (!activeSessionId || !detailKey) return;
+    const controller = new AbortController();
+    fetchReportsSession(activeSessionId, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setDetailResult({ key: detailKey, status: 'ready', data, error: null });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          const message = error instanceof Error ? error.message : 'Failed to load session';
+          setDetailResult({ key: detailKey, status: 'error', data: null, error: message });
+        }
+      });
+    return () => controller.abort();
+  }, [activeSessionId, detailKey]);
+
+  const sessionDetailState = useMemo<SessionDetailLoadState>(() => {
+    if (!activeSessionId || !detailKey) {
+      return { status: 'idle', sessionId: null, data: null, error: null };
+    }
+    if (detailResult && detailResult.key === detailKey) {
+      return {
+        status: detailResult.status,
+        sessionId: activeSessionId,
+        data: detailResult.data,
+        error: detailResult.error,
+      };
+    }
+    return { status: 'loading', sessionId: activeSessionId, data: null, error: null };
+  }, [activeSessionId, detailKey, detailResult]);
+
+  const previousComparable = useMemo(
+    () => (activeSession ? findPreviousComparableSession(activeSession, sessions) : null),
+    [activeSession, sessions],
+  );
+  const previousComparableId = previousComparable?.id ?? null;
+
+  useEffect(() => {
+    if (
+      route.menu !== 'overview' ||
+      !activeSessionId ||
+      !previousComparableId ||
+      sessionDetailState.status !== 'ready' ||
+      sessionDetailState.sessionId !== activeSessionId
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    fetchReportsSession(previousComparableId, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setPrevDetailState({ sessionId: previousComparableId, data });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setPrevDetailState(null);
+        }
+      });
+    return () => controller.abort();
+  }, [
+    route.menu,
+    activeSessionId,
+    previousComparableId,
+    sessionDetailState.status,
+    sessionDetailState.sessionId,
+  ]);
+
+  const overviewComparison = useMemo(() => {
+    if (
+      sessionDetailState.status !== 'ready' ||
+      !sessionDetailState.data ||
+      sessionDetailState.sessionId !== activeSessionId ||
+      !previousComparableId ||
+      !prevDetailState ||
+      prevDetailState.sessionId !== previousComparableId
+    ) {
+      return null;
+    }
+    return compareRecordedSessions(
+      toRecordedSessionV1(prevDetailState.data.session),
+      toRecordedSessionV1(sessionDetailState.data.session),
+    );
+  }, [activeSessionId, previousComparableId, prevDetailState, sessionDetailState]);
+
   const handleSelectMenu = useCallback(
     (menu: ReportsMenu) => {
       updateRoute({ menu });
@@ -82,9 +207,32 @@ export function ReportsApp() {
     updateRoute({ session: null });
   }, [updateRoute]);
 
+  const handleOpenScreen = useCallback(
+    (screenKey: string | null) => {
+      updateRoute({ menu: 'screens', screen: screenKey });
+    },
+    [updateRoute],
+  );
+
+  const handleOpenCompare = useCallback(
+    (beforeId: string, afterId: string) => {
+      updateRoute({ menu: 'compare', screen: null, before: beforeId, after: afterId });
+    },
+    [updateRoute],
+  );
+
   const handleRetryLoad = useCallback(() => {
     setSessionsState((prev) => ({ ...prev, status: 'loading', error: null }));
     setReloadCount((count) => count + 1);
+  }, []);
+
+  const handleRetryDetail = useCallback(() => {
+    setDetailReloadCount((count) => count + 1);
+  }, []);
+
+  const handleRefreshOverview = useCallback(() => {
+    setReloadCount((count) => count + 1);
+    setDetailReloadCount((count) => count + 1);
   }, []);
 
   return (
@@ -96,14 +244,21 @@ export function ReportsApp() {
           onSelectSession={handleSelectSession}
           onClearSession={handleClearSession}
           timeRange={timeRange}
-          onTimeRangeChange={setTimeRange}
+          onTimeRangeChange={handleTimeRangeChange}
           themeMode={themeMode}
           resolvedTheme={resolvedTheme}
           onCycleTheme={cycleTheme}
           sessionsState={sessionsState}
           activeSession={activeSession}
           missingSessionId={missingSessionId}
+          sessionDetailState={sessionDetailState}
+          previousComparable={previousComparable}
+          overviewComparison={overviewComparison}
           onRetryLoad={handleRetryLoad}
+          onRetryDetail={handleRetryDetail}
+          onRefreshOverview={handleRefreshOverview}
+          onOpenScreen={handleOpenScreen}
+          onOpenCompare={handleOpenCompare}
         />
       </ReportsTooltipProvider>
     </ReportsCspProvider>

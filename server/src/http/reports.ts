@@ -24,14 +24,13 @@ import {
   isValidRecordedSessionId,
   parseRecordedSessionMetaPatch,
 } from '@lionscope/protocol/reports';
-import { isAgentHost, isJsonContentType } from '../agent/http.ts';
-import type { RecorderStatus } from '../reports/sessionRecorder.ts';
+import { isAgentHost, isAllowedOrigin, isJsonContentType } from './httpGuards.ts';
+import type { RecorderStatus } from '../reports/recorderTypes.ts';
 import {
   SessionStoreError,
   type RecordedSessionStore,
   type SessionStoreErrorCode,
 } from '../reports/sessionStore.ts';
-import { isAllowedOrigin } from './wsGateway.ts';
 
 export const REPORTS_API_PREFIX = '/api/reports';
 export const REPORT_HEADER = 'x-lionscope-report';
@@ -107,6 +106,18 @@ type BodyReadResult =
   | { ok: true; buffer: Buffer }
   | { ok: false; status: 408 | 413 | 400; error: string; closeConnection: boolean };
 
+function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
+  const handle: unknown = timer;
+  if (
+    typeof handle === 'object' &&
+    handle !== null &&
+    'unref' in handle &&
+    typeof handle.unref === 'function'
+  ) {
+    handle.unref();
+  }
+}
+
 /**
  * Streams a request body enforcing both a strict UTF-8 byte cap (`413`) and an overall read
  * timeout (`408`). On `413` or `408`, marks `closeConnection: true` and drains the incoming
@@ -156,7 +167,7 @@ function readRequestBody(req: IncomingMessage, maxBytes: number, timeoutMs: numb
         closeConnection: true,
       });
     }, timeoutMs);
-    timer.unref?.();
+    unrefTimer(timer);
 
     const onData = (raw: Buffer | string) => {
       const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);

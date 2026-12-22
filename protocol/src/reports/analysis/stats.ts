@@ -8,6 +8,8 @@ import type { RecordedStartupType } from '../types.ts';
 import {
   COMPARISON_TIME_TO_READY_ABS_DEADBAND_MS,
   COMPARISON_TIME_TO_READY_REL_DEADBAND_PERCENT,
+  LATE_FRAMES_OK_MAX_PERCENT,
+  LATE_FRAMES_SLOW_THRESHOLD_PERCENT,
   METRIC_DEADBANDS,
   NOT_AVAILABLE_YET,
   REPORT_STATUS_LABELS,
@@ -117,6 +119,24 @@ export function classifyStartupStatus(launchType: RecordedStartupType, ttidMs: n
     return 'unavailable';
   }
   return ttidMs >= STARTUP_VITALS_LIMITS_MS[launchType] ? 'slow' : 'ok';
+}
+
+/**
+ * Classifies overall session late-frame percentage against ADR 0006 §5 thresholds:
+ * - `OK`: `< 5%`
+ * - `A bit slow`: `5%–10%` (inclusive)
+ * - `Slow`: `> 10%`
+ * - `Not available yet`: `null` or invalid
+ *
+ * Clustering around screen opens drives only the `SUSPECTED` correlation note, never this status.
+ */
+export function classifyLateFramesStatus(latePercent: number | null): ReportStatus {
+  if (latePercent === null || !Number.isFinite(latePercent) || latePercent < 0) {
+    return 'unavailable';
+  }
+  if (latePercent < LATE_FRAMES_OK_MAX_PERCENT) return 'ok';
+  if (latePercent <= LATE_FRAMES_SLOW_THRESHOLD_PERCENT) return 'a_bit_slow';
+  return 'slow';
 }
 
 /** Maps a `ReportStatus` to its plain-English display label. */

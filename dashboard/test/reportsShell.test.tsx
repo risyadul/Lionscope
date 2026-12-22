@@ -1,9 +1,19 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { RECORDED_SESSION_SCHEMA_VERSION } from '@lionscope/protocol/reports';
+import {
+  RECORDED_SESSION_SCHEMA_VERSION,
+  analyzeRecordedSession,
+  type RecordedSessionV1,
+} from '@lionscope/protocol/reports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
 import { REPORTS_THEME_STORAGE_KEY } from '../src/reports/lib/theme.ts';
-import type { ReportsSessionListItem, ReportsSessionListResponse } from '../src/reports/lib/api.ts';
+import type {
+  ReportsSessionDetailResponse,
+  ReportsSessionListItem,
+  ReportsSessionListResponse,
+} from '../src/reports/lib/api.ts';
+
+vi.mock('uplot', () => import('./uplotMock.ts'));
 
 function makeSessionItem(overrides: Partial<ReportsSessionListItem> = {}): ReportsSessionListItem {
   const id = overrides.id ?? 'ses_alpha_01';
@@ -62,11 +72,61 @@ function makeSessionItem(overrides: Partial<ReportsSessionListItem> = {}): Repor
   };
 }
 
-function mockFetchOnce(payload: ReportsSessionListResponse) {
-  return vi.fn().mockResolvedValue({
-    ok: true,
-    status: 200,
-    json: async () => payload,
+function makeDetailResponse(item: ReportsSessionListItem): ReportsSessionDetailResponse {
+  const session: RecordedSessionV1 = {
+    header: item.header,
+    visits: [],
+    startups: [],
+    buckets: [],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+  return {
+    session: {
+      header: session.header,
+      visits: session.visits,
+      startups: session.startups,
+      buckets: session.buckets,
+      crashes: session.crashes,
+      anrs: session.anrs,
+      truncations: session.truncations,
+    },
+    detailRefs: [],
+    analysis: analyzeRecordedSession(session),
+    sizeBytes: item.sizeBytes,
+    active: item.active,
+    droppedTrailingLine: false,
+  };
+}
+
+function mockFetchRoutes(payload: ReportsSessionListResponse) {
+  const byId = new Map(payload.sessions.map((item) => [item.id, makeDetailResponse(item)]));
+  return vi.fn().mockImplementation(async (input: string | URL) => {
+    const url = String(input);
+    const match = /^\/api\/reports\/sessions\/([^/?#]+)$/.exec(url);
+    if (match?.[1]) {
+      const id = decodeURIComponent(match[1]);
+      const detail = byId.get(id);
+      if (detail) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => detail,
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        json: async () => ({ error: 'Session not found' }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => payload,
+    };
   });
 }
 
@@ -113,7 +173,7 @@ describe('ReportsApp shell and R4 session loader', () => {
 
     vi.stubGlobal(
       'fetch',
-      mockFetchOnce({
+      mockFetchRoutes({
         sessions: [first, second],
         totalBytes: 400_000,
         limits: { maxStoredSessions: 30, maxStoreBytes: 256 * 1024 * 1024, maxSessionBytes: 8 * 1024 * 1024 },
@@ -141,7 +201,7 @@ describe('ReportsApp shell and R4 session loader', () => {
     expect(window.location.search).toBe('?menu=overview&session=ses_beta_02');
     expect(screen.getByText('3.0.1 (release)')).toBeTruthy();
     expect(screen.getByText('Galaxy S24 · physical · API 34')).toBeTruthy();
-    expect(screen.getByText('Not available yet')).toBeTruthy();
+    expect(screen.getAllByText('Not available yet').length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Screens' }));
     expect(window.location.search).toBe('?menu=screens&session=ses_beta_02');
@@ -165,7 +225,7 @@ describe('ReportsApp shell and R4 session loader', () => {
   it('shows honest empty placeholder when there are no recorded sessions', async () => {
     vi.stubGlobal(
       'fetch',
-      mockFetchOnce({
+      mockFetchRoutes({
         sessions: [],
         totalBytes: 0,
         limits: { maxStoredSessions: 30, maxStoreBytes: 256 * 1024 * 1024, maxSessionBytes: 8 * 1024 * 1024 },
@@ -174,33 +234,46 @@ describe('ReportsApp shell and R4 session loader', () => {
 
     render(<ReportsApp />);
     await waitFor(() => {
-      expect(screen.getByText(/No recorded sessions yet\./)).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'No recorded sessions yet' })).toBeTruthy();
     });
     expect(screen.getAllByText('Not available yet').length).toBeGreaterThanOrEqual(4);
     expect((screen.getByRole('button', { name: /Time range/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('shows an error alert and retries loading when /api/reports/sessions fails', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 503,
-        json: async () => ({ error: 'Store temporarily busy' }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          sessions: [makeSessionItem()],
-          totalBytes: 245_760,
-          limits: {
-            maxStoredSessions: 30,
-            maxStoreBytes: 256 * 1024 * 1024,
-            maxSessionBytes: 8 * 1024 * 1024,
-          },
-        }),
-      });
+    const item = makeSessionItem();
+    const detail = makeDetailResponse(item);
+    let sessionListCalls = 0;
+    const fetchMock = vi.fn().mockImplementation(async (input: string | URL) => {
+      const url = String(input);
+      if (url === '/api/reports/sessions') {
+        sessionListCalls += 1;
+        if (sessionListCalls === 1) {
+          return {
+            ok: false,
+            status: 503,
+            json: async () => ({ error: 'Store temporarily busy' }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            sessions: [item],
+            totalBytes: 245_760,
+            limits: {
+              maxStoredSessions: 30,
+              maxStoreBytes: 256 * 1024 * 1024,
+              maxSessionBytes: 8 * 1024 * 1024,
+            },
+          }),
+        };
+      }
+      if (url === `/api/reports/sessions/${item.id}`) {
+        return { ok: true, status: 200, json: async () => detail };
+      }
+      return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
+    });
     vi.stubGlobal('fetch', fetchMock);
 
     render(<ReportsApp />);
@@ -212,7 +285,7 @@ describe('ReportsApp shell and R4 session loader', () => {
     await waitFor(() => {
       expect(screen.getByText('2.1.0 (debug)')).toBeTruthy();
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sessionListCalls).toBe(2);
   });
 
   it('shows Session not found for an unknown session id without leaking another session and lets user recover', async () => {
@@ -221,7 +294,7 @@ describe('ReportsApp shell and R4 session loader', () => {
 
     vi.stubGlobal(
       'fetch',
-      mockFetchOnce({
+      mockFetchRoutes({
         sessions: [first, second],
         totalBytes: 491_520,
         limits: { maxStoredSessions: 30, maxStoreBytes: 256 * 1024 * 1024, maxSessionBytes: 8 * 1024 * 1024 },
@@ -253,7 +326,7 @@ describe('ReportsApp shell and R4 session loader', () => {
   it('lets the user clear an unknown session id when the store is empty', async () => {
     vi.stubGlobal(
       'fetch',
-      mockFetchOnce({
+      mockFetchRoutes({
         sessions: [],
         totalBytes: 0,
         limits: { maxStoredSessions: 30, maxStoreBytes: 256 * 1024 * 1024, maxSessionBytes: 8 * 1024 * 1024 },
@@ -268,7 +341,7 @@ describe('ReportsApp shell and R4 session loader', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
     await waitFor(() => {
-      expect(screen.getByText(/No recorded sessions yet\./)).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'No recorded sessions yet' })).toBeTruthy();
     });
     expect(window.location.search).toBe('?menu=overview');
   });

@@ -1,7 +1,10 @@
 import {
+  type DetailVisitSlot,
   type RecordedNetworkType,
   type RecordedSessionHeader,
   type RecordedSessionStatus,
+  type RecordedSessionV1,
+  type SessionReportAnalysis,
 } from '@lionscope/protocol/reports';
 import type { VariableBarItem } from '../ui/VariableBar.tsx';
 
@@ -16,6 +19,34 @@ export interface ReportsSessionListItem {
   sizeBytes: number;
   active: boolean;
   header: RecordedSessionHeader;
+}
+
+export interface ReportsDetailRef {
+  visitId: number;
+  screenKey: string;
+  slot: DetailVisitSlot;
+  spanCount: number;
+  spansTruncated: boolean;
+  hasMethodStats: boolean;
+}
+
+export type ReportsSessionDetailPayload = Omit<RecordedSessionV1, 'details'>;
+
+export interface ReportsSessionDetailResponse {
+  session: ReportsSessionDetailPayload;
+  detailRefs: ReportsDetailRef[];
+  analysis: SessionReportAnalysis;
+  sizeBytes: number;
+  active: boolean;
+  droppedTrailingLine: boolean;
+}
+
+/** Reconstructs a `RecordedSessionV1` shape from R4 detail response for pure R2 comparison analysis. */
+export function toRecordedSessionV1(session: ReportsSessionDetailPayload): RecordedSessionV1 {
+  return {
+    ...session,
+    details: [],
+  };
 }
 
 export interface ReportsRecorderNotice {
@@ -44,6 +75,19 @@ export interface ReportsSessionListResponse {
   recorder?: ReportsRecorderStatus;
 }
 
+async function readErrorMessage(response: Response): Promise<string> {
+  let detail = `Server returned HTTP ${response.status}`;
+  try {
+    const errBody = (await response.json()) as { error?: unknown };
+    if (typeof errBody.error === 'string' && errBody.error.trim().length > 0) {
+      detail = errBody.error;
+    }
+  } catch {
+    // Fall back to HTTP status string if body is non-JSON.
+  }
+  return detail;
+}
+
 /** Loads the recorded session listing from the R4 `/api/reports/sessions` loopback endpoint. */
 export async function fetchReportsSessions(signal?: AbortSignal): Promise<ReportsSessionListResponse> {
   const response = await fetch('/api/reports/sessions', {
@@ -52,16 +96,7 @@ export async function fetchReportsSessions(signal?: AbortSignal): Promise<Report
     signal,
   });
   if (!response.ok) {
-    let detail = `Server returned HTTP ${response.status}`;
-    try {
-      const errBody = (await response.json()) as { error?: unknown };
-      if (typeof errBody.error === 'string' && errBody.error.trim().length > 0) {
-        detail = errBody.error;
-      }
-    } catch {
-      // Fall back to HTTP status string if body is non-JSON.
-    }
-    throw new Error(detail);
+    throw new Error(await readErrorMessage(response));
   }
   const payload = (await response.json()) as Partial<ReportsSessionListResponse>;
   if (!payload || !Array.isArray(payload.sessions)) {
@@ -76,6 +111,33 @@ export async function fetchReportsSessions(signal?: AbortSignal): Promise<Report
       maxSessionBytes: 8 * 1024 * 1024,
     },
     ...(payload.recorder ? { recorder: payload.recorder } : {}),
+  };
+}
+
+/** Loads one recorded session and its R2 analysis from `/api/reports/sessions/:id`. */
+export async function fetchReportsSession(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<ReportsSessionDetailResponse> {
+  const response = await fetch(`/api/reports/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+  const payload = (await response.json()) as Partial<ReportsSessionDetailResponse>;
+  if (!payload?.session?.header || !payload?.analysis) {
+    throw new Error('Unexpected response from /api/reports/sessions/:id');
+  }
+  return {
+    session: payload.session,
+    detailRefs: Array.isArray(payload.detailRefs) ? payload.detailRefs : [],
+    analysis: payload.analysis,
+    sizeBytes: typeof payload.sizeBytes === 'number' ? payload.sizeBytes : 0,
+    active: Boolean(payload.active),
+    droppedTrailingLine: Boolean(payload.droppedTrailingLine),
   };
 }
 

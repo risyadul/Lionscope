@@ -138,8 +138,9 @@ one typed record, so a crash loses at most the last line.
 - **Per screen:** visit count, median, p90, fastest, slowest time-to-ready; status from thresholds; biggest
   time cost from the waiting-path breakdown.
 - **Status thresholds (defaults):** OK `< 1.0 s`, A bit slow `1.0–1.5 s`, Slow `> 1.5 s` for time-to-ready;
-  startup uses Android vitals limits (cold `≥ 5 s`, warm `≥ 2 s`, hot `≥ 1.5 s`). Constants sit in one place;
-  editable thresholds are future work.
+  startup uses Android vitals limits (cold `≥ 5 s`, warm `≥ 2 s`, hot `≥ 1.5 s`); late frames use overall session
+  percentage (OK `< 5 %`, A bit slow `5–10 %`, Slow `> 10 %`; clustering around screen opens drives only the
+  `SUSPECTED` correlation note, never the status). Constants sit in one place; editable thresholds are future work.
 - **MEASURED vs SUSPECTED:**
   - MEASURED: from spans with `confidence: measured` and `visitAttribution: causal` on the waiting path of that
     visit.

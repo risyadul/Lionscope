@@ -26,6 +26,7 @@ import {
 import { analyzeScreens, type ScreenAnalysis } from './screens.ts';
 import { analyzeStartups, type StartupAnalysis } from './startups.ts';
 import {
+  classifyLateFramesStatus,
   classifyTimeToReadyStatus,
   computeMedian,
   formatMsPlain,
@@ -114,6 +115,8 @@ export interface SessionOverviewTiles {
     frozenFrames: number;
     latePercent: number | null;
     valueLabel: string;
+    status: ReportStatus;
+    statusLabel: string;
   };
   stability: {
     crashesCount: number;
@@ -345,7 +348,8 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
       frozenFrames += screen.frames.frozen;
     }
   }
-  const latePercent = totalFrames > 0 ? normalizeZero((lateFrames / totalFrames) * 100) : null;
+  const latePercent = totalFrames > 0 ? normalizeZero((lateFrames * 100) / totalFrames) : null;
+  const lateFramesStatus = classifyLateFramesStatus(latePercent);
 
   let totalStalls = 0;
   let totalStallBlockedMs = 0;
@@ -392,6 +396,8 @@ export function analyzeRecordedSession(session: RecordedSessionV1): SessionRepor
       frozenFrames,
       latePercent,
       valueLabel: latePercent !== null ? `${latePercent.toFixed(1)}%` : NOT_AVAILABLE_YET,
+      status: lateFramesStatus,
+      statusLabel: statusLabelOf(lateFramesStatus),
     },
     stability: {
       crashesCount,

@@ -1,4 +1,4 @@
-import { NOT_AVAILABLE_YET } from '@lionscope/protocol/reports';
+import { NOT_AVAILABLE_YET, type SessionComparisonAnalysis } from '@lionscope/protocol/reports';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -15,6 +15,7 @@ import {
   formatByteCount,
   formatSessionOptionLabel,
   formatSessionStatus,
+  type ReportsSessionDetailResponse,
   type ReportsSessionListItem,
   type ReportsSessionListResponse,
 } from '../lib/api.ts';
@@ -41,6 +42,7 @@ import {
   type ReportsSelectOption,
   type TimeRangePreset,
 } from '../ui/index.ts';
+import { OverviewPage } from './OverviewPage.tsx';
 import './reportsShell.css';
 
 export interface ReportsShellProps {
@@ -60,7 +62,19 @@ export interface ReportsShellProps {
   };
   activeSession: ReportsSessionListItem | null;
   missingSessionId?: string | null;
+  sessionDetailState: {
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    sessionId: string | null;
+    data: ReportsSessionDetailResponse | null;
+    error: string | null;
+  };
+  previousComparable?: ReportsSessionListItem | null;
+  overviewComparison?: SessionComparisonAnalysis | null;
   onRetryLoad: () => void;
+  onRetryDetail: () => void;
+  onRefreshOverview: () => void;
+  onOpenScreen: (screenKey: string | null) => void;
+  onOpenCompare: (beforeId: string, afterId: string) => void;
 }
 
 function MenuIcon({ menu }: { menu: ReportsMenu }) {
@@ -101,7 +115,14 @@ export function ReportsShell({
   sessionsState,
   activeSession,
   missingSessionId = null,
+  sessionDetailState,
+  previousComparable = null,
+  overviewComparison = null,
   onRetryLoad,
+  onRetryDetail,
+  onRefreshOverview,
+  onOpenScreen,
+  onOpenCompare,
 }: ReportsShellProps) {
   const sessionList = sessionsState.data?.sessions ?? [];
   const sessionOptions: ReportsSelectOption[] = sessionList.map((item) => ({
@@ -300,18 +321,20 @@ export function ReportsShell({
                 Session overview
               </h1>
               {missingSessionId === null && (
-                <Panel
-                  title="Overview"
-                  meta={activeSession ? formatSessionOptionLabel(activeSession) : NOT_AVAILABLE_YET}
-                >
-                  <p className="r-placeholder-copy">
-                    {activeSession
-                      ? `Selected recorded session "${activeSession.title}" (${formatSessionStatus(activeSession.status)}). Overview summary tiles, time-to-ready charts, and ranked findings will appear here.`
-                      : sessionsState.status === 'loading'
-                        ? 'Loading recorded sessions from the local Lionscope server.'
-                        : 'No recorded sessions yet. Start profiling an app in Live Profiler to record a session automatically.'}
-                  </p>
-                </Panel>
+                <OverviewPage
+                  route={route}
+                  timeRange={timeRange}
+                  resolvedTheme={resolvedTheme}
+                  sessionsState={sessionsState}
+                  activeSession={activeSession}
+                  detailState={sessionDetailState}
+                  previousComparable={previousComparable}
+                  comparison={overviewComparison}
+                  onRetryDetail={onRetryDetail}
+                  onRefresh={onRefreshOverview}
+                  onOpenScreen={onOpenScreen}
+                  onOpenCompare={onOpenCompare}
+                />
               )}
             </section>
           )}
