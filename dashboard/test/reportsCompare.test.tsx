@@ -76,7 +76,7 @@ describe('Reports Compare view', () => {
     const answerSection = screen
       .getByRole('heading', { level: 1, name: 'Search probably got about 0.40 s slower.' })
       .closest('section')!;
-    expect(within(answerSection).getByText('~+0.40 s')).toBeTruthy();
+    expect(within(answerSection).getByText('+~0.40 s')).toBeTruthy();
     await readHelp('Visit counts and versions');
     expect(screen.getByText('~0.91 s in 2.3.0, ~1.31 s in 2.4.0')).toBeTruthy();
     await readHelp('Comparison explanation');

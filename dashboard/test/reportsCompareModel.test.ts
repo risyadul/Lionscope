@@ -6,6 +6,7 @@ import {
   formatSignedDeltaPlain,
 } from '@lionscope/protocol/reports';
 import { describe, expect, it } from 'vitest';
+import { formatDelta } from '../src/reports/lib/formatDelta.ts';
 import {
   buildAppStartSummary,
   buildCauseGroups,
@@ -52,6 +53,15 @@ import { toListItem } from './reportsSessionsHelpers.ts';
 const baseRecordings = buildAllSessions();
 const items = baseRecordings.map((s) => toListItem(s));
 const byId = (id: string, list = items) => list.find((item) => item.id === id)!;
+
+it('keeps the sign before estimated magnitudes without changing rounding or zero', () => {
+  expect(formatDelta(-110, { estimated: true })).toBe('−~0.11 s');
+  expect(formatDelta(-48, { estimated: true })).toBe('−~48 ms');
+  expect(formatDelta(48, { estimated: true })).toBe('+~48 ms');
+  expect(formatDelta(-48)).toBe('−48 ms');
+  expect(formatDelta(0, { estimated: true })).toBe('~0 s');
+});
+
 const comparable = compareRecordedSessions(buildBeforeSession(), buildAfterSession());
 const notComparable = compareRecordedSessions(buildAfterSession(), buildPhoneSession());
 
@@ -441,7 +451,7 @@ describe('App start, late frames, rows, causes, and technical details', () => {
     const search = rows.find((r) => r.label === 'Search')!;
     expect(search.beforeText).toBe('~0.91 s');
     expect(search.afterText).toBe('~1.31 s');
-    expect(search.deltaText).toBe('~+0.40 s');
+    expect(search.deltaText).toBe('+~0.40 s');
     expect(search.note).toBe('Its times are estimates');
 
     const home = rows.find((r) => r.label === 'Home')!;
@@ -522,7 +532,7 @@ describe('App start, late frames, rows, causes, and technical details', () => {
     const mapComp = Object.fromEntries(techComparable.map((r) => [r.metric, r]));
     expect(mapComp['Checkout · typical (median)']!.delta).toBe('−0.70 s');
     expect(mapComp['Search · typical (median)']!.before).toBe('~0.91 s');
-    expect(mapComp['Search · typical (median)']!.delta).toBe('~+0.40 s');
+    expect(mapComp['Search · typical (median)']!.delta).toBe('+~0.40 s');
     expect(mapComp['Late frames']).toMatchObject({
       before: '36 of 1,200',
       after: '60 of 1,200',

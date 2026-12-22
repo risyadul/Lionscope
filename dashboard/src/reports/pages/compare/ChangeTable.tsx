@@ -1,3 +1,4 @@
+import { ScreenName } from '../../components/ScreenName.tsx';
 import { CircleHelp } from 'lucide-react';
 import { Help } from '../../console/Help.tsx';
 import {
@@ -124,7 +125,7 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
         <div className="mt-2 overflow-x-auto" role="region" aria-label="Per-screen comparison" tabIndex={0}>
           <table className="w-full table-fixed border-collapse text-sm max-[359px]:text-xs">
             <colgroup>
-              <col className="w-[35%] sm:w-[128px]" />
+              <col className="w-[35%] sm:w-[128px] lg:w-[22%]" />
               <col className="max-sm:hidden" />
               <col className="w-[20%] sm:w-[76px]" />
               <col className="w-[20%] sm:w-[76px]" />
@@ -176,9 +177,10 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                       <button
                         type="button"
                         onClick={() => onOpenScreen(row.screenKey, targetSessionId)}
-                        className="touch-target text-left font-medium break-words text-ink-strong hover:underline"
+                        title={row.label}
+                        className="touch-target block min-w-0 max-w-full overflow-hidden text-left font-medium text-ink-strong hover:underline"
                       >
-                        {row.label}
+                        <ScreenName label={row.label} />
                       </button>
                       <span className="block pb-1 md:hidden">
                         <RowVerdict row={row} />

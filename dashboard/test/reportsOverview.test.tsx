@@ -20,6 +20,9 @@ import { BreakdownBar } from '../src/reports/pages/overview/BreakdownBar.tsx';
 import { buildBreakdown } from '../src/reports/pages/overview/breakdownModel.ts';
 import { readTimelinePaletteTokens } from '../src/reports/pages/overview/timelineModel.ts';
 import { REPORTS_PALETTE_DARK, REPORTS_PALETTE_LIGHT } from '../src/reports/styles/paletteTokens.ts';
+import { Findings } from '../src/reports/pages/overview/Findings.tsx';
+import { ScreenRanking } from '../src/reports/pages/overview/ScreenRanking.tsx';
+import { buildAfterSession } from './reportsCompareFixtures.ts';
 import { resetPlots } from './uplotMock.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
@@ -141,6 +144,46 @@ afterEach(() => {
 });
 
 describe('Redesigned Reports Overview view', () => {
+  it.each([['cold'], ['warm'], ['cold', 'warm']] as const)(
+    'labels startup findings by launch type starting with %s',
+    (...types) => {
+      const session = buildAfterSession();
+      const startups = types.map((launchType, index) => ({
+        ...session.startups[index]!,
+        launchType,
+        ttidMs: 8000,
+        ttfdMs: 8500,
+      }));
+      const analysis = analyzeRecordedSession({ ...session, startups, visits: [], buckets: [] });
+      render(
+        <Findings analysis={analysis} startups={startups} buildScreenHref={String} onOpenScreen={vi.fn()} />,
+      );
+      for (const type of types) expect(screen.getByText('App start (' + type + ')')).toBeTruthy();
+      expect(screen.getAllByRole('button', { name: 'See steps' })).toHaveLength(types.length);
+    },
+  );
+
+  it('scales the coloured stacks by the labelled medians even when a single outlier reverses the means', () => {
+    const session = buildAfterSession();
+    const visits = session.visits.slice(0, 8).map((visit, i) => ({
+      ...visit,
+      timeToReadyMs: i < 4 ? 1440 : i === 7 ? 9000 : 760,
+    }));
+    const { screens } = analyzeRecordedSession({ ...session, visits });
+    render(<ScreenRanking screens={screens} buildScreenHref={String} onOpenScreen={vi.fn()} />);
+    const links = screen.getAllByRole('link');
+    expect(links[0]!.textContent).toContain('1.44 s');
+    expect(links[1]!.textContent).toContain('~0.76 s');
+    const widths = links.map((link) =>
+      Array.from(link.querySelectorAll('svg.bg-track > rect')).reduce(
+        (sum, rect) => sum + parseFloat(rect.getAttribute('width')!),
+        0,
+      ),
+    );
+    expect(widths[0]).toBeGreaterThan(90);
+    expect(widths[1]! / widths[0]!).toBeCloseTo(760 / 1440);
+  });
+
   it('renders slowest-first hero, breakdown, comparable link, compact summary, timeline filters/table, ranking, and separated Measured/Suspected findings', async () => {
     const invoiceKey = 'activity:com.example.fieldnotes.InvoiceActivity:Invoice';
     const inventoryKey = 'activity:com.example.fieldnotes.InventoryActivity:Inventory';

@@ -1,3 +1,4 @@
+import { ScreenName } from './ScreenName.tsx';
 import { BreakdownBar } from '../pages/overview/BreakdownBar.tsx';
 import { buildBreakdown } from '../pages/overview/breakdownModel.ts';
 import { ArrowRight, ChevronRight } from 'lucide-react';
@@ -87,7 +88,7 @@ export function ScreenDetail({
             Screens
           </button>
           <ChevronRight className="shrink-0" size={16} />
-          {screen.label}
+          <ScreenName label={screen.label} />
         </h1>
         <ScreenDetails
           sessionId={sessionId}
@@ -123,7 +124,7 @@ export function ScreenDetail({
               id="screen-heading"
               className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere] text-ink-strong"
             >
-              {screen.label}
+              <ScreenName label={screen.label} />
             </h2>
             <StatusLabel status={screen.status} isLoud />
           </div>

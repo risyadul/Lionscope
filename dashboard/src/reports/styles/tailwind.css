@@ -139,6 +139,26 @@
   display: none;
 }
 
+/* Reserve the sticky axis and both borders before fitting whole virtual rows. */
+.waterfall-scroll {
+  --row-height: 36px;
+  --limit: min(70vh, 620px);
+  max-height: var(--limit);
+  max-height: calc(30px + round(down, var(--limit) - 30px, var(--row-height)));
+}
+
+.waterfall-scroll[data-row-height='44'] {
+  --row-height: 44px;
+}
+
+.waterfall-scroll[data-row-height='52'] {
+  --row-height: 52px;
+}
+
+.waterfall-compact {
+  --limit: 342px; /* Six 52px phone rows plus the axis and borders. */
+}
+
 /* Primary metric in Overview and Compare. */
 .figure-hero {
   font-size: 2rem;

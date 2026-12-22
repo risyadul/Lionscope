@@ -163,7 +163,10 @@ function VisitDetailBody({ data }: { data: ReportsVisitDetailResponse }) {
     <div className="space-y-5">
       <dl
         aria-label="Technical metrics for this visit"
-        className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4"
+        className={cn(
+          'grid grid-cols-2 gap-x-6 gap-y-3',
+          tiles.length === 5 ? 'sm:grid-cols-3 lg:grid-cols-5' : 'sm:grid-cols-4',
+        )}
       >
         {tiles.map((tile) => (
           <div key={tile.id} className="space-y-0.5">

@@ -132,15 +132,32 @@ export function BreakdownBar({ model, screenLabel }: BreakdownBarProps) {
 }
 
 /** One lane per category when steps overlap. Never add concurrent durations. */
-export function WaitTrack({ model, scaleMs }: { model: BreakdownModel; scaleMs: number }) {
+export function WaitTrack({
+  model,
+  scaleMs,
+  medianMs,
+}: {
+  model: BreakdownModel;
+  scaleMs: number;
+  medianMs?: number;
+}) {
   const id = useSvgId();
   const lanes = model.layout === 'overlapping' ? model.segments.length : 1;
-  const pct = (ms: number) => (ms / Math.max(1, scaleMs)) * 100 + '%';
+  // Ranking scales the whole stack to the median. Keep the original means in tooltips.
+  const extent = (medianMs ?? model.scaleMs) / Math.max(1, scaleMs);
+  const basis =
+    medianMs !== undefined && model.layout === 'stacked'
+      ? model.segments.reduce((sum, segment) => sum + segment.durationMs, 0)
+      : model.scaleMs;
+  const pct = (ms: number) => (ms / basis) * extent * 100 + '%';
   return (
     <svg width="100%" height={lanes === 1 ? 12 : lanes * 5} aria-hidden className="block rounded-sm bg-track">
       <defs>
         <HatchPattern id={id} />
       </defs>
+      {lanes > 1 && medianMs !== undefined && (
+        <rect width={pct(basis)} height="100%" fill="var(--data-2)" fillOpacity="0.25" />
+      )}
       {model.segments.map((segment, i) => (
         <rect
           key={segment.id}
@@ -154,6 +171,7 @@ export function WaitTrack({ model, scaleMs }: { model: BreakdownModel; scaleMs: 
         >
           <title>
             {segment.label} {formatMsPlain(segment.durationMs, { estimated: segment.isEstimated })}
+            {medianMs !== undefined ? ' on average' : ''}
           </title>
         </rect>
       ))}

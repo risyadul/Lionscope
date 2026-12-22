@@ -930,7 +930,7 @@ test('390 px Overview chart clears y-axis and late-frames edge, and 320 px Compa
         (cell) => cell.textContent?.trim() === 'Change',
       );
       const changeCell = Array.from(el.querySelectorAll('td')).find(
-        (cell) => cell.textContent?.trim() === '~+0.40 s',
+        (cell) => cell.textContent?.trim() === '+~0.40 s',
       );
       const cellIssues = Array.from(el.querySelectorAll('th, td')).filter((cell) => {
         const b = cell.getBoundingClientRect();

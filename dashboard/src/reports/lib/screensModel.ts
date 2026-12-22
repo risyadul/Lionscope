@@ -11,7 +11,6 @@ import {
   NOT_AVAILABLE_YET,
   formatMsPlain,
   formatReadyTimePlain,
-  formatSignedDeltaPlain,
   type EvidenceLevel,
   type ReportStatus,
   type ScreenAnalysis,
@@ -19,6 +18,7 @@ import {
   type SessionReportAnalysis,
   type VisitTimelinePoint,
 } from '@lionscope/protocol/reports';
+import { formatDelta } from './formatDelta.ts';
 import type { HatchSegmentKind } from '../console/index.ts';
 
 const MAX_VISIT_STRIP_POINTS = 12;
@@ -350,7 +350,7 @@ export function buildScreenBreakdown(screen: ScreenAnalysis): ScreenBreakdownMod
     scaleMs,
     parallelScaleMs,
     hasOverlap,
-    overlapText: hasOverlap ? formatSignedDeltaPlain(-overlapMs, { estimated: derivedIsEstimated }) : null,
+    overlapText: hasOverlap ? formatDelta(-overlapMs, { estimated: derivedIsEstimated }) : null,
     isOrderKnown: hasCompleteStepOrder,
     segments,
     parallel,

@@ -195,7 +195,7 @@ export function WaterfallTree(props: WaterfallTreeProps) {
     event.preventDefault();
   };
 
-  const axisPx = Math.max(80, isNarrow ? viewport.width - 88 : viewport.width * 0.55 - 168);
+  const axisPx = Math.max(80, isNarrow ? viewport.width - 100 : (viewport.width - 16) * 0.55 - 172);
   const spanMs = Math.max(1, range.endMs - range.startMs);
   const pctOf = (ms: number) => ((ms - range.startMs) / spanMs) * 100;
   const readyPct =
@@ -224,12 +224,13 @@ export function WaterfallTree(props: WaterfallTreeProps) {
     <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_268px]">
       <div
         ref={scrollRef}
+        data-row-height={rowPx}
         style={{ scrollPaddingTop: HEADER_PX }}
         onScroll={(event) => {
           const { scrollTop } = event.currentTarget;
           setViewport((prev) => ({ ...prev, scrollTop }));
         }}
-        className={`relative overflow-x-hidden overflow-y-auto border-y border-divider ${isCompact ? 'max-h-[340px]' : 'max-h-[min(70vh,620px)]'}`}
+        className={`waterfall-scroll relative overflow-x-hidden overflow-y-auto border-y border-divider ${isCompact ? 'waterfall-compact' : ''}`}
       >
         <div
           aria-hidden="true"
@@ -297,7 +298,10 @@ export function WaterfallTree(props: WaterfallTreeProps) {
             onFocus={() => {
               const fromPointer = pointerFocusRef.current;
               pointerFocusRef.current = false;
-              if (!fromPointer) reveal(topOf(activeIndex), rowPx);
+              if (!fromPointer) {
+                if (active) setActiveKey(active.key);
+                reveal(topOf(activeIndex), rowPx);
+              }
             }}
             onKeyDown={handleKeyDown}
             className="group/tree absolute inset-0 outline-none"
@@ -339,7 +343,10 @@ export function WaterfallTree(props: WaterfallTreeProps) {
       </div>
       <div className="min-w-0 border-divider lg:border-l lg:pl-3">
         <h4 className="text-xs text-ink-muted mb-2">Selected step</h4>
-        {!openNode && active?.type === 'step' && (
+        {!openNode && (foundActiveIndex < 0 || active?.type !== 'step') && (
+          <p className="text-sm text-ink-muted">Select a step</p>
+        )}
+        {!openNode && foundActiveIndex >= 0 && active?.type === 'step' && (
           <div className="space-y-3">
             <p className="font-mono font-semibold break-all">{active.node.span.name}</p>
             <dl className="space-y-2 text-xs">

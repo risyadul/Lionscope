@@ -4,9 +4,9 @@ import { formatThread, pluralize } from '../lib/visitDetailModel.ts';
 import { describePath, type TimeSpan, type WaterfallRow } from '../lib/waterfallModel.ts';
 
 /** Name, duration, thread, bar. The time axis and the ready line use the same columns. */
-export const WIDE_COLUMNS = 'grid-cols-[minmax(0,45%)_76px_76px_minmax(0,1fr)]';
+export const WIDE_COLUMNS = 'grid-cols-[minmax(0,45%)_76px_96px_minmax(0,1fr)]';
 /** On a narrow panel the bar moves under the name, next to the thread. */
-export const NARROW_COLUMNS = 'grid-cols-[72px_minmax(0,1fr)]';
+export const NARROW_COLUMNS = 'grid-cols-[76px_minmax(0,1fr)] gap-x-2';
 
 const INDENT = { wide: { stepPx: 14, maxLevels: 14 }, narrow: { stepPx: 8, maxLevels: 9 } } as const;
 
@@ -178,7 +178,7 @@ export function WaterfallRowView(props: WaterfallRowViewProps) {
         <span aria-hidden="true" className={`grid h-full items-center ${WIDE_COLUMNS}`}>
           {name}
           {duration}
-          <span className="truncate pl-4 text-ink-muted">{thread}</span>
+          <span className="truncate pl-4 pr-2 text-ink-muted">{thread}</span>
           <Bar row={row} range={range} readyPct={readyPct} />
         </span>
       )}

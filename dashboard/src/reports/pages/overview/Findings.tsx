@@ -100,7 +100,9 @@ function FindingRow({
           <details>
             <summary className="touch-target touch-target-icon inline-flex items-center gap-1 cursor-pointer text-sm font-semibold [overflow-wrap:anywhere]">
               {finding.kind === 'slow_startup'
-                ? 'App start'
+                ? finding.launchType
+                  ? 'App start (' + finding.launchType + ')'
+                  : 'App start'
                 : (finding.screenKeys?.length ?? 0) > 1
                   ? 'Late frames'
                   : screenLabel}{' '}

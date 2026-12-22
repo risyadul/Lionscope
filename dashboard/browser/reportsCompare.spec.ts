@@ -2,11 +2,8 @@ import { assertDisclosureTargets } from './reportsDisclosures.ts';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import {
-  compareRecordedSessions,
-  formatReadyTimePlain,
-  formatSignedDeltaPlain,
-} from '@lionscope/protocol/reports';
+import { compareRecordedSessions, formatReadyTimePlain } from '@lionscope/protocol/reports';
+import { formatDelta } from '../src/reports/lib/formatDelta.ts';
 import { CONTENT_SECURITY_POLICY } from '../../server/src/http/securityHeaders.ts';
 import {
   AFTER_ID,
@@ -102,7 +99,7 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
   await expect(page.getByRole('combobox', { name: 'Recorded session' })).toHaveCount(0);
 
   await expect(page.getByRole('heading', { level: 1, name: comparable.verdict.headline })).toBeVisible();
-  await expect(page.locator('.figure-hero')).toHaveText('~+0.40 s');
+  await expect(page.locator('.figure-hero')).toHaveText('+~0.40 s');
   await assertDisclosureTargets(page);
   await checkHelp(page, 'Comparison explanation', 'Pixel 8 (emulator), API 35, Wi-Fi, debuggable build');
   await checkHelp(page, 'Visit counts and versions', '~0.91 s in 2.3.0, ~1.31 s in 2.4.0');
@@ -137,7 +134,7 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
     }
     const decided = r2.verdict === 'faster' || r2.verdict === 'slower' || r2.verdict === 'no_real_change';
     await expect(cells.nth(4)).toHaveText(
-      decided ? formatSignedDeltaPlain(r2.deltaMedianMs, { estimated: r2.isEstimated }) : '–',
+      decided ? formatDelta(r2.deltaMedianMs, { estimated: r2.isEstimated }) : '–',
     );
     await expect(viewportWidth < 768 ? cells.nth(0) : cells.nth(5)).toContainText(r2.verdictLabel);
   }
