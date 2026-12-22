@@ -26,6 +26,15 @@ export const AFTER_ID = 'ses_lantern_after';
 export const PHONE_ID = 'ses_lantern_phone';
 export const CUT_ID = 'ses_lantern_cut';
 export const EARLY_ID = 'ses_lantern_early';
+export const IMPORTED_BEFORE_ID = 'ses_lantern_imported_before';
+export const NO_CHANGE_BEFORE_ID = 'ses_lantern_nc_before';
+export const NO_CHANGE_AFTER_ID = 'ses_lantern_nc_after';
+export const TOO_FEW_VISITS_BEFORE_ID = 'ses_lantern_few_before';
+export const TOO_FEW_VISITS_AFTER_ID = 'ses_lantern_few_after';
+export const NO_READY_BEFORE_ID = 'ses_lantern_noready_before';
+export const NO_READY_AFTER_ID = 'ses_lantern_noready_after';
+export const OFFSET_BEFORE_ID = 'ses_lantern_offset_before';
+export const OFFSET_AFTER_ID = 'ses_lantern_offset_after';
 
 const DAY_MS = 86_400_000;
 const BASE_STARTED_AT = 1_765_400_000_000;
@@ -271,4 +280,152 @@ export function buildComparableTrio(): RecordedSessionV1[] {
 
 export function buildAllSessions(): RecordedSessionV1[] {
   return [buildPhoneSession(), buildAfterSession(), buildBeforeSession(), buildCutSession()];
+}
+
+/** An imported copy of the before session with its own id and `importedAt` timestamp. */
+export function buildImportedBeforeSession(
+  importedAt = BASE_STARTED_AT + 3 * DAY_MS,
+  overrides: Partial<RecordedSessionHeader> = {},
+): RecordedSessionV1 {
+  const source = buildBeforeSession();
+  return {
+    ...source,
+    header: {
+      ...source.header,
+      id: IMPORTED_BEFORE_ID,
+      title: 'Lantern route check (copy)',
+      importedAt,
+      ...overrides,
+    },
+  };
+}
+
+/** Comparable pair with no screen changing past max(100 ms, 10%), 1 cold start each, and >= 1,000 frames. */
+export function buildNoChangePair(
+  options: { sameVersion?: boolean } = {},
+): [RecordedSessionV1, RecordedSessionV1] {
+  const sameVersion = options.sameVersion ?? true;
+  nextVisitId = 1;
+  const before = session(
+    header({
+      id: NO_CHANGE_BEFORE_ID,
+      title: 'Lantern day before',
+      startedAt: BASE_STARTED_AT,
+    }),
+    [
+      ...series(CHECKOUT_KEY, 'Checkout', 10_000, [1_620, 1_630, 1_640], () => checkout(900)),
+      ...series(HOME_KEY, 'Home', 130_000, [560, 570, 580], () => inflateOnly(190)),
+      ...series(SETTINGS_KEY, 'Settings', 250_000, [440], () => inflateOnly(140)),
+    ],
+    { startups: [startup(4_780, 0)], buckets: buckets(14) },
+  );
+  const after = session(
+    header({
+      id: NO_CHANGE_AFTER_ID,
+      title: 'Lantern steady check',
+      startedAt: BASE_STARTED_AT + DAY_MS,
+      endedAt: BASE_STARTED_AT + DAY_MS + 600_000,
+      app: {
+        ...before.header.app,
+        versionName: sameVersion ? '2.3.0' : '2.3.1',
+        versionCode: sameVersion ? 230 : 231,
+      },
+    }),
+    [
+      ...series(CHECKOUT_KEY, 'Checkout', 10_000, [1_600, 1_610, 1_620], () => checkout(890)),
+      ...series(HOME_KEY, 'Home', 130_000, [550, 560, 570], () => inflateOnly(185)),
+      ...series(SETTINGS_KEY, 'Settings', 250_000, [430], () => inflateOnly(135)),
+    ],
+    { startups: [startup(4_760, 0)], buckets: buckets(14) },
+  );
+  return [after, before];
+}
+
+/** Comparable pair where no screen reaches 3 visits on both sides and frames are under 1,000. */
+export function buildNotEnoughDataPair(): [RecordedSessionV1, RecordedSessionV1] {
+  nextVisitId = 1;
+  const before = session(
+    header({
+      id: TOO_FEW_VISITS_BEFORE_ID,
+      title: 'Lantern baseline walk',
+      startedAt: BASE_STARTED_AT,
+    }),
+    [
+      ...series(CHECKOUT_KEY, 'Checkout', 10_000, [1_600, 1_610, 1_620], () => checkout(900)),
+      ...series(HOME_KEY, 'Home', 130_000, [550, 560, 570], () => inflateOnly(180)),
+      ...series(SEARCH_KEY, 'Search', 250_000, [420, 440], () => search(140), 'approximate'),
+    ],
+    { startups: [startup(4_760, 0)], buckets: [buckets(14)[0]!] },
+  );
+  const after = session(
+    header({
+      id: TOO_FEW_VISITS_AFTER_ID,
+      title: 'Lantern quick look',
+      startedAt: BASE_STARTED_AT + DAY_MS,
+      endedAt: BASE_STARTED_AT + DAY_MS + 300_000,
+      app: { ...before.header.app, versionName: '2.4.0', versionCode: 240 },
+    }),
+    [
+      ...series(CHECKOUT_KEY, 'Checkout', 10_000, [1_900], () => checkout(1_100)),
+      ...series(HOME_KEY, 'Home', 130_000, [560, 580], () => inflateOnly(185)),
+    ],
+    { startups: [startup(5_110, 0)], buckets: [buckets(26)[0]!] },
+  );
+  return [after, before];
+}
+
+/** Comparable pair with visits lacking timeToReadyMs (`not_available` screen verdict). */
+export function buildNotAvailablePair(): [RecordedSessionV1, RecordedSessionV1] {
+  nextVisitId = 1;
+  const before = session(
+    header({ id: NO_READY_BEFORE_ID, title: 'Lantern untimed one', startedAt: BASE_STARTED_AT }),
+    [visit(HOME_KEY, 'Home', 10_000, null, {})],
+  );
+  const after = session(
+    header({
+      id: NO_READY_AFTER_ID,
+      title: 'Lantern untimed two',
+      startedAt: BASE_STARTED_AT + DAY_MS,
+      endedAt: BASE_STARTED_AT + DAY_MS + 600_000,
+      app: { ...before.header.app, versionName: '2.4.0', versionCode: 240 },
+    }),
+    [visit(HOME_KEY, 'Home', 10_000, null, {})],
+  );
+  return [after, before];
+}
+
+/** Comparable pair where Checkout slowed (+0.40 s) while Layout inflation moved the opposite way (−0.15 s). */
+export function buildOffsettingCausePair(): [RecordedSessionV1, RecordedSessionV1] {
+  nextVisitId = 1;
+  const before = session(
+    header({ id: OFFSET_BEFORE_ID, title: 'Lantern offset before', startedAt: BASE_STARTED_AT }),
+    series(CHECKOUT_KEY, 'Checkout', 10_000, [1_000, 1_000, 1_000], () => ({
+      api: { waitingMs: 300, parallelMs: 0, confidence: 'measured' },
+      inflate: { waitingMs: 400, parallelMs: 0, confidence: 'measured' },
+    })),
+  );
+  const after = session(
+    header({
+      id: OFFSET_AFTER_ID,
+      title: 'Lantern offset after',
+      startedAt: BASE_STARTED_AT + DAY_MS,
+      endedAt: BASE_STARTED_AT + DAY_MS + 600_000,
+      app: { ...before.header.app, versionName: '2.4.0', versionCode: 240 },
+    }),
+    series(CHECKOUT_KEY, 'Checkout', 10_000, [1_400, 1_400, 1_400], () => ({
+      api: { waitingMs: 850, parallelMs: 0, confidence: 'measured' },
+      inflate: { waitingMs: 250, parallelMs: 0, confidence: 'measured' },
+    })),
+  );
+  return [after, before];
+}
+
+/** Comparable pair where before recorded SDK startups and after recorded adb startups. */
+export function buildSdkVsAdbStartPair(): [RecordedSessionV1, RecordedSessionV1] {
+  const before = buildBeforeSession();
+  const after = buildAfterSession();
+  return [
+    { ...after, startups: after.startups.map((item) => ({ ...item, source: 'adb' as const })) },
+    before,
+  ];
 }
