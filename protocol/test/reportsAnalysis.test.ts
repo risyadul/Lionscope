@@ -745,6 +745,92 @@ describe('Reports R2 session comparability rules (ported from PR #142)', () => {
       ]),
     );
   });
+
+  it('counts late_spans_dropped markers as data_truncated in Compare while clean grace-attached sessions stay untagged', () => {
+    const screen = 'activity:com.example.shop.CatalogActivity:Catalog';
+    const cleanBefore = makeSession({
+      visits: makeVisitsForMedians(screen, [600, 600, 600], 1),
+      truncations: [],
+    });
+    const cleanAfter = makeSession({
+      visits: makeVisitsForMedians(screen, [600, 600, 600], 10),
+      truncations: [],
+    });
+
+    const cleanComp = checkSessionComparability(cleanBefore, cleanAfter);
+    expect(cleanComp.comparable).toBe(true);
+    expect(cleanComp.notices.some((n) => n.code === 'data_truncated')).toBe(false);
+
+    const droppedBefore = makeSession({
+      visits: makeVisitsForMedians(screen, [600, 600, 600], 1),
+      truncations: [
+        {
+          type: 'truncated',
+          reason: 'late_spans_dropped',
+          atMs: 5_000,
+          limit: 32,
+          limitKind: 'count',
+          dropped: 4,
+        },
+      ],
+    });
+    const droppedAfter = makeSession({
+      visits: makeVisitsForMedians(screen, [600, 600, 600], 10),
+      truncations: [
+        {
+          type: 'truncated',
+          reason: 'late_spans_dropped',
+          atMs: 7_000,
+          limit: 32,
+          limitKind: 'count',
+          dropped: 2,
+        },
+      ],
+    });
+
+    const comparability = checkSessionComparability(droppedBefore, droppedAfter);
+    expect(comparability.comparable).toBe(true);
+    expect(comparability.notices.find((n) => n.code === 'data_truncated')).toMatchObject({
+      code: 'data_truncated',
+      beforeValue: '1 marker(s)',
+      afterValue: '1 marker(s)',
+    });
+
+    const compared = compareRecordedSessions(droppedBefore, droppedAfter);
+    expect(compared.comparability.notices.find((n) => n.code === 'data_truncated')).toMatchObject({
+      beforeValue: '1 marker(s)',
+      afterValue: '1 marker(s)',
+    });
+
+    const withCombinedTruncation = makeSession({
+      visits: makeVisitsForMedians(screen, [600, 600, 600], 20),
+      truncations: [
+        {
+          type: 'truncated',
+          reason: 'late_spans_dropped',
+          atMs: 5_000,
+          limit: 32,
+          limitKind: 'count',
+          dropped: 4,
+        },
+        {
+          type: 'truncated',
+          reason: 'max_visits',
+          atMs: 9_000,
+          limit: 10_000,
+          limitKind: 'count',
+        },
+      ],
+    });
+    const boundedNotice = checkSessionComparability(cleanBefore, withCombinedTruncation).notices.find(
+      (n) => n.code === 'data_truncated',
+    );
+    expect(boundedNotice).toMatchObject({
+      code: 'data_truncated',
+      beforeValue: 'complete',
+      afterValue: '2 marker(s)',
+    });
+  });
 });
 
 describe('Reports R2 session comparison deadbands and 3-visit rule', () => {

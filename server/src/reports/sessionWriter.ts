@@ -18,6 +18,7 @@ import {
   writeAtomicJsonFile,
   type RecoverInterruptedResult,
 } from './sessionFiles.ts';
+import { StoreMutationQueue } from './storeLock.ts';
 
 export type RecorderNoticeCode = 'reports_store_full' | 'reports_write_error';
 
@@ -68,6 +69,19 @@ const STORE_FULL_NOTICE_MESSAGE =
   'Automatic session recording stopped: kept sessions fill the Reports store (30 sessions / 256 MiB limit). Unkeep or delete old sessions to resume recording.';
 const QUEUE_OVERFLOW_NOTICE_MESSAGE =
   'Session recorder write queue full; dropping records to avoid blocking profiling.';
+const SAFE_ERRNO_CODE = /^[A-Z][A-Z0-9_]{1,31}$/;
+
+function extractSafeErrorCode(error: unknown): string | null {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && SAFE_ERRNO_CODE.test(code) ? code : null;
+}
+
+/** Formats a user-facing recorder error notice with only a safe error code, never filesystem paths. */
+export function formatRecorderErrorNotice(prefix: string, error: unknown): string {
+  const code = extractSafeErrorCode(error);
+  return code ? `${prefix} (${code}).` : `${prefix}.`;
+}
 
 const WRITE_BATCH_TARGET_BYTES = 256 * 1024;
 
@@ -81,6 +95,7 @@ export interface SessionWriterOptions {
   maxStoreBytes?: number;
   maxQueueEntries: number;
   maxQueueBytes: number;
+  storeQueue?: StoreMutationQueue;
   onNotice?: (notice: RecorderNotice) => void;
 }
 
@@ -102,7 +117,9 @@ export class SessionWriter {
 
   private currentNotice: RecorderNotice | null = null;
   private estimatedStoreBytes = 0;
-  private storeOps: Promise<void> = Promise.resolve();
+  private lastQuotaEpoch = -1;
+  private readonly storeQueue: StoreMutationQueue;
+  private lastWriterOp: Promise<void> = Promise.resolve();
   private readonly pendingFinishes = new Set<Promise<void>>();
   private readonly trackedFinishes = new WeakSet<Promise<void>>();
 
@@ -116,7 +133,17 @@ export class SessionWriter {
     this.maxStoreBytes = options.maxStoreBytes ?? MAX_STORE_BYTES;
     this.maxQueueEntries = options.maxQueueEntries;
     this.maxQueueBytes = options.maxQueueBytes;
+    this.storeQueue = options.storeQueue ?? new StoreMutationQueue();
     this.onNoticeCallback = options.onNotice;
+  }
+
+  private enqueueStoreOp<T>(fn: () => Promise<T>): Promise<T> {
+    const op = this.storeQueue.run(fn);
+    this.lastWriterOp = op.then(
+      () => undefined,
+      () => undefined,
+    );
+    return op;
   }
 
   get notice(): RecorderNotice | null {
@@ -124,27 +151,23 @@ export class SessionWriter {
   }
 
   recoverInterrupted(): Promise<RecoverInterruptedResult> {
-    let result: RecoverInterruptedResult = { recoveredIds: [], removedTempFiles: 0 };
-    const op = this.storeOps.then(async () => {
-      result = await recoverInterruptedSessions(this.dir);
-    });
-    this.storeOps = op.catch((error: unknown) => {
+    return this.enqueueStoreOp(() => recoverInterruptedSessions(this.dir)).catch((error: unknown) => {
       log.warn(`Reports recovery failed: ${errorMessage(error)}`);
+      return { recoveredIds: [], removedTempFiles: 0 };
     });
-    return op.then(() => result);
   }
 
   startDiskSession(target: DiskSessionTarget, headerLine: string, headerBytes: number): void {
     const priorNotice = this.currentNotice;
-    this.storeOps = this.storeOps
-      .then(() => this.initializeRecording(target, headerLine, headerBytes, priorNotice))
-      .catch((error: unknown) => {
-        this.failTarget(target, error);
-      });
+    void this.enqueueStoreOp(() =>
+      this.initializeRecording(target, headerLine, headerBytes, priorNotice),
+    ).catch((error: unknown) => {
+      this.failTarget(target, error);
+    });
   }
 
   async flush(activeTarget: DiskSessionTarget | null): Promise<void> {
-    await this.storeOps.catch(() => undefined);
+    await this.lastWriterOp;
     if (activeTarget) {
       await this.drainQueue(activeTarget);
       if (
@@ -169,7 +192,7 @@ export class SessionWriter {
   }
 
   waitAllSettled(): Promise<void> {
-    return Promise.all([this.storeOps.catch(() => undefined), ...this.pendingFinishes]).then(() => undefined);
+    return Promise.all([this.lastWriterOp, ...this.pendingFinishes]).then(() => undefined);
   }
 
   finalizeTarget(target: DiskSessionTarget, finalHeader: RecordedSessionHeader): void {
@@ -186,7 +209,8 @@ export class SessionWriter {
     if (target.initialized) {
       this.scheduleDrain(target);
     } else {
-      this.storeOps = this.storeOps
+      // Wait for startDiskSession's storeQueue op without holding storeQueue during drainQueue (avoids re-entrancy deadlock).
+      this.lastWriterOp = this.lastWriterOp
         .then(() => this.drainQueue(target))
         .catch((error: unknown) => this.failTarget(target, error))
         .finally(() => target.resolveFinish?.());
@@ -268,8 +292,8 @@ export class SessionWriter {
     return true;
   }
 
-  surfaceNotice(code: RecorderNoticeCode, message: string): void {
-    log.warn(message);
+  surfaceNotice(code: RecorderNoticeCode, message: string, logDetail?: string): void {
+    log.warn(logDetail ?? message);
     const notice: RecorderNotice = { code, message, at: this.now() };
     this.currentNotice = notice;
     try {
@@ -337,7 +361,10 @@ export class SessionWriter {
       const bytes = Buffer.byteLength(line, 'utf8');
       if (target.bytesWritten + bytes > this.maxSessionBytes) break;
 
-      if (this.estimatedStoreBytes + bytes > this.maxStoreBytes) {
+      if (
+        this.lastQuotaEpoch !== this.storeQueue.epoch ||
+        this.estimatedStoreBytes + bytes > this.maxStoreBytes
+      ) {
         const room = await this.ensureMidSessionStoreQuota(target, bytes);
         if (!room) return;
       }
@@ -386,7 +413,10 @@ export class SessionWriter {
           this.compactQueueIfNeeded(target);
           if (target.abortedStoreFull || target.failed || !target.handle) continue;
 
-          if (this.estimatedStoreBytes + batchBytes > this.maxStoreBytes) {
+          if (
+            this.lastQuotaEpoch !== this.storeQueue.epoch ||
+            this.estimatedStoreBytes + batchBytes > this.maxStoreBytes
+          ) {
             const room = await this.ensureMidSessionStoreQuota(target, batchBytes);
             if (!room) return;
           }
@@ -485,6 +515,7 @@ export class SessionWriter {
     }
 
     this.estimatedStoreBytes = remainingBytes + (excludeId ? neededBytes : 0);
+    this.lastQuotaEpoch = this.storeQueue.epoch;
     return (
       remainingCount + neededCount <= this.maxStoredSessions &&
       remainingBytes + neededBytes <= this.maxStoreBytes
@@ -538,8 +569,7 @@ export class SessionWriter {
     target: DiskSessionTarget,
     incomingBytes: number,
   ): Promise<boolean> {
-    let resolved = false;
-    const op = this.storeOps.then(async () => {
+    const resolved = await this.enqueueStoreOp(async () => {
       const scan = await scanStoredSessions(this.dir, target.id);
       const activeStat = await stat(target.jsonlPath).catch(() => null);
       const activeMetaStat = await stat(target.metaPath).catch(() => null);
@@ -555,10 +585,9 @@ export class SessionWriter {
       }
 
       this.estimatedStoreBytes = otherBytes + activeBytes;
-      resolved = otherBytes + activeBytes + incomingBytes <= this.maxStoreBytes;
+      this.lastQuotaEpoch = this.storeQueue.epoch;
+      return otherBytes + activeBytes + incomingBytes <= this.maxStoreBytes;
     });
-    this.storeOps = op.catch(() => undefined);
-    await op;
 
     if (!resolved) {
       if (target.handle && !target.bytesCapped) {
@@ -631,6 +660,10 @@ export class SessionWriter {
     }
 
     const detail = errorMessage(error);
-    this.surfaceNotice('reports_write_error', `Session recording stopped due to a write error: ${detail}`);
+    this.surfaceNotice(
+      'reports_write_error',
+      formatRecorderErrorNotice('Session recording stopped due to a write error', error),
+      `Session recording stopped due to a write error: ${detail}`,
+    );
   }
 }
