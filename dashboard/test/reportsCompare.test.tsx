@@ -151,7 +151,7 @@ describe('Reports Compare view', () => {
     await screen.findByRole('region', { name: 'Per-screen comparison' });
     fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
     await screen.findByRole('heading', { level: 2, name: 'Lantern route check again' });
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete this session…' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete session' }));
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('session')).toBe(BEFORE_ID));
     const params = new URLSearchParams(window.location.search);

@@ -206,13 +206,43 @@ describe('Lionscope /api/reports HTTP API', () => {
     );
     expect(importRes.status).toBe(201);
     const importBody = JSON.parse(importRes.body) as {
-      session: { id: string; title: string };
+      session: { id: string; title: string; imported?: boolean; importedAt?: number };
       analysis: { sessionId: string; screens: Array<{ medianTimeToReadyMs: number }> };
     };
     expect(importBody.session.id).not.toBe('ses_newer_02');
     expect(importBody.session.title).toBe('Pinned baseline');
+    expect(importBody.session.imported).toBe(true);
+    expect(typeof importBody.session.importedAt).toBe('number');
     expect(importBody.analysis.sessionId).toBe(importBody.session.id);
     expect(importBody.analysis.screens[0]?.medianTimeToReadyMs).toBe(950);
+
+    const listAfterImport = JSON.parse((await rawRequest(port, '/api/reports/sessions')).body) as {
+      sessions: Array<{ id: string; imported?: boolean; importedAt?: number }>;
+    };
+    const listedImport = listAfterImport.sessions.find((s) => s.id === importBody.session.id);
+    expect(listedImport?.imported).toBe(true);
+    expect(listedImport?.importedAt).toBe(importBody.session.importedAt);
+    const listedOriginal = listAfterImport.sessions.find((s) => s.id === 'ses_newer_02');
+    expect(listedOriginal?.imported).toBeUndefined();
+    expect(listedOriginal?.importedAt).toBeUndefined();
+
+    const readImported = JSON.parse(
+      (await rawRequest(port, `/api/reports/sessions/${importBody.session.id}`)).body,
+    ) as { session: { header: { importedAt?: number } } };
+    expect(readImported.session.header.importedAt).toBe(importBody.session.importedAt);
+
+    const reExportRes = await rawRequest(
+      port,
+      `/api/reports/sessions/${importBody.session.id}/export`,
+      'POST',
+      {
+        Host: `127.0.0.1:${port}`,
+        'X-Lionscope-Report': '1',
+      },
+    );
+    expect(reExportRes.status).toBe(200);
+    const reExportedObj = JSON.parse(reExportRes.body) as { header: { importedAt?: number } };
+    expect(reExportedObj.header.importedAt).toBeUndefined();
 
     // 7. DELETE removes session cleanly.
     const delRes = await rawRequest(port, '/api/reports/sessions/ses_older_01', 'DELETE', {
