@@ -1,0 +1,177 @@
+/*
+ * Approved colour roles for the redesigned Lionscope Reports console (R11, issue #169).
+ *
+ * Each role has one job, and the three jobs never share a token:
+ *   --accent*                 interaction blue: links, current page, picked control, focus
+ *                             (exposed in Tailwind as link/link-ink/wash so it stays
+ *                             separate from shadcn's hover token `--color-accent`)
+ *   --slow* --mid* --ok* --none*  status, always paired with a shape and a word
+ *   --data-*                  measured amounts that are not a verdict
+ *
+ * `--brand-dot` belongs only to the Lionscope reticle mark and encodes nothing.
+ * Theme follows OS preference by default and supports manual System / Light / Dark
+ * selection via `data-theme` on `:root` (`dashboard/src/reports/lib/theme.ts`).
+ */
+
+:root {
+  color-scheme: light;
+
+  --font-ui: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --font-code: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius-control: 4px;
+  --radius-panel: 8px;
+
+  --canvas: #eff1f4;
+  --panel: #ffffff;
+  --raised: #e6e9ee;
+  --hover: #dbe0e7;
+  --overlay: #ffffff;
+  --divider: #d5dae1;
+  --control-line: #76818f;
+
+  --ink-strong: #0c1219;
+  --ink: #232c37;
+  --ink-muted: #505c6a;
+
+  --accent: #0a59ad;
+  --accent-ink: #ffffff;
+  --accent-wash: #dfe4eb;
+
+  --slow: #b5160f;
+  --slow-text: #9c140e;
+  --slow-fill: #b5160f;
+  --slow-fill-ink: #ffffff;
+  --slow-zone: #fdf3f2;
+  --mid: #ab6f00;
+  --mid-text: #7a4d00;
+  --ok: #75808c;
+  --ok-text: #4a5663;
+  --none: #75808c;
+
+  --data-1: #3f4a56;
+  --data-2: #78828d;
+  --data-line: #75808c;
+  --track: #e6e9ee;
+  --grid: #e8ebef;
+
+  --brand-dot: #d7262f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --canvas: #141414;
+    --panel: #202020;
+    --raised: #2c2c2c;
+    --hover: #373737;
+    --overlay: #2a2a2a;
+    --divider: #343434;
+    --control-line: #7b7b7b;
+
+    --ink-strong: #fafafa;
+    --ink: #dedede;
+    --ink-muted: #a8a8a8;
+
+    --accent: #86b1fa;
+    --accent-ink: #0f1d36;
+    --accent-wash: #2c2c2c;
+
+    --slow: #ff5d52;
+    --slow-text: #ff8f86;
+    --slow-fill: #ff5d52;
+    --slow-fill-ink: #240503;
+    --slow-zone: #2a1e1d;
+    --mid: #e3ae42;
+    --mid-text: #e9c06d;
+    --ok: #8e8e8e;
+    --ok-text: #b6b6b6;
+    --none: #8a8a8a;
+
+    --data-1: #b0b0b0;
+    --data-2: #787878;
+    --data-line: #8a8a8a;
+    --track: #2c2c2c;
+    --grid: #2e2e2e;
+
+    --brand-dot: #f0434b;
+  }
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --canvas: #eff1f4;
+  --panel: #ffffff;
+  --raised: #e6e9ee;
+  --hover: #dbe0e7;
+  --overlay: #ffffff;
+  --divider: #d5dae1;
+  --control-line: #76818f;
+
+  --ink-strong: #0c1219;
+  --ink: #232c37;
+  --ink-muted: #505c6a;
+
+  --accent: #0a59ad;
+  --accent-ink: #ffffff;
+  --accent-wash: #dfe4eb;
+
+  --slow: #b5160f;
+  --slow-text: #9c140e;
+  --slow-fill: #b5160f;
+  --slow-fill-ink: #ffffff;
+  --slow-zone: #fdf3f2;
+  --mid: #ab6f00;
+  --mid-text: #7a4d00;
+  --ok: #75808c;
+  --ok-text: #4a5663;
+  --none: #75808c;
+
+  --data-1: #3f4a56;
+  --data-2: #78828d;
+  --data-line: #75808c;
+  --track: #e6e9ee;
+  --grid: #e8ebef;
+
+  --brand-dot: #d7262f;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --canvas: #141414;
+  --panel: #202020;
+  --raised: #2c2c2c;
+  --hover: #373737;
+  --overlay: #2a2a2a;
+  --divider: #343434;
+  --control-line: #7b7b7b;
+
+  --ink-strong: #fafafa;
+  --ink: #dedede;
+  --ink-muted: #a8a8a8;
+
+  --accent: #86b1fa;
+  --accent-ink: #0f1d36;
+  --accent-wash: #2c2c2c;
+
+  --slow: #ff5d52;
+  --slow-text: #ff8f86;
+  --slow-fill: #ff5d52;
+  --slow-fill-ink: #240503;
+  --slow-zone: #2a1e1d;
+  --mid: #e3ae42;
+  --mid-text: #e9c06d;
+  --ok: #8e8e8e;
+  --ok-text: #b6b6b6;
+  --none: #8a8a8a;
+
+  --data-1: #b0b0b0;
+  --data-2: #787878;
+  --data-line: #8a8a8a;
+  --track: #2c2c2c;
+  --grid: #2e2e2e;
+
+  --brand-dot: #f0434b;
+}

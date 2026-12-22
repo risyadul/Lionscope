@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
+import { resolveUiTestPort } from './testPort.ts';
 
 /** Links between the live Profiler and the separate Reports page (ADR 0006): plain navigation both ways. */
 
@@ -102,6 +103,6 @@ test('Reports links back to the live Profiler from its menu', async ({ page }, i
       }),
   );
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/127\.0\.0\.1:4178\/$/);
+  await expect(page).toHaveURL(new RegExp(`127\\.0\\.0\\.1:${resolveUiTestPort()}\\/$`));
   await expect(page.getByRole('heading', { name: 'Profiler' })).toBeVisible();
 });

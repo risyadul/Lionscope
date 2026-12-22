@@ -22,6 +22,11 @@ export const FORBIDDEN_PROFILER_MODULES = [
   { name: '@tanstack/*', pattern: /(?:^|\/)node_modules\/@tanstack\/[^/]+(?:\/|$)/ },
   { name: '@floating-ui/*', pattern: /(?:^|\/)node_modules\/@floating-ui\/[^/]+(?:\/|$)/ },
   { name: 'lucide-react', pattern: /(?:^|\/)node_modules\/lucide-react(?:\/|$)/ },
+  { name: 'class-variance-authority', pattern: /(?:^|\/)node_modules\/class-variance-authority(?:\/|$)/ },
+  { name: 'clsx', pattern: /(?:^|\/)node_modules\/clsx(?:\/|$)/ },
+  { name: 'tailwind-merge', pattern: /(?:^|\/)node_modules\/tailwind-merge(?:\/|$)/ },
+  { name: 'tailwindcss', pattern: /(?:^|\/)node_modules\/tailwindcss(?:\/|$)/ },
+  { name: 'tw-animate-css', pattern: /(?:^|\/)node_modules\/tw-animate-css(?:\/|$)/ },
 ];
 
 /**

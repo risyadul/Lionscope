@@ -669,7 +669,7 @@ test('Overview renders exact R2 metrics through real R4 API across themes and vi
   // 8. Verify both Light and Dark themes + zero horizontal overflow + visible 1.0 s & 1.5 s threshold lines + optional review screenshots
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
-    const expectedBg = scheme === 'light' ? 'rgb(243, 245, 248)' : 'rgb(14, 16, 20)';
+    const expectedBg = scheme === 'light' ? 'rgb(239, 241, 244)' : 'rgb(20, 20, 20)';
     await expect(page.locator('body')).toHaveCSS('background-color', expectedBg);
     await assertNoHorizontalOverflow(page);
     await assertGaugeRowsFit(page);

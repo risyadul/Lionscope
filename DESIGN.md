@@ -133,8 +133,12 @@ For `/reports`, theme tokens, contrast/colour-vision rules, and CSP constraints 
 
 > **Status:** Approved redesign target (epic `#177`, issues `#168`–`#176`). R12 (`#170`) analysis rules, plain
 > comparison sentences, and the unified Reports time format are implemented in `protocol/src/reports/analysis/`;
-> R11 and R13–R18 build the Console UI and pages, and until a page moves, its existing `--r-*` implementation and
-> browser specs remain the reference (pre-redesign UI contract at `cd89480`).
+> R11 (`#169`) Tailwind CSS v4 tokens (`palette.css` / `tailwind.css`), `shadcn/ui` Base UI primitives under
+> `<CSPProvider disableStyleElements>`, shared `ConsoleShell`, compact `SessionHeader`, page-neutral console
+> components, and owned `pages/{overview,screens,details,sessions,compare}/` slots are implemented in
+> `dashboard/src/reports/`. R13–R18 build the Console pages and remove the legacy `--r-*` kit; until a page moves,
+> its existing `--r-*` implementation inside its page `.r-view` wrapper and browser specs remain the reference
+> (pre-redesign UI contract at `cd89480`).
 
 Reports (`/reports`) is Lionscope's standalone post-session Console workbench ([ADR 0006](docs/adr/0006-reports-performance-dashboard.md),
 epic `#177`, issues `#168`–`#176`). It uses a separate Vite entry (`dashboard/reports.html` +

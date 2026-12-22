@@ -94,32 +94,41 @@ function assertIdenticalAssets(label, before, after) {
 async function main() {
   const outDir = parseOutDir(process.argv.slice(2));
 
-  // Pass 1: build the Live Profiler entry alone so Rolldown never splits chunks with Reports.
-  const pass1Result = await build({
-    configFile,
-    root: dashboardDir,
-    build: {
-      outDir,
-      emptyOutDir: true,
-    },
-  });
-  assertProfilerChunksClean(pass1Result, reportsSrcDir);
-  const profilerBefore = inspectHtmlEntry(outDir, 'index.html');
+  const previousPass = process.env.LIONSCOPE_BUILD_PASS;
+  let profilerBefore;
+  try {
+    // Pass 1: build the Live Profiler entry alone so Rolldown never splits chunks with Reports.
+    process.env.LIONSCOPE_BUILD_PASS = 'profiler';
+    const pass1Result = await build({
+      configFile,
+      root: dashboardDir,
+      build: {
+        outDir,
+        emptyOutDir: true,
+      },
+    });
+    assertProfilerChunksClean(pass1Result, reportsSrcDir);
+    profilerBefore = inspectHtmlEntry(outDir, 'index.html');
 
-  // Pass 2: build the standalone /reports entry into the same dist directory without altering Profiler assets.
-  await build({
-    configFile,
-    root: dashboardDir,
-    build: {
-      outDir,
-      emptyOutDir: false,
-      rolldownOptions: {
-        input: {
-          reports: path.join(dashboardDir, 'reports.html'),
+    // Pass 2: build the standalone /reports entry into the same dist directory without altering Profiler assets.
+    process.env.LIONSCOPE_BUILD_PASS = 'reports';
+    await build({
+      configFile,
+      root: dashboardDir,
+      build: {
+        outDir,
+        emptyOutDir: false,
+        rolldownOptions: {
+          input: {
+            reports: path.join(dashboardDir, 'reports.html'),
+          },
         },
       },
-    },
-  });
+    });
+  } finally {
+    if (previousPass === undefined) delete process.env.LIONSCOPE_BUILD_PASS;
+    else process.env.LIONSCOPE_BUILD_PASS = previousPass;
+  }
   const profilerAfter = inspectHtmlEntry(outDir, 'index.html');
   const reportsAfter = inspectHtmlEntry(outDir, 'reports.html');
 

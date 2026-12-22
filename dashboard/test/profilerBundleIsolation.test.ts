@@ -101,6 +101,7 @@ describe('Profiler bundle isolation under two-pass dashboard build', () => {
 
       const jsText = combinedJs.raw.toString('utf8');
       expect(jsText).not.toContain('ReportsShell');
+      expect(jsText).not.toContain('ConsoleShell');
       expect(jsText).not.toContain('r-shell');
 
       expect(existsSync(path.join(twoPassDir, 'reports.html'))).toBe(true);
@@ -224,6 +225,31 @@ describe('Profiler bundle isolation under two-pass dashboard build', () => {
       label: '@base-ui/utils',
       moduleId: '/repo/node_modules/@base-ui/utils/esm/useIsoLayoutEffect.js',
       expectedRule: '@base-ui/*',
+    },
+    {
+      label: 'class-variance-authority',
+      moduleId: '/repo/node_modules/class-variance-authority/dist/index.mjs',
+      expectedRule: 'class-variance-authority',
+    },
+    {
+      label: 'clsx',
+      moduleId: '/repo/node_modules/clsx/dist/clsx.mjs',
+      expectedRule: 'clsx',
+    },
+    {
+      label: 'tailwind-merge',
+      moduleId: '/repo/node_modules/tailwind-merge/dist/bundle-mjs.mjs',
+      expectedRule: 'tailwind-merge',
+    },
+    {
+      label: 'tailwindcss',
+      moduleId: '/repo/node_modules/tailwindcss/index.css',
+      expectedRule: 'tailwindcss',
+    },
+    {
+      label: 'tw-animate-css',
+      moduleId: '/repo/node_modules/tw-animate-css/dist/tw-animate.css',
+      expectedRule: 'tw-animate-css',
     },
   ])('catches transitive and scoped Reports dependency leaks: $label', ({ moduleId, expectedRule }) => {
     const leakOutput = {
