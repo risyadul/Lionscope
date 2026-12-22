@@ -1,0 +1,161 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--r-bg);
+  color: var(--r-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+#root {
+  min-height: 100dvh;
+}
+
+a {
+  color: var(--r-link);
+}
+
+a:hover {
+  color: var(--r-link-hover);
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--r-focus);
+  outline-offset: 2px;
+}
+
+.r-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.r-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.r-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: var(--space-2) var(--space-3);
+  background: var(--r-panel);
+  color: var(--r-text-strong);
+  border: 1px solid var(--r-focus);
+  border-radius: var(--radius-s);
+  font-size: var(--text-small);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.r-skip-link:focus {
+  left: var(--space-2);
+  top: var(--space-2);
+}
+
+.r-hatch {
+  background: repeating-linear-gradient(135deg, var(--r-hatch-a) 0 4px, var(--r-hatch-b) 4px 6px);
+}
+
+.r-ctl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--r-border-strong);
+  border-radius: var(--radius-s);
+  background: var(--r-control);
+  color: var(--r-text);
+  font-size: var(--text-small);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) linear,
+    border-color var(--dur-fast) linear;
+}
+
+.r-ctl:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--r-control-hover-bg);
+  border-color: var(--r-control-hover-border);
+}
+
+.r-ctl:disabled,
+.r-ctl[aria-disabled='true'] {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.r-ctl--primary {
+  background: var(--r-primary);
+  border-color: var(--r-primary-border);
+  color: var(--r-on-primary);
+  font-weight: 600;
+}
+
+.r-ctl--primary:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--r-primary-border);
+  border-color: var(--r-primary-border);
+}
+
+/* Base UI CSPProvider disableStyleElements scrollbar helper (ported from PR #144) */
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 640px), (any-pointer: coarse) {
+  .r-ctl {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,40 @@
+.r-evidence {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.r-evidence-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  padding: 1px 8px;
+  border-radius: 2px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.r-evidence-badge:focus-visible {
+  outline: 2px solid var(--r-focus);
+  outline-offset: 2px;
+}
+
+.r-evidence-badge--measured {
+  background: var(--r-badge-measured-bg);
+  color: var(--r-badge-measured-fg);
+  border: 1px solid var(--r-badge-measured-bg);
+}
+
+.r-evidence-badge--suspected {
+  border: 1px dashed var(--r-badge-suspected);
+  color: var(--r-badge-suspected);
+  background: transparent;
+}
+
+.r-evidence-note {
+  font-size: 12px;
+  color: var(--r-muted);
+}
