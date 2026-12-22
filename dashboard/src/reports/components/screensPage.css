@@ -1,0 +1,144 @@
+.r-screens-table-panel .r-table th[scope='row'] {
+  min-width: 200px;
+}
+
+.r-screens-biggest {
+  display: block;
+  min-width: 180px;
+  color: var(--r-text-2);
+}
+
+.r-screens-missing,
+.r-screens-note {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--r-note-border);
+  border-radius: 4px;
+  background: var(--r-note-bg);
+  color: var(--r-note-text);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
+.r-screen-selected {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding-top: 6px;
+}
+
+.r-screen-selected-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.r-screen-selected-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--r-text-strong);
+  overflow-wrap: anywhere;
+}
+
+.r-screen-key {
+  margin: -10px 0 0;
+  font-size: 12px;
+  color: var(--r-muted);
+  overflow-wrap: anywhere;
+}
+
+.r-screen-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+
+.r-screen-wf > .r-panel-body {
+  padding-top: 10px;
+}
+
+.r-screen-wf-note {
+  margin: 0;
+  padding: 0 14px 12px;
+  font-size: 12px;
+  color: var(--r-muted);
+}
+
+.r-screen-claims {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+
+.r-screen-claim > .r-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.r-screen-claim-chip {
+  margin: 0;
+}
+
+.r-screen-claim-empty {
+  margin: 0;
+  color: var(--r-text-2);
+}
+
+.r-screen-claim-list,
+.r-screen-advice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--r-text);
+  overflow-wrap: anywhere;
+}
+
+.r-screen-confirm {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--r-text-2);
+}
+
+.r-screen-confirm-label {
+  font-weight: 600;
+  color: var(--r-badge-suspected);
+}
+
+.r-screen-advice-title {
+  margin: 0;
+  font-weight: 600;
+  color: var(--r-text-strong);
+}
+
+.r-screen-advice-sub {
+  font-weight: 400;
+  color: var(--r-muted);
+}
+
+.r-screens-table-panel .r-table td.r-mono,
+.r-screens-table-panel .r-status-chip {
+  white-space: nowrap;
+}
+
+.r-screens-spark {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.r-screens-spark-note {
+  font-size: 11px;
+  color: var(--r-muted);
+  white-space: nowrap;
+}

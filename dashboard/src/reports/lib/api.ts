@@ -1,9 +1,12 @@
 import {
   type DetailVisitSlot,
+  type RecordedDetailRecord,
   type RecordedNetworkType,
+  type RecordedPrivacyInfo,
   type RecordedSessionHeader,
   type RecordedSessionStatus,
   type RecordedSessionV1,
+  type RecordedVisitRecord,
   type SessionReportAnalysis,
 } from '@lionscope/protocol/reports';
 import type { VariableBarItem } from '../ui/VariableBar.tsx';
@@ -138,6 +141,58 @@ export async function fetchReportsSession(
     sizeBytes: typeof payload.sizeBytes === 'number' ? payload.sizeBytes : 0,
     active: Boolean(payload.active),
     droppedTrailingLine: Boolean(payload.droppedTrailingLine),
+  };
+}
+
+/** One visit's recorded detail from `GET /api/reports/sessions/:id/visits/:visitId/detail` (R4). */
+export interface ReportsVisitDetailResponse {
+  sessionId: string;
+  visit: RecordedVisitRecord;
+  detail: RecordedDetailRecord;
+  slots: DetailVisitSlot[];
+  privacy: RecordedPrivacyInfo;
+}
+
+/** Raised when the server has no detail payload for a visit (HTTP 404), so the UI can say so plainly. */
+export class ReportsDetailNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ReportsDetailNotFoundError';
+  }
+}
+
+/** Loads the spans and method stats recorded for one visit (Show details). */
+export async function fetchReportsVisitDetail(
+  sessionId: string,
+  visitId: number,
+  signal?: AbortSignal,
+): Promise<ReportsVisitDetailResponse> {
+  const response = await fetch(
+    `/api/reports/sessions/${encodeURIComponent(sessionId)}/visits/${encodeURIComponent(String(visitId))}/detail`,
+    { method: 'GET', headers: { Accept: 'application/json' }, signal },
+  );
+  if (response.status === 404) {
+    throw new ReportsDetailNotFoundError(await readErrorMessage(response));
+  }
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+  const payload = (await response.json()) as Partial<ReportsVisitDetailResponse>;
+  if (
+    !payload?.visit ||
+    !payload.detail ||
+    !Array.isArray(payload.detail.spans) ||
+    !Array.isArray(payload.detail.labels) ||
+    !Array.isArray(payload.detail.libraries)
+  ) {
+    throw new Error('Unexpected response from /api/reports/sessions/:id/visits/:visitId/detail');
+  }
+  return {
+    sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : sessionId,
+    visit: payload.visit,
+    detail: payload.detail,
+    slots: Array.isArray(payload.slots) ? payload.slots : [],
+    privacy: payload.privacy ?? { storageRead: true, networkBodies: true },
   };
 }
 

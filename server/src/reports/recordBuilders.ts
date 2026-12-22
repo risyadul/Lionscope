@@ -25,6 +25,7 @@ import {
   looksLikeRawSql,
   redactSpanName,
   sanitizeSingleLine,
+  splitSpanSelfTimeByReadiness,
   type BreakdownCategory,
   type BreakdownConfidence,
   type RecordedBucketRecord,
@@ -210,27 +211,15 @@ export function buildVisitBreakdown(
     const confidence = resolveSpanConfidence(span);
     const category = mapSpanToBreakdownCategory(span, attribution, packageName);
 
-    let addWaiting = 0;
-    let addParallel = 0;
-
-    if (attribution === 'during_visit' || readyCutoffMs === null) {
-      addParallel = selfMs;
-    } else {
-      const startOffset = spanStartOffsetMs(span, visit, enterMono);
-      const durMs = Math.max(0, span.durationMs);
-      const endOffset = startOffset + durMs;
-
-      if (startOffset >= readyCutoffMs && !(readyCutoffMs === 0 && startOffset === 0)) {
-        addParallel = selfMs;
-      } else if (endOffset <= readyCutoffMs) {
-        addWaiting = selfMs;
-      } else {
-        const clampedStart = Math.max(0, startOffset);
-        const waitingPart = Math.min(selfMs, Math.max(0, readyCutoffMs - clampedStart));
-        addWaiting = waitingPart;
-        addParallel = Math.max(0, selfMs - waitingPart);
-      }
-    }
+    const { waitingMs: addWaiting, parallelMs: addParallel } = splitSpanSelfTimeByReadiness(
+      {
+        attribution,
+        startOffsetMs: spanStartOffsetMs(span, visit, enterMono),
+        durationMs: span.durationMs,
+      },
+      selfMs,
+      readyCutoffMs,
+    );
 
     if (addWaiting <= 0 && addParallel <= 0) continue;
 

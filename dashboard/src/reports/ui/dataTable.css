@@ -199,7 +199,8 @@
     font-size: 16px;
   }
 
-  .r-table-row-btn {
-    min-height: 36px;
+  .r-table-row-btn,
+  .r-th-sort {
+    min-height: 44px;
   }
 }

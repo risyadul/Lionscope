@@ -21,6 +21,7 @@ import {
   TimeRangePicker,
   VariableBar,
   Waterfall,
+  formatWaterfallSecondsValue,
   createReportsColumnHelper,
   type TimeRangePreset,
 } from '../src/reports/ui/index.ts';
@@ -275,6 +276,30 @@ describe('Reports UI kit and Base UI CSP primitives', () => {
     expect(screen.getByText('0.90 s')).toBeTruthy();
     expect(screen.getByText('1.80 s')).toBeTruthy();
     expect(screen.getByText('Waiting path: 0.20 + 1.10 + 0.50 = 1.80 s')).toBeTruthy();
+  });
+
+  it('formats Waterfall rows and ruler with one 10 ms rounding rule and omits starts in aggregate mode', () => {
+    expect(formatWaterfallSecondsValue(565)).toBe('0.57');
+    expect(formatWaterfallSecondsValue(1_353.33)).toBe('1.35');
+    render(
+      <Waterfall
+        ariaLabel="Average per visit"
+        totalMs={565}
+        timing="aggregate"
+        segments={[
+          { id: 'db', label: 'Database queries', startMs: 0, durationMs: 565, hot: true },
+          { id: 'img', label: 'Image loading', startMs: 0, durationMs: 245, parallel: true },
+        ]}
+      />,
+    );
+    expect(screen.getAllByText('0.57 s')).toHaveLength(2);
+    expect(screen.getByText('0.28 s')).toBeTruthy();
+    expect(screen.getByText('0.25 s')).toBeTruthy();
+    const items = screen.getAllByRole('listitem');
+    expect(items[0]?.textContent).toContain('longest step on the waiting path');
+    expect(items[1]?.textContent).toContain('off the waiting path, not added to the waiting path');
+    for (const item of items) expect(item.textContent).not.toContain('starts at');
+    expect(screen.getByText('off the waiting path')).toBeTruthy();
   });
 
   it('supports sorting, filtering, and row selection in DataTable', () => {

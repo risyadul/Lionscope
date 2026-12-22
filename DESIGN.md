@@ -120,6 +120,24 @@ because navigation, the emulator and a row editor are visible together.
   comparable earlier session exists, and honest recording-in-progress, `Not available yet`, `Not enough data`,
   and empty-store states. All interactive gauge/finding links maintain `44 px` touch targets below `640 px` or on
   coarse pointers.
+- **Reports Screens (`/reports?menu=screens`, R7):** renders only R2 `analyzeRecordedSession` output and R4 visit
+  detail: a sortable `DataTable` (screen or action, median, slowest, visits, status chip, per-visit `Sparkline`
+  coloured by each visit's R2 status, up to 24 bars, keeping the slowest and fastest visit and saying how many are
+  shown when it samples (or that no visit has a time to ready, without promising extremes), biggest time cost) that scrolls inside its panel on phones, under a summary that gives verdict counts only for
+  screens with a time to ready, counts the rest separately and gives no status when none has one; the selected row
+  lives in `?screen=` and survives reload, with an unknown key falling back to the slowest screen and a notice. Screens analyses the whole session, so the header time-range picker is disabled there and reads Whole session (with the reason in its label and tooltip) while Overview keeps its own choice. Below
+  it: median/slowest/fastest/biggest-step tiles, a `Waterfall` of R2 average-per-visit waiting categories laid back to
+  back (largest first, with a note that the order within a visit is not recorded) plus hatched work off the waiting path and a
+  path-sum line (rows, ruler and addends share one 10 ms rounding rule; the waterfall runs in `aggregate` timing so
+  assistive text never announces invented start times), `MEASURED` / dashed `SUSPECTED · NOT PROVEN` (with "What would confirm it") / advice panels, and a
+  **Show details** disclosure that loads `GET /api/reports/sessions/:id/visits/:visitId/detail` only when opened:
+  TTID/TTFD/main-thread-blocked/late-frame tiles (TTFD only for a reported fully drawn measurement; an estimated time to ready gets its own tile), a typical/slowest visit picker, a thread picker, Time order and
+  Left-heavy flame graphs (`FlameCanvas` and `flameGraph.ts`, ported from closed PR #144) drawn on a device-pixel-ratio
+  canvas in `--r-flame-hot` / `--r-flame-main` / `--r-flame-other` with `--r-flame-text` labels (zoom parents stay opaque and carry a dashed inner outline rather than fading, so fills and labels keep their AA contrast), and a filterable span
+  table that is the keyboard and screen-reader path (selecting a span highlights its frame and switches thread).
+  Span evidence and each span's waiting time come from R2 `classifyDetailSpan`, which shares `splitSpanSelfTimeByReadiness` with the recorder breakdown; the span table keeps raw duration, own time and waiting time in separate columns, and spans after ready or without a ready time read "Off the waiting path" or "Unknown". Table row and sort buttons are `44 px` below `640 px` or
+  on coarse pointers. Screens without time to ready, single-visit screens, and visits without kept details say so in
+  plain English.
 
 ## Themes and interaction
 
@@ -174,6 +192,12 @@ For changes to the components below, keep the matching browser checks meaningful
   expandable accessible data-table disclosures, keyboard navigation and `44 px` touch targets across `BarGauge` /
   `Open in Screens` / `See comparison` links, and honest recording-in-progress, `Not available yet`,
   `Not enough data`, and empty-store states.
+- **Reports Screens (`/reports?menu=screens`):** real R4 `/api/reports/*` server under production
+  `CONTENT_SECURITY_POLICY` at 320, 430, 768, and 1440 px in light and dark themes: table cells equal R2 output,
+  internal table scroll on phones, non-overlapping waterfall label/duration/track boxes, `?screen=` reload survival,
+  keyboard row selection, Show details flame graph token colours, HiDPI canvas backing size, flame keyboard
+  walk/zoom/Escape, span-table thread switching, and the no-time-to-ready, single-visit, unknown-screen, and
+  no-details states.
 
 Cover both themes, 320/430 px narrow layouts, a 768 px touch layout and 1440 px mouse/touch layouts. Browser
 screenshots support review; geometric assertions enforce the bounds independently of OS font rasterization.
