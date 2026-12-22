@@ -62,3 +62,20 @@ outside the skip list only on non-static, non-private methods overriding platfor
 **Third-party SDK**:
 Any library an app ships that it did not write (such as analytics, crash reporting, ads, attribution, messaging,
 payments, or session replay), attributed per library in summaries, timelines, network, and storage listings.
+
+**Recorded session**:
+One profiling session written incrementally to disk while profiling runs (an append-only JSONL record log with an
+atomic metadata sidecar), preserving whole-session visits, startup timings, 10-second resource buckets, and bounded
+visit details beyond the live 10-minute memory window.
+
+**MEASURED**:
+A Reports claim backed directly by spans with `confidence: measured` and `visitAttribution: causal` on the waiting
+path of that screen visit.
+
+**SUSPECTED**:
+A Reports claim backed by approximate, sampled, or interval-attributed data, or by a time correlation rather than a
+causal span; its explanation states what would confirm it.
+
+**Comparable**:
+Two recorded sessions whose package name, device model, API level, emulator vs physical environment, renderer, SDK
+version and options, app build type, and network type match, allowing direct per-screen timing comparison in Reports.
