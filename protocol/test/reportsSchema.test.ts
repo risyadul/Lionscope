@@ -224,19 +224,33 @@ function makeMinimalSession(overrides: Partial<RecordedSessionV1> = {}): Recorde
   };
 }
 
+function collectReportTsFiles(dirUrl: URL, prefix = ''): string[] {
+  const collected: string[] = [];
+  for (const entry of readdirSync(dirUrl, { withFileTypes: true })) {
+    const relPath = `${prefix}${entry.name}`;
+    if (entry.isDirectory()) {
+      collected.push(...collectReportTsFiles(new URL(`${entry.name}/`, dirUrl), `${relPath}/`));
+    } else {
+      collected.push(relPath);
+    }
+  }
+  return collected;
+}
+
 describe('@lionscope/protocol/reports CSP and package contract', () => {
   it('stays strictly dependency-free (no zod or Node built-in imports)', () => {
     const dir = new URL('../src/reports/', import.meta.url);
-    const files = readdirSync(dir);
-    expect(files.length).toBeGreaterThanOrEqual(5);
+    const files = collectReportTsFiles(dir);
+    expect(files.length).toBeGreaterThanOrEqual(14);
     for (const file of files) {
       expect(file).toMatch(/\.ts$/);
       const source = readFileSync(new URL(file, dir), 'utf8');
       expect(source).not.toMatch(/\brequire\s*\(/);
+      const pattern = file.startsWith('analysis/')
+        ? /^(?:\.\/[a-zA-Z]+\.ts|\.\.\/[a-zA-Z]+\.ts|\.\.\/\.\.\/wire\.ts|\.\.\/\.\.\/insights\/[a-zA-Z]+\.ts)$/
+        : /^(?:\.\/[a-zA-Z]+\.ts|\.\/analysis\/[a-zA-Z]+\.ts|\.\.\/wire\.ts|\.\.\/insights\/[a-zA-Z]+\.ts)$/;
       for (const [, specifier] of source.matchAll(/(?:from|import(?:\s*\()?)\s*['"]([^'"]+)['"]/g)) {
-        expect(specifier, `${file} imports ${specifier}`).toMatch(
-          /^(?:\.\/[a-zA-Z]+\.ts|\.\.\/wire\.ts|\.\.\/insights\/[a-zA-Z]+\.ts)$/,
-        );
+        expect(specifier, `${file} imports ${specifier}`).toMatch(pattern);
       }
     }
   });
