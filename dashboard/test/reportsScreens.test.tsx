@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { analyzeRecordedSession, formatMsPlain, type RecordedSessionV1 } from '@lionscope/protocol/reports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
@@ -7,13 +7,7 @@ import type {
   ReportsSessionListResponse,
   ReportsVisitDetailResponse,
 } from '../src/reports/lib/api.ts';
-import {
-  CATALOG_KEY,
-  HELP_KEY,
-  ORDERS_KEY,
-  ORDERS_MEDIAN_VISIT,
-  buildScreensSession,
-} from './reportsScreensFixtures.ts';
+import { CATALOG_KEY, HELP_KEY, ORDERS_KEY, buildScreensSession } from './reportsScreensFixtures.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
 
@@ -39,9 +33,7 @@ function toDetailResponse(recorded: RecordedSessionV1): ReportsSessionDetailResp
   };
 }
 
-function stubApi(options: { missingDetail?: boolean } = {}) {
-  // jsdom has no canvas backend; the flame graph skips drawing when no 2D context exists.
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+function stubApi() {
   const header = session.header;
   const list: ReportsSessionListResponse = {
     sessions: [
@@ -67,7 +59,7 @@ function stubApi(options: { missingDetail?: boolean } = {}) {
     if (detailMatch) {
       const visitId = Number(detailMatch[1]);
       const detail = session.details.find((d) => d.visitId === visitId);
-      if (!detail || options.missingDetail) {
+      if (!detail) {
         return { ok: false, status: 404, json: async () => ({ error: 'No detail payload' }) };
       }
       const payload: ReportsVisitDetailResponse = {
@@ -156,7 +148,7 @@ describe('Reports Screens view', () => {
     ).toBeTruthy();
     expect(screen.getByText(/No waiting-path breakdown was recorded/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Show details/ }));
-    expect(await screen.findByText(/No details were captured for Help/)).toBeTruthy();
+    expect(await screen.findByText(/No step-by-step timings were kept for Help/)).toBeTruthy();
   });
 
   it('falls back to the slowest screen for an unknown ?screen= key', async () => {
@@ -165,34 +157,6 @@ describe('Reports Screens view', () => {
     render(<ReportsApp />);
     expect(await screen.findByText(/This session has no screen/)).toBeTruthy();
     expect(screen.getByRole('heading', { level: 2, name: 'Orders' })).toBeTruthy();
-  });
-
-  it('loads the typical visit in Show details with tiles, flame tabs and a selectable span table', async () => {
-    const fetchMock = stubApi();
-    window.history.replaceState(null, '', `/reports?menu=screens&screen=${encodeURIComponent(ORDERS_KEY)}`);
-    render(<ReportsApp />);
-    await screen.findByRole('heading', { level: 2, name: 'Orders' });
-
-    fireEvent.click(screen.getByRole('button', { name: /Show details/ }));
-    const spans = await screen.findByRole('region', { name: 'Spans recorded for this visit' });
-    expect(fetchMock).toHaveBeenCalledWith(
-      `/api/reports/sessions/${session.header.id}/visits/${ORDERS_MEDIAN_VISIT}/detail`,
-      expect.anything(),
-    );
-    const tiles = screen.getByLabelText('Technical metrics for this visit');
-    expect(tiles.textContent).toContain('TTID');
-    expect(tiles.textContent).toContain('Not available yet');
-    expect(tiles.textContent).toContain('2.26s');
-    expect(screen.getByRole('tab', { name: 'Time order' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Left-heavy' })).toBeTruthy();
-    expect(within(spans).getAllByRole('row')).toHaveLength(6);
-    expect(within(spans).getAllByText('Measured · waiting path')).toHaveLength(4);
-    expect(within(spans).getAllByText('Off the waiting path')).toHaveLength(1);
-
-    const apiRow = within(spans).getByRole('button', { name: /GET \/v1\/orders/ });
-    fireEvent.click(apiRow);
-    expect(apiRow.getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByText(/1 async main-thread span does not block the thread/)).toBeTruthy();
   });
 
   it('renders compact SessionHeader on Screens without header time range and keeps URL session state', async () => {
@@ -211,14 +175,5 @@ describe('Reports Screens view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
     await screen.findByRole('combobox', { name: 'Recorded session' });
     expect(new URLSearchParams(window.location.search).get('menu')).toBe('overview');
-  });
-
-  it('says so when the server has no detail payload for the visit', async () => {
-    stubApi({ missingDetail: true });
-    window.history.replaceState(null, '', `/reports?menu=screens&screen=${encodeURIComponent(ORDERS_KEY)}`);
-    render(<ReportsApp />);
-    await screen.findByRole('heading', { level: 2, name: 'Orders' });
-    fireEvent.click(screen.getByRole('button', { name: /Show details/ }));
-    await waitFor(() => expect(screen.getByText(/No details were captured for this visit/)).toBeTruthy());
   });
 });

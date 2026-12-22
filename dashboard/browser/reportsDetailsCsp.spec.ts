@@ -18,7 +18,7 @@ test.afterAll(async () => {
   if (cspServer) await cspServer.close();
 });
 
-test('Show details flame canvas, open Select popups, tabs, and detail notes run cleanly under production CSP', async ({
+test('Show details waterfall, open Select popups, StepFacts, and Time per function run cleanly under production CSP', async ({
   page,
 }) => {
   const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
@@ -29,26 +29,35 @@ test('Show details flame canvas, open Select popups, tabs, and detail notes run 
 
   await page.evaluate(() => document.fonts.ready);
   await page.getByRole('button', { name: /Show details/ }).click();
-  await expect(page.getByTestId('flame-canvas')).toBeVisible();
-  await expect(page.locator('.r-detail-notes')).toHaveCSS('list-style-type', 'disc');
-  await assertCleanCspState(page, cspViolations, 'Show details Disclosure OPEN');
+  await expect(page.getByRole('tree')).toBeVisible();
+  await assertCleanCspState(page, cspViolations, 'Show details waterfall OPEN');
 
-  // Assert zero <style> injection WHILE Visit Select and Thread Select popups are OPEN.
-  const visitSelect = page.getByRole('combobox', { name: 'Visit shown in details' });
-  await visitSelect.click();
-  await expect(page.getByRole('listbox')).toBeVisible();
-  await assertCleanCspState(page, cspViolations, 'Show details Visit Select OPEN');
-  await page.keyboard.press('Escape');
+  // Assert zero <style> injection WHILE Visit, Thread, and Order Select popups are OPEN.
+  for (const [label, phase] of [
+    ['Visit shown in details', 'Show details Visit Select OPEN'],
+    ['Thread', 'Show details Thread Select OPEN'],
+    ['Order', 'Show details Order Select OPEN'],
+  ] as const) {
+    await page.getByRole('combobox', { name: label }).click();
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await assertCleanCspState(page, cspViolations, phase);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('listbox')).toBeHidden();
+  }
 
-  const threadSelect = page.getByRole('combobox', { name: 'Flame graph thread' });
-  await threadSelect.click();
-  await expect(page.getByRole('listbox')).toBeVisible();
-  await assertCleanCspState(page, cspViolations, 'Show details Thread Select OPEN');
-  await page.keyboard.press('Escape');
+  // Open StepFacts and zoom to step under strict CSP.
+  await page.getByRole('treeitem', { name: /^OrdersActivity\.onCreate/ }).click();
+  await expect(page.getByRole('region', { name: 'Facts about OrdersActivity.onCreate' })).toBeVisible();
+  await assertCleanCspState(page, cspViolations, 'Show details StepFacts OPEN');
+  await page.getByRole('button', { name: 'Zoom to this step' }).click();
+  await expect(page.getByRole('button', { name: 'Show the whole visit' })).toBeVisible();
+  await assertCleanCspState(page, cspViolations, 'Show details zoomed');
 
-  await page.getByRole('tab', { name: 'Left-heavy' }).click();
-  await expect(page.getByRole('region', { name: 'Functions by own time', exact: true })).toBeVisible();
-  await assertCleanCspState(page, cspViolations, 'Show details Left-heavy tab');
+  // Open Time per function and mark a function under strict CSP.
+  await page.getByRole('button', { name: /^Time per function/ }).click();
+  await page.getByRole('button', { name: 'ItemAdapter.bind' }).click();
+  await expect(page.getByRole('treeitem', { name: /, marked$/ })).toHaveCount(4);
+  await assertCleanCspState(page, cspViolations, 'Show details Time per function OPEN');
 
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);

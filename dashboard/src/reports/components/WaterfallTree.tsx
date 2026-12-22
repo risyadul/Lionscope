@@ -1,0 +1,397 @@
+import { formatAxisTimePlain } from '@lionscope/protocol/reports';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  stepKey,
+  type TimeSpan,
+  type WaterfallRow,
+  type WaterfallTree as Tree,
+} from '../lib/waterfallModel.ts';
+import { StepFacts } from './StepFacts.tsx';
+import { NARROW_COLUMNS, WIDE_COLUMNS, WaterfallRowView } from './WaterfallRowView.tsx';
+
+const NARROW_PX = 640;
+const ROW_PX = { wide: 28, touch: 44, narrow: 52 } as const;
+const HEADER_PX = 28;
+const OVERSCAN_ROWS = 6;
+const ROWS_ABOVE_HIGHLIGHT = 3;
+const MIN_TICK_GAP_PX = 72;
+const READY_LABEL_PX = 48;
+const TICK_LABEL_PX = 58;
+const TICK_STEPS_MS = [
+  1, 2, 5, 10, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000, 600_000,
+];
+
+function tickStepFor(range: TimeSpan, widthPx: number): number {
+  const lengthMs = Math.max(1, range.endMs - range.startMs);
+  const found = TICK_STEPS_MS.find((s) => (lengthMs / s) * MIN_TICK_GAP_PX <= widthPx);
+  if (found !== undefined) return found;
+  let step = TICK_STEPS_MS[TICK_STEPS_MS.length - 1]!;
+  while ((lengthMs / step) * MIN_TICK_GAP_PX > widthPx) step *= 2;
+  return step;
+}
+
+function ticksFor(range: TimeSpan, step: number): number[] {
+  const first = Math.ceil(range.startMs / step);
+  const last = Math.floor(range.endMs / step);
+  const count = Math.max(0, last - first + 1);
+  return Array.from({ length: count }, (_, i) => (first + i) * step);
+}
+
+interface WaterfallTreeProps {
+  tree: Tree;
+  rows: readonly WaterfallRow[];
+  range: TimeSpan;
+  canToggle: boolean;
+  label: string;
+  onToggle: (key: string) => void;
+  onZoom: (range: TimeSpan) => void;
+  /** Steps of the function picked under the waterfall. */
+  highlightedIds: ReadonlySet<number>;
+  /** Leaves room for the function table, so both fit on one screen. */
+  isCompact: boolean;
+}
+
+/**
+ * Virtualised ARIA tree with one tab stop. Rows have fixed height so only visible rows + overscan render;
+ * the inline StepFacts panel renders as a sibling of the tree so the tree holds treeitems only.
+ */
+export function WaterfallTree(props: WaterfallTreeProps) {
+  const { tree, rows, range, canToggle, label, onToggle, onZoom, highlightedIds, isCompact } = props;
+  const baseId = useId();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
+  const factsRef = useRef<HTMLDivElement>(null);
+  const pointerFocusRef = useRef(false);
+  const lastScrolledHighlightsRef = useRef<ReadonlySet<number> | null>(null);
+  const [viewport, setViewport] = useState({ width: 1_000, height: 560, scrollTop: 0 });
+  const [isCoarse] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(any-pointer: coarse)').matches
+      : false,
+  );
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [factsPx, setFactsPx] = useState(0);
+
+  const isNarrow = viewport.width < NARROW_PX;
+  const widePx = isCoarse ? ROW_PX.touch : ROW_PX.wide;
+  const rowPx = isNarrow ? ROW_PX.narrow : widePx;
+  const foundActiveIndex = rows.findIndex((r) => r.key === activeKey);
+  const activeIndex = foundActiveIndex >= 0 ? foundActiveIndex : 0;
+  const active = rows[activeIndex];
+  const openIndex = rows.findIndex((r) => r.key === openKey);
+  const openRow = openIndex >= 0 ? rows[openIndex] : undefined;
+  const openNode = openRow?.type === 'step' ? openRow.node : null;
+  const openParent = openNode ? (tree.parentById.get(openNode.span.id) ?? null) : null;
+  const effectiveFactsPx = openNode ? factsPx : 0;
+  const factsId = `${baseId}-facts`;
+
+  const topOf = (index: number) => index * rowPx + (openNode && index > openIndex ? effectiveFactsPx : 0);
+  const contentPx = rows.length * rowPx + effectiveFactsPx;
+  const minTop = viewport.scrollTop - rowPx * (OVERSCAN_ROWS + 1);
+  const maxTop = viewport.scrollTop + viewport.height + rowPx * OVERSCAN_ROWS;
+  const rendered: { row: WaterfallRow; top: number }[] = [];
+  for (let index = 0; index < rows.length; index += 1) {
+    const top = index * rowPx + (openNode && index > openIndex ? effectiveFactsPx : 0);
+    if (index === activeIndex || (top > minTop && top < maxTop)) {
+      rendered.push({ row: rows[index]!, top });
+    }
+  }
+
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const measure = () =>
+      setViewport({
+        width: scroller.clientWidth || 1_000,
+        height: scroller.clientHeight || 560,
+        scrollTop: scroller.scrollTop,
+      });
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const facts = factsRef.current;
+    if (!facts) return;
+    const measure = () => setFactsPx(facts.offsetHeight);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(facts);
+    return () => observer.disconnect();
+  }, [openKey]);
+
+  const reveal = (topPx: number, heightPx: number) => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const clientHeight = scroller.clientHeight || viewport.height;
+    const visiblePx = Math.max(rowPx, clientHeight - HEADER_PX);
+    if (topPx < scroller.scrollTop) scroller.scrollTop = topPx;
+    else if (topPx + heightPx > scroller.scrollTop + visiblePx) {
+      scroller.scrollTop = Math.min(topPx, topPx + heightPx - visiblePx);
+    }
+  };
+
+  const openTopPx = openIndex >= 0 ? openIndex * rowPx : 0;
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (openKey === null || effectiveFactsPx <= 0 || !scroller) return;
+    const clientHeight = scroller.clientHeight || viewport.height;
+    const visiblePx = Math.max(rowPx, clientHeight - HEADER_PX);
+    if (openTopPx < scroller.scrollTop) scroller.scrollTop = openTopPx;
+    else if (openTopPx + rowPx + effectiveFactsPx > scroller.scrollTop + visiblePx) {
+      scroller.scrollTop = Math.min(openTopPx, openTopPx + rowPx + effectiveFactsPx - visiblePx);
+    }
+  }, [effectiveFactsPx, openKey, openTopPx, rowPx, viewport.height]);
+
+  const firstHighlightedIndex =
+    highlightedIds.size > 0
+      ? rows.findIndex((row) => row.type === 'step' && highlightedIds.has(row.node.span.id))
+      : -1;
+  const firstHighlightedPx =
+    firstHighlightedIndex >= 0
+      ? firstHighlightedIndex * rowPx + (openNode && firstHighlightedIndex > openIndex ? effectiveFactsPx : 0)
+      : 0;
+  useEffect(() => {
+    if (highlightedIds.size === 0 || highlightedIds === lastScrolledHighlightsRef.current) return;
+    lastScrolledHighlightsRef.current = highlightedIds;
+    const scroller = scrollRef.current;
+    if (!scroller || firstHighlightedIndex < 0) return;
+    scroller.scrollTop = Math.max(0, firstHighlightedPx - rowPx * ROWS_ABOVE_HIGHLIGHT);
+    scroller.scrollIntoView?.({ block: 'nearest' });
+  }, [firstHighlightedIndex, firstHighlightedPx, highlightedIds, rowPx]);
+
+  const moveTo = (index: number) => {
+    const row = rows[index];
+    if (!row) return;
+    setActiveKey(row.key);
+    reveal(topOf(index), rowPx);
+  };
+  const activate = (row: WaterfallRow) => {
+    setActiveKey(row.key);
+    if (row.type === 'group') onToggle(row.key);
+    else setOpenKey((prev) => (prev === row.key ? null : row.key));
+  };
+  const closeFacts = () => {
+    setOpenKey(null);
+    treeRef.current?.focus({ preventScroll: true });
+    reveal(topOf(activeIndex), rowPx);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!active) return;
+    const hasChildren = active.type === 'group' || active.childCount > 0;
+    switch (event.key) {
+      case 'ArrowDown':
+        moveTo(activeIndex + 1);
+        break;
+      case 'ArrowUp':
+        moveTo(activeIndex - 1);
+        break;
+      case 'Home':
+        moveTo(0);
+        break;
+      case 'End':
+        moveTo(rows.length - 1);
+        break;
+      case 'ArrowRight':
+        if (active.isExpanded) moveTo(activeIndex + 1);
+        else if (hasChildren && canToggle) onToggle(active.key);
+        break;
+      case 'ArrowLeft':
+        if (active.isExpanded && canToggle) onToggle(active.key);
+        else if (active.parentKey) moveTo(rows.findIndex((r) => r.key === active.parentKey));
+        break;
+      case 'Enter':
+      case ' ':
+        activate(active);
+        break;
+      case 'Escape':
+        if (openKey === null) return;
+        setOpenKey(null);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  };
+
+  const axisPx = Math.max(80, isNarrow ? viewport.width - 88 : viewport.width * 0.55 - 168);
+  const spanMs = Math.max(1, range.endMs - range.startMs);
+  const pctOf = (ms: number) => ((ms - range.startMs) / spanMs) * 100;
+  const readyPct =
+    tree.readyMs !== null && tree.readyMs > range.startMs && tree.readyMs <= range.endMs
+      ? pctOf(tree.readyMs)
+      : null;
+  const readyLeftSide = readyPct !== null && (readyPct / 100) * axisPx >= READY_LABEL_PX;
+  const tickStepMs = tickStepFor(range, axisPx);
+  const ticks = ticksFor(range, tickStepMs).map((ms) => ({ ms, pct: pctOf(ms) }));
+  const hasRoomForLabel = ({ pct }: { pct: number }): boolean => {
+    const labelWidthPct = (TICK_LABEL_PX / axisPx) * 100;
+    const readyWidthPct = (READY_LABEL_PX / axisPx) * 100;
+    if (readyPct !== null) {
+      if (readyLeftSide) {
+        if (pct >= readyPct - readyWidthPct - labelWidthPct && pct <= readyPct) return false;
+      } else if (pct >= readyPct - labelWidthPct && pct <= readyPct + readyWidthPct) {
+        return false;
+      }
+    }
+    return pct + labelWidthPct <= 100;
+  };
+  const columns = isNarrow ? NARROW_COLUMNS : WIDE_COLUMNS;
+  const axisColumn = isNarrow ? 'col-start-2' : 'col-start-4';
+
+  return (
+    <div
+      ref={scrollRef}
+      style={{ scrollPaddingTop: HEADER_PX }}
+      onScroll={(event) => {
+        const { scrollTop } = event.currentTarget;
+        setViewport((prev) => ({ ...prev, scrollTop }));
+      }}
+      className={`relative overflow-x-hidden overflow-y-auto border-y border-divider ${isCompact ? 'max-h-[340px]' : 'max-h-[min(70vh,620px)]'}`}
+    >
+      <div
+        aria-hidden="true"
+        style={{ height: HEADER_PX }}
+        className={`sticky top-0 z-20 grid items-center border-b border-divider bg-panel px-2 text-xs text-ink-muted ${columns}`}
+      >
+        {!isNarrow && (
+          <>
+            <span className="pl-11">Step</span>
+            <span className="text-right">Duration</span>
+            <span className="pl-4">Thread</span>
+          </>
+        )}
+        <span className={`relative h-full ${axisColumn}`}>
+          {ticks.filter(hasRoomForLabel).map((t) => (
+            <span
+              key={t.ms}
+              style={{ left: `${t.pct}%` }}
+              className="absolute top-1.5 pl-1 whitespace-nowrap"
+            >
+              {formatAxisTimePlain(t.ms, tickStepMs)}
+            </span>
+          ))}
+          {readyPct !== null && (
+            <span
+              style={
+                readyLeftSide
+                  ? { right: `${100 - readyPct}%`, width: READY_LABEL_PX }
+                  : { left: `${readyPct}%`, width: READY_LABEL_PX }
+              }
+              className={`absolute top-1.5 font-medium text-ink-strong ${readyLeftSide ? 'pr-1.5 text-right' : 'pl-1.5 text-left'}`}
+            >
+              Ready
+            </span>
+          )}
+        </span>
+      </div>
+
+      <div style={{ height: contentPx }} className="relative">
+        {!isNarrow && (
+          <div aria-hidden="true" className={`pointer-events-none absolute inset-0 grid px-2 ${columns}`}>
+            <span className={`relative h-full ${axisColumn}`}>
+              {ticks.map((t) => (
+                <span
+                  key={t.ms}
+                  style={{ left: `${t.pct}%` }}
+                  className="absolute inset-y-0 w-px bg-[var(--grid)]"
+                />
+              ))}
+            </span>
+          </div>
+        )}
+
+        <div
+          ref={treeRef}
+          role="tree"
+          tabIndex={0}
+          aria-label={label}
+          aria-activedescendant={active ? `${baseId}-${active.key}` : undefined}
+          onPointerDown={() => {
+            if (document.activeElement !== treeRef.current) {
+              pointerFocusRef.current = true;
+            }
+          }}
+          onFocus={() => {
+            const fromPointer = pointerFocusRef.current;
+            pointerFocusRef.current = false;
+            if (!fromPointer) reveal(topOf(activeIndex), rowPx);
+          }}
+          onKeyDown={handleKeyDown}
+          className="group/tree absolute inset-0 outline-none"
+        >
+          {rendered.map(({ row, top }) => (
+            <WaterfallRowView
+              key={row.key}
+              id={`${baseId}-${row.key}`}
+              row={row}
+              top={top}
+              height={rowPx}
+              range={range}
+              readyPct={isNarrow ? readyPct : null}
+              isNarrow={isNarrow}
+              isActive={row === active}
+              isHighlighted={row.type === 'step' && highlightedIds.has(row.node.span.id)}
+              factsId={row === openRow ? factsId : null}
+              canToggle={canToggle}
+              onActivate={() => activate(row)}
+              onToggle={() => {
+                setActiveKey(row.key);
+                onToggle(row.key);
+              }}
+            />
+          ))}
+        </div>
+
+        {!isNarrow && readyPct !== null && (
+          <div aria-hidden="true" className={`pointer-events-none absolute inset-0 grid px-2 ${columns}`}>
+            <span className={`relative h-full ${axisColumn}`}>
+              <span
+                style={{ left: `${readyPct}%` }}
+                className="absolute inset-y-0 w-px bg-[var(--ink-muted)]"
+              />
+            </span>
+          </div>
+        )}
+
+        {openNode && (
+          <div
+            ref={factsRef}
+            id={factsId}
+            role="region"
+            aria-label={`Facts about ${openNode.span.name}`}
+            aria-live="polite"
+            style={{ top: topOf(openIndex) + rowPx }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.stopPropagation();
+                closeFacts();
+              }
+            }}
+            className="absolute inset-x-0 z-10"
+          >
+            <StepFacts
+              node={openNode}
+              parentName={openParent === null ? null : (tree.nodeById.get(openParent)?.span.name ?? null)}
+              onZoom={() => {
+                const marginMs = Math.max(openNode.span.durationMs * 0.05, 0.5);
+                onZoom({
+                  startMs: Math.max(tree.startMs, openNode.span.startOffsetMs - marginMs),
+                  endMs: openNode.endMs + marginMs,
+                });
+                setActiveKey(stepKey(openNode.span.id));
+              }}
+              onClose={closeFacts}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

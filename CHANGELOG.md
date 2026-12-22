@@ -94,6 +94,11 @@ start` and `Displayed` written as one row where the Profiler's own association p
 recorded about it`, and isolated `Delete this session…` confirmation dialog; storage capacity and next-to-remove
     session plus header `Recorder off` placement and `Import a session`) and adds an optional `importedAt` header marker
     that preserves compatibility with older recordings, exports, and builds.
+  - **Show details waterfall and Time per function (R15, `#173`)**: replaces `FlameCanvas`, `flameGraph.ts`, and the
+    separate span table in **Show details** with a virtualised multi-thread `VisitWaterfall` (sticky time axis, slow
+    branches open first, short siblings grouped, search, thread filter, start/longest order, waiting-path filter,
+    inline `StepFacts`, step zoom, and ARIA tree keyboard navigation) plus a collapsible `Time per function` table that
+    marks matching steps.
 - Default-on method probe scopes, boundary tracing, build-configured thresholds, and session-end hot-package report
   (`#84`, ADR 0005): turns the Gradle plugin's `ProbeClassVisitorFactory` pass on by default in `extended` scope
   (skipping base runtime packages plus `androidx.`, `com.google.android.material.`, `com.google.protobuf.`, and

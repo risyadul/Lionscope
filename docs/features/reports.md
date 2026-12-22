@@ -13,7 +13,7 @@ Reports has four views:
   three findings ranked by the time users lost, and late frames per minute with the moments screens opened.
 - **Screens**: one row per screen (median, slowest, visits, status, a bar per visit and the biggest time cost). Pick a
   screen to see where its time went, what is measured, what is only suspected, and advice. **Show details** opens
-  the technical layer for its typical or slowest visit: TTID/TTFD, a flame graph and a span table.
+  the technical layer for its typical or slowest visit: TTID/TTFD, a multi-thread visit waterfall and Time per function.
 - **Sessions**: every recorded session with its app version, build, device, length, size and status, and the
   actions to keep, rename, export, import and delete.
 - **Compare**: a before and an after session side by side, screen by screen.
