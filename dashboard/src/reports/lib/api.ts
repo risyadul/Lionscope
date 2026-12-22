@@ -9,7 +9,6 @@ import {
   type RecordedVisitRecord,
   type SessionReportAnalysis,
 } from '@lionscope/protocol/reports';
-import type { VariableBarItem } from '../ui/VariableBar.tsx';
 
 export interface ReportsSessionListItem {
   id: string;
@@ -264,16 +263,6 @@ export function formatSessionOptionLabel(session: ReportsSessionListItem): strin
   const version = session.header.app.versionName?.trim();
   const base = version ? `${session.title} · ${version}` : session.title;
   return session.active ? `${base} (recording)` : base;
-}
-
-/** Builds the four variable-bar items (`App`, `Build`, `Device`, `Network`) from an R4 session header. */
-export function buildVariableBarItems(session: ReportsSessionListItem | null): VariableBarItem[] {
-  return [
-    { key: 'app', label: 'App', value: session ? session.header.app.packageName : null },
-    { key: 'build', label: 'Build', value: formatSessionBuild(session) },
-    { key: 'device', label: 'Device', value: formatSessionDevice(session) },
-    { key: 'network', label: 'Network', value: formatSessionNetwork(session) },
-  ];
 }
 
 export function formatByteCount(bytes: number): string {

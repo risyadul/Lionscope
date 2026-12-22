@@ -51,7 +51,11 @@ export function isSessionRecording(item: ReportsSessionListItem): boolean {
 
 /** Whether this session carries an imported-copy marker (populated by R16 when imported). */
 export function isSessionImported(item: ReportsSessionListItem): boolean {
-  return Boolean(item.imported) || (typeof item.importedAt === 'number' && Number.isFinite(item.importedAt));
+  return (
+    Boolean(item.imported) ||
+    (typeof item.importedAt === 'number' && Number.isFinite(item.importedAt)) ||
+    (typeof item.header.importedAt === 'number' && Number.isFinite(item.header.importedAt))
+  );
 }
 
 export type SessionActionKind = 'keep' | 'rename' | 'delete' | 'export';
@@ -84,7 +88,7 @@ export function describeSessionActionError(action: SessionActionKind, error: unk
   return `Could not ${verb}: ${error instanceof Error ? error.message : 'unknown error'}.`;
 }
 
-/** Finds the most recent completed session strictly earlier than `active` that passes R2 comparability. */
+/** Finds the most recent completed non-imported session strictly earlier than `active` that passes R2 comparability. */
 export function findPreviousComparableSession(
   active: ReportsSessionListItem,
   sessions: readonly ReportsSessionListItem[],
@@ -94,6 +98,7 @@ export function findPreviousComparableSession(
       (item) =>
         item.id !== active.id &&
         item.status === 'complete' &&
+        !isSessionImported(item) &&
         (item.startedAt < active.startedAt || (item.startedAt === active.startedAt && item.id < active.id)),
     )
     .sort((a, b) => b.startedAt - a.startedAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));

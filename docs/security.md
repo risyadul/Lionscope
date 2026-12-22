@@ -197,7 +197,7 @@ does not undo a mutation. See [Configuration](configuration.md#permissions).
 Automatic session recording under `${LIONSCOPE_STATE_DIR:-~/.lionscope}/reports/sessions/` is enabled by
 default and can be disabled per port with `--disable-session-recording` or per run with
 `LIONSCOPE_RECORD_SESSIONS=0`. Recording directories use `0700` permissions, session and setting files
-(`<sessionId>.meta.json`, `<sessionId>.jsonl`, `<port>.recorder.json`) use `0600`, and file operations
+(`<sessionId>.meta.json`, `<sessionId>.jsonl`, `<sessionId>.import.json`, `<port>.recorder.json`) use `0600`, and file operations
 enforce symlink-safe flags (`wx` / `O_EXCL` for exclusive creation and `O_NOFOLLOW` where supported by the OS).
 Recordings never write HTTP bodies or headers (even when network bodies are enabled), Storage values, Logcat
 text, or raw stack traces. URL-like tokens inside recorded span, visit, screen, library and method labels are
@@ -231,8 +231,8 @@ labels when `privacy.storageRead` is `false`), re-redacted with R1 write-time UR
 credentials, masking `db`/SQL labels per
 `header.privacy`, and dropping unreferenced label entries) and the recorder's free-text redaction of the header's
 title, app version name, SDK version, and device model before writing to disk, assigned a fresh server session ID
-(normalizing `status: "recording"` to `"interrupted"`), and checked against the `30`-session / `256 MiB` retention quota. The
-session currently recording is strictly read-only (`GET` and `POST .../export` succeed without mutating it; `PATCH`,
+(normalizing `status: "recording"` to `"interrupted"`), tagged with a `<sessionId>.import.json` marker sidecar (`0600`),
+and checked against the `30`-session / `256 MiB` retention quota. The session currently recording is strictly read-only (`GET` and `POST .../export` succeed without mutating it; `PATCH`,
 `DELETE`, and quota eviction never modify or delete active or kept sessions). The `/reports` route serves
 `reports.html` under the dashboard CSP once built and returns a clean `404` (without SPA fallback to `index.html` or
 directory listing) when absent.

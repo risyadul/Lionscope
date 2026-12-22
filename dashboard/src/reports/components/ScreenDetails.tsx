@@ -22,7 +22,6 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../primitives/index.ts';
 import { FunctionTimesTable } from './FunctionTimesTable.tsx';
 import { VisitWaterfall } from './VisitWaterfall.tsx';
-import './screenDetails.css';
 
 type DetailLoadState =
   | { status: 'loading'; key: string }
@@ -78,7 +77,7 @@ export function ScreenDetails({
 
   if (options.length === 0 || selectedOption === null || load === null) {
     return (
-      <div className="r-details-root">
+      <div className="r-details-root min-w-0 text-sm text-ink">
         <p className="text-xs leading-relaxed text-ink-muted" role="status">
           {NOT_AVAILABLE_YET}. No step-by-step timings were kept for {screen.label} in this session.
         </p>
@@ -87,7 +86,7 @@ export function ScreenDetails({
   }
 
   return (
-    <div className="r-details-root space-y-4">
+    <div className="r-details-root min-w-0 space-y-4 text-sm text-ink">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {options.length > 1 ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2">

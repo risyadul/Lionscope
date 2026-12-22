@@ -15,6 +15,7 @@ import {
   buildSameSetupSummary,
   buildTechnicalRows,
   compareBarScaleMs,
+  defaultAfterFor,
   defaultBeforeFor,
   describeCompareOption,
   findNearestMissingVisits,
@@ -166,37 +167,44 @@ describe('Imported copy exclusion and before/after pair resolution', () => {
     });
   });
 
-  it('clears deleted ids when picking either Before or After on a missing-session link', () => {
+  it('clears deleted ids and only picks a newest comparable non-imported After on a missing-After link', () => {
     const missingBefore = resolveComparePair(
       { before: 'ses_gone', after: AFTER_ID, session: AFTER_ID },
       items,
     );
     if (missingBefore.status !== 'missing') throw new Error('expected missing');
-    expect(resolveMissingPairSelection('after', CUT_ID, missingBefore, AFTER_ID, items)).toEqual({
+    expect(resolveMissingPairSelection('after', CUT_ID, missingBefore, items)).toEqual({
       beforeId: null,
       afterId: CUT_ID,
     });
-    expect(resolveMissingPairSelection('before', BEFORE_ID, missingBefore, AFTER_ID, items)).toEqual({
+    expect(resolveMissingPairSelection('before', BEFORE_ID, missingBefore, items)).toEqual({
       beforeId: BEFORE_ID,
       afterId: AFTER_ID,
     });
 
-    const missingAfterWithSession = resolveComparePair(
-      { before: BEFORE_ID, after: 'ses_gone', session: AFTER_ID },
+    const missingAfterWithUnfairRouteSession = resolveComparePair(
+      { before: BEFORE_ID, after: 'ses_gone', session: PHONE_ID },
       items,
     );
-    if (missingAfterWithSession.status !== 'missing') throw new Error('expected missing');
-    expect(resolveMissingPairSelection('before', CUT_ID, missingAfterWithSession, AFTER_ID, items)).toEqual({
+    if (missingAfterWithUnfairRouteSession.status !== 'missing') throw new Error('expected missing');
+    expect(resolveMissingPairSelection('before', CUT_ID, missingAfterWithUnfairRouteSession, items)).toEqual({
       beforeId: CUT_ID,
+      afterId: AFTER_ID,
+    });
+    // AFTER_ID is already the newest comparable non-imported session, so picking it as Before enters pick_after.
+    expect(
+      resolveMissingPairSelection('before', AFTER_ID, missingAfterWithUnfairRouteSession, items),
+    ).toEqual({
+      beforeId: AFTER_ID,
       afterId: null,
     });
-    expect(resolveMissingPairSelection('before', AFTER_ID, missingAfterWithSession, AFTER_ID, items)).toEqual(
-      {
-        beforeId: AFTER_ID,
-        afterId: BEFORE_ID,
-      },
-    );
-    expect(resolveMissingPairSelection('after', CUT_ID, missingAfterWithSession, AFTER_ID, items)).toEqual({
+    expect(
+      resolveMissingPairSelection('before', PHONE_ID, missingAfterWithUnfairRouteSession, items),
+    ).toEqual({
+      beforeId: PHONE_ID,
+      afterId: null,
+    });
+    expect(resolveMissingPairSelection('after', CUT_ID, missingAfterWithUnfairRouteSession, items)).toEqual({
       beforeId: BEFORE_ID,
       afterId: CUT_ID,
     });
@@ -206,8 +214,62 @@ describe('Imported copy exclusion and before/after pair resolution', () => {
       items,
     );
     if (missingAfterAndSession.status !== 'missing') throw new Error('expected missing');
-    expect(resolveMissingPairSelection('before', CUT_ID, missingAfterAndSession, 'ses_gone', items)).toEqual({
+    expect(resolveMissingPairSelection('before', CUT_ID, missingAfterAndSession, items)).toEqual({
       beforeId: CUT_ID,
+      afterId: AFTER_ID,
+    });
+    expect(resolveMissingPairSelection('before', AFTER_ID, missingAfterAndSession, items)).toEqual({
+      beforeId: AFTER_ID,
+      afterId: null,
+    });
+
+    // Imported copies are never auto-picked as fallback After either.
+    const importedNewer = toListItem(
+      buildImportedBeforeSession(buildAfterSession().header.startedAt + 50_000, {
+        startedAt: buildAfterSession().header.startedAt + 10_000,
+        endedAt: buildAfterSession().header.startedAt + 610_000,
+      }),
+      { imported: true, importedAt: buildAfterSession().header.startedAt + 50_000 },
+    );
+    expect(
+      resolveMissingPairSelection('before', BEFORE_ID, missingAfterAndSession, [
+        importedNewer,
+        byId(BEFORE_ID),
+      ]),
+    ).toEqual({
+      beforeId: BEFORE_ID,
+      afterId: null,
+    });
+    expect(
+      resolveMissingPairSelection('before', BEFORE_ID, missingAfterAndSession, [
+        importedNewer,
+        byId(AFTER_ID),
+        byId(BEFORE_ID),
+      ]),
+    ).toEqual({
+      beforeId: BEFORE_ID,
+      afterId: AFTER_ID,
+    });
+
+    // Bare ?before=AFTER_ID&session=AFTER_ID (or session=null) resolves to pick_after rather than falling back to older/unfair.
+    expect(resolveComparePair({ before: AFTER_ID, after: null, session: AFTER_ID }, items)).toEqual({
+      status: 'pick_after',
+      before: byId(AFTER_ID),
+    });
+    expect(resolveComparePair({ before: AFTER_ID, after: null, session: null }, items)).toEqual({
+      status: 'pick_after',
+      before: byId(AFTER_ID),
+    });
+
+    // buildMissingRecovery does not propose an older BEFORE_ID as After when the newest AFTER_ID is picked before.
+    const missingNewestAfter = resolveComparePair(
+      { before: AFTER_ID, after: 'ses_gone', session: 'ses_gone' },
+      items,
+    );
+    if (missingNewestAfter.status !== 'missing') throw new Error('expected missing');
+    expect(buildMissingRecovery(missingNewestAfter, items)).toEqual({
+      label: 'Open latest comparable pair',
+      beforeId: BEFORE_ID,
       afterId: AFTER_ID,
     });
 
@@ -216,14 +278,66 @@ describe('Imported copy exclusion and before/after pair resolution', () => {
       items,
     );
     if (missingBoth.status !== 'missing') throw new Error('expected missing');
-    expect(resolveMissingPairSelection('after', AFTER_ID, missingBoth, 'ses_gone_2', items)).toEqual({
+    expect(resolveMissingPairSelection('after', AFTER_ID, missingBoth, items)).toEqual({
       beforeId: null,
       afterId: AFTER_ID,
     });
-    expect(resolveMissingPairSelection('before', BEFORE_ID, missingBoth, 'ses_gone_2', items)).toEqual({
+    expect(resolveMissingPairSelection('before', BEFORE_ID, missingBoth, items)).toEqual({
       beforeId: BEFORE_ID,
       afterId: AFTER_ID,
     });
+  });
+
+  it('excludes recording and interrupted sessions from defaultAfterFor, missing-After recovery, and fallback pick', () => {
+    const afterBase = buildAfterSession();
+    const recordingNewer = toListItem({
+      ...afterBase,
+      header: {
+        ...afterBase.header,
+        id: 'ses_recording_newer',
+        title: 'Still recording',
+        startedAt: afterBase.header.startedAt + 20_000,
+        endedAt: null,
+        status: 'recording',
+      },
+    });
+    const interruptedNewer = toListItem({
+      ...afterBase,
+      header: {
+        ...afterBase.header,
+        id: 'ses_interrupted_newer',
+        title: 'Interrupted run',
+        startedAt: afterBase.header.startedAt + 15_000,
+        endedAt: afterBase.header.startedAt + 25_000,
+        status: 'interrupted',
+      },
+    });
+
+    const withIncompleteOnly = [recordingNewer, interruptedNewer, byId(BEFORE_ID), byId(CUT_ID)];
+    expect(defaultAfterFor(byId(BEFORE_ID), withIncompleteOnly)).toBeNull();
+    expect(resolveComparePair({ before: BEFORE_ID, after: null, session: null }, withIncompleteOnly)).toEqual(
+      {
+        status: 'pick_after',
+        before: byId(BEFORE_ID),
+      },
+    );
+
+    const withCompleteToo = [recordingNewer, interruptedNewer, ...items];
+    expect(defaultAfterFor(byId(BEFORE_ID), withCompleteToo)?.id).toBe(AFTER_ID);
+
+    const missingAfter = resolveComparePair(
+      { before: BEFORE_ID, after: 'ses_gone', session: 'ses_gone' },
+      withIncompleteOnly,
+    );
+    if (missingAfter.status !== 'missing') throw new Error('expected missing');
+    expect(resolveMissingPairSelection('before', BEFORE_ID, missingAfter, withIncompleteOnly)).toEqual({
+      beforeId: BEFORE_ID,
+      afterId: null,
+    });
+
+    expect(
+      buildMissingRecovery(missingAfter, [recordingNewer, interruptedNewer, byId(BEFORE_ID)]),
+    ).toBeNull();
   });
 
   it('labels picker option comparability cleanly without repeating comparable', () => {

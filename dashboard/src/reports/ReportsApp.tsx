@@ -9,6 +9,7 @@ import {
   type ReportsSessionListItem,
   type ReportsSessionListResponse,
 } from './lib/api.ts';
+import { defaultAfterFor } from './lib/compareModel.ts';
 import {
   findPreviousComparableSession,
   listingWithoutSession,
@@ -89,14 +90,22 @@ export function ReportsApp() {
 
   useEffect(() => {
     if (sessionsState.status === 'ready' && route.session === null && sessions.length > 0) {
-      // On Compare the header describes the "after" session, so a shared compare link selects it.
-      const compareAfter =
-        route.menu === 'compare' && route.after !== null && sessions.some((item) => item.id === route.after)
-          ? route.after
-          : null;
-      updateRoute({ session: compareAfter ?? sessions[0]!.id }, { replace: true });
+      // On Compare the header describes the "after" session (or the picked "before" when no newer
+      // comparable non-imported "after" fits), so a shared compare link anchors `session` honestly.
+      let compareSession: string | null = null;
+      if (route.menu === 'compare') {
+        if (route.after !== null && sessions.some((item) => item.id === route.after)) {
+          compareSession = route.after;
+        } else if (route.after === null && route.before !== null) {
+          const beforeItem = sessions.find((item) => item.id === route.before);
+          if (beforeItem) {
+            compareSession = defaultAfterFor(beforeItem, sessions)?.id ?? beforeItem.id;
+          }
+        }
+      }
+      updateRoute({ session: compareSession ?? sessions[0]!.id }, { replace: true });
     }
-  }, [sessionsState.status, route.session, route.menu, route.after, sessions, updateRoute]);
+  }, [sessionsState.status, route.session, route.menu, route.before, route.after, sessions, updateRoute]);
 
   const readySessions = sessionsState.status === 'ready' ? sessions : null;
   const compareSessionFix = reconcileCompareSession(route, readySessions);
@@ -214,8 +223,13 @@ export function ReportsApp() {
   }, [updateRoute]);
 
   const handleOpenScreen = useCallback(
-    (screenKey: string | null) => {
-      updateRoute({ menu: 'screens', screen: screenKey });
+    (screenKey: string | null, sessionId?: string) => {
+      updateRoute((prev) => ({
+        ...prev,
+        menu: 'screens',
+        screen: screenKey,
+        session: sessionId ?? prev.session,
+      }));
     },
     [updateRoute],
   );
@@ -247,7 +261,7 @@ export function ReportsApp() {
         ...prev,
         before: beforeId,
         after: afterId,
-        session: afterId ?? prev.session,
+        session: afterId ?? beforeId ?? prev.session,
       }));
     },
     [updateRoute],
