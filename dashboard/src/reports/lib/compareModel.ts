@@ -237,6 +237,7 @@ export function metricDirectionToVerdict(direction: MetricDirection): ScreenComp
 }
 
 export interface CompareMetricSummary {
+  delta: string | null;
   label: string;
   value: string;
   hasValue: boolean;
@@ -314,6 +315,7 @@ export function buildAppStartSummary(comparison: SessionComparisonAnalysis): Com
 
   return {
     label: 'App start',
+    delta: isDecidedDirection(delta.direction) ? formatSignedDeltaPlain(delta.delta) : null,
     value,
     hasValue,
     verdict: metricDirectionToVerdict(delta.direction),
@@ -350,6 +352,7 @@ export function buildLateFramesSummary(comparison: SessionComparisonAnalysis): C
 
   return {
     label: 'Late frames',
+    delta: isDecidedDirection(late.direction) ? formatSignedPoints(late.delta) : null,
     value,
     hasValue,
     verdict: metricDirectionToVerdict(late.direction),

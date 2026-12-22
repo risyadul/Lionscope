@@ -313,10 +313,12 @@ describe('Redesigned Reports Overview view', () => {
 
     // 1. Slowest screen hero + breakdown + previous build link
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Invoice is slow on every visit' }),
+      await screen.findByRole('heading', { level: 2, name: 'Invoice is slow on every visit' }),
     ).toBeTruthy();
     expect(screen.getAllByText('1.95 s').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByRole('heading', { name: 'Where its time goes' })).toBeTruthy();
+    expect(document.querySelectorAll('.metrics > section')).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: 'Slowest screen timing' }));
+    expect(await screen.findByRole('heading', { name: 'Where its time goes' })).toBeTruthy();
     expect(screen.getByText(/Striped: 0\.35 s with no step recorded\./)).toBeTruthy();
 
     const compareLink = await screen.findByRole('link', { name: '0.90 s faster than 3.1.0' });
@@ -324,9 +326,11 @@ describe('Redesigned Reports Overview view', () => {
 
     // 2. Compact App start / Late frames / Other screens summary
     expect(screen.getByText('5.35 s')).toBeTruthy();
-    expect(screen.getByText('Cold start, limit 5.00 s')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'App start timing' }));
+    expect(await screen.findByText('Cold start, limit 5.00 s')).toBeTruthy();
     expect(screen.getByText('5.0%')).toBeTruthy();
-    expect(screen.getByText(/30 of 600 frames, 1 frozen/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Frame totals' }));
+    expect(await screen.findByText(/30 of 600 frames, 1 frozen/)).toBeTruthy();
 
     // 3. VisitsPanel timed-visits wording, legend filters, and accessible table
     expect(screen.getByText(/5 timed visits, 1 more without a time/)).toBeTruthy();
@@ -343,18 +347,18 @@ describe('Redesigned Reports Overview view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show chart' }));
 
     // 4. Slowest-first screen ranking carries ~ on estimated Inventory and links to Screens
-    const rankingHeading = screen.getByRole('heading', { name: 'Screens, slowest first' });
+    const rankingHeading = screen.getByRole('heading', { name: 'Screen ranking' });
     const rankingSection = rankingHeading.closest('section')!;
     expect(within(rankingSection).getByText('~1.21 s')).toBeTruthy();
     const invoiceRankLink = within(rankingSection).getByRole('link', { name: /Invoice/ });
     expect(invoiceRankLink.getAttribute('href')).toContain(`screen=${encodeURIComponent(invoiceKey)}`);
 
-    // 5. What to look at first keeps Measured and Suspected apart, uses estimated frame cost (not extra wait), and exposes See steps
-    const findingsSection = screen
-      .getByRole('heading', { name: 'What to look at first' })
-      .closest('section')!;
+    // 5. Bottlenecks keeps Measured and Suspected apart, uses estimated frame cost (not extra wait), and exposes See steps
+    const findingsSection = screen.getByRole('heading', { name: 'Bottlenecks' }).closest('section')!;
+    fireEvent.click(within(findingsSection).getByRole('button', { name: 'Bottleneck methodology' }));
+    const legend = await screen.findByRole('dialog', { name: 'Bottleneck methodology' });
     expect(
-      within(findingsSection).getByText(
+      within(legend).getByText(
         'Extra wait: time past 1.0 s across visits, or past the app-start limit across launches; late-frame values are estimated costs',
       ),
     ).toBeTruthy();
@@ -507,13 +511,13 @@ describe('Redesigned Reports Overview view', () => {
     window.history.replaceState(null, '', '/reports?menu=overview');
     render(<ReportsApp />);
 
-    const findingsSection = (await screen.findByRole('heading', { name: 'What to look at first' })).closest(
-      'section',
-    )!;
+    const findingsSection = (await screen.findByRole('heading', { name: 'Bottlenecks' })).closest('section')!;
+    fireEvent.click(within(findingsSection).getByRole('button', { name: 'Bottleneck methodology' }));
+    const legend = await screen.findByRole('dialog', { name: 'Bottleneck methodology' });
     expect(
-      within(findingsSection).getByText('Extra wait: time past the app-start limit across launches'),
+      within(legend).getByText('Extra wait: time past the app-start limit across launches'),
     ).toBeTruthy();
-    expect(within(findingsSection).queryByText(/1\.0 s/)).toBeNull();
+    expect(within(legend).queryByText(/1\.0 s/)).toBeNull();
 
     fireEvent.click(within(findingsSection).getByRole('button', { name: 'See steps' }));
     const popover = (await screen.findByText('App start, step by step')).closest(
@@ -609,7 +613,7 @@ describe('Redesigned Reports Overview view', () => {
     render(<ReportsApp />);
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Checkout is slow on every visit' }),
+      await screen.findByRole('heading', { level: 2, name: 'Checkout is slow on every visit' }),
     ).toBeTruthy();
     expect(screen.queryByRole('link', { name: /than|since|compare/i })).toBeNull();
 
@@ -756,7 +760,7 @@ describe('Redesigned Reports Overview view', () => {
     render(<ReportsApp />);
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Checkout is slow on every visit' }),
+      await screen.findByRole('heading', { level: 2, name: 'Checkout is slow on every visit' }),
     ).toBeTruthy();
     expect(screen.queryByRole('link', { name: /than|since|compare/i })).toBeNull();
   });

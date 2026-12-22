@@ -36,7 +36,7 @@ export interface OverviewPageProps {
   onOpenCompare: (beforeId: string, afterId: string) => void;
 }
 
-/** Reports Overview page rendering R12 analysis output inside the R11 Console shell (ADR 0006). */
+/** Overview renders the selected recording and its previous comparable run. */
 export function OverviewPage({
   route,
   resolvedTheme,
@@ -132,7 +132,7 @@ export function OverviewPage({
         onOpenCompare={onOpenCompare}
       />
 
-      <div className="grid gap-x-7 gap-y-2 xl:grid-cols-[minmax(0,1fr)_356px]">
+      <div className="report-panel">
         <VisitsPanel
           key={analysis.sessionId}
           analysis={analysis}
@@ -140,19 +140,20 @@ export function OverviewPage({
           buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
           onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
         />
-        <ScreenRanking
-          screens={analysis.screens}
-          buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
-          onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
-        />
+        <div className="grid divide-divider border-t border-divider lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:divide-x">
+          <ScreenRanking
+            screens={analysis.screens}
+            buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
+            onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
+          />
+          <Findings
+            analysis={analysis}
+            startups={detail.session.startups}
+            buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
+            onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
+          />
+        </div>
       </div>
-
-      <Findings
-        analysis={analysis}
-        startups={detail.session.startups}
-        buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
-        onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
-      />
     </div>
   );
 }

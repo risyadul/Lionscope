@@ -105,7 +105,7 @@ export function StatusLabel({ status, isLoud = false, className }: StatusLabelPr
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 text-xs whitespace-nowrap',
+        'status-pill inline-flex items-center gap-1.5 text-xs whitespace-nowrap',
         isFilled ? FILLED_CLASS : TEXT_CLASS[status],
         className,
       )}

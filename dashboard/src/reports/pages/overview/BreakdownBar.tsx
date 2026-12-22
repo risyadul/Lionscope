@@ -1,26 +1,23 @@
 import { formatMsPlain } from '@lionscope/protocol/reports';
-import { HatchPattern, segmentFill, useSvgId } from '../../console/index.ts';
+import { HatchPattern, useSvgId } from '../../console/index.ts';
 import type { BreakdownModel, BreakdownSegment } from './breakdownModel.ts';
 
-const NARROW_PCT = 18;
-const MAX_ALIGNED_LABELS = 3;
-
-function canAlignLabelsUnderBar(segments: readonly BreakdownSegment[], totalScaleMs: number): boolean {
-  const labeled = segments.filter((segment) => segment.kind !== 'unexplained');
-  if (labeled.length === 0 || labeled.length > MAX_ALIGNED_LABELS) return false;
-  let consecutiveNarrow = 0;
-  for (const segment of labeled) {
-    const pct = (segment.durationMs / totalScaleMs) * 100;
-    if (pct < NARROW_PCT) {
-      consecutiveNarrow += 1;
-      if (consecutiveNarrow >= 2) return false;
-    } else {
-      consecutiveNarrow = 0;
-    }
-  }
-  return true;
+const categories = new Map([
+  ['api', ['API', 'accent']],
+  ['db', ['DB', 'db']],
+  ['inflate', ['Layout inflate', 'inflate']],
+  ['main_thread', ['Main thread', 'main']],
+  ['third_party_sdk', ['3P SDK', 'third']],
+  ['unexplained', ['Unattributed', 'ink-muted']],
+  ['image', ['Image', 'data-1']],
+  ['other', ['Other', 'data-2']],
+]);
+function color(id: string) {
+  return 'var(--' + (categories.get(id)?.[1] ?? 'ink-muted') + ')';
 }
-
+function fill(segment: BreakdownSegment, id: string) {
+  return segment.kind === 'unexplained' ? 'url(#' + id + ')' : color(segment.id);
+}
 export interface BreakdownBarProps {
   model: BreakdownModel;
   screenLabel: string;
@@ -96,7 +93,7 @@ export function BreakdownBar({ model, screenLabel }: BreakdownBarProps) {
                     width={`${widthPct.toFixed(2)}%`}
                     height="12"
                     rx="2"
-                    fill={segmentFill(segment.kind, patternId)}
+                    fill={fill(segment, patternId)}
                   />
                 </svg>
               </li>
@@ -107,80 +104,59 @@ export function BreakdownBar({ model, screenLabel }: BreakdownBarProps) {
     );
   }
 
-  const alignDesktop = canAlignLabelsUnderBar(model.segments, scaleMs);
-
   return (
     <figure
       role="img"
       aria-label={`Average ${screenLabel} visit, ${visitPhrase}: ${description}`}
       data-layout="stacked"
     >
-      <div className="flex h-7 gap-0.5 overflow-hidden rounded-[3px]">
+      <WaitTrack model={model} scaleMs={scaleMs} />
+      <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-6" aria-hidden>
         {model.segments.map((segment) => (
-          <svg
-            key={segment.id}
-            width={`${pct(segment.durationMs).toFixed(2)}%`}
-            height="28"
-            className="block min-w-0"
-          >
-            {segment.kind === 'unexplained' && (
-              <defs>
-                <HatchPattern id={patternId} />
-              </defs>
-            )}
-            <rect width="100%" height="28" fill={segmentFill(segment.kind, patternId)} />
-          </svg>
+          <div key={segment.id}>
+            <span className="flex items-center gap-1 text-ink-muted">
+              <span
+                className={segment.kind === 'unexplained' ? 'bar-striped size-2' : 'size-2'}
+                style={segment.kind === 'unexplained' ? undefined : { background: color(segment.id) }}
+              />
+              {categories.get(segment.id)?.[0] ?? segment.label}
+            </span>
+            <strong className="text-base">
+              {formatMsPlain(segment.durationMs, { estimated: segment.isEstimated })}
+            </strong>
+          </div>
         ))}
       </div>
-
-      {alignDesktop && (
-        <div className="mt-1.5 hidden gap-0.5 text-xs leading-4 whitespace-nowrap sm:flex" aria-hidden="true">
-          {model.segments.map((segment) => {
-            const segmentPct = pct(segment.durationMs);
-            return (
-              <div
-                key={segment.id}
-                style={{ width: `${segmentPct.toFixed(2)}%` }}
-                className={`flex min-w-0 shrink-0 flex-col ${
-                  segment.startMs > 0 && segmentPct < NARROW_PCT ? 'items-end' : ''
-                }`}
-              >
-                {segment.kind !== 'unexplained' && (
-                  <>
-                    <span
-                      className={segment.kind === 'largest' ? 'font-semibold text-ink-strong' : 'text-ink'}
-                    >
-                      {formatMsPlain(segment.durationMs, { estimated: segment.isEstimated })}
-                    </span>
-                    <span className="truncate text-ink-muted">{segment.label}</span>
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      <div
-        className={`mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-4 ${
-          alignDesktop ? 'sm:hidden' : ''
-        }`}
-        aria-hidden="true"
-      >
-        {model.segments
-          .filter((segment) => segment.kind !== 'unexplained')
-          .map((segment) => (
-            <div key={segment.id} className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
-              <svg width="8" height="8" className="shrink-0 self-center" aria-hidden="true">
-                <rect width="8" height="8" rx="1.5" fill={segmentFill(segment.kind, patternId)} />
-              </svg>
-              <span className={segment.kind === 'largest' ? 'font-semibold text-ink-strong' : 'text-ink'}>
-                {formatMsPlain(segment.durationMs, { estimated: segment.isEstimated })}
-              </span>
-              <span className="text-ink-muted">{segment.label}</span>
-            </div>
-          ))}
-      </div>
     </figure>
+  );
+}
+
+/** One lane per category when steps overlap. Never add concurrent durations. */
+export function WaitTrack({ model, scaleMs }: { model: BreakdownModel; scaleMs: number }) {
+  const id = useSvgId();
+  const lanes = model.layout === 'overlapping' ? model.segments.length : 1;
+  const pct = (ms: number) => (ms / Math.max(1, scaleMs)) * 100 + '%';
+  return (
+    <svg width="100%" height={lanes === 1 ? 12 : lanes * 5} aria-hidden className="block rounded-sm bg-track">
+      <defs>
+        <HatchPattern id={id} />
+      </defs>
+      {model.segments.map((segment, i) => (
+        <rect
+          key={segment.id}
+          x={pct(segment.startMs)}
+          y={lanes === 1 ? 0 : i * 5}
+          width={pct(segment.durationMs)}
+          height={lanes === 1 ? 12 : 4}
+          fill={fill(segment, id)}
+          stroke="var(--panel)"
+          strokeWidth={1}
+        >
+          <title>
+            {segment.label} {formatMsPlain(segment.durationMs, { estimated: segment.isEstimated })}
+          </title>
+        </rect>
+      ))}
+    </svg>
   );
 }

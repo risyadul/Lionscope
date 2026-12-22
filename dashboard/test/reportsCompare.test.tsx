@@ -40,6 +40,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function readHelp(label: string) {
+  fireEvent.click(screen.getByRole('button', { name: label }));
+  const popup = await screen.findByRole('dialog', { name: label });
+  return within(popup);
+}
+
+function expectNoDirectionWords() {
+  for (const region of [screen.getByRole('main'), ...screen.queryAllByRole('dialog')]) {
+    expect(region.textContent).not.toMatch(/\b(slower|faster)\b/i);
+  }
+}
+
 describe('Reports Compare view', () => {
   function openCompare(search: string) {
     window.history.replaceState(null, '', `/reports?menu=compare${search}`);
@@ -65,12 +77,16 @@ describe('Reports Compare view', () => {
       .getByRole('heading', { level: 1, name: 'Search probably got about 0.40 s slower.' })
       .closest('section')!;
     expect(within(answerSection).getByText('~+0.40 s')).toBeTruthy();
+    await readHelp('Visit counts and versions');
     expect(screen.getByText('~0.91 s in 2.3.0, ~1.31 s in 2.4.0')).toBeTruthy();
+    await readHelp('Comparison explanation');
     expect(screen.getByText(/Checkout got faster, by 0\.70 s\./)).toBeTruthy();
 
     expect(screen.getByText('Pixel 8 (emulator), API 35, Wi-Fi, debuggable build')).toBeTruthy();
+    await readHelp('App start calculation');
     expect(screen.getByText('1.90 s')).toBeTruthy();
     expect(screen.getByText('1.40 s before (+0.50 s). From 3 and 3 cold starts.')).toBeTruthy();
+    await readHelp('Late frames calculation');
     expect(screen.getByText('5.0%')).toBeTruthy();
     expect(screen.getByText('3.0% before (+2.0 pp). From 1,200 and 1,200 frames.')).toBeTruthy();
 
@@ -81,12 +97,13 @@ describe('Reports Compare view', () => {
         .map((r) => within(r).getByRole('rowheader').querySelector('button')?.textContent),
     ).toEqual(['Search', 'Checkout', 'Home', 'Settings', 'Profile', 'Help']);
 
-    expect(screen.getByRole('heading', { level: 2, name: 'What probably drove it' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Changed steps' })).toBeTruthy();
     expect(screen.getByText('API requests')).toBeTruthy();
     expect(screen.getByText('Database queries')).toBeTruthy();
+    await readHelp('Search evidence');
     expect(screen.getByText(/^To confirm:/)).toBeTruthy();
 
-    expect(screen.getByRole('heading', { level: 2, name: 'Good to know' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Notes' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Technical comparison' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Show details/ }));
@@ -101,15 +118,13 @@ describe('Reports Compare view', () => {
     openCompare(`&before=${OFFSET_BEFORE_ID}&after=${OFFSET_AFTER_ID}`);
     await screen.findByRole('heading', { level: 1, name: 'Checkout got 0.40 s slower.' });
 
-    const causesRegion = screen
-      .getByRole('heading', { level: 2, name: 'What probably drove it' })
-      .closest('section')!;
+    const causesRegion = screen.getByRole('heading', { level: 2, name: 'Changed steps' }).closest('section')!;
     const causeDl = causesRegion.querySelector('dl')!;
     expect(causeDl.textContent).toContain('API requests');
     expect(causeDl.textContent).toContain('+0.55 s');
     expect(causeDl.textContent).not.toContain('Layout inflation');
     expect(
-      within(causesRegion).getByText(
+      (await readHelp('Checkout evidence')).getByText(
         'Layout inflation went the other way (−0.15 s) and hid part of the change.',
       ),
     ).toBeTruthy();
@@ -119,10 +134,11 @@ describe('Reports Compare view', () => {
     fakeApi({ recordings: buildNoChangePair({ sameVersion: true }) });
     openCompare(`&before=${NO_CHANGE_BEFORE_ID}&after=${NO_CHANGE_AFTER_ID}`);
     await screen.findByRole('heading', { level: 1, name: 'No real change across 2 comparable screens.' });
+    await readHelp('Comparison explanation');
     expect(screen.getByText(/Both sessions ran 2\.3\.0, so this is what you would expect\./)).toBeTruthy();
-    expect(screen.queryByRole('heading', { level: 2, name: 'What probably drove it' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Changed steps' })).toBeNull();
     expect(screen.queryByText(/No screen got faster or slower/)).toBeNull();
-    expect(screen.getByRole('main').textContent).not.toMatch(/\b(slower|faster)\b/i);
+    expectNoDirectionWords();
     expect(document.querySelector('header')!.textContent).not.toMatch(/\b(slower|faster)\b/i);
 
     cleanup();
@@ -131,9 +147,11 @@ describe('Reports Compare view', () => {
     fakeApi({ recordings: buildNoChangePair({ sameVersion: false }) });
     openCompare(`&before=${NO_CHANGE_BEFORE_ID}&after=${NO_CHANGE_AFTER_ID}`);
     await screen.findByRole('heading', { level: 1, name: 'No real change across 2 comparable screens.' });
+    await readHelp('Comparison explanation');
     expect(screen.getByText(/Expected a difference\?/)).toBeTruthy();
+
     expect(screen.getByRole('button', { name: 'open Checkout' })).toBeTruthy();
-    expect(screen.getByRole('main').textContent).not.toMatch(/\b(slower|faster)\b/i);
+    expectNoDirectionWords();
   });
 
   it('renders Not enough data with 3-visit and 1,000-frame minimums and zero slower/faster text', async () => {
@@ -143,11 +161,16 @@ describe('Reports Compare view', () => {
       level: 1,
       name: 'Not enough data: comparable screens need at least 3 ready visits on each side.',
     });
+    await readHelp('Comparison explanation');
+    expectNoDirectionWords();
     expect(screen.getByText(/Home is closest: it needs 1 more visit\./)).toBeTruthy();
+    await readHelp('App start calculation');
     expect(screen.getByText('4.76 s before. 1 cold start in each, needs 3.')).toBeTruthy();
+    expectNoDirectionWords();
+    await readHelp('Late frames calculation');
     expect(screen.getByText('3.5% before. Only 400 frames on one side, needs 1,000.')).toBeTruthy();
-    expect(screen.queryByRole('heading', { level: 2, name: 'What probably drove it' })).toBeNull();
-    expect(screen.getByRole('main').textContent).not.toMatch(/\b(slower|faster)\b/i);
+    expect(screen.queryByRole('heading', { level: 2, name: 'Changed steps' })).toBeNull();
+    expectNoDirectionWords();
     expect(document.querySelector('header')!.textContent).not.toMatch(/\b(slower|faster)\b/i);
   });
 
@@ -158,8 +181,9 @@ describe('Reports Compare view', () => {
       level: 1,
       name: 'Screen time-to-ready comparison data is not available yet.',
     });
+    await readHelp('Comparison explanation');
     expect(screen.getByText(/No screen has a recorded time to ready in both sessions/)).toBeTruthy();
-    expect(screen.getByRole('main').textContent).not.toMatch(/\b(slower|faster)\b/i);
+    expectNoDirectionWords();
   });
 
   it('renders Not comparable with differences table, fair-pair action, and no slower/faster wording', async () => {
@@ -176,9 +200,9 @@ describe('Reports Compare view', () => {
       expect(within(diffTable).getByText(reason)).toBeTruthy();
     }
     expect(screen.queryByRole('region', { name: 'Per-screen comparison' })).toBeNull();
-    expect(screen.queryByRole('heading', { level: 2, name: 'What probably drove it' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Changed steps' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Show details/ })).toBeNull();
-    expect(screen.getByRole('main').textContent).not.toMatch(/\b(slower|faster)\b/i);
+    expectNoDirectionWords();
     expect(document.querySelector('header')!.textContent).not.toMatch(/\b(slower|faster)\b/i);
 
     fireEvent.click(screen.getByRole('button', { name: 'Compare with Lantern route check · 2.3.0' }));
@@ -191,6 +215,7 @@ describe('Reports Compare view', () => {
     openCompare(`&before=${BEFORE_ID}&after=${AFTER_ID}`);
     await screen.findByRole('region', { name: 'Per-screen comparison' });
     expect(within(screen.getByRole('main')).getByText('Not comparable')).toBeTruthy();
+    await readHelp('App start calculation');
     expect(
       screen.getByText(
         /Different measurement source: app start was measured by the Lionscope SDK in the before session and by adb in the after session\./,
@@ -243,7 +268,7 @@ describe('Reports Compare view', () => {
     openCompare(`&before=ses_deleted_99&after=${AFTER_ID}`);
     expect(await screen.findByRole('heading', { level: 1, name: 'Session not found' })).toBeTruthy();
     expect(screen.getByRole('status').textContent).toContain('ses_deleted_99');
-    expect(screen.getByRole('main').textContent).not.toMatch(/\b(slower|faster)\b/i);
+    expectNoDirectionWords();
 
     fireEvent.click(screen.getByRole('button', { name: 'Compare with Lantern route check · 2.3.0' }));
     await screen.findByRole('region', { name: 'Per-screen comparison' });

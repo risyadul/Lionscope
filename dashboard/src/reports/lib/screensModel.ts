@@ -35,6 +35,8 @@ export interface ScreensTableRow {
   readonly screenKey: string;
   readonly label: string;
   readonly medianMs: number | null;
+  readonly fastestMs: number | null;
+  readonly fastestText: string | null;
   readonly slowestMs: number | null;
   readonly visitCount: number;
   readonly readyVisitCount: number;
@@ -122,6 +124,11 @@ export function buildScreensTableRows(analysis: SessionReportAnalysis): ScreensT
       screenKey: screen.screenKey,
       label: screen.label,
       medianMs: screen.medianTimeToReadyMs,
+      fastestMs: screen.fastestTimeToReadyMs,
+      fastestText:
+        screen.fastestTimeToReadyMs === null
+          ? null
+          : formatReadyTimePlain(screen.fastestTimeToReadyMs, isEstimated),
       slowestMs: screen.slowestTimeToReadyMs,
       visitCount: screen.visitCount,
       readyVisitCount: screen.readyVisitCount,

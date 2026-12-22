@@ -124,6 +124,7 @@ export interface SessionsTableRow {
   imported: boolean;
   importedAt: number | null;
   recording: boolean;
+  versionText: string;
   appBuildText: string;
   deviceShortText: string;
   durationMs: number | null;
@@ -171,6 +172,7 @@ export function buildSessionsTableRows(
     imported: hasImportedMarker(item),
     importedAt: getSessionImportedAt(item),
     recording: isSessionRecording(item),
+    versionText: item.header.app.versionName?.trim() || formatAppBuildCell(item),
     appBuildText: formatAppBuildCell(item),
     deviceShortText: formatDeviceShortCell(item),
     durationMs: item.durationMs,

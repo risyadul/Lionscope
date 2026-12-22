@@ -31,7 +31,9 @@ export function StepFacts({ node, parentName, onZoom, onClose }: StepFactsProps)
   return (
     <div className="border-y border-divider bg-raised px-3 py-2.5">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
-        <p className="min-w-0 flex-1 basis-60 font-mono text-sm break-words text-ink-strong">{span.name}</p>
+        <p className="min-w-0 flex-1 basis-60 font-mono text-sm [overflow-wrap:anywhere] text-ink-strong">
+          {span.name}
+        </p>
         <span className="flex gap-4 text-xs">
           <button type="button" onClick={onZoom} className="link touch-target">
             Zoom to this step
@@ -41,11 +43,11 @@ export function StepFacts({ node, parentName, onZoom, onClose }: StepFactsProps)
           </button>
         </span>
       </div>
-      <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-3 lg:grid-cols-5">
+      <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-3 lg:grid-cols-2">
         {facts.map(([label, value]) => (
           <div key={label} className="min-w-0">
             <dt className="text-ink-muted">{label}</dt>
-            <dd className="break-words text-ink-strong">{value}</dd>
+            <dd className="[overflow-wrap:anywhere] text-ink-strong">{value}</dd>
           </div>
         ))}
       </dl>

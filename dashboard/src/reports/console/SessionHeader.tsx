@@ -40,7 +40,7 @@ export function SessionHeader({
   }
 
   return (
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3">
+    <div className="flex min-w-0 flex-1 max-sm:basis-full flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3">
       <div className="flex min-w-0 flex-1 items-center gap-x-2 sm:gap-x-3">
         <SessionPicker
           label="Recorded session"

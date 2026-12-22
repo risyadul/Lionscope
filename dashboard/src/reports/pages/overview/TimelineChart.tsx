@@ -240,8 +240,6 @@ export function TimelineChart({
     [analysis.lateFramesByMinute],
   );
 
-  const isNarrow = hostWidth < NARROW_WIDTH_PX;
-
   useLayoutEffect(() => {
     filterRef.current = filter;
     highlightedScreenRef.current = highlightedScreenKey;
@@ -934,13 +932,15 @@ export function TimelineChart({
       )}
 
       <div className="mt-2 mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 className="text-sm font-medium text-ink-strong">Late frames per minute</h3>
+        <h3 className="text-sm font-medium text-ink-strong">Late frames / min</h3>
         {highlightedScreenLabel && hasBuckets && (
           <p className="flex items-center gap-1.5 text-xs text-ink-muted">
             <svg width="10" height="10" aria-hidden="true">
               <rect width="10" height="10" rx="1" fill="var(--data-1)" />
             </svg>
-            <span>{highlightedScreenLabel} opened in this minute</span>
+            <span title={highlightedScreenLabel + ' opened in this minute'}>
+              Opened · {highlightedScreenLabel}
+            </span>
           </p>
         )}
       </div>
@@ -956,18 +956,6 @@ export function TimelineChart({
         <p className="py-2 text-xs text-ink-muted">
           {NOT_AVAILABLE_YET} — no 10-second frame buckets were recorded in this session.
         </p>
-      )}
-
-      {isNarrow && hasTimedVisits && (
-        <div
-          className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted"
-          aria-hidden="true"
-        >
-          <span>
-            Thresholds: dashed {formatAxisTimePlain(TIME_TO_READY_OK_MAX_MS, 500)} A bit slow,{' '}
-            {formatAxisTimePlain(TIME_TO_READY_SLOW_THRESHOLD_MS, 500)} Slow
-          </span>
-        </div>
       )}
 
       {activeHover && (

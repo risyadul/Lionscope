@@ -1,3 +1,4 @@
+import { Help } from '../../console/Help.tsx';
 import {
   REPORT_STATUS_LABELS,
   formatMsPlain,
@@ -82,27 +83,41 @@ function FindingRow({
 
   return (
     <li
-      className={`grid items-center gap-x-5 gap-y-1.5 border-t py-2.5 md:grid-cols-[minmax(0,1fr)_84px_minmax(130px,auto)_112px] ${
+      className={`grid items-center gap-x-5 gap-y-1.5 border-t py-2.5  ${
         dashedDivider ? 'border-dashed border-control-line' : 'border-divider'
       }`}
     >
       <div className="flex min-w-0 items-start gap-2.5">
-        <span className="mt-1 shrink-0" title={REPORT_STATUS_LABELS[finding.status]}>
+        <span
+          className="mt-1 shrink-0"
+          role="img"
+          aria-label={REPORT_STATUS_LABELS[finding.status]}
+          title={REPORT_STATUS_LABELS[finding.status]}
+        >
           <StatusIcon status={finding.status} />
-          <span className="sr-only">{REPORT_STATUS_LABELS[finding.status]}. </span>
         </span>
         <div className="min-w-0">
-          <h4 className="text-sm font-medium break-words text-ink-strong">{finding.title}</h4>
-          <p className="text-sm break-words text-ink-muted">{finding.summary}</p>
-          {finding.evidence === 'SUSPECTED' && finding.confirmNote && (
-            <p className="mt-0.5 text-xs break-words text-ink-muted">
-              <strong className="font-medium text-ink">To confirm:</strong> {finding.confirmNote}
-            </p>
-          )}
+          <details>
+            <summary className="touch-target touch-target-icon inline-flex items-center gap-1 cursor-pointer text-sm font-semibold [overflow-wrap:anywhere]">
+              {finding.kind === 'slow_startup'
+                ? 'App start'
+                : (finding.screenKeys?.length ?? 0) > 1
+                  ? 'Late frames'
+                  : screenLabel}{' '}
+              <span className="text-ink-muted">ⓘ</span>
+            </summary>
+            <h4 className="text-sm font-medium break-words text-ink-strong">{finding.title}</h4>
+            <p className="text-sm break-words text-ink-muted">{finding.summary}</p>
+            {finding.evidence === 'SUSPECTED' && finding.confirmNote && (
+              <p className="mt-0.5 text-xs break-words text-ink-muted">
+                <strong className="font-medium text-ink">To confirm:</strong> {finding.confirmNote}
+              </p>
+            )}
+          </details>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 max-md:pl-5 md:contents">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-5">
         <span>
           <EvidenceLabel level={finding.evidence} />
         </span>
@@ -110,7 +125,7 @@ function FindingRow({
           <strong className="font-semibold text-ink-strong">{finding.impact.valueLabel}</strong>
           <span className="text-ink-muted"> {finding.impact.unitLabel}</span>
         </span>
-        <span className="text-right max-md:ml-auto">
+        <span className="text-right ml-auto">
           {finding.kind === 'slow_startup' ? (
             <StartupStepsPopover startups={startups} analysis={analysis} launchType={finding.launchType} />
           ) : finding.screenKeys && finding.screenKeys.length > 1 ? (
@@ -143,6 +158,7 @@ function FindingRow({
             </div>
           ) : finding.screenKey !== null ? (
             <a
+              aria-label={`Open screen (${screenLabel})`}
               href={buildScreenHref(finding.screenKey)}
               onClick={(event) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
@@ -153,7 +169,7 @@ function FindingRow({
               }}
               className="link touch-target inline-flex items-center text-sm"
             >
-              Open screen <span className="sr-only">({screenLabel})</span>
+              <span aria-hidden>→</span>
             </a>
           ) : null}
         </span>
@@ -170,7 +186,7 @@ export interface FindingsProps {
 }
 
 /**
- * Ranked "What to look at first" list with Measured and Suspected kept in separate subsections
+ * Ranked "Bottlenecks" list with Measured and Suspected kept in separate subsections
  * and late-frame cluster impacts labelled as estimated frame cost rather than wait time.
  */
 export function Findings({ analysis, startups, buildScreenHref, onOpenScreen }: FindingsProps) {
@@ -181,19 +197,17 @@ export function Findings({ analysis, startups, buildScreenHref, onOpenScreen }: 
   const legendText = formatFindingsLegend(analysis.findings);
 
   return (
-    <section aria-labelledby="findings-heading">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+    <section className="p-4 min-w-0" aria-labelledby="findings-heading">
+      <div className="flex items-center gap-1">
         <h2 id="findings-heading" className="text-base font-semibold text-ink-strong">
-          What to look at first
+          Bottlenecks
         </h2>
-        <p className="text-xs text-ink-muted">{legendText}</p>
+        <Help label="Bottleneck methodology">{legendText}</Help>
       </div>
 
       {measured.length > 0 && (
         <div aria-labelledby="findings-measured-heading">
-          <h3 id="findings-measured-heading" className="mt-2 text-xs font-medium text-ink-muted">
-            Measured
-          </h3>
+          <h3 id="findings-measured-heading" className="sr-only" aria-label="Measured" />
           <ol className="mt-1">
             {measured.map((finding) => (
               <FindingRow
@@ -213,9 +227,7 @@ export function Findings({ analysis, startups, buildScreenHref, onOpenScreen }: 
 
       {suspected.length > 0 && (
         <div aria-labelledby="findings-suspected-heading" className={measured.length > 0 ? 'mt-4' : 'mt-2'}>
-          <h3 id="findings-suspected-heading" className="text-xs font-medium text-ink-muted">
-            Suspected — not proven
-          </h3>
+          <h3 id="findings-suspected-heading" className="sr-only" aria-label="Suspected — not proven" />
           <ol className="mt-1">
             {suspected.map((finding) => (
               <FindingRow

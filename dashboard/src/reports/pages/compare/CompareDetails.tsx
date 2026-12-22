@@ -21,7 +21,6 @@ export function CompareDetails({ comparison }: { comparison: SessionComparisonAn
           aria-hidden="true"
         />
         <span className="font-semibold text-ink-strong">Show details</span>
-        <span className="text-ink-muted max-sm:hidden">Every number side by side</span>
       </CollapsibleTrigger>
       <CollapsibleContent className="pt-2">
         <div className="overflow-x-auto" role="region" aria-label="Technical comparison" tabIndex={0}>

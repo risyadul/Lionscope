@@ -1,3 +1,4 @@
+import { Bookmark } from 'lucide-react';
 import type { RecordedSessionStatus } from '@lionscope/protocol/reports';
 import { SESSION_STATUS_LABELS } from '../../lib/sessionsModel.ts';
 
@@ -14,14 +15,23 @@ export function SessionState({ status, kept, imported }: SessionStateProps) {
   );
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
-      <span className={status === 'complete' ? 'text-ink-muted' : 'font-medium text-ink-strong'}>
-        {SESSION_STATUS_LABELS[status]}
-      </span>
-      {tags.map((tag) => (
-        <span key={tag} className="rounded-[3px] border border-control-line px-1 text-xs leading-4 text-ink">
-          {tag}
-        </span>
-      ))}
+      {status !== 'complete' && (
+        <span className="font-medium text-ink-strong">{SESSION_STATUS_LABELS[status]}</span>
+      )}
+      {tags.map((tag) =>
+        tag === 'Kept' ? (
+          <Bookmark key={tag} size={14} aria-label="Kept">
+            <title>Kept</title>
+          </Bookmark>
+        ) : (
+          <span
+            key={tag}
+            className="rounded-[3px] border border-control-line px-1 text-xs leading-4 text-ink"
+          >
+            {tag}
+          </span>
+        ),
+      )}
     </span>
   );
 }

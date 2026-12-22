@@ -1,3 +1,5 @@
+import { Help } from '../../console/Help.tsx';
+import { describeSessionTruncations } from '../../console/index.ts';
 import { useRef, useState, type ChangeEvent } from 'react';
 import { Upload } from 'lucide-react';
 import {
@@ -23,6 +25,7 @@ function readFileText(file: File): Promise<string | null> {
 }
 
 interface SessionsHeaderProps {
+  partial: string | null;
   listing: ReportsSessionListResponse | null;
   status: 'loading' | 'ready' | 'error';
   recorder: ReportsRecorderStatus | null;
@@ -32,6 +35,7 @@ interface SessionsHeaderProps {
 
 /** Page title, storage capacity and next-to-remove session, header Recorder off trigger, and Import. */
 function SessionsHeader({
+  partial,
   listing,
   status,
   recorder,
@@ -91,14 +95,34 @@ function SessionsHeader({
 
   return (
     <>
-      <h1 className="text-lg font-semibold text-ink-strong">Sessions</h1>
-      <p
-        className={`min-w-0 text-sm text-ink-muted max-sm:w-full sm:flex-1 ${
-          showRecorderOff ? '' : 'min-[390px]:max-sm:order-3'
-        }`}
-      >
-        {usage ? (
-          <>
+      <h1 className="text-2xl font-semibold text-ink-strong">Sessions</h1>
+      {recorder?.enabled && (
+        <span className="bg-raised rounded px-2 py-1 text-xs font-medium">
+          {recorder.recording ? 'Recording' : 'Recorder idle'}
+        </span>
+      )}
+      {partial && (
+        <Help label="Partial details" trigger={<span className="text-mid-text">Partial details</span>}>
+          {partial}
+        </Help>
+      )}
+      {usage && listing ? (
+        <details className="ml-auto text-xs text-ink-muted">
+          <summary className="cursor-pointer touch-target flex items-center gap-2" aria-label="Storage usage">
+            <span className="micro">
+              <span
+                style={{
+                  background: 'var(--accent)',
+                  width:
+                    Math.min(100, (listing.totalBytes / Math.max(1, listing.limits.maxStoreBytes)) * 100) +
+                    '%',
+                  minWidth: listing.totalBytes ? 1 : 0,
+                }}
+              />
+            </span>
+            {usage.sizeText.replace(' of ', ' / ').replaceAll(/ (KiB|MiB|GiB|B)\b/g, '$1')} ⓘ
+          </summary>
+          <p className="max-w-80 [overflow-wrap:anywhere]">
             <span className="text-ink">
               {usage.countText}, {usage.sizeText}
             </span>
@@ -108,20 +132,12 @@ function SessionsHeader({
               usage.protectedSummary &&
               `. Nothing can be removed automatically: ${usage.protectedSummary}.`}
             {usage.count === 0 && '.'}
-          </>
-        ) : status === 'error' ? (
-          'Storage summary unavailable.'
-        ) : (
-          'Loading recorded sessions…'
-        )}
-      </p>
-      <div
-        className={`ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 ${
-          showRecorderOff
-            ? 'max-sm:ml-0 max-sm:w-full max-sm:justify-start'
-            : 'max-[389px]:ml-0 max-[389px]:w-full max-[389px]:justify-start'
-        }`}
-      >
+          </p>
+        </details>
+      ) : (
+        <p>{status === 'error' ? 'Storage unavailable' : 'Loading…'}</p>
+      )}
+      <div className={showRecorderOff ? 'flex flex-wrap items-center gap-2' : 'flex'}>
         <RecorderOffNotice recorder={recorder} align="end" />
         <input
           ref={inputRef}
@@ -135,13 +151,14 @@ function SessionsHeader({
         />
         <Button
           type="button"
+          aria-label={importing ? 'Importing…' : 'Import a session'}
           variant="outline"
           disabled={importing || !listing}
           onClick={() => inputRef.current?.click()}
           className="shrink-0"
         >
           <Upload className="size-4" aria-hidden="true" />
-          {importing ? 'Importing…' : 'Import a session'}
+          {importing ? 'Importing…' : 'Import'}
         </Button>
       </div>
     </>
@@ -154,6 +171,12 @@ export function buildSessionsHeader(ctx: ReportsPageHeaderContext): ReportsPageH
     placesRecorderOff: true,
     header: (
       <SessionsHeader
+        partial={
+          describeSessionTruncations(ctx.headerDetail) ??
+          (ctx.headerDetail?.detailRefs.some((ref) => ref.spansTruncated)
+            ? 'Step capture reached the limit for one or more visits.'
+            : null)
+        }
         listing={ctx.sessionsState.data}
         status={ctx.sessionsState.status}
         recorder={ctx.recorder}

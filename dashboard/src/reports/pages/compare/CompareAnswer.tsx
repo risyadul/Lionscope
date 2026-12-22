@@ -1,3 +1,4 @@
+import { Help } from '../../console/Help.tsx';
 import {
   COMPARISON_MIN_VISITS_PER_SIDE,
   formatMsPlain,
@@ -56,19 +57,21 @@ function ChangeFigure({
   const visitNoun = hasUntimed ? 'timed visits' : 'visits';
 
   return (
-    <div className="mt-2 flex flex-wrap items-end gap-x-3.5 gap-y-2">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <span className={`figure-hero ${mainRow.verdict === 'slower' ? 'text-slow' : 'text-ink-strong'}`}>
         {formatSignedDeltaPlain(mainRow.deltaMedianMs, { estimated: mainRow.isEstimated })}
       </span>
-      <div className="space-y-0.5 pb-0.5 text-sm">
+      <div className="inline-flex items-center gap-1 text-sm">
         <VerdictLabel verdict={mainRow.verdict} label={mainRow.verdictLabel} isLoud />
-        <p>
-          {beforeText} in {sideName(before, after)}, {afterText} in {sideName(after, before)}
-        </p>
-        <p className="text-ink-muted">
-          on a typical visit, from {mainRow.before.readyVisitCount} and {mainRow.after.readyVisitCount}{' '}
-          {visitNoun}
-        </p>
+        <Help label="Visit counts and versions">
+          <p>
+            {beforeText} in {sideName(before, after)}, {afterText} in {sideName(after, before)}
+          </p>
+          <p className="text-ink-muted">
+            on a typical visit, from {mainRow.before.readyVisitCount} and {mainRow.after.readyVisitCount}{' '}
+            {visitNoun}
+          </p>
+        </Help>
       </div>
     </div>
   );
@@ -158,47 +161,49 @@ function Explanation({ comparison, before, after, onOpenScreen }: CompareAnswerP
 }
 
 function MetricRow({ summary }: { summary: CompareMetricSummary }) {
-  const isNeutral =
-    summary.verdict === 'not_enough_data' ||
-    summary.verdict === 'not_comparable' ||
-    summary.verdict === 'not_available';
   return (
-    <>
-      <dt className="text-ink-muted">{summary.label}</dt>
-      <dd className="min-w-0">
-        <span className="flex flex-wrap items-center gap-x-2">
-          <span className={isNeutral ? 'text-ink' : 'font-semibold text-ink-strong'}>{summary.value}</span>
-          <VerdictLabel verdict={summary.verdict} label={summary.verdictLabel} />
-        </span>
-        <span className="block text-xs break-words text-ink-muted">{summary.note}</span>
-      </dd>
-    </>
+    <section>
+      <div>
+        <span>{summary.label}</span>
+        <Help label={summary.label + ' calculation'}>
+          <span>{summary.value}</span>
+          <p>{summary.note}</p>
+        </Help>
+      </div>
+      {summary.delta && <strong>{summary.delta}</strong>}
+      <VerdictLabel verdict={summary.verdict} label={summary.verdictLabel} />
+    </section>
   );
 }
 
-/** One plain answer first. App start, late frames, and shared setup sit beside it, smaller. */
 export function CompareAnswer({ comparison, before, after, onOpenScreen }: CompareAnswerProps) {
-  const appStart = buildAppStartSummary(comparison);
-  const lateFrames = buildLateFramesSummary(comparison);
-  const sameSetup = buildSameSetupSummary(comparison);
-
+  const { outcome, headline, mainScreenKey } = comparison.verdict;
+  const label = comparison.screens.find((row) => row.screenKey === mainScreenKey)?.label;
+  const title =
+    outcome === 'no_real_change'
+      ? 'No real change'
+      : outcome === 'not_enough_data'
+        ? 'Not enough data'
+        : outcome === 'not_available'
+          ? 'Not available yet'
+          : label;
   return (
-    <div className="grid items-start gap-x-12 gap-y-5 lg:grid-cols-[minmax(0,1fr)_380px]">
+    <div className="metrics compare-metrics">
       <section aria-labelledby="answer-heading" className="min-w-0">
-        <h1 id="answer-heading" className="text-lg font-semibold text-ink-strong">
-          {comparison.verdict.headline}
-        </h1>
-        <ChangeFigure comparison={comparison} before={before} after={after} />
-        <div className="mt-2.5 max-w-[68ch] space-y-1.5 text-sm">
-          <Explanation comparison={comparison} before={before} after={after} onOpenScreen={onOpenScreen} />
+        <div>
+          <h1 className="text-lg font-semibold text-ink-strong" aria-label={headline} id="answer-heading">
+            {title ?? headline}
+          </h1>
+          <Help label="Comparison explanation">
+            <p>{headline}</p>
+            <Explanation comparison={comparison} before={before} after={after} onOpenScreen={onOpenScreen} />
+            <p>{buildSameSetupSummary(comparison)}</p>
+          </Help>
         </div>
+        <ChangeFigure comparison={comparison} before={before} after={after} />
       </section>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-        <MetricRow summary={appStart} />
-        <MetricRow summary={lateFrames} />
-        <dt className="text-ink-muted">Same setup</dt>
-        <dd className="min-w-0 break-words">{sameSetup}</dd>
-      </dl>
+      <MetricRow summary={buildAppStartSummary(comparison)} />
+      <MetricRow summary={buildLateFramesSummary(comparison)} />
     </div>
   );
 }

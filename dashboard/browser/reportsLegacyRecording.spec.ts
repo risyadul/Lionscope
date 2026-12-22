@@ -12,7 +12,7 @@
  *    production CSP (`style-src 'self'`, 0 violations, 0 `<style>` tags), zero horizontal overflow, WCAG AA
  *    text/control contrast, and keyboard `Tab` focus visibility.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
@@ -223,7 +223,7 @@ async function assertIntegratedContrast(page: Page, contextLabel: string) {
 
     const issues: string[] = [];
     const candidates = document.querySelectorAll(
-      'header button, header [role="combobox"], aside nav a, aside nav button, #reports-main h1, #reports-main h2, #reports-main h3, #reports-main a, #reports-main button:not(:disabled), #reports-main [role="combobox"], #reports-main [role="switch"]',
+      'summary, .status-pill, .metrics strong, header button, header [role="combobox"], aside nav a, aside nav button, #reports-main h1, #reports-main h2, #reports-main h3, #reports-main a, #reports-main button:not(:disabled), #reports-main [role="combobox"], #reports-main [role="switch"]',
     );
     for (const el of candidates) {
       if (el.closest('.sr-only')) continue;
@@ -239,11 +239,7 @@ async function assertIntegratedContrast(page: Page, contextLabel: string) {
       const fg = fgRaw.a < 0.999 ? compositeOver(fgRaw, bg) : fgRaw;
       const [hi, lo] = [luminance(fg), luminance(bg)].sort((a, b) => b - a);
       const ratio = (hi! + 0.05) / (lo! + 0.05);
-      const fontSize = Number.parseFloat(style.fontSize);
-      const fontWeight = Number.parseFloat(style.fontWeight);
-      const isLarge =
-        fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700) || el.classList.contains('figure-hero');
-      const required = isLarge ? 3.0 : 4.5;
+      const required = 4.5;
       if (ratio < required) {
         issues.push(`${label} ${el.tagName} "${text.slice(0, 40)}" ratio=${ratio.toFixed(2)} < ${required}`);
       }
@@ -379,7 +375,7 @@ async function assertKeyboardFocusPath(page: Page, pageLabel: string) {
   expect(visitedControls, `${pageLabel} expected keyboard Tab focus progression`).toBeGreaterThanOrEqual(4);
 }
 
-test('pre-redesign (cd89480) recording renders across all Console pages, import sidecar, Compare link, and missing-After recovery', async ({
+test('pre-redesign (cd89480) recording renders across all Reports views, import sidecar, Compare link, and missing-After recovery', async ({
   page,
 }, info) => {
   test.skip(info.project.name !== 'mouse-light', 'End-to-end integration flow runs once under mouse-light');
@@ -509,7 +505,7 @@ test('pre-redesign (cd89480) recording renders across all Console pages, import 
 test('integrated stack passes 320/390/768/1024/1440 px dark & light sweeps with AA contrast, CSP, no scroll, and keyboard focus', async ({
   page,
 }, info) => {
-  test.skip(info.project.name !== 'mouse-light', 'Full integrated 5x2x4 matrix runs once under mouse-light');
+  test.skip(info.project.name !== 'mouse-light', 'Full integrated 5x2x5 matrix runs once under mouse-light');
   test.setTimeout(90_000);
 
   const server = await startReportsServer(distDir, [
@@ -576,6 +572,11 @@ test('integrated stack passes 320/390/768/1024/1440 px dark & light sweeps with 
     {
       name: 'screens',
       search: `menu=screens&session=ses_details_01&screen=${encodeURIComponent(ORDERS_KEY)}`,
+      readyLocator: '#screen-heading',
+    },
+    {
+      name: 'details',
+      search: `menu=screens&session=ses_details_01&screen=${encodeURIComponent(ORDERS_KEY)}`,
       expandDetails: true,
       readyLocator: '#screen-heading',
     },
@@ -605,6 +606,38 @@ test('integrated stack passes 320/390/768/1024/1440 px dark & light sweeps with 
           if ('expandDetails' in target && target.expandDetails) {
             await page.getByRole('button', { name: /Show details/ }).click();
             await expect(page.getByRole('tree')).toBeVisible();
+          }
+          if (target.name === 'sessions')
+            await expect(page.getByRole('img', { name: /slow of/ })).toHaveCount(3);
+          if (target.name === 'overview') await expect(page.locator('a[href*="menu=compare"]')).toBeVisible();
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await assertIntegratedContrast(page, `${target.name}-default-${scheme}-${viewport.width}`);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+          ).toBeLessThanOrEqual(0);
+          if (viewport.width === 390 || viewport.width === 1440) {
+            // Full body innerText captured on 3256133 with the same three store records and selections.
+            const baseline = {
+              overview: [281, 321],
+              screens: [268, 340],
+              details: [369, 466],
+              sessions: [128, 194],
+              compare: [290, 371],
+            };
+            const transcript = await page.locator('body').innerText();
+            const words = transcript.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+            const maximum = baseline[target.name][viewport.width === 390 ? 0 : 1]! * 0.4;
+            expect(words, `${target.name}-${scheme}-${viewport.width}`).toBeLessThanOrEqual(maximum);
+            const dir = process.env.LIONSCOPE_REPORTS_SHOTS_DIR;
+            if (dir) {
+              mkdirSync(dir, { recursive: true });
+              const base = path.join(dir, `${target.name}-${viewport.width}-${scheme}`);
+              writeFileSync(base + '.txt', transcript);
+              await page.screenshot({ path: base + '.png', fullPage: true });
+            }
+          }
+          if (target.name === 'details') {
             await page.getByRole('button', { name: /^Time per function/ }).click();
             await expect(page.getByRole('button', { name: 'ItemAdapter.bind' })).toBeVisible();
           }

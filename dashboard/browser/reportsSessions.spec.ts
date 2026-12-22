@@ -1,3 +1,4 @@
+import { assertDisclosureTargets } from './reportsDisclosures.ts';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -76,12 +77,16 @@ test('Sessions lists the real store with imported marker, R2 facts, contrast, an
   const viewportWidth = page.viewportSize()!.width;
   if (viewportWidth >= 768) {
     await expect(phoneRow).toContainText('No: different phone or emulator, model, Android, network');
-    await expect(afterRow).toContainText('2.4.0 debug');
-    await expect(afterRow).toContainText('Selected');
-    await expect(importedRow).toContainText('Yes');
+    await expect(afterRow.getByTitle('2.4.0 debug')).toHaveText('2.4.0');
+    await expect(afterRow.getByRole('img', { name: 'Selected' })).toBeVisible();
+    await expect(importedRow.getByRole('img', { name: 'Yes' })).toBeVisible();
   }
 
   await expect(page.getByRole('heading', { level: 2, name: 'Lantern route check again' })).toBeVisible();
+  await assertDisclosureTargets(page);
+  await page.getByLabel('Session summary').click();
+  const slowCount = afterAnalysis.screens.reduce((sum, s) => sum + s.slowVisitCount, 0);
+  await expect(afterRow.getByRole('img', { name: new RegExp('^' + slowCount + ' slow of ') })).toBeVisible();
   await expect(page.getByText(afterAnalysis.headline, { exact: true })).toBeVisible();
   const slowest = page
     .getByRole('list', { name: 'Slowest screens by median time to ready' })
@@ -124,7 +129,7 @@ test('Sessions lists the real store with imported marker, R2 facts, contrast, an
     await page.emulateMedia({ colorScheme: scheme });
     await expect(page.locator('body')).toHaveCSS(
       'background-color',
-      scheme === 'light' ? 'rgb(239, 241, 244)' : 'rgb(20, 20, 20)',
+      scheme === 'light' ? 'rgb(245, 247, 250)' : 'rgb(16, 18, 22)',
     );
     await assertNoHorizontalOverflow(page);
     expect(
@@ -188,7 +193,8 @@ test('fits 320, 390, 768, 1024, and 1440 px in dark and light with Recorder off 
         expect(await textContrast(fullAlert)).toBeGreaterThanOrEqual(4.5);
         await assertNoHorizontalOverflow(page);
 
-        const storageBox = await box(page.locator('header p'));
+        await assertDisclosureTargets(page);
+        const storageBox = await box(page.locator('header summary[aria-label="Storage usage"]'));
         const recorderBox = await box(recorderButtons);
         const importButton = page.getByRole('button', { name: 'Import a session' });
         const importBox = await box(importButton);

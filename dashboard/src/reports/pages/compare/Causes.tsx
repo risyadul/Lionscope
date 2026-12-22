@@ -1,3 +1,4 @@
+import { Help } from '../../console/Help.tsx';
 import {
   formatMsPlain,
   formatSignedDeltaPlain,
@@ -11,12 +12,8 @@ import { buildCauseGroups } from '../../lib/compareModel.ts';
 function CauseRow({ driver }: { driver: ComparisonDriver }) {
   const estimated = driver.evidence !== 'MEASURED';
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-3">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3">
       <dt className="min-w-0 text-ink">{driver.label}</dt>
-      <dd className="text-xs whitespace-nowrap text-ink-muted">
-        {formatMsPlain(driver.beforeWaitingMs, { estimated })} to{' '}
-        {formatMsPlain(driver.afterWaitingMs, { estimated })}
-      </dd>
       <dd className="min-w-[56px] text-right font-semibold whitespace-nowrap text-ink-strong">
         {formatSignedDeltaPlain(driver.deltaWaitingMs, { estimated })}
       </dd>
@@ -39,11 +36,11 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
   if (groups.length === 0) return null;
 
   return (
-    <section aria-labelledby="causes-heading" className="min-w-0 pt-3">
+    <section aria-labelledby="causes-heading" className="min-w-0 p-4">
       <h2 id="causes-heading" className="text-base font-semibold text-ink-strong">
-        What probably drove it
+        Changed steps
       </h2>
-      <p className="text-xs text-ink-muted">Waiting time per step, on an average visit</p>
+
       <ul className="mt-2.5 space-y-5 text-sm">
         {groups.map((group) => {
           const isSuspected = group.evidence === 'SUSPECTED';
@@ -53,14 +50,49 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
               className={`border-l-2 border-control-line pl-3 ${isSuspected ? 'border-dashed' : ''}`}
             >
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-semibold text-ink-strong">{group.label}</h3>
-                <EvidenceLabel level={group.evidence} />
+                <h3 className="min-w-0 font-semibold text-ink-strong [overflow-wrap:anywhere]">
+                  {group.label}
+                </h3>
+                <span className="inline-flex items-center gap-1">
+                  <EvidenceLabel level={group.evidence} />
+                  <Help label={group.label + ' evidence'}>
+                    Average waiting time per step.
+                    {group.causes.map((driver) => (
+                      <p key={driver.category}>
+                        {driver.label} ·{' '}
+                        {formatMsPlain(driver.beforeWaitingMs, {
+                          estimated: driver.evidence === 'SUSPECTED',
+                        })}{' '}
+                        →{' '}
+                        {formatMsPlain(driver.afterWaitingMs, { estimated: driver.evidence === 'SUSPECTED' })}
+                      </p>
+                    ))}
+                    {isSuspected && group.confirmNote ? (
+                      <p className="mt-1.5 text-xs text-ink-muted">To confirm: {group.confirmNote}</p>
+                    ) : group.averageDeltaMs !== null && group.deltaMedianMs !== null ? (
+                      <p className="mt-1.5 text-xs text-ink-muted">
+                        Together the average visit changed by {formatSignedDeltaPlain(group.averageDeltaMs)}.
+                        The {formatSignedDeltaPlain(group.deltaMedianMs)} above is for a typical visit.
+                      </p>
+                    ) : null}
+                    {group.offsets.map((offset) => (
+                      <p key={offset.category} className="mt-1 text-xs text-ink-muted">
+                        {offset.label} went the other way (
+                        {formatSignedDeltaPlain(offset.deltaWaitingMs, {
+                          estimated: offset.evidence !== 'MEASURED',
+                        })}
+                        ) and hid part of the change.
+                      </p>
+                    ))}
+                  </Help>
+                </span>
                 <button
                   type="button"
                   onClick={() => onOpenScreen(group.screenKey, after.id)}
                   className="link touch-target ml-auto"
+                  aria-label="Open screen"
                 >
-                  Open screen
+                  <span aria-hidden>→</span>
                 </button>
               </div>
               {group.causes.length > 0 ? (
@@ -72,23 +104,6 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
               ) : (
                 <p className="mt-1.5">No recorded step explains this change.</p>
               )}
-              {isSuspected && group.confirmNote ? (
-                <p className="mt-1.5 text-xs text-ink-muted">To confirm: {group.confirmNote}</p>
-              ) : group.averageDeltaMs !== null && group.deltaMedianMs !== null ? (
-                <p className="mt-1.5 text-xs text-ink-muted">
-                  Together the average visit changed by {formatSignedDeltaPlain(group.averageDeltaMs)}. The{' '}
-                  {formatSignedDeltaPlain(group.deltaMedianMs)} above is for a typical visit.
-                </p>
-              ) : null}
-              {group.offsets.map((offset) => (
-                <p key={offset.category} className="mt-1 text-xs text-ink-muted">
-                  {offset.label} went the other way (
-                  {formatSignedDeltaPlain(offset.deltaWaitingMs, {
-                    estimated: offset.evidence !== 'MEASURED',
-                  })}
-                  ) and hid part of the change.
-                </p>
-              ))}
             </li>
           );
         })}

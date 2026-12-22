@@ -54,7 +54,7 @@ function orderWaitingSteps(
  */
 export function buildBreakdown(screen: ScreenAnalysis): BreakdownModel | null {
   const waiting = screen.breakdown.filter((step) => step.meanWaitingMs > STEP_THRESHOLD_MS);
-  if (screen.meanTimeToReadyMs === null || screen.meanTimeToReadyMs <= 0 || waiting.length === 0) {
+  if (screen.meanTimeToReadyMs === null || screen.meanTimeToReadyMs <= 0) {
     return null;
   }
 
@@ -69,72 +69,48 @@ export function buildBreakdown(screen: ScreenAnalysis): BreakdownModel | null {
       ? screen.unexplainedWaitingMs
       : 0;
 
-  if (overlapMs > 0) {
-    const segments: BreakdownSegment[] = ordered.map((step) => ({
-      id: step.category,
-      label: step.label,
-      startMs: 0,
-      durationMs: step.meanWaitingMs,
-      kind: step.category === biggestCategory ? 'largest' : 'step',
-      evidence: step.evidence,
-      isEstimated: step.evidence !== 'MEASURED',
-    }));
-    if (unexplainedMs > 0) {
-      segments.push({
-        id: 'unexplained',
-        label: 'No step recorded',
-        startMs: 0,
-        durationMs: unexplainedMs,
-        kind: 'unexplained',
-        evidence: 'MEASURED',
-        isEstimated: false,
-      });
-    }
-    const scaleMs = Math.max(screen.meanTimeToReadyMs, ...segments.map((segment) => segment.durationMs));
-    return {
-      averageMs: screen.meanTimeToReadyMs,
-      isAverageEstimated: screen.timeToReadyEvidence !== 'MEASURED',
-      scaleMs,
-      overlapMs,
-      layout: 'overlapping',
-      segments,
-      isOrderKnown,
-    };
-  }
-
+  if (waiting.length === 0 && unexplainedMs === 0) return null;
   const segments: BreakdownSegment[] = [];
+  const isAverageEstimated = screen.timeToReadyEvidence !== 'MEASURED';
+  const overlapping = overlapMs > 0;
   let cursorMs = 0;
-  for (const step of ordered) {
+  function append(segment: Omit<BreakdownSegment, 'startMs' | 'isEstimated'>) {
     segments.push({
+      ...segment,
+      startMs: overlapping ? 0 : cursorMs,
+      isEstimated: segment.evidence !== 'MEASURED',
+    });
+    cursorMs += segment.durationMs;
+  }
+  for (const step of ordered) {
+    append({
       id: step.category,
       label: step.label,
-      startMs: cursorMs,
       durationMs: step.meanWaitingMs,
       kind: step.category === biggestCategory ? 'largest' : 'step',
       evidence: step.evidence,
-      isEstimated: step.evidence !== 'MEASURED',
     });
-    cursorMs += step.meanWaitingMs;
   }
   if (unexplainedMs > 0) {
-    segments.push({
+    // This is a residual. An estimate in either input also makes the residual an estimate.
+    const estimated = isAverageEstimated || segments.some((segment) => segment.isEstimated);
+    append({
       id: 'unexplained',
       label: 'No step recorded',
-      startMs: cursorMs,
       durationMs: unexplainedMs,
       kind: 'unexplained',
-      evidence: 'MEASURED',
-      isEstimated: false,
+      evidence: estimated ? 'SUSPECTED' : 'MEASURED',
     });
-    cursorMs += unexplainedMs;
   }
-
   return {
     averageMs: screen.meanTimeToReadyMs,
-    isAverageEstimated: screen.timeToReadyEvidence !== 'MEASURED',
-    scaleMs: Math.max(screen.meanTimeToReadyMs, cursorMs),
-    overlapMs: 0,
-    layout: 'stacked',
+    isAverageEstimated,
+    scaleMs: Math.max(
+      screen.meanTimeToReadyMs,
+      ...segments.map((segment) => segment.startMs + segment.durationMs),
+    ),
+    overlapMs,
+    layout: overlapping ? 'overlapping' : 'stacked',
     segments,
     isOrderKnown,
   };

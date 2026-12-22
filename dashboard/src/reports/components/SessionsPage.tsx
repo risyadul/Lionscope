@@ -135,8 +135,13 @@ export function SessionsPage({
     <div className="space-y-3">
       {notice && <Notice notice={notice} onDismiss={clearSessionsNotice} />}
       {usage?.storeFullNotice && <Notice notice={usage.storeFullNotice} />}
-      <div className="grid items-start gap-x-6 gap-y-4 xl:grid-cols-[minmax(0,1fr)_372px]">
-        <SessionsTable sessions={sessions} selected={activeSession} onSelect={handleSelectRow} />
+      <div className="report-panel grid items-start divide-divider xl:divide-x xl:grid-cols-[minmax(0,1fr)_372px]">
+        <SessionsTable
+          detail={detailState.data}
+          sessions={sessions}
+          selected={activeSession}
+          onSelect={handleSelectRow}
+        />
         {activeSession && (
           <SessionDetailPanel
             key={activeSession.id}

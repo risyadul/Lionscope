@@ -1,3 +1,4 @@
+import { assertDisclosureTargets } from './reportsDisclosures.ts';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -200,6 +201,8 @@ test('Show details renders cleanly at 320, 390, 768, 1024, and 1440 px in light 
       expect(res!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
       await page.evaluate(() => document.fonts.ready);
 
+      await expect(page.getByText('Evidence & advice')).toBeVisible();
+      await assertDisclosureTargets(page);
       await page.getByRole('button', { name: /Show details/ }).click();
       await expect(page.getByRole('tree')).toBeVisible();
       await page.waitForTimeout(80);
@@ -233,7 +236,7 @@ test('Show details renders cleanly at 320, 390, 768, 1024, and 1440 px in light 
         for (const label of ['Visit shown in details', 'Thread', 'Order']) {
           expect((await box(page.getByRole('combobox', { name: label }))).height).toBeGreaterThanOrEqual(44);
         }
-        expect((await box(page.getByText('Waiting path only'))).height).toBeGreaterThanOrEqual(44);
+        expect((await box(page.getByText('Critical path'))).height).toBeGreaterThanOrEqual(44);
         expect(
           (await box(page.getByRole('button', { name: /^Time per function/ }))).height,
         ).toBeGreaterThanOrEqual(44);
@@ -345,9 +348,9 @@ test('Show details supports ARIA tree keyboard walk, filters, zoom, visit switch
   await expect(page.getByText(/No step matches\./)).toBeVisible();
   await page.getByRole('button', { name: 'Show all steps' }).click();
 
-  await page.getByText('Waiting path only').click();
+  await page.getByText('Critical path').click();
   await expect(page.getByRole('treeitem', { name: /ran alongside|ran after/i })).toHaveCount(0);
-  await page.getByText('Waiting path only').click();
+  await page.getByText('Critical path').click();
 
   await page.getByRole('combobox', { name: 'Order' }).click();
   await page.getByRole('option', { name: 'Longest first' }).click();

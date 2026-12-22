@@ -197,6 +197,12 @@ test('Screens renders across 320, 390, 768, 1024, and 1440 px in light and dark 
       await expect(page.getByRole('region', { name: 'Screens and actions in this session' })).toBeVisible();
       await expect(page.getByRole('heading', { level: 2, name: 'Orders' })).toBeVisible();
 
+      if (viewport.width < 768) {
+        await expect(page.getByLabel('Timings for Orders')).toBeVisible();
+        await expect(page.locator('section[aria-labelledby="screen-heading"] [data-visit-id]')).toHaveCount(
+          3,
+        );
+      }
       await saveShot(page, `screens-${scheme}-${viewport.width}.png`);
 
       await assertNoHorizontalOverflow(page);
@@ -261,6 +267,8 @@ test('Screens renders R2/R12 data verbatim and supports search, sort, keyboard s
         await expect(cells.nth(5).locator('.sr-only')).toHaveText('Not available yet');
       }
     }
+    if (viewportWidth >= 1024 && screen.fastestTimeToReadyMs !== null)
+      await expect(cells.nth(7)).toHaveText(formatReadyTimePlain(screen.fastestTimeToReadyMs, estimated));
     if (viewportWidth >= 1024 && screen.biggestTimeCost) {
       await expect(cells.nth(6)).toContainText(screen.biggestTimeCost.label);
       if (screen.biggestTimeCost.evidence !== 'MEASURED') {
@@ -270,12 +278,13 @@ test('Screens renders R2/R12 data verbatim and supports search, sort, keyboard s
   }
 
   // Orders detail panel content & every claim summary
+  await page.getByText('Evidence & advice').click();
   const orders = analysis.screens.find((s) => s.screenKey === ORDERS_KEY)!;
   await expect(page.getByRole('heading', { level: 2, name: 'Orders' })).toBeVisible();
   await expect(
     page.getByRole('heading', { level: 3, name: /Where the time goes.*average of 3 visits/ }),
   ).toBeVisible();
-  await expect(page.getByText('No step recorded')).toBeVisible();
+  await expect(page.getByText('No step recorded', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { level: 3, name: 'Why' })).toBeVisible();
   for (const claim of orders.claims) {
     await expect(page.getByText(claim.summary, { exact: false })).toBeVisible();
@@ -283,10 +292,7 @@ test('Screens renders R2/R12 data verbatim and supports search, sort, keyboard s
   await expect(page.getByRole('button', { name: /^Measured:/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Suspected:/ })).toBeVisible();
   await expect(page.getByRole('heading', { level: 3, name: 'What to try' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Show details/ })).toContainText(
-    'Every step of one visit, on one time axis',
-  );
-
+  await expect(page.getByText('Unattributed', { exact: true })).toBeVisible();
   // Restore 44 px touch-target assertions on narrow viewports and coarse-pointer devices (tablet-touch, wide-touch)
   const isTouch = await page.evaluate(
     () => window.innerWidth <= 640 || window.matchMedia('(any-pointer: coarse)').matches,
@@ -358,7 +364,12 @@ test('Screens renders R2/R12 data verbatim and supports search, sort, keyboard s
   const showDetailsBtn = page.getByRole('button', { name: /Show details/ });
   await showDetailsBtn.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: /Hide details/ })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page).toHaveURL(/details=1/);
+  await expect(tableRegion).toBeHidden();
+  await page.goBack();
+  await expect(tableRegion).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole('button', { name: /Hide details/ })).toBeVisible();
   await expect(page.getByRole('tree')).toBeVisible();
 
   await assertNoHorizontalOverflow(page);
@@ -371,6 +382,7 @@ test('Screens renders Sometimes slow, overlapping steps, timed-visit counts, est
   page,
 }) => {
   await page.goto(screensUrl(EDGE_CHECKOUT_KEY, EDGE_SESSION_ID));
+  await page.getByText('Evidence & advice').click();
   await expect(page.getByRole('heading', { level: 2, name: 'Checkout' })).toBeVisible();
   await expect(
     page.getByText(/Some waiting steps ran at the same time \(0\.30 s of overlap on average\)/),
@@ -389,18 +401,22 @@ test('Screens renders Sometimes slow, overlapping steps, timed-visit counts, est
   await assertNoHorizontalOverflow(page);
 
   await page.goto(screensUrl(EDGE_INBOX_KEY, EDGE_SESSION_ID));
+  await page.getByText('Evidence & advice').click();
   await expect(
     page.getByRole('heading', { level: 3, name: /Where the time goes.*average of 2 timed visits/ }),
   ).toBeVisible();
 
   await page.goto(screensUrl(EDGE_SETTINGS_KEY, EDGE_SESSION_ID));
-  await expect(page.getByText('No step recorded')).toBeVisible();
+  await page.getByText('Evidence & advice').click();
+  await expect(page.getByText('No step recorded', { exact: true })).toBeVisible();
   await expect(page.getByText(/No waiting-path steps were recorded/)).toBeVisible();
 
   await page.goto(screensUrl(EDGE_CART_KEY, EDGE_SESSION_ID));
+  await page.getByText('Evidence & advice').click();
   await expect(page.getByText(/^~0\.42 s ran off the waiting path/)).toBeVisible();
 
   await page.goto(screensUrl(HELP_KEY));
+  await page.getByText('Evidence & advice').click();
   await expect(
     page.getByText(
       /^Not available yet\. Help was opened 2 times, but the app never reported when it was ready\./,
@@ -411,6 +427,7 @@ test('Screens renders Sometimes slow, overlapping steps, timed-visit counts, est
   await assertNoHorizontalOverflow(page);
 
   await page.goto(screensUrl(PROFILE_KEY));
+  await page.getByText('Evidence & advice').click();
   await expect(
     page.getByText('Only 1 visit was recorded, so typical, fastest and slowest are the same.'),
   ).toBeVisible();

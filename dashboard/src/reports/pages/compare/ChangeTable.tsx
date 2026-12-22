@@ -1,3 +1,5 @@
+import { CircleHelp } from 'lucide-react';
+import { Help } from '../../console/Help.tsx';
 import {
   TIME_TO_READY_OK_MAX_MS,
   TIME_TO_READY_SLOW_THRESHOLD_MS,
@@ -66,6 +68,27 @@ function SideTime({ text }: { text: string | null }) {
   return text === null ? <NoValue /> : <>{text}</>;
 }
 
+function RowVerdict({ row }: { row: CompareTableRow }) {
+  const verdict = (
+    <VerdictLabel verdict={row.verdict} label={row.verdictLabel} className="whitespace-normal max-sm:gap-1" />
+  );
+  if (!row.note) return verdict;
+  return (
+    <Help
+      label={row.label + ' verdict'}
+      description={row.verdictLabel}
+      trigger={
+        <span className="inline-flex min-w-0 items-center gap-2 text-left max-sm:gap-1">
+          {verdict}
+          <CircleHelp aria-hidden size={15} className="shrink-0" />
+        </span>
+      }
+    >
+      {row.note}
+    </Help>
+  );
+}
+
 export interface ChangeTableProps {
   comparison: SessionComparisonAnalysis;
   before: ReportsSessionListItem;
@@ -83,15 +106,17 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
 
   return (
     <section aria-labelledby="changes-heading" className="min-w-0 rounded-[8px] bg-panel px-2 pt-3 pb-2">
-      <div className="px-2">
+      <div className="flex items-center gap-1 px-2">
         <h2 id="changes-heading" className="text-base font-semibold text-ink-strong">
-          Every screen, before and after
+          Typical visit
         </h2>
-        <p className="text-xs text-ink-muted">
-          Time to ready on a typical visit. Thin bar: before. Thick bar: after.
-          {hasSlower && ' Red: time added.'}
-          {hasFaster && ' Dashed: time saved.'}
-        </p>
+        <Help label="Reading the bars">
+          <p>
+            Time to ready on a typical visit. Thin bar: before. Thick bar: after.
+            {hasSlower && ' Red: time added.'}
+            {hasFaster && ' Dashed: time saved.'}
+          </p>
+        </Help>
       </div>
       {rows.length === 0 ? (
         <p className="px-2 pt-3 pb-2 text-sm text-ink-muted">Neither session recorded a screen visit.</p>
@@ -137,7 +162,7 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                   Change
                 </th>
                 <th scope="col" className={`${HEAD} pl-4 max-md:hidden`}>
-                  What it means
+                  Verdict
                 </th>
               </tr>
             </thead>
@@ -146,7 +171,7 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                 const isDecided = row.verdict === 'slower' || row.verdict === 'faster';
                 const targetSessionId = row.verdict === 'before_only' ? before.id : after.id;
                 return (
-                  <tr key={row.screenKey} className="h-11">
+                  <tr key={row.screenKey} className="h-14">
                     <th scope="row" className={`${CELL} text-left font-normal`}>
                       <button
                         type="button"
@@ -156,11 +181,10 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                         {row.label}
                       </button>
                       <span className="block pb-1 md:hidden">
-                        <VerdictLabel
-                          verdict={row.verdict}
-                          label={row.verdictLabel}
-                          className="whitespace-normal"
-                        />
+                        <RowVerdict row={row} />
+                      </span>
+                      <span className="block sm:hidden">
+                        <ChangeBar row={row} scaleMs={scaleMs} />
                       </span>
                     </th>
                     <td className={`${CELL} max-sm:hidden`}>
@@ -174,14 +198,17 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                     </td>
                     <td
                       className={`${CELL} text-right whitespace-nowrap ${
-                        isDecided ? 'font-semibold text-ink-strong' : 'text-ink-muted'
+                        isDecided
+                          ? row.verdict === 'slower'
+                            ? 'font-semibold text-slow-text'
+                            : 'font-semibold text-ink-strong'
+                          : 'text-ink-muted'
                       }`}
                     >
                       {row.deltaText === null ? <span aria-label="No verdict">–</span> : row.deltaText}
                     </td>
                     <td className={`${CELL} pl-4 max-md:hidden`}>
-                      <VerdictLabel verdict={row.verdict} label={row.verdictLabel} />
-                      {row.note && <span className="block text-xs text-ink-muted">{row.note}</span>}
+                      <RowVerdict row={row} />
                     </td>
                   </tr>
                 );

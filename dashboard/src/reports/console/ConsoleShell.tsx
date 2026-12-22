@@ -1,3 +1,4 @@
+import { Help } from './Help.tsx';
 import type { ReactNode } from 'react';
 import {
   ArrowLeft,
@@ -132,7 +133,7 @@ export interface ConsoleShellProps {
 }
 
 /**
- * Shared standalone shell for `/reports`: responsive sidebar/top navigation, Live Profiler link at
+ * Shared standalone shell for `/reports`: horizontal navigation, Live Profiler link at
  * every width (inside `<nav aria-label="Reports menu">`), theme toggle, legend, and main slot.
  */
 export function ConsoleShell({
@@ -153,7 +154,7 @@ export function ConsoleShell({
       : `Color theme: ${REPORTS_THEME_LABELS[themeMode]}. Switch to ${REPORTS_THEME_LABELS[nextTheme]}`;
 
   return (
-    <div className="flex min-h-dvh flex-1 flex-col bg-canvas text-ink lg:flex-row">
+    <div className="flex min-h-dvh flex-1 flex-col bg-canvas text-ink">
       <a
         href="#reports-main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-panel focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-ink-strong focus:ring-2 focus:ring-ring"
@@ -161,17 +162,13 @@ export function ConsoleShell({
         Skip to main content
       </a>
 
-      {/* Mobile grid keeps top-to-bottom visual hierarchy while preserving a single DOM instance per control. */}
-      <aside className="max-lg:grid max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:border-b max-lg:border-divider lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-[176px] lg:shrink-0 lg:flex-col lg:py-3 lg:pl-3">
-        <div className="flex h-11 items-center gap-2 px-3 text-base font-semibold text-ink-strong max-lg:col-start-1 max-lg:row-start-1 lg:h-8 lg:px-2">
+      <aside className="reports-nav">
+        <div className="flex items-center gap-2 font-semibold text-ink-strong">
           <BrandMark />
           <span className="truncate">Lionscope</span>
         </div>
 
-        <nav
-          aria-label="Reports menu"
-          className="flex flex-wrap items-stretch px-1 max-lg:col-span-2 max-lg:row-start-2 lg:mt-3 lg:flex-col lg:flex-nowrap lg:gap-0.5 lg:px-0"
-        >
+        <nav aria-label="Reports menu" className="flex items-stretch">
           {REPORTS_MENUS.map((id) => {
             const isCurrent = menu === id;
             return (
@@ -180,11 +177,7 @@ export function ConsoleShell({
                 type="button"
                 aria-current={isCurrent ? 'page' : undefined}
                 onClick={() => onSelectMenu(id)}
-                className={`touch-target relative flex min-h-8 min-w-0 items-center gap-2.5 px-1 text-[13px] whitespace-nowrap max-lg:flex-1 max-lg:justify-center sm:px-2 sm:text-sm lg:rounded-[4px] ${
-                  isCurrent
-                    ? 'font-semibold text-ink-strong after:absolute after:bg-link max-lg:after:inset-x-1.5 max-lg:after:bottom-0 max-lg:after:h-0.5 lg:bg-wash lg:after:inset-y-1.5 lg:after:left-0 lg:after:w-[3px] lg:after:rounded-full'
-                    : 'text-ink-muted hover:text-ink-strong lg:hover:bg-raised'
-                }`}
+                className="touch-target"
               >
                 <MenuIcon menu={id} />
                 <span>{REPORTS_MENU_LABELS[id]}</span>
@@ -192,25 +185,23 @@ export function ConsoleShell({
             );
           })}
 
-          <a
-            href="/"
-            className="touch-target flex min-h-8 shrink-0 items-center gap-2 px-2 text-xs whitespace-nowrap text-ink-muted no-underline hover:text-ink-strong max-md:basis-full max-md:justify-start max-md:border-t max-md:border-divider/60 md:justify-center md:text-sm lg:mt-2 lg:basis-auto lg:justify-start lg:rounded-[4px] lg:border-t-0 lg:hover:bg-raised"
-          >
+          <a href="/" className="touch-target">
             <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
             <span>Live Profiler</span>
           </a>
         </nav>
 
-        <dl className="mt-auto hidden space-y-2.5 px-2 pt-5 pb-2 text-xs lg:block">
-          {(menu === 'compare' ? VERDICT_LEGEND : STATUS_LEGEND).map(({ key, mark, rule }) => (
-            <div key={key}>
-              <dt>{mark}</dt>
-              <dd className="pl-[18px] leading-4 text-ink-muted">{rule}</dd>
-            </div>
-          ))}
-        </dl>
-
-        <div className="flex items-center gap-1 px-1 max-lg:col-start-2 max-lg:row-start-1 max-lg:justify-self-end lg:flex-col lg:items-stretch lg:gap-1 lg:border-t lg:border-divider lg:px-0 lg:pt-2">
+        <div className="nav-tools">
+          <Help label="Reading the report">
+            <dl className="space-y-3 text-xs">
+              {(menu === 'compare' ? VERDICT_LEGEND : STATUS_LEGEND).map(({ key, mark, rule }) => (
+                <div key={key}>
+                  <dt>{mark}</dt>
+                  <dd className="pl-[18px] leading-4 text-ink-muted">{rule}</dd>
+                </div>
+              ))}
+            </dl>
+          </Help>
           {showRecorderOff && <RecorderOffNotice recorder={recorder} align="start" />}
           <button
             type="button"
@@ -225,9 +216,15 @@ export function ConsoleShell({
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="report-wrap flex min-w-0 flex-1 flex-col">
         {header && (
-          <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-2 sm:px-5 lg:min-h-14 lg:pt-0">
+          <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-2 sm:px-5 lg:min-h-16 lg:pt-3">
+            {menu === 'overview' && (
+              <h1 className="text-2xl font-semibold text-ink-strong">{REPORTS_MENU_LABELS[menu]}</h1>
+            )}
+            {menu === 'compare' && (
+              <span className="text-2xl font-semibold text-ink-strong">{REPORTS_MENU_LABELS[menu]}</span>
+            )}
             {header}
           </header>
         )}

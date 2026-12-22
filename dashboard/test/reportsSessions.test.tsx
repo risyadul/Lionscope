@@ -1,5 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { REPORT_STATUS_LABELS, analyzeRecordedSession, formatMsPlain } from '@lionscope/protocol/reports';
+import {
+  createTruncationMarker,
+  REPORT_STATUS_LABELS,
+  analyzeRecordedSession,
+  formatMsPlain,
+} from '@lionscope/protocol/reports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
 import { RECORDER_OFF_HELP } from '../src/reports/console/index.ts';
@@ -36,6 +41,36 @@ afterEach(() => {
 });
 
 describe('Reports Sessions view (R16)', () => {
+  it('explains partial details only for the selected recording', async () => {
+    const recordings = buildAllSessions().map((r) =>
+      r.header.id === AFTER_ID
+        ? { ...r, truncations: [createTruncationMarker('max_visits', 5000, { dropped: 3 })] }
+        : r,
+    );
+    fakeApi({ recordings });
+    await openSessions(AFTER_ID, recordings);
+    fireEvent.click(screen.getByRole('button', { name: 'Partial details' }));
+    expect(await screen.findByText(/3 dropped/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Lantern route check' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Partial details' })).toBeNull());
+  });
+  it('keeps the initial row meter when switching sessions without fetching its detail again', async () => {
+    const { calls } = fakeApi();
+    await openSessions();
+    const table = within(screen.getByRole('region', { name: 'Recorded sessions' }));
+    const initial = table.getByRole('button', { name: 'Lantern route check again' }).closest('tr')!;
+    const meter = () => within(initial).getByRole('img', { name: /slow of .* timed visits/ });
+    const label = meter().getAttribute('aria-label');
+    const reads = () =>
+      calls.filter(({ method, url }) => method === 'GET' && url === '/api/reports/sessions/' + AFTER_ID);
+    expect(reads()).toHaveLength(1);
+
+    fireEvent.click(table.getByRole('button', { name: 'Lantern route check' }));
+    expect(meter().getAttribute('aria-label')).toBe(label);
+    await screen.findByRole('heading', { level: 2, name: 'Lantern route check' });
+    expect(reads()).toHaveLength(1);
+  });
+
   it('lists sessions with storage summary, next-to-remove session, top screens, and keyboard row selection', async () => {
     fakeApi();
     await openSessions();
@@ -56,9 +91,14 @@ describe('Reports Sessions view (R16)', () => {
     );
 
     const afterAnalysis = analyzeRecordedSession(buildAfterSession());
+    fireEvent.click(screen.getByLabelText('Session summary'));
     const slowest = screen.getByRole('list', { name: 'Slowest screens by median time to ready' });
     const items = within(slowest).getAllByRole('listitem');
     expect(items).toHaveLength(3);
+    const slow = afterAnalysis.screens.reduce((sum, s) => sum + s.slowVisitCount, 0);
+    expect(
+      await within(table).findAllByRole('img', { name: new RegExp('^' + slow + ' slow of ') }),
+    ).not.toHaveLength(0);
     const expected = afterAnalysis.screens.filter((s) => s.medianTimeToReadyMs !== null).slice(0, 3);
     for (let i = 0; i < 3; i++) {
       expect(items[i]!.textContent).toContain(expected[i]!.label);

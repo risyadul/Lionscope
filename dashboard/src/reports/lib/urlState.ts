@@ -4,6 +4,7 @@ export const REPORTS_MENUS = ['overview', 'screens', 'sessions', 'compare'] as c
 export type ReportsMenu = (typeof REPORTS_MENUS)[number];
 
 export interface ReportsRouteState {
+  details?: boolean;
   menu: ReportsMenu;
   session: string | null;
   screen: string | null;
@@ -35,6 +36,7 @@ function normalizeParam(raw: string | null): string | null {
 export function parseReportsUrlState(search: string): ReportsRouteState {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
   return {
+    ...(params.get('menu') === 'screens' && params.get('details') === '1' ? { details: true } : {}),
     menu: normalizeMenu(params.get('menu')),
     session: normalizeParam(params.get('session')),
     screen: normalizeParam(params.get('screen')),
@@ -43,7 +45,7 @@ export function parseReportsUrlState(search: string): ReportsRouteState {
   };
 }
 
-const ROUTE_KEYS = ['menu', 'session', 'screen', 'before', 'after'] as const;
+const ROUTE_KEYS = ['menu', 'session', 'screen', 'before', 'after', 'details'] as const;
 
 /** Serializes Reports route state to a deterministic query string beginning with `?`. */
 export function serializeReportsUrlState(state: ReportsRouteState, existingSearch = ''): string {
@@ -57,6 +59,7 @@ export function serializeReportsUrlState(state: ReportsRouteState, existingSearc
     }
   }
   params.set('menu', state.menu);
+  if (state.menu === 'screens' && state.details) params.set('details', '1');
   if (state.session) params.set('session', state.session);
   if (state.screen) params.set('screen', state.screen);
   if (state.before) params.set('before', state.before);
@@ -93,7 +96,14 @@ export function useReportsUrlState() {
 
   const updateRoute = useCallback((updater: ReportsRouteUpdater, options?: { replace?: boolean }) => {
     const prev = routeRef.current;
-    const next = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
+    const next = typeof updater === 'function' ? { ...updater(prev) } : { ...prev, ...updater };
+    const explicitDetails = typeof updater === 'object' && 'details' in updater;
+    if (
+      next.menu !== prev.menu ||
+      (next.session !== prev.session && prev.session !== null) ||
+      (next.screen !== prev.screen && !explicitDetails && next.details === prev.details)
+    )
+      delete next.details;
     routeRef.current = next;
     const existingSearch = typeof window !== 'undefined' ? window.location.search : '';
     const serialized = serializeReportsUrlState(next, existingSearch);

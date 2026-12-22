@@ -11,6 +11,13 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
+it('keeps the details drilldown on refresh without dropping unrelated parameters', () => {
+  const query = '?extra=x&menu=screens&details=1&session=s&screen=cart';
+  const state = parseReportsUrlState(query);
+  expect(state.details).toBe(true);
+  expect(serializeReportsUrlState(state, query)).toBe(query);
+  expect(serializeReportsUrlState({ ...state, menu: 'overview' }, query)).not.toContain('details=');
+});
 describe('Reports URL state', () => {
   it('parses defaults and falls back to overview on invalid menus', () => {
     expect(parseReportsUrlState('')).toEqual({
@@ -47,6 +54,19 @@ describe('Reports URL state', () => {
     expect(serializeReportsUrlState(parsed, '?scenario=reports&menu=overview')).toBe(
       '?scenario=reports&menu=compare&session=ses_02&screen=scr_home&before=ses_01&after=ses_02',
     );
+  });
+
+  it('opens the fallback screen on the first explicit details request from a stale details URL', () => {
+    window.history.replaceState(null, '', '/reports?menu=screens&session=ses_a&screen=removed&details=1');
+    const { result } = renderHook(() => useReportsUrlState());
+
+    act(() => result.current.updateRoute({ screen: 'fallback', details: true }));
+    expect(result.current.route).toMatchObject({ screen: 'fallback', details: true });
+    expect(window.location.search).toBe('?menu=screens&details=1&session=ses_a&screen=fallback');
+
+    act(() => result.current.updateRoute({ screen: 'another' }));
+    expect(result.current.route.details).toBeUndefined();
+    expect(window.location.search).not.toContain('details=');
   });
 
   it('syncs hook state via history pushState and popstate events', () => {
