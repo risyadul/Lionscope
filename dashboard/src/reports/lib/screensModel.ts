@@ -1,84 +1,54 @@
 /**
- * Pure mapping from R2 `SessionReportAnalysis` to the Reports Screens view (ADR 0006 §7, #155).
+ * Pure mapping from R2/R12 `SessionReportAnalysis` to the redesigned Reports Screens view
+ * (ADR 0006 §7, #172).
  *
- * Every number and verdict comes from R2 output: medians, statuses, biggest time cost, breakdown averages,
- * MEASURED/SUSPECTED claims and advice. This module only selects, orders and formats them.
+ * Every number and verdict comes from protocol analysis output: medians, means, overlap,
+ * unexplained time, step order, statuses, biggest time cost, MEASURED/SUSPECTED claims and advice.
+ * This module only selects, orders and formats them using the shared `@lionscope/protocol/reports`
+ * formatter.
  */
 import {
   NOT_AVAILABLE_YET,
   formatMsPlain,
+  formatReadyTimePlain,
+  formatSignedDeltaPlain,
+  type EvidenceLevel,
   type ReportStatus,
   type ScreenAnalysis,
   type ScreenClaim,
   type SessionReportAnalysis,
   type VisitTimelinePoint,
 } from '@lionscope/protocol/reports';
-import {
-  formatWaterfallSecondsValue,
-  roundWaterfallMs,
-  type SparklineBar,
-  type SparklineTone,
-  type StatTileTone,
-  type WaterfallSegment,
-} from '../ui/index.ts';
-import { splitFormattedMetric } from './overviewModel.ts';
+import type { HatchSegmentKind } from '../console/index.ts';
 
-const MAX_TABLE_SPARKLINE_BARS = 24;
+const MAX_VISIT_STRIP_POINTS = 12;
 
-/** Sort rank for the status column: slowest verdicts first when sorted descending. */
-export const STATUS_SORT_RANK: Readonly<Record<ReportStatus, number>> = Object.freeze({
-  slow: 4,
-  sometimes_slow: 3,
-  a_bit_slow: 2,
-  ok: 1,
-  unavailable: 0,
-});
+export interface VisitStripPoint {
+  readonly visitId: number;
+  readonly timeToReadyMs: number | null;
+  readonly status: ReportStatus;
+  readonly statusLabel: string;
+  readonly isEstimated: boolean;
+}
 
 export interface ScreensTableRow {
-  screenKey: string;
-  label: string;
-  medianMs: number | undefined;
-  slowestMs: number | undefined;
-  visitCount: number;
-  status: ReportStatus;
-  statusLabel: string;
-  statusRank: number;
-  medianText: string;
-  slowestText: string;
-  sparkline: SparklineBar[];
-  sparklineAriaLabel: string;
-  /** Visible note when not every visit fits, e.g. `24 of 25 visits · slowest and fastest kept`. */
-  sparklineNote: string | null;
-  biggestText: string;
-  biggestMs: number | undefined;
-}
-
-function statusToSparkTone(status: ReportStatus): SparklineTone {
-  switch (status) {
-    case 'ok':
-      return 'ok';
-    case 'a_bit_slow':
-      return 'a_bit_slow';
-    case 'sometimes_slow':
-    case 'slow':
-      return 'slow';
-    default:
-      return 'series';
-  }
-}
-
-export function statusToTileTone(status: ReportStatus): StatTileTone {
-  switch (status) {
-    case 'ok':
-      return 'ok';
-    case 'a_bit_slow':
-      return 'a_bit_slow';
-    case 'sometimes_slow':
-    case 'slow':
-      return 'slow';
-    default:
-      return 'default';
-  }
+  readonly screenKey: string;
+  readonly label: string;
+  readonly medianMs: number | null;
+  readonly slowestMs: number | null;
+  readonly visitCount: number;
+  readonly readyVisitCount: number;
+  readonly status: ReportStatus;
+  readonly statusLabel: string;
+  readonly isEstimated: boolean;
+  readonly medianText: string | null;
+  readonly slowestText: string | null;
+  readonly visits: readonly VisitStripPoint[];
+  readonly visitsAriaLabel: string;
+  readonly visitsSampledNote: string | null;
+  readonly biggestCostLabel: string | null;
+  readonly biggestCostAvgText: string | null;
+  readonly biggestMs: number | null;
 }
 
 function visitWord(count: number): string {
@@ -90,17 +60,9 @@ export function screenVisitPoints(analysis: SessionReportAnalysis, screenKey: st
   return analysis.visitTimeline.filter((point) => point.screenKey === screenKey);
 }
 
-function buildVisitSparkline(points: readonly VisitTimelinePoint[]): SparklineBar[] {
-  return points.map((point, index) => ({
-    value: point.timeToReadyMs ?? 0,
-    tone: statusToSparkTone(point.status),
-    label: `Visit ${index + 1}: ${formatMsPlain(point.timeToReadyMs)} (${point.statusLabel})`,
-  }));
-}
-
 /**
  * Picks at most `max` visit indices in visit order: evenly spaced, but always including the slowest and
- * fastest visit with a time to ready so an outlier never disappears from the sparkline.
+ * fastest visit with a time to ready so an outlier never disappears from the strip.
  */
 export function sampleVisitIndicesKeepingExtremes(
   points: readonly Pick<VisitTimelinePoint, 'timeToReadyMs'>[],
@@ -130,85 +92,75 @@ export function sampleVisitIndicesKeepingExtremes(
   return [...new Set(picked)].sort((a, b) => a - b);
 }
 
-function formatBiggestCost(screen: ScreenAnalysis): string {
-  const cost = screen.biggestTimeCost;
-  if (!cost) return screen.biggestTimeCostLabel;
-  return `${cost.label}, ${formatMsPlain(cost.meanWaitingMs)} per visit`;
-}
-
-/** Builds one table row per R2 screen, keeping R2's slowest-first order. */
+/** Builds one table row per R2 screen, keeping R2's slowest-first order and `~` on estimated durations. */
 export function buildScreensTableRows(analysis: SessionReportAnalysis): ScreensTableRow[] {
   return analysis.screens.map((screen) => {
     const points = screenVisitPoints(analysis, screen.screenKey);
-    const allBars = buildVisitSparkline(points);
-    const shown = sampleVisitIndicesKeepingExtremes(points, MAX_TABLE_SPARKLINE_BARS);
+    const shown = sampleVisitIndicesKeepingExtremes(points, MAX_VISIT_STRIP_POINTS);
     const sampled = shown.length < points.length;
-    const readyValues = points.map((point) => formatMsPlain(point.timeToReadyMs));
+    const isEstimated = screen.timeToReadyEvidence === 'SUSPECTED';
     const noReadyTimes = screen.readyVisitCount === 0;
-    const sparklineAriaLabel = noReadyTimes
+    const visits: VisitStripPoint[] = shown.map((index) => {
+      const p = points[index]!;
+      return {
+        visitId: p.visitId,
+        timeToReadyMs: p.timeToReadyMs,
+        status: p.status,
+        statusLabel: p.statusLabel,
+        isEstimated: p.evidence !== null && p.evidence !== 'MEASURED',
+      };
+    });
+    const visitsAriaLabel = noReadyTimes
       ? `No time to ready recorded for any of ${points.length} ${visitWord(points.length)}`
       : sampled
-        ? `Time to ready for ${points.length} visits; ${shown.length} shown, including the slowest ${formatMsPlain(screen.slowestTimeToReadyMs)} and the fastest ${formatMsPlain(screen.fastestTimeToReadyMs)}`
-        : `Time to ready for each of ${points.length} ${visitWord(points.length)}: ${readyValues.join(', ')}`;
-    // Extremes are only promised when some visit has a time to ready; otherwise say the times are missing.
-    const sparklineNote = noReadyTimes
-      ? sampled
-        ? `${shown.length} of ${points.length} visits · no time to ready`
-        : 'No time to ready'
-      : sampled
-        ? `${shown.length} of ${points.length} visits · slowest and fastest kept`
-        : null;
+        ? `Visits in order (${shown.length} of ${points.length} shown, including fastest ${formatReadyTimePlain(screen.fastestTimeToReadyMs, isEstimated)} and slowest ${formatReadyTimePlain(screen.slowestTimeToReadyMs, isEstimated)})`
+        : `Visits in order: ${points.map((p) => formatReadyTimePlain(p.timeToReadyMs, p.evidence !== null && p.evidence !== 'MEASURED')).join(', ')}`;
+    const visitsSampledNote = sampled && !noReadyTimes ? `${shown.length} of ${points.length}` : null;
+    const cost = screen.biggestTimeCost;
+
     return {
       screenKey: screen.screenKey,
       label: screen.label,
-      medianMs: screen.medianTimeToReadyMs ?? undefined,
-      slowestMs: screen.slowestTimeToReadyMs ?? undefined,
+      medianMs: screen.medianTimeToReadyMs,
+      slowestMs: screen.slowestTimeToReadyMs,
       visitCount: screen.visitCount,
+      readyVisitCount: screen.readyVisitCount,
       status: screen.status,
       statusLabel: screen.statusLabel,
-      statusRank: STATUS_SORT_RANK[screen.status],
-      medianText: formatMsPlain(screen.medianTimeToReadyMs),
-      slowestText: formatMsPlain(screen.slowestTimeToReadyMs),
-      sparkline: shown.map((index) => allBars[index]!),
-      sparklineAriaLabel,
-      sparklineNote,
-      biggestText: formatBiggestCost(screen),
-      biggestMs: screen.biggestTimeCost?.meanWaitingMs ?? undefined,
+      isEstimated,
+      medianText:
+        screen.medianTimeToReadyMs === null
+          ? null
+          : formatReadyTimePlain(screen.medianTimeToReadyMs, isEstimated),
+      slowestText:
+        screen.slowestTimeToReadyMs === null
+          ? null
+          : formatReadyTimePlain(screen.slowestTimeToReadyMs, isEstimated),
+      visits,
+      visitsAriaLabel,
+      visitsSampledNote,
+      biggestCostLabel: cost?.label ?? null,
+      biggestCostAvgText: cost
+        ? formatMsPlain(cost.meanWaitingMs, { estimated: cost.evidence !== 'MEASURED' })
+        : null,
+      biggestMs: cost?.meanWaitingMs ?? null,
     };
   });
 }
 
-/**
- * Summary line next to the Screens heading. Verdict counts cover only screens with a ready time; screens
- * without one are counted separately, and no verdict is given when none qualify.
- */
-export function buildScreensSummary(analysis: SessionReportAnalysis): string {
-  const total = analysis.screens.length;
-  const count = (status: ReportStatus) =>
-    analysis.screens.filter((screen) => screen.status === status).length;
-  const unavailable = count('unavailable');
-  const rated = total - unavailable;
-  const head = `${total} ${total === 1 ? 'screen or action' : 'screens and actions'}`;
-  if (rated === 0) {
-    return `${head} · no time to ready recorded yet, so no status`;
-  }
-  const verdict = [
-    [count('slow'), 'slow'],
-    [count('sometimes_slow'), 'sometimes slow'],
-    [count('a_bit_slow'), 'a bit slow'],
-    [count('ok'), 'OK'],
-  ]
-    .filter(([n]) => (n as number) > 0)
-    .map(([n, label]) => `${n} ${label}`)
-    .join(', ');
-  const missing = unavailable > 0 ? ` · ${unavailable} without a time to ready` : '';
-  return `${head} · ${verdict}${missing} · median of visits with a time to ready`;
+/** Case-insensitive filter across screen label and full screenKey. */
+export function filterScreensTableRows(rows: readonly ScreensTableRow[], query: string): ScreensTableRow[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...rows];
+  return rows.filter(
+    (row) => row.label.toLowerCase().includes(needle) || row.screenKey.toLowerCase().includes(needle),
+  );
 }
 
 export interface SelectedScreenResolution {
-  screen: ScreenAnalysis | null;
+  readonly screen: ScreenAnalysis | null;
   /** The `?screen=` key when it names no screen in this session. */
-  missingKey: string | null;
+  readonly missingKey: string | null;
 }
 
 /** Picks the `?screen=` row, falling back to R2's slowest screen when the key is absent or unknown. */
@@ -222,137 +174,189 @@ export function resolveSelectedScreen(
   return match ? { screen: match, missingKey: null } : { screen: fallback, missingKey: screenKey };
 }
 
-export interface ScreenTileModel {
-  id: 'median' | 'slowest' | 'fastest' | 'biggest';
-  title: string;
-  value: string | null;
-  unit?: string;
-  tone: StatTileTone;
-  subtitle: string;
+export interface ScreenBreakdownSegment {
+  readonly id: string;
+  readonly label: string;
+  readonly startMs: number;
+  readonly durationMs: number;
+  readonly durationText: string;
+  readonly kind: HatchSegmentKind;
+  readonly evidence: EvidenceLevel;
 }
 
-function tileValue(ms: number | null): { value: string | null; unit?: string } {
-  const parts = splitFormattedMetric(formatMsPlain(ms));
-  return parts ? { value: parts.value, unit: parts.unit } : { value: null };
+export interface ScreenParallelSegment {
+  readonly id: string;
+  readonly label: string;
+  readonly durationMs: number;
+  readonly durationText: string;
 }
 
-/** Builds the four selected-screen tiles: median, slowest, fastest, biggest step. */
-export function buildSelectedScreenTiles(screen: ScreenAnalysis): ScreenTileModel[] {
-  const readyCount = screen.readyVisitCount;
-  const medianSubtitle =
-    readyCount === screen.visitCount
-      ? `of ${readyCount} ${visitWord(readyCount)}`
-      : `of ${readyCount} ${visitWord(readyCount)} with a ready time (${screen.visitCount} total)`;
-  const cost = screen.biggestTimeCost;
-  return [
-    {
-      id: 'median',
-      title: 'Median',
-      ...tileValue(screen.medianTimeToReadyMs),
-      tone: statusToTileTone(screen.status),
-      subtitle: medianSubtitle,
-    },
-    {
-      id: 'slowest',
-      title: 'Slowest',
-      ...tileValue(screen.slowestTimeToReadyMs),
-      tone: 'default',
-      subtitle: 'slowest visit',
-    },
-    {
-      id: 'fastest',
-      title: 'Fastest',
-      ...tileValue(screen.fastestTimeToReadyMs),
-      tone: 'default',
-      subtitle: 'fastest visit',
-    },
-    {
-      id: 'biggest',
-      title: 'Biggest step',
-      ...tileValue(cost ? cost.meanWaitingMs : null),
-      tone: 'default',
-      subtitle: cost ? `${cost.label} · average per visit` : 'No waiting-path breakdown recorded',
-    },
-  ];
+export interface ScreenBreakdownModel {
+  readonly titleCountLabel: string;
+  readonly subtitle: string;
+  readonly averageMs: number;
+  readonly averageText: string;
+  readonly scaleMs: number;
+  readonly parallelScaleMs: number;
+  readonly hasOverlap: boolean;
+  readonly overlapText: string | null;
+  readonly isOrderKnown: boolean;
+  readonly segments: readonly ScreenBreakdownSegment[];
+  readonly parallel: readonly ScreenParallelSegment[];
 }
 
-export interface ScreenWaterfallModel {
-  title: string;
-  segments: WaterfallSegment[];
-  totalMs: number;
-  summary: string;
-  summaryNote: string | undefined;
-  ariaLabel: string;
+/** Builds off-path parallel rows using R12's estimated ready-time tracking so `~` matches the claim. */
+export function buildScreenParallelOnly(screen: ScreenAnalysis): ScreenParallelSegment[] {
+  const fallbackEstimated = screen.timeToReadyEvidence !== 'MEASURED';
+  return screen.breakdown
+    .filter((item) => item.meanParallelMs > 0)
+    .map((item) => ({
+      id: item.category,
+      label: item.label,
+      durationMs: item.meanParallelMs,
+      durationText: formatMsPlain(item.meanParallelMs, {
+        estimated: item.parallelHasEstimatedReadyTime ?? fallbackEstimated,
+      }),
+    }));
 }
 
 /**
- * Lays out R2's average-per-visit breakdown as a waterfall: waiting-path categories back to back in R2 order
- * (largest first), parallel work hatched from 0. The path sum adds the values as shown.
+ * Builds the "Where the time goes" breakdown from R12 fields (`meanTimeToReadyMs`,
+ * `unexplainedWaitingMs`, `overlapWaitingMs`, and `breakdownStepOrder`).
+ *
+ * When `overlapWaitingMs > 0`, waiting steps overlapped on average, so bars start from `0`
+ * instead of being drawn end-to-end and an explicit negative overlap reconciliation line is shown.
  */
-export function buildScreenWaterfall(screen: ScreenAnalysis): ScreenWaterfallModel | null {
-  const waiting = screen.breakdown.filter((item) => item.meanWaitingMs > 0);
-  const parallel = screen.breakdown.filter((item) => item.meanParallelMs > 0);
-  if (waiting.length === 0 && parallel.length === 0) return null;
+export function buildScreenBreakdown(screen: ScreenAnalysis): ScreenBreakdownModel | null {
+  if (screen.readyVisitCount === 0 || screen.meanTimeToReadyMs === null) return null;
+
+  const isEstimated = screen.timeToReadyEvidence === 'SUSPECTED';
+  const waitingRaw = screen.breakdown.filter((item) => item.meanWaitingMs > 0);
+  const byCategory = new Map(waitingRaw.map((item) => [item.category, item]));
+  const hasCompleteStepOrder =
+    screen.breakdownStepOrder !== null &&
+    screen.breakdownStepOrder.length === waitingRaw.length &&
+    screen.breakdownStepOrder.every((cat) => byCategory.has(cat));
+  const orderedWaiting = hasCompleteStepOrder
+    ? screen.breakdownStepOrder!.map((cat) => byCategory.get(cat)!)
+    : waitingRaw;
+
+  const unexplainedMs =
+    screen.unexplainedWaitingMs !== null && Number.isFinite(screen.unexplainedWaitingMs)
+      ? Math.max(0, screen.unexplainedWaitingMs)
+      : 0;
+  const overlapMs =
+    screen.overlapWaitingMs !== null && Number.isFinite(screen.overlapWaitingMs)
+      ? Math.max(0, screen.overlapWaitingMs)
+      : 0;
+  const hasOverlap = overlapMs > 0 && formatMsPlain(overlapMs) !== '0 s';
+  const showUnexplained = unexplainedMs > 0 && formatMsPlain(unexplainedMs) !== '0 s';
+  const derivedIsEstimated = isEstimated || orderedWaiting.some((item) => item.evidence !== 'MEASURED');
 
   const hotCategory = screen.biggestTimeCost?.category ?? null;
-  const segments: WaterfallSegment[] = [];
-  let cursor = 0;
-  for (const item of waiting) {
+  const segments: ScreenBreakdownSegment[] = [];
+  let cursorMs = 0;
+
+  for (const item of orderedWaiting) {
     segments.push({
-      id: `wait:${item.category}`,
+      id: item.category,
       label: item.label,
-      note: item.evidence === 'SUSPECTED' ? 'estimated, not proven' : undefined,
-      startMs: cursor,
+      startMs: hasOverlap ? 0 : cursorMs,
       durationMs: item.meanWaitingMs,
-      hot: item.category === hotCategory,
+      durationText: formatMsPlain(item.meanWaitingMs, { estimated: item.evidence !== 'MEASURED' }),
+      kind: item.category === hotCategory ? 'largest' : 'step',
+      evidence: item.evidence,
     });
-    cursor += item.meanWaitingMs;
+    if (!hasOverlap) cursorMs += item.meanWaitingMs;
   }
-  let parallelMax = 0;
-  for (const item of parallel) {
+
+  if (showUnexplained) {
     segments.push({
-      id: `parallel:${item.category}`,
-      label: item.label,
-      note: 'off the waiting path',
-      startMs: 0,
-      durationMs: item.meanParallelMs,
-      parallel: true,
+      id: 'unexplained',
+      label: 'No step recorded',
+      startMs: hasOverlap ? 0 : cursorMs,
+      durationMs: unexplainedMs,
+      durationText: formatMsPlain(unexplainedMs, { estimated: derivedIsEstimated }),
+      kind: 'unexplained',
+      evidence: derivedIsEstimated ? 'SUSPECTED' : 'MEASURED',
     });
-    parallelMax = Math.max(parallelMax, item.meanParallelMs);
+    if (!hasOverlap) cursorMs += unexplainedMs;
   }
 
-  const shownWaiting = waiting.map((item) => roundWaterfallMs(item.meanWaitingMs));
-  const shownSum = shownWaiting.reduce((sum, ms) => sum + ms, 0);
-  const shownParallel = parallel.reduce((sum, item) => sum + roundWaterfallMs(item.meanParallelMs), 0);
-  const summary =
-    waiting.length === 0
-      ? 'Waiting path: nothing recorded'
-      : waiting.length === 1
-        ? `Waiting path: ${formatWaterfallSecondsValue(shownSum)} s`
-        : `Waiting path: ${shownWaiting.map(formatWaterfallSecondsValue).join(' + ')} = ${formatWaterfallSecondsValue(shownSum)} s`;
-  const summaryNote =
-    parallel.length > 0
-      ? `· ${formatWaterfallSecondsValue(shownParallel)} s off the waiting path, not added`
-      : undefined;
+  const maxSegmentEnd = hasOverlap ? Math.max(0, ...segments.map((s) => s.durationMs)) : cursorMs;
+  const scaleMs = Math.max(screen.meanTimeToReadyMs, maxSegmentEnd, 1);
+  const parallel = buildScreenParallelOnly(screen);
+  const parallelScaleMs = Math.max(scaleMs, ...parallel.map((p) => p.durationMs));
 
-  const visits = screen.visitCount;
+  const readyCount = screen.readyVisitCount;
+  const untimedCount = Math.max(0, screen.visitCount - readyCount);
+  const hasUntimed = untimedCount > 0;
+  const titleCountLabel =
+    readyCount === 1
+      ? hasUntimed
+        ? '1 timed visit'
+        : '1 visit'
+      : hasUntimed
+        ? `average of ${readyCount} timed visits`
+        : `average of ${readyCount} visits`;
+
+  const averageText = formatReadyTimePlain(screen.meanTimeToReadyMs, isEstimated);
+  const typicalText = formatReadyTimePlain(screen.medianTimeToReadyMs, isEstimated);
+  let leadSentence: string;
+  if (readyCount === 1) {
+    leadSentence = hasUntimed
+      ? `The 1 timed visit (${untimedCount} had no ready time), ${averageText}.`
+      : `The 1 recorded visit, ${averageText}.`;
+  } else {
+    const base = hasUntimed
+      ? `Average of ${readyCount} timed visits (${untimedCount} had no ready time), ${averageText}.`
+      : `An average visit, ${averageText}.`;
+    if (screen.medianTimeToReadyMs !== null && averageText !== typicalText) {
+      leadSentence =
+        screen.meanTimeToReadyMs > screen.medianTimeToReadyMs
+          ? `${base} The slowest one (${formatReadyTimePlain(screen.slowestTimeToReadyMs, isEstimated)}) pulls it above the typical ${typicalText}.`
+          : `${base} The fastest one (${formatReadyTimePlain(screen.fastestTimeToReadyMs, isEstimated)}) pulls it below the typical ${typicalText}.`;
+    } else {
+      leadSentence = base;
+    }
+  }
+
+  let orderSentence: string;
+  if (orderedWaiting.length === 0) {
+    orderSentence = 'No waiting-path steps were recorded; open Show details to check any kept spans.';
+  } else if (hasOverlap) {
+    const orderClause = hasCompleteStepOrder
+      ? 'Steps are ordered by when they started.'
+      : 'Steps are ordered by size; the order they ran was not recorded.';
+    orderSentence = `Some waiting steps ran at the same time (${formatMsPlain(overlapMs, { estimated: derivedIsEstimated })} of overlap on average), so bars start from the left instead of end to end. ${orderClause}`;
+  } else {
+    orderSentence = hasCompleteStepOrder
+      ? 'Steps are in the order they ran.'
+      : 'Steps are ordered by size; the order they ran was not recorded.';
+  }
+
   return {
-    title: `Where the time went · average of ${visits} ${visitWord(visits)}`,
+    titleCountLabel,
+    subtitle: `${leadSentence} ${orderSentence}`,
+    averageMs: screen.meanTimeToReadyMs,
+    averageText,
+    scaleMs,
+    parallelScaleMs,
+    hasOverlap,
+    overlapText: hasOverlap ? formatSignedDeltaPlain(-overlapMs, { estimated: derivedIsEstimated }) : null,
+    isOrderKnown: hasCompleteStepOrder,
     segments,
-    totalMs: Math.max(cursor, parallelMax),
-    summary,
-    summaryNote,
-    ariaLabel: `Average time per visit to ${screen.label}, by kind of work. ${summary}${summaryNote ? ` ${summaryNote}` : ''}`,
+    parallel,
   };
 }
 
 export interface ScreenClaimPanels {
-  measured: ScreenClaim[];
-  suspected: ScreenClaim[];
-  advice: string[];
+  readonly measured: readonly ScreenClaim[];
+  readonly suspected: readonly ScreenClaim[];
+  readonly advice: readonly string[];
 }
 
-/** Splits R2 claims into the MEASURED and SUSPECTED panels and passes R2 advice through. */
+/** Splits R2 claims into the MEASURED and SUSPECTED sections and passes R2 advice through. */
 export function buildScreenClaimPanels(screen: ScreenAnalysis): ScreenClaimPanels {
   return {
     measured: screen.claims.filter((claim) => claim.evidence === 'MEASURED'),
@@ -361,42 +365,32 @@ export function buildScreenClaimPanels(screen: ScreenAnalysis): ScreenClaimPanel
   };
 }
 
-export interface DetailVisitOption {
-  slot: 'median' | 'slowest';
-  visitId: number;
-  label: string;
-}
-
-/** Lists the visits R4 kept details for (typical first), labelled with their R2 time to ready. */
-export function buildDetailVisitOptions(
-  analysis: SessionReportAnalysis,
-  screen: ScreenAnalysis,
-): DetailVisitOption[] {
-  const points = screenVisitPoints(analysis, screen.screenKey);
-  const readyText = (visitId: number) => {
-    const index = points.findIndex((point) => point.visitId === visitId);
-    if (index < 0) return `visit ${visitId}`;
-    return `visit ${index + 1} of ${points.length}, ${formatMsPlain(points[index]!.timeToReadyMs)}`;
-  };
-  const options: DetailVisitOption[] = [];
-  const { median, slowest } = screen.detailVisitIds;
-  if (median !== null) {
-    options.push({ slot: 'median', visitId: median, label: `Typical visit (${readyText(median)})` });
-  }
-  if (slowest !== null && slowest !== median) {
-    options.push({ slot: 'slowest', visitId: slowest, label: `Slowest visit (${readyText(slowest)})` });
-  }
-  return options;
-}
-
 /** Plain-language note for a screen whose visits never recorded a time to ready. */
 export function describeMissingTimeToReady(screen: ScreenAnalysis): string | null {
-  if (screen.medianTimeToReadyMs !== null) return null;
-  return `${NOT_AVAILABLE_YET}: none of the ${screen.visitCount} ${visitWord(screen.visitCount)} recorded a time to ready, so there is no median or status. Call Activity.reportFullyDrawn() or Lionscope.reportFullyDrawn() when the screen is usable to record it.`;
+  if (screen.readyVisitCount > 0) return null;
+  const timesWord = screen.visitCount === 1 ? 'time' : 'times';
+  return `${NOT_AVAILABLE_YET}. ${screen.label} was opened ${screen.visitCount} ${timesWord}, but the app never reported when it was ready. Call Activity.reportFullyDrawn() or Lionscope.reportFullyDrawn() when the screen is usable to record it.`;
 }
 
-/** Note shown when only one visit was recorded, so the three timing tiles describe the same visit. */
+/** Note shown when only one visit had a ready time, so typical, fastest and slowest describe that visit. */
 export function describeSingleVisit(screen: ScreenAnalysis): string | null {
   if (screen.readyVisitCount !== 1) return null;
-  return 'Only one visit has a time to ready, so median, slowest and fastest are the same visit.';
+  if (screen.visitCount === 1) {
+    return 'Only 1 visit was recorded, so typical, fastest and slowest are the same.';
+  }
+  return `Only 1 of ${screen.visitCount} visits had a ready time, so typical, fastest and slowest are the same.`;
+}
+
+/** Explains `~` when all or only some timed visits for `screen` used estimated ready times. */
+export function describeEstimatedTimeToReady(
+  analysis: SessionReportAnalysis,
+  screen: ScreenAnalysis,
+): string | null {
+  if (screen.timeToReadyEvidence !== 'SUSPECTED') return null;
+  const timed = screenVisitPoints(analysis, screen.screenKey).filter((point) => point.timeToReadyMs !== null);
+  const estimatedCount = timed.filter((point) => point.evidence !== 'MEASURED').length;
+  if (timed.length === 0 || estimatedCount === 0 || estimatedCount >= timed.length) {
+    return `~ marks an estimate. The app did not report when ${screen.label} was ready.`;
+  }
+  return `~ marks an estimate. ${estimatedCount} of ${timed.length} timed visits did not report when ${screen.label} was ready.`;
 }

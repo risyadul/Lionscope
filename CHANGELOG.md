@@ -100,6 +100,12 @@ recorded about it`, and isolated `Delete this session…` confirmation dialog; s
     inline `StepFacts`, step zoom, and ARIA tree keyboard navigation) plus a collapsible `Time per function` table that
     marks matching steps.
   - **Overview redesign (R13, `#171`)**: rebuilds Reports **Overview** on the Console kit (`ADR 0006`) with the slowest screen first, its hero time, `Where its time goes` breakdown (drawing overlapping waiting steps from `0 s` rather than end-to-end when `overlapWaitingMs > 0`), comparable previous-build delta link, compact App start / Late frames / Other screens summary, one raised `uPlot` canvas panel combining visits and late frames per minute across named zoom ranges, screen/status filters, and a 200-row paged table alternative, slowest-first screen ranking with `~` estimates, and `What to look at first` keeping `Measured` and `Suspected` apart with estimated frame cost on late-frame clusters and startup step popovers.
+  - **Screens view redesign (R14, `#172`)**: rebuilds **Screens** (`ScreensTable`, `VisitStrip`, `ScreenDetail`,
+    `BreakdownRows`) on the Console tokens without `.r-view`, with search (`Find a screen`), column sorting, keyboard row
+    selection synced to `?screen=`, `~`-prefixed estimated timings (including parallel-only claims), R12 timed-visit
+    counts, concurrent-step overlap reconciliation (`overlapWaitingMs`), unexplained waiting time (`No step recorded`),
+    separated `Measured` and `Suspected` evidence, advice, and the updated **Show details** disclosure subtitle
+    (`Every step of one visit, on one time axis`).
 - Default-on method probe scopes, boundary tracing, build-configured thresholds, and session-end hot-package report
   (`#84`, ADR 0005): turns the Gradle plugin's `ProbeClassVisitorFactory` pass on by default in `extended` scope
   (skipping base runtime packages plus `androidx.`, `com.google.android.material.`, `com.google.protobuf.`, and

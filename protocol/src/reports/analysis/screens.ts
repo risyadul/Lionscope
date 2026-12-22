@@ -54,6 +54,8 @@ export interface ScreenBreakdownCategoryAnalysis {
   visitsWithWaiting: number;
   measuredWaitingMs: number;
   approximateWaitingMs: number;
+  /** True when any visit contributing to `totalParallelMs` had a non-measured step confidence or a missing/estimated time to ready. */
+  parallelHasEstimatedReadyTime?: boolean;
   evidence: EvidenceLevel;
   confirmNote: string | null;
 }
@@ -295,6 +297,7 @@ function buildScreenBreakdown(
       visitsWithWaiting: number;
       measuredWaitingMs: number;
       approximateWaitingMs: number;
+      parallelHasEstimatedReadyTime: boolean;
       waitingSamples: number[];
       parallelSamples: number[];
     }
@@ -309,6 +312,7 @@ function buildScreenBreakdown(
       visitsWithWaiting: 0,
       measuredWaitingMs: 0,
       approximateWaitingMs: 0,
+      parallelHasEstimatedReadyTime: false,
       waitingSamples: [],
       parallelSamples: [],
     });
@@ -316,6 +320,11 @@ function buildScreenBreakdown(
 
   for (const visit of visits) {
     const includeWaitingSample = readySet === null || readySet.has(visit);
+    const hasMeasuredReadyTime =
+      visit.timeToReadyMs !== null &&
+      Number.isFinite(visit.timeToReadyMs) &&
+      visit.timeToReadyMs >= 0 &&
+      visit.timeToReadyConfidence === 'measured';
     for (const category of BREAKDOWN_CATEGORIES) {
       const acc = totals.get(category)!;
       const entry = visit.breakdown[category];
@@ -344,6 +353,9 @@ function buildScreenBreakdown(
       }
       acc.parallelSamples.push(parallelMs);
       acc.totalParallelMs += parallelMs;
+      if (parallelMs > 0 && (entry?.confidence !== 'measured' || !hasMeasuredReadyTime)) {
+        acc.parallelHasEstimatedReadyTime = true;
+      }
     }
   }
 
@@ -380,6 +392,7 @@ function buildScreenBreakdown(
       visitsWithWaiting: acc.visitsWithWaiting,
       measuredWaitingMs: normalizeZero(acc.measuredWaitingMs),
       approximateWaitingMs: normalizeZero(acc.approximateWaitingMs),
+      parallelHasEstimatedReadyTime: acc.parallelHasEstimatedReadyTime,
       evidence,
       confirmNote,
     });
@@ -507,11 +520,12 @@ function buildScreenClaims(
 
   for (const item of breakdown) {
     if (item.totalWaitingMs > 0 || item.totalParallelMs <= 0) continue;
+    const parallelEstimated = item.parallelHasEstimatedReadyTime === true;
     claims.push({
       id: `parallel:${item.category}`,
       evidence: 'SUSPECTED',
       title: `${item.label} ran in parallel`,
-      summary: `${formatMsPlain(item.totalParallelMs)} ran off the waiting path or overlapped in the background rather than blocking readiness directly.`,
+      summary: `${formatMsPlain(item.totalParallelMs, { estimated: parallelEstimated })} ran off the waiting path or overlapped in the background rather than blocking readiness directly.`,
       confirmNote: item.confirmNote ?? PARALLEL_WORK_CONFIRM_NOTE,
       category: item.category,
     });

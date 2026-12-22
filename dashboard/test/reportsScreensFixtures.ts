@@ -223,3 +223,164 @@ export function buildScreensSession(overrides: Partial<RecordedSessionHeader> = 
     truncations: [],
   };
 }
+
+export const EDGE_SESSION_ID = 'ses_harbor_edge_cases';
+export const EDGE_PRODUCT_KEY = `activity:${SCREENS_PKG}.ProductActivity:Product`;
+export const EDGE_CHECKOUT_KEY = `activity:${SCREENS_PKG}.CheckoutActivity:Checkout`;
+export const EDGE_SEARCH_KEY = `activity:${SCREENS_PKG}.SearchActivity:Search`;
+export const EDGE_INBOX_KEY = `activity:${SCREENS_PKG}.InboxActivity:Inbox`;
+export const EDGE_SETTINGS_KEY = `activity:${SCREENS_PKG}.SettingsActivity:Settings`;
+export const EDGE_CART_KEY = `activity:${SCREENS_PKG}.CartActivity:Cart`;
+
+/**
+ * Edge-case Screens fixture session covering R12/R14 states:
+ * Sometimes slow, concurrent waiting overlap, mixed overlap + unexplained,
+ * partial untimed visits, timed visits with no waiting steps, and estimated parallel work.
+ */
+export function buildScreensEdgeCasesSession(): RecordedSessionV1 {
+  return {
+    header: makeScreensHeader({
+      id: EDGE_SESSION_ID,
+      title: 'Harbor edge cases',
+    }),
+    visits: [
+      // Search: mixed overlap (350 ms) + unexplained (1,000 ms) + mean 1,450 ms
+      visit(101, EDGE_SEARCH_KEY, 'Search', 10_000, 900, {
+        breakdown: { api: { waitingMs: 1_600, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(102, EDGE_SEARCH_KEY, 'Search', 20_000, 2_000, { breakdown: {} }),
+
+      // Inbox: 2 timed visits + 1 untimed visit -> "average of 2 timed visits"
+      visit(103, EDGE_INBOX_KEY, 'Inbox', 30_000, 1_200, {
+        breakdown: { inflate: { waitingMs: 400, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(104, EDGE_INBOX_KEY, 'Inbox', 40_000, 1_400, {
+        breakdown: { inflate: { waitingMs: 500, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(105, EDGE_INBOX_KEY, 'Inbox', 50_000, null),
+
+      // Cart: estimated time to ready + parallel-only image work -> ~ on parallel claim and row
+      visit(106, EDGE_CART_KEY, 'Cart', 60_000, 1_100, {
+        timeToReadyConfidence: 'approximate',
+        breakdown: { image: { waitingMs: 0, parallelMs: 420, confidence: 'measured' } },
+      }),
+
+      // Settings: timed visits with zero waiting-path steps -> 100% No step recorded
+      visit(107, EDGE_SETTINGS_KEY, 'Settings', 70_000, 800, { breakdown: {} }),
+      visit(108, EDGE_SETTINGS_KEY, 'Settings', 80_000, 1_000, { breakdown: {} }),
+
+      // Product: median < 1.0 s with one visit > 1.5 s -> Sometimes slow
+      visit(109, EDGE_PRODUCT_KEY, 'Product', 90_000, 620, {
+        breakdown: { inflate: { waitingMs: 220, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(110, EDGE_PRODUCT_KEY, 'Product', 100_000, 740, {
+        breakdown: { inflate: { waitingMs: 240, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(111, EDGE_PRODUCT_KEY, 'Product', 110_000, 810, {
+        breakdown: { inflate: { waitingMs: 260, parallelMs: 0, confidence: 'measured' } },
+      }),
+      visit(112, EDGE_PRODUCT_KEY, 'Product', 120_000, 1_920, {
+        breakdown: { api: { waitingMs: 1_200, parallelMs: 0, confidence: 'measured' } },
+      }),
+
+      // Checkout: overlapping waiting steps (400 + 400 = 800 ms across 500 ms ready -> 300 ms overlap)
+      visit(113, EDGE_CHECKOUT_KEY, 'Checkout', 130_000, 500, {
+        breakdown: {
+          api: { waitingMs: 400, parallelMs: 0, confidence: 'measured' },
+          db: { waitingMs: 400, parallelMs: 0, confidence: 'measured' },
+        },
+      }),
+    ],
+    startups: [],
+    buckets: [],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+}
+
+export const STRESS_SESSION_ID = 'ses_harbor_stress_60';
+export const STRESS_LONG_LABEL = 'ShipmentTrackingDetailBottomSheet';
+export const STRESS_LONG_LABEL_KEY = `activity:${SCREENS_PKG}.${STRESS_LONG_LABEL}Activity:${STRESS_LONG_LABEL}`;
+export const STRESS_ULTRA_LONG_LABEL = `EnterpriseFulfillment${'Segment'.repeat(29)}X`;
+export const STRESS_ULTRA_LONG_KEY = `activity:${SCREENS_PKG}.UltraLongLabelActivity:UltraLongLabel`;
+export const STRESS_MEDIUM_LABEL = 'PaymentMethodSelection';
+export const STRESS_MEDIUM_LABEL_KEY = `activity:${SCREENS_PKG}.${STRESS_MEDIUM_LABEL}Activity:${STRESS_MEDIUM_LABEL}`;
+export const STRESS_UNTIMED_KEY = `activity:${SCREENS_PKG}.UnreportedHelpCenterActivity:UnreportedHelpCenter`;
+export const STRESS_FORTY_VISITS_KEY = `activity:${SCREENS_PKG}.HighTrafficFeedActivity:HighTrafficFeed`;
+
+/**
+ * 60-screen stress session with a 33-character unbroken slowest screen label, a 225-character unbroken
+ * label, a 22-character label, an untimed NoValue screen, and a 40-visit screen capped to 12 strip glyphs.
+ */
+export function buildScreensStressSession(): RecordedSessionV1 {
+  const visits: RecordedVisitRecord[] = [];
+  let nextId = 1_000;
+  let enterMs = 5_000;
+
+  // 1. 33-char unbroken slowest screen (selected by default)
+  visits.push(
+    visit(nextId++, STRESS_LONG_LABEL_KEY, STRESS_LONG_LABEL, enterMs, 2_400, {
+      breakdown: { api: { waitingMs: 1_500, parallelMs: 0, confidence: 'measured' } },
+    }),
+  );
+  enterMs += 5_000;
+
+  // 2. 22-char unbroken label
+  visits.push(
+    visit(nextId++, STRESS_MEDIUM_LABEL_KEY, STRESS_MEDIUM_LABEL, enterMs, 1_200, {
+      breakdown: { db: { waitingMs: 500, parallelMs: 0, confidence: 'measured' } },
+    }),
+  );
+  enterMs += 5_000;
+
+  // 3. Untimed screen producing NoValue `.sr-only` spans
+  visits.push(visit(nextId++, STRESS_UNTIMED_KEY, 'UnreportedHelpCenter', enterMs, null));
+  enterMs += 5_000;
+
+  // 4. 40-visit screen (39 OK + 1 slow outlier -> Sometimes slow, capped at 12 strip points)
+  for (let i = 0; i < 40; i++) {
+    visits.push(
+      visit(nextId++, STRESS_FORTY_VISITS_KEY, 'HighTrafficFeed', enterMs, i === 39 ? 1_900 : 600, {
+        breakdown: { inflate: { waitingMs: 180, parallelMs: 0, confidence: 'measured' } },
+      }),
+    );
+    enterMs += 2_000;
+  }
+
+  // 5. 225-char unbroken label (verifies heading and table containment even at 1440 px)
+  visits.push(
+    visit(nextId++, STRESS_ULTRA_LONG_KEY, STRESS_ULTRA_LONG_LABEL, enterMs, 1_100, {
+      breakdown: { db: { waitingMs: 400, parallelMs: 0, confidence: 'measured' } },
+    }),
+  );
+  enterMs += 5_000;
+
+  // 55 more screens -> 60 screens total
+  for (let i = 6; i <= 60; i++) {
+    const num = String(i).padStart(2, '0');
+    const name = `Screen${num}`;
+    const readyMs = 300 + (i % 10) * 70;
+    visits.push(
+      visit(nextId++, `activity:${SCREENS_PKG}.${name}Activity:${name}`, name, enterMs, readyMs, {
+        breakdown: { inflate: { waitingMs: 120, parallelMs: 0, confidence: 'measured' } },
+      }),
+    );
+    enterMs += 2_000;
+  }
+
+  return {
+    header: makeScreensHeader({
+      id: STRESS_SESSION_ID,
+      title: '60-screen stress run',
+    }),
+    visits,
+    startups: [],
+    buckets: [],
+    details: [],
+    crashes: [],
+    anrs: [],
+    truncations: [],
+  };
+}
