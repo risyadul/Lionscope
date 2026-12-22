@@ -1,25 +1,26 @@
 import { DEFAULT_SDK_OPTIONS } from '@lionscope/protocol';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   RECORDED_SESSION_SCHEMA_VERSION,
   analyzeRecordedSession,
+  compareRecordedSessions,
   type RecordedSessionHeader,
   type RecordedSessionV1,
 } from '@lionscope/protocol/reports';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type uPlot from 'uplot';
 import { ReportsApp } from '../src/reports/ReportsApp.tsx';
-import { VisitsScatterChart } from '../src/reports/components/VisitsScatterChart.tsx';
+import { OverviewPage } from '../src/reports/components/OverviewPage.tsx';
 import type {
   ReportsSessionDetailResponse,
   ReportsSessionListItem,
   ReportsSessionListResponse,
 } from '../src/reports/lib/api.ts';
-import { readReportsChartTokens } from '../src/reports/lib/chartTokens.ts';
-import type { OverviewScatterModel } from '../src/reports/lib/overviewModel.ts';
 import { REPORTS_THEME_STORAGE_KEY } from '../src/reports/lib/theme.ts';
-import { REPORTS_DARK_TOKENS, REPORTS_LIGHT_TOKENS } from '../src/reports/styles/tokenDefinitions.ts';
-import { plots, resetPlots } from './uplotMock.ts';
+import { BreakdownBar } from '../src/reports/pages/overview/BreakdownBar.tsx';
+import { buildBreakdown } from '../src/reports/pages/overview/breakdownModel.ts';
+import { readTimelinePaletteTokens } from '../src/reports/pages/overview/timelineModel.ts';
+import { REPORTS_PALETTE_DARK, REPORTS_PALETTE_LIGHT } from '../src/reports/styles/paletteTokens.ts';
+import { resetPlots } from './uplotMock.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
 
@@ -139,10 +140,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Reports Overview view', () => {
-  it('renders headline, 5 tiles, scatter table fallback, gauge links, findings, late frames, and comparison strip from R2 output', async () => {
+describe('Redesigned Reports Overview view', () => {
+  it('renders slowest-first hero, breakdown, comparable link, compact summary, timeline filters/table, ranking, and separated Measured/Suspected findings', async () => {
     const invoiceKey = 'activity:com.example.fieldnotes.InvoiceActivity:Invoice';
+    const inventoryKey = 'activity:com.example.fieldnotes.InventoryActivity:Inventory';
     const searchKey = 'activity:com.example.fieldnotes.SearchActivity:Search';
+    const unreadyKey = 'activity:com.example.fieldnotes.HelpActivity:Help';
 
     const prevHeader = makeHeader({
       id: 'ses_prev_run',
@@ -177,16 +180,7 @@ describe('Reports Overview view', () => {
         stalls: { count: 0, blockedMs: 0 },
         breakdown: { api: { waitingMs: 1_900, parallelMs: 0, confidence: 'measured' } },
       })),
-      // Three separate cold launches: Compare needs 3 per side before it calls a change.
-      startups: [0, 20_000, 40_000].map((atMs) => ({
-        type: 'startup' as const,
-        atMs,
-        launchType: 'cold' as const,
-        ttidMs: 1_200,
-        ttfdMs: 1_700,
-        source: 'sdk' as const,
-        phases: [],
-      })),
+      startups: [],
       buckets: [],
       details: [],
       crashes: [],
@@ -202,23 +196,41 @@ describe('Reports Overview view', () => {
           visitId: id,
           screenKey: invoiceKey,
           label: 'Invoice',
-          enterMs: id * 60_000 + 5_000,
-          exitMs: id * 60_000 + 7_100,
+          enterMs: id * 15_000,
+          exitMs: id * 15_000 + 2_100,
           timeToReadyMs: 1_950,
           timeToReadyConfidence: 'measured' as const,
           durationMs: 2_100,
           ongoing: false,
           frames: { total: 80, late: 4, frozen: 0 },
           stalls: { count: 0, blockedMs: 0 },
-          breakdown: { api: { waitingMs: 1_200, parallelMs: 0, confidence: 'measured' as const } },
+          breakdown: {
+            inflate: { waitingMs: 420, parallelMs: 0, confidence: 'measured' as const },
+            api: { waitingMs: 1_180, parallelMs: 0, confidence: 'measured' as const },
+          },
         })),
         {
           type: 'visit',
           visitId: 4,
+          screenKey: inventoryKey,
+          label: 'Inventory',
+          enterMs: 70_000,
+          exitMs: 71_300,
+          timeToReadyMs: 1_210,
+          timeToReadyConfidence: 'approximate',
+          durationMs: 1_300,
+          ongoing: false,
+          frames: { total: 45, late: 1, frozen: 0 },
+          stalls: { count: 0, blockedMs: 0 },
+          breakdown: { db: { waitingMs: 520, parallelMs: 0, confidence: 'approximate' } },
+        },
+        {
+          type: 'visit',
+          visitId: 5,
           screenKey: searchKey,
           label: 'Search',
-          enterMs: 20_000,
-          exitMs: 20_720,
+          enterMs: 125_000,
+          exitMs: 125_720,
           timeToReadyMs: 650,
           timeToReadyConfidence: 'measured',
           durationMs: 720,
@@ -227,35 +239,53 @@ describe('Reports Overview view', () => {
           stalls: { count: 0, blockedMs: 0 },
           breakdown: { db: { waitingMs: 300, parallelMs: 0, confidence: 'measured' } },
         },
+        {
+          type: 'visit',
+          visitId: 6,
+          screenKey: unreadyKey,
+          label: 'Help',
+          enterMs: 130_000,
+          exitMs: 130_600,
+          timeToReadyMs: null,
+          durationMs: 600,
+          ongoing: false,
+          frames: { total: 20, late: 0, frozen: 0 },
+          stalls: { count: 0, blockedMs: 0 },
+          breakdown: {},
+        },
       ],
-      // Three separate cold launches: Compare needs 3 per side before it calls a change.
-      startups: [0, 20_000, 40_000].map((atMs) => ({
-        type: 'startup' as const,
-        atMs,
-        launchType: 'cold' as const,
-        ttidMs: 1_650,
-        ttfdMs: 2_100,
-        source: 'sdk' as const,
-        phases: [],
-      })),
+      startups: [
+        {
+          type: 'startup',
+          atMs: 0,
+          launchType: 'cold',
+          ttidMs: 5_350,
+          ttfdMs: 5_800,
+          source: 'sdk',
+          phases: [
+            { kind: 'process_init', startMs: 0, durationMs: 420 },
+            { kind: 'providers_and_app', startMs: 420, durationMs: 1_960 },
+          ],
+        },
+      ],
       buckets: [
         {
           type: 'bucket',
-          atMs: 5_000,
-          frames: { total: 300, late: 1, frozen: 0 },
+          atMs: 65_000,
+          frames: { total: 300, late: 28, frozen: 1 },
+          cpuPercent: { mean: 24, max: 42 },
+          memoryPssKbMax: 155_000,
+          stallCount: 0,
+          screen: inventoryKey,
+        },
+        {
+          type: 'bucket',
+          atMs: 125_000,
+          frames: { total: 300, late: 2, frozen: 0 },
           cpuPercent: { mean: 12, max: 20 },
           memoryPssKbMax: 140_000,
           stallCount: 0,
           screen: searchKey,
-        },
-        {
-          type: 'bucket',
-          atMs: 65_000,
-          frames: { total: 300, late: 12, frozen: 0 },
-          cpuPercent: { mean: 24, max: 42 },
-          memoryPssKbMax: 155_000,
-          stallCount: 0,
-          screen: invoiceKey,
         },
       ],
       details: [],
@@ -265,6 +295,8 @@ describe('Reports Overview view', () => {
     };
 
     const expected = analyzeRecordedSession(currSession);
+    expect(expected.findings.some((f) => f.kind === 'late_frame_cluster')).toBe(true);
+
     vi.stubGlobal(
       'fetch',
       stubReportsApi(
@@ -279,83 +311,108 @@ describe('Reports Overview view', () => {
     window.history.replaceState(null, '', '/reports?menu=overview');
     render(<ReportsApp />);
 
-    await waitFor(() => {
-      expect(screen.getByText(expected.headline)).toBeTruthy();
-    });
+    // 1. Slowest screen hero + breakdown + previous build link
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Invoice is slow on every visit' }),
+    ).toBeTruthy();
+    expect(screen.getAllByText('1.95 s').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole('heading', { name: 'Where its time goes' })).toBeTruthy();
+    expect(screen.getByText(/Striped: 0\.35 s with no step recorded\./)).toBeTruthy();
 
-    // 5 stat tiles
-    expect(screen.getByText('Slowest screen · Invoice')).toBeTruthy();
-    expect(screen.getByText('App start (cold start)')).toBeTruthy();
-    expect(screen.getByText('Slow screens')).toBeTruthy();
-    expect(screen.getByText('Late frames')).toBeTruthy();
-    expect(screen.getByText('Screens opened')).toBeTruthy();
-    expect(screen.getAllByText('1.95').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('1.65')).toBeTruthy();
+    const compareLink = await screen.findByRole('link', { name: '0.90 s faster than 3.1.0' });
+    expect(compareLink.getAttribute('href')).toContain('menu=compare');
 
-    // Gauge links to Screens with ?menu=screens&screen=
-    const gaugeLink = screen.getByRole('link', { name: /Invoice\s+1\.95 s/ });
-    expect(gaugeLink.getAttribute('href')).toContain(`screen=${encodeURIComponent(invoiceKey)}`);
+    // 2. Compact App start / Late frames / Other screens summary
+    expect(screen.getByText('5.35 s')).toBeTruthy();
+    expect(screen.getByText('Cold start, limit 5.00 s')).toBeTruthy();
+    expect(screen.getByText('5.0%')).toBeTruthy();
+    expect(screen.getByText(/30 of 600 frames, 1 frozen/)).toBeTruthy();
 
-    // Findings section and SUSPECTED late frames note
-    expect(screen.getByRole('heading', { name: 'Findings' })).toBeTruthy();
-    expect(screen.getAllByText('MEASURED').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText('SUSPECTED').length).toBeGreaterThanOrEqual(2);
+    // 3. VisitsPanel timed-visits wording, legend filters, and accessible table
+    expect(screen.getByText(/5 timed visits, 1 more without a time/)).toBeTruthy();
+    const statusGroup = screen.getByRole('group', { name: 'Status' });
+    expect(within(statusGroup).getByRole('button', { name: /Slow\s*3/ })).toBeTruthy();
+    expect(within(statusGroup).getByRole('button', { name: /A bit slow\s*1/ })).toBeTruthy();
+    expect(within(statusGroup).getByRole('button', { name: /OK\s*1/ })).toBeTruthy();
 
-    // Accessible data table disclosure expands cleanly
-    fireEvent.click(screen.getByRole('button', { name: /Show visit data table/ }));
-    expect(screen.getByRole('table')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show table' }));
+    expect(screen.getByRole('region', { name: 'Visits table' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Late frames table' })).toBeTruthy();
+    // Estimate in table carries ~
+    expect(within(screen.getByRole('region', { name: 'Visits table' })).getByText('~1.21 s')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show chart' }));
 
-    // Comparison strip shows delta and navigates to Compare. The previous session loads separately from the current
-    // one (ReportsApp), so the strip can appear after the headline.
-    expect(await screen.findByText(/Compared with build 3\.1\.0/)).toBeTruthy();
-    expect(screen.getByText('−0.90 s')).toBeTruthy();
-    expect(screen.getByText('+0.45 s')).toBeTruthy();
+    // 4. Slowest-first screen ranking carries ~ on estimated Inventory and links to Screens
+    const rankingHeading = screen.getByRole('heading', { name: 'Screens, slowest first' });
+    const rankingSection = rankingHeading.closest('section')!;
+    expect(within(rankingSection).getByText('~1.21 s')).toBeTruthy();
+    const invoiceRankLink = within(rankingSection).getByRole('link', { name: /Invoice/ });
+    expect(invoiceRankLink.getAttribute('href')).toContain(`screen=${encodeURIComponent(invoiceKey)}`);
 
-    fireEvent.click(screen.getByRole('link', { name: 'See comparison' }));
+    // 5. What to look at first keeps Measured and Suspected apart, uses estimated frame cost (not extra wait), and exposes See steps
+    const findingsSection = screen
+      .getByRole('heading', { name: 'What to look at first' })
+      .closest('section')!;
+    expect(
+      within(findingsSection).getByText(
+        'Extra wait: time past 1.0 s across visits, or past the app-start limit across launches; late-frame values are estimated costs',
+      ),
+    ).toBeTruthy();
+    const measuredHeading = within(findingsSection).getByRole('heading', { name: 'Measured' });
+    const suspectedHeading = within(findingsSection).getByRole('heading', { name: 'Suspected — not proven' });
+    const measuredList = measuredHeading.closest('div')!;
+    const suspectedList = suspectedHeading.closest('div')!;
+    expect(within(measuredList).getByText(/Invoice is slow to become ready/)).toBeTruthy();
+    expect(
+      within(measuredList).getByText(/Cold startup reached the 5\.00 s Android vitals limit/),
+    ).toBeTruthy();
+    expect(within(suspectedList).getByText(/Late frames clustered when Inventory opened/)).toBeTruthy();
+    expect(within(suspectedList).getByText(/estimated frame cost/)).toBeTruthy();
+    expect(within(suspectedList).queryByText(/extra wait/)).toBeNull();
+    expect(within(suspectedList).getByText(/To confirm:/)).toBeTruthy();
+
+    // See steps popover shows recorded startup phases
+    fireEvent.click(within(measuredList).getByRole('button', { name: 'See steps' }));
+    expect(await screen.findByText('App start, step by step')).toBeTruthy();
+    expect(screen.getByText('Providers + Application.onCreate')).toBeTruthy();
+    expect(screen.getByText('1.96 s')).toBeTruthy();
+
+    // 6. Navigate via hero compare link
+    fireEvent.click(compareLink);
     expect(window.location.search).toContain('menu=compare');
     expect(window.location.search).toContain('before=ses_prev_run');
     expect(window.location.search).toContain('after=ses_curr_run');
 
-    // Navigate back to Overview and click Open in Screens (Invoice)
+    // Navigate back to Overview and click Open screen
     fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
-    const openInScreens = await screen.findByRole('link', { name: 'Open in Screens (Invoice)' });
-    expect(openInScreens.getAttribute('href')).toContain(`screen=${encodeURIComponent(invoiceKey)}`);
-    fireEvent.click(openInScreens);
+    const openScreenLink = await screen.findByRole('link', { name: 'Open screen (Invoice)' });
+    fireEvent.click(openScreenLink);
     expect(window.location.search).toContain('menu=screens');
     expect(window.location.search).toContain(`screen=${encodeURIComponent(invoiceKey)}`);
   });
 
-  it('shows Not enough data comparison strip for small comparable sessions and omits strip when incomparable', async () => {
-    const prevHeader = makeHeader({
-      id: 'ses_small_before',
-      title: 'Small baseline',
-      startedAt: 1_765_690_000_000,
-      endedAt: 1_765_690_120_000,
-    });
-    const currHeader = makeHeader({
-      id: 'ses_small_after',
-      title: 'Small current',
-      startedAt: 1_765_700_000_000,
-      endedAt: 1_765_700_120_000,
-    });
-    const screenKey = 'activity:com.example.fieldnotes.DetailActivity:Detail';
-    const makeSmallSession = (header: RecordedSessionHeader, readyMs: number): RecordedSessionV1 => ({
-      header,
+  it('renders overlapping breakdown bars from 0 s instead of end-to-end when overlapWaitingMs > 0', () => {
+    const screenKey = 'activity:com.example.fieldnotes.CartActivity:Cart';
+    const session: RecordedSessionV1 = {
+      header: makeHeader({ id: 'ses_overlap' }),
       visits: [
         {
           type: 'visit',
           visitId: 1,
           screenKey,
-          label: 'Detail',
-          enterMs: 2_000,
-          exitMs: 2_000 + readyMs,
-          timeToReadyMs: readyMs,
+          label: 'Cart',
+          enterMs: 10_000,
+          exitMs: 11_400,
+          timeToReadyMs: 1_200,
           timeToReadyConfidence: 'measured',
-          durationMs: readyMs,
+          durationMs: 1_400,
           ongoing: false,
-          frames: { total: 40, late: 0, frozen: 0 },
+          frames: { total: 60, late: 0, frozen: 0 },
           stalls: { count: 0, blockedMs: 0 },
-          breakdown: {},
+          breakdown: {
+            api: { waitingMs: 900, parallelMs: 0, confidence: 'measured' },
+            db: { waitingMs: 600, parallelMs: 0, confidence: 'measured' },
+          },
         },
       ],
       startups: [],
@@ -364,15 +421,186 @@ describe('Reports Overview view', () => {
       crashes: [],
       anrs: [],
       truncations: [],
+    };
+    const analyzedScreen = analyzeRecordedSession(session).screens[0]!;
+    const model = buildBreakdown(analyzedScreen)!;
+    const { container } = render(<BreakdownBar model={model} screenLabel="Cart" />);
+
+    const fig = container.querySelector('[data-layout="overlapping"]');
+    expect(fig).not.toBeNull();
+    expect(fig!.getAttribute('aria-label')).toContain('0.30 s step overlap');
+    const rects = Array.from(fig!.querySelectorAll('ol svg rect'));
+    expect(rects).toHaveLength(2);
+    expect(rects.every((rect) => rect.getAttribute('x') === '0')).toBe(true);
+
+    const estSession: RecordedSessionV1 = {
+      ...session,
+      visits: [
+        {
+          ...session.visits[0]!,
+          timeToReadyConfidence: 'approximate',
+        },
+      ],
+    };
+    const estScreen = analyzeRecordedSession(estSession).screens[0]!;
+    const estModel = buildBreakdown(estScreen)!;
+    const estRender = render(<BreakdownBar model={estModel} screenLabel="Cart" />);
+    const estFig = estRender.container.querySelector('[data-layout="overlapping"]')!;
+    expect(estFig.getAttribute('aria-label')).toContain('Average Cart visit, ~1.20 s; ~0.30 s step overlap');
+  });
+
+  it('shows median-launch steps in See steps and uses startup-specific legend for app-start-only findings', async () => {
+    const header = makeHeader({ id: 'ses_multi_startup' });
+    const session: RecordedSessionV1 = {
+      header,
+      visits: [],
+      startups: [
+        {
+          type: 'startup',
+          atMs: 0,
+          launchType: 'cold',
+          ttidMs: 5_200,
+          ttfdMs: null,
+          source: 'sdk',
+          phases: [
+            { kind: 'process_init', startMs: 0, durationMs: 400 },
+            { kind: 'providers_and_app', startMs: 400, durationMs: 1_200 },
+          ],
+        },
+        {
+          type: 'startup',
+          atMs: 60_000,
+          launchType: 'cold',
+          ttidMs: 5_400,
+          ttfdMs: null,
+          source: 'sdk',
+          phases: [
+            { kind: 'process_init', startMs: 0, durationMs: 500 },
+            { kind: 'providers_and_app', startMs: 500, durationMs: 1_440 },
+          ],
+        },
+        {
+          type: 'startup',
+          atMs: 120_000,
+          launchType: 'cold',
+          ttidMs: 9_000,
+          ttfdMs: null,
+          source: 'sdk',
+          phases: [
+            { kind: 'process_init', startMs: 0, durationMs: 700 },
+            { kind: 'providers_and_app', startMs: 700, durationMs: 6_100 },
+          ],
+        },
+      ],
+      buckets: [],
+      details: [],
+      crashes: [],
+      anrs: [],
+      truncations: [],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      stubReportsApi([makeListItem(header)], new Map([[header.id, toDetailResponse(session)]])),
+    );
+
+    window.history.replaceState(null, '', '/reports?menu=overview');
+    render(<ReportsApp />);
+
+    const findingsSection = (await screen.findByRole('heading', { name: 'What to look at first' })).closest(
+      'section',
+    )!;
+    expect(
+      within(findingsSection).getByText('Extra wait: time past the app-start limit across launches'),
+    ).toBeTruthy();
+    expect(within(findingsSection).queryByText(/1\.0 s/)).toBeNull();
+
+    fireEvent.click(within(findingsSection).getByRole('button', { name: 'See steps' }));
+    const popover = (await screen.findByText('App start, step by step')).closest(
+      '[data-slot="popover-content"]',
+    )!;
+    expect(
+      within(popover as HTMLElement).getByText('Launch #2 of 3 (at 1:00), matching the median'),
+    ).toBeTruthy();
+    expect(within(popover as HTMLElement).getByText('1.44 s')).toBeTruthy();
+    expect(within(popover as HTMLElement).getByText('5.40 s')).toBeTruthy();
+    expect(within(popover as HTMLElement).queryByText('6.10 s')).toBeNull();
+    expect(within(popover as HTMLElement).queryByText('9.00 s')).toBeNull();
+  });
+
+  it('omits comparison link when the previous session is not comparable', async () => {
+    const screenKey = 'activity:com.example.fieldnotes.CheckoutActivity:Checkout';
+    const prevHeader = makeHeader({
+      id: 'ses_incomp_prev',
+      title: 'API 34 run',
+      startedAt: 1_765_690_000_000,
+      endedAt: 1_765_690_420_000,
+      app: {
+        packageName: 'com.example.fieldnotes',
+        versionName: '3.1.0',
+        versionCode: 310,
+        debuggable: true,
+        sdkVersion: '0.14.0',
+        sdkOptions: { ...DEFAULT_SDK_OPTIONS },
+      },
+      device: {
+        model: 'Pixel 8',
+        apiLevel: 34,
+        emulator: true,
+        renderer: 'host',
+        refreshRateHz: 60,
+        cores: 8,
+      },
     });
+    const currHeader = makeHeader({
+      id: 'ses_incomp_curr',
+      title: 'API 35 run',
+      startedAt: 1_765_700_000_000,
+      endedAt: 1_765_700_420_000,
+      device: {
+        model: 'Pixel 8',
+        apiLevel: 35,
+        emulator: true,
+        renderer: 'host',
+        refreshRateHz: 60,
+        cores: 8,
+      },
+    });
+    const makeRun = (header: RecordedSessionHeader, readyMs: number): RecordedSessionV1 => ({
+      header,
+      visits: [1, 2, 3].map((i) => ({
+        type: 'visit',
+        visitId: i,
+        screenKey,
+        label: 'Checkout',
+        enterMs: i * 15_000,
+        exitMs: i * 15_000 + readyMs,
+        timeToReadyMs: readyMs,
+        timeToReadyConfidence: 'measured',
+        durationMs: readyMs,
+        ongoing: false,
+        frames: { total: 60, late: 1, frozen: 0 },
+        stalls: { count: 0, blockedMs: 0 },
+        breakdown: {},
+      })),
+      startups: [],
+      buckets: [],
+      details: [],
+      crashes: [],
+      anrs: [],
+      truncations: [],
+    });
+
+    const prevSession = makeRun(prevHeader, 1_100);
+    const currSession = makeRun(currHeader, 1_900);
 
     vi.stubGlobal(
       'fetch',
       stubReportsApi(
         [makeListItem(currHeader), makeListItem(prevHeader)],
         new Map([
-          [currHeader.id, toDetailResponse(makeSmallSession(currHeader, 1_300))],
-          [prevHeader.id, toDetailResponse(makeSmallSession(prevHeader, 900))],
+          [currHeader.id, toDetailResponse(currSession)],
+          [prevHeader.id, toDetailResponse(prevSession)],
         ]),
       ),
     );
@@ -380,12 +608,96 @@ describe('Reports Overview view', () => {
     window.history.replaceState(null, '', '/reports?menu=overview');
     render(<ReportsApp />);
 
-    await waitFor(() => {
-      expect(
-        screen.getByText(/Not enough data: comparable screens need at least 3 ready visits/),
-      ).toBeTruthy();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Checkout is slow on every visit' }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /than|since|compare/i })).toBeNull();
+
+    cleanup();
+
+    // Also pin direct OverviewPage behaviour when findPreviousComparable returned a session whose detailed comparison is incomparable.
+    const comparison = compareRecordedSessions(prevSession, currSession);
+    expect(comparison.comparability.comparable).toBe(false);
+    render(
+      <OverviewPage
+        route={{ menu: 'overview', session: currHeader.id, screen: null, before: null, after: null }}
+        resolvedTheme="light"
+        sessionsState={{
+          status: 'ready',
+          data: {
+            sessions: [makeListItem(currHeader), makeListItem(prevHeader)],
+            totalBytes: 440_000,
+            limits: { maxStoredSessions: 30, maxStoreBytes: 268_435_456, maxSessionBytes: 8_388_608 },
+          },
+          error: null,
+        }}
+        activeSession={makeListItem(currHeader)}
+        detailState={{
+          status: 'ready',
+          sessionId: currHeader.id,
+          data: toDetailResponse(currSession),
+          error: null,
+        }}
+        previousComparable={makeListItem(prevHeader)}
+        comparison={comparison}
+        onRetryDetail={() => {}}
+        onRefresh={() => {}}
+        onOpenScreen={() => {}}
+        onOpenCompare={() => {}}
+      />,
+    );
+    expect(screen.queryByRole('link', { name: /than|since|compare/i })).toBeNull();
+  });
+
+  it('pages Visits table in batches of 200 for a 10,000-visit session and expands on demand', async () => {
+    const homeKey = 'activity:com.example.fieldnotes.HomeActivity:Home';
+    const header = makeHeader({
+      id: 'ses_10k',
+      endedAt: 1_765_701_800_000,
     });
-    expect(screen.getByRole('link', { name: 'See comparison' })).toBeTruthy();
+    const session: RecordedSessionV1 = {
+      header,
+      visits: Array.from({ length: 10_000 }, (_, i) => ({
+        type: 'visit',
+        visitId: i + 1,
+        screenKey: homeKey,
+        label: 'Home',
+        enterMs: i * 180,
+        exitMs: i * 180 + 500,
+        timeToReadyMs: i % 100 === 0 ? 1_700 : 450,
+        timeToReadyConfidence: 'measured',
+        durationMs: 500,
+        ongoing: false,
+        frames: { total: 30, late: 0, frozen: 0 },
+        stalls: { count: 0, blockedMs: 0 },
+        breakdown: {},
+      })),
+      startups: [],
+      buckets: [],
+      details: [],
+      crashes: [],
+      anrs: [],
+      truncations: [],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      stubReportsApi([makeListItem(header)], new Map([[header.id, toDetailResponse(session)]])),
+    );
+
+    window.history.replaceState(null, '', '/reports?menu=overview');
+    render(<ReportsApp />);
+
+    await screen.findByText(/10,000 visits/);
+    fireEvent.click(screen.getByRole('button', { name: 'Show table' }));
+
+    const tableRegion = screen.getByRole('region', { name: 'Visits table' });
+    expect(within(tableRegion).getAllByRole('row')).toHaveLength(201); // 1 header + 200 data rows
+    expect(screen.getByText('Showing 200 of 10,000 visits')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show 200 more' }));
+    expect(within(tableRegion).getAllByRole('row')).toHaveLength(401);
+    expect(screen.getByText('Showing 400 of 10,000 visits')).toBeTruthy();
   });
 
   it('shows No recorded sessions yet when the session list is empty', async () => {
@@ -472,141 +784,35 @@ describe('Reports Overview view', () => {
       expect(screen.getByText(/Recording in progress\./)).toBeTruthy();
     });
     expect(screen.getAllByText('Not available yet').length).toBeGreaterThanOrEqual(4);
-    expect(screen.queryByRole('link', { name: 'See comparison' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /than|since/ })).toBeNull();
   });
 
-  it('draws 1.0 s and 1.5 s threshold lines in drawAxes after grid filtering rather than drawClear', () => {
-    const mockCtx = () => {
-      const fills: string[] = [];
-      const strokes: Array<{ strokeStyle: string | CanvasGradient | CanvasPattern; y: number }> = [];
-      let lastMoveY = 0;
-      const ctx = {
-        fillStyle: '',
-        strokeStyle: '',
-        lineWidth: 1,
-        save: vi.fn(),
-        restore: vi.fn(),
-        beginPath: vi.fn(),
-        rect: vi.fn(),
-        clip: vi.fn(),
-        fillRect: vi.fn(() => {
-          fills.push(String(ctx.fillStyle));
-        }),
-        setLineDash: vi.fn(),
-        moveTo: vi.fn((_x: number, y: number) => {
-          lastMoveY = y;
-        }),
-        lineTo: vi.fn(),
-        stroke: vi.fn(() => {
-          strokes.push({ strokeStyle: ctx.strokeStyle, y: lastMoveY });
-        }),
-      };
-      return { ctx, fills, strokes };
-    };
-
-    const getContextSpy = vi.fn(() => mockCtx().ctx as unknown as CanvasRenderingContext2D);
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
-      getContextSpy as unknown as typeof HTMLCanvasElement.prototype.getContext,
-    );
-    class StubResizeObserver {
-      observe() {}
-      disconnect() {}
-    }
-    vi.stubGlobal('ResizeObserver', StubResizeObserver);
-
-    const model: OverviewScatterModel = {
-      points: [
-        {
-          visitId: 1,
-          screenKey: 'activity:com.example.fieldnotes.InvoiceActivity:Invoice',
-          label: 'Invoice',
-          enterMs: 60_000,
-          exitMs: 62_400,
-          timeToReadyMs: 2_200,
-          durationMs: 2_400,
-          ongoing: false,
-          status: 'slow',
-          statusLabel: 'Slow',
-          evidence: 'MEASURED',
-        },
-      ],
-      slowCount: 1,
-      aBitSlowCount: 0,
-      okCount: 0,
-      xStartMin: 0,
-      xEndMin: 5,
-      yMaxSec: 3,
-      useSecondsAxis: false,
-      windowLabel: null,
-      emptyReason: null,
-      srSummary: '1 screen visit: 1 Slow, 0 A bit slow, 0 OK.',
-    };
-
-    render(
-      <VisitsScatterChart
-        model={model}
-        resolvedTheme="light"
-        buildScreenHref={(key) => `/reports?menu=screens&screen=${encodeURIComponent(key)}`}
-        onOpenScreen={() => {}}
-      />,
-    );
-
-    const plot = plots[plots.length - 1];
-    expect(plot).toBeDefined();
-    const opts = plot!.opts as unknown as uPlot.Options;
-
-    const clearPass = mockCtx();
-    const fakeUClear = {
-      ctx: clearPass.ctx,
-      bbox: { left: 52, top: 10, width: 400, height: 180 },
-      valToPos: (val: number) => 10 + ((3 - val) / 3) * 180,
-    } as unknown as uPlot;
-    opts.hooks?.drawClear?.[0]?.(fakeUClear);
-    expect(clearPass.fills).toEqual([REPORTS_LIGHT_TOKENS['zone-slow'], REPORTS_LIGHT_TOKENS['zone-mid']]);
-    expect(clearPass.strokes).toEqual([]);
-
-    const axesPass = mockCtx();
-    const fakeUAxes = {
-      ctx: axesPass.ctx,
-      bbox: { left: 52, top: 10, width: 400, height: 180 },
-      valToPos: (val: number) => 10 + ((3 - val) / 3) * 180,
-    } as unknown as uPlot;
-    opts.hooks?.drawAxes?.[0]?.(fakeUAxes);
-    expect(axesPass.ctx.setLineDash).toHaveBeenCalledTimes(1);
-    expect(axesPass.strokes).toEqual([
-      { strokeStyle: REPORTS_LIGHT_TOKENS['threshold-mid'], y: 130.5 },
-      { strokeStyle: REPORTS_LIGHT_TOKENS['threshold-slow'], y: 100.5 },
-    ]);
-
-    const yGridFilter = opts.axes?.[1]?.grid?.filter;
-    expect(yGridFilter).toBeTypeOf('function');
-    expect(yGridFilter!(fakeUAxes, [0, 1, 1.5, 2, 3], 1, 36, 1)).toEqual([0, null, null, 2, 3]);
-  });
-
-  it('readReportsChartTokens reads live computed CSS variables and switches fallback palettes by resolvedTheme', () => {
+  it('readTimelinePaletteTokens reads live CSS custom properties and falls back to R10/R11 light and dark tokens', () => {
     const host = document.createElement('div');
-    host.style.setProperty('--r-series', '#112233');
-    host.style.setProperty('--r-marker', '#445566');
-    host.style.setProperty('--r-threshold-mid', '#778899');
-    host.style.setProperty('--r-threshold-slow', '#aa1122');
+    host.style.setProperty('--slow', '#aa1122');
+    host.style.setProperty('--mid', '#775500');
+    host.style.setProperty('--data-1', '#112233');
+    host.style.setProperty('--data-2', '#445566');
     document.body.appendChild(host);
 
     try {
-      const fromCss = readReportsChartTokens(host, 'light');
-      expect(fromCss.series).toBe('#112233');
-      expect(fromCss.marker).toBe('#445566');
-      expect(fromCss.thresholdMid).toBe('#778899');
-      expect(fromCss.thresholdSlow).toBe('#aa1122');
+      const fromCss = readTimelinePaletteTokens(host, 'light');
+      expect(fromCss.slow).toBe('#aa1122');
+      expect(fromCss.mid).toBe('#775500');
+      expect(fromCss.data1).toBe('#112233');
+      expect(fromCss.data2).toBe('#445566');
 
-      const darkFallback = readReportsChartTokens(null, 'dark');
-      expect(darkFallback.series).toBe(REPORTS_DARK_TOKENS.series);
-      expect(darkFallback.marker).toBe(REPORTS_DARK_TOKENS.marker);
-      expect(darkFallback.thresholdMid).toBe(REPORTS_DARK_TOKENS['threshold-mid']);
-      expect(darkFallback.statusSlow).toBe(REPORTS_DARK_TOKENS['status-slow']);
+      const darkFallback = readTimelinePaletteTokens(null, 'dark');
+      expect(darkFallback.slow).toBe(REPORTS_PALETTE_DARK.slow);
+      expect(darkFallback.mid).toBe(REPORTS_PALETTE_DARK.mid);
+      expect(darkFallback.data1).toBe(REPORTS_PALETTE_DARK['data-1']);
+      expect(darkFallback.slowZone).toBe(REPORTS_PALETTE_DARK['slow-zone']);
 
-      const lightFallback = readReportsChartTokens(null, 'light');
-      expect(lightFallback.series).toBe(REPORTS_LIGHT_TOKENS.series);
-      expect(lightFallback.thresholdMid).toBe(REPORTS_LIGHT_TOKENS['threshold-mid']);
+      const lightFallback = readTimelinePaletteTokens(null, 'light');
+      expect(lightFallback.slow).toBe(REPORTS_PALETTE_LIGHT.slow);
+      expect(lightFallback.mid).toBe(REPORTS_PALETTE_LIGHT.mid);
+      expect(lightFallback.data1).toBe(REPORTS_PALETTE_LIGHT['data-1']);
+      expect(lightFallback.slowZone).toBe(REPORTS_PALETTE_LIGHT['slow-zone']);
     } finally {
       host.remove();
     }
