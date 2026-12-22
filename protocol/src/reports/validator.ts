@@ -54,6 +54,7 @@ import {
   RECORDED_SESSION_STATUSES,
   RECORDED_STARTUP_SOURCES,
   RECORDED_STARTUP_TYPES,
+  compactLatestDetails,
   resolveLatestDetails,
   VISIT_ATTRIBUTIONS,
   type BreakdownCategory,
@@ -1841,13 +1842,16 @@ export function parseRecordedSessionJsonl(
     : { ok: true, value: checked.value };
 }
 
-/** Serializes a `RecordedSessionV1` value (exporting only resolved live details) into newline-terminated JSONL. */
+/**
+ * Serializes a `RecordedSessionV1` value (exporting only resolved live details, each payload once via
+ * `compactLatestDetails`) into newline-terminated JSONL.
+ */
 export function serializeRecordedSessionJsonl(session: RecordedSessionV1): string {
   const lines: string[] = [JSON.stringify(session.header)];
   for (const visit of session.visits) lines.push(JSON.stringify(visit));
   for (const startup of session.startups) lines.push(JSON.stringify(startup));
   for (const bucket of session.buckets) lines.push(JSON.stringify(bucket));
-  for (const detail of resolveLatestDetails(session.details)) lines.push(JSON.stringify(detail));
+  for (const detail of compactLatestDetails(session.details)) lines.push(JSON.stringify(detail));
   for (const crash of session.crashes) lines.push(JSON.stringify(crash));
   for (const anr of session.anrs) lines.push(JSON.stringify(anr));
   for (const marker of session.truncations) lines.push(JSON.stringify(marker));

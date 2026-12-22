@@ -221,6 +221,7 @@ function ComparableDetails({ comparison }: { comparison: SessionComparisonAnalys
                 <p className={`r-mono r-stat-value r-stat-value--${tile.valueTone}`}>{tile.deltaText}</p>
               )}
               <p className="r-stat-sub r-mono">{tile.fromToText}</p>
+              {tile.note && <p className="r-stat-sub">{tile.note}</p>}
               {tile.deltaText !== null && <StatusChip tone={tile.chipTone} label={tile.verdictLabel} />}
             </div>
           ))}

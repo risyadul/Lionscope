@@ -2,7 +2,6 @@ import path from 'node:path';
 import type { FileHandle } from 'node:fs/promises';
 import type { AppStartupRun, Permissions, ScreenRef } from '@lionscope/protocol';
 import type {
-  DetailVisitSlot,
   RecordedDetailRecord,
   RecordedSessionHeader,
   TruncationReason,
@@ -21,6 +20,7 @@ import {
   type PendingVisitWorkItem,
   type PendingWorkItem,
   type SampleWindows,
+  type StartupWorkItem,
   type VisitSpanState,
 } from './recorderBuffers.ts';
 import type { DiskSessionTarget, RecorderNotice, WriteTask } from './sessionWriter.ts';
@@ -71,7 +71,10 @@ export interface SessionRecorderOptions {
   bucketIntervalMs?: number;
   /** Set to false in deterministic fast-forward unit/benchmark tests without timer overhead. */
   useBucketTimer?: boolean;
-  /** Coalescing delay (ms) before persisting an incomplete startup run (default 1500; 0 writes at once). */
+  /**
+   * Coalescing delay (ms) before persisting an incomplete startup run (default 1500; 0 writes at once). It also
+   * lets the `am start` and `Displayed` rows of one launch arrive before the adb row is chosen.
+   */
   startupSettleMs?: number;
   /** Grace window (ms) after visit close during which visit record building waits so trailing spans from the SDK's next flush can attach before the visit record is written; flushed immediately on `flush()` or session stop (default 2000). */
   lateSpanGraceMs?: number;
@@ -119,7 +122,8 @@ export interface TrackedDetailVisit {
   visit: ScreenVisitRecord;
   readyCutoffMs: number | null;
   builtWithStorageRead: boolean;
-  details: Partial<Record<DetailVisitSlot, RecordedDetailRecord>>;
+  /** The latest payload line written for this visit (its `slot` is the slot it was written under). */
+  detail: RecordedDetailRecord;
 }
 
 export interface ActiveRecording extends DiskSessionTarget {
@@ -131,7 +135,27 @@ export interface ActiveRecording extends DiskSessionTarget {
   readonly seenSyncVisitIds: Set<number>;
   readonly recordedVisitIds: Set<number>;
   readonly settledVisitIds: Set<number>;
+  /** Raw startup run ids the processor has written or truncated (later updates of them are ignored). */
   readonly recordedStartupIds: Set<number>;
+  /** Raw adb startup run ids not written because another adb row of the same launch stands for them. */
+  readonly suppressedStartupIds: Set<number>;
+  /** The session holds as many startup rows as it may: runs not written yet are ignored. */
+  startupBudgetFull: boolean;
+  /** Startup rows queued for the processor, by raw run id, so a revision updates the queued row. */
+  readonly queuedStartups: Map<number, StartupWorkItem>;
+  /** The line written for each startup row, by raw run id, to reconcile late updates when the session ends. */
+  readonly writtenStartupLines: Map<number, string>;
+  /**
+   * Every startup run this recording observed, at its latest revision (bounded; written rows are kept), so partner
+   * decisions and late updates do not depend on what the live store (50 runs) still retains.
+   */
+  readonly observedStartupRuns: Map<number, AppStartupRun>;
+  /** The latest known line of each written startup row, refreshed as observations arrive (see `currentStartupLines`). */
+  readonly latestStartupLines: Map<number, string>;
+  /** Observed runs that make up a written row's launch: kept in `observedStartupRuns` so its line never regresses. */
+  readonly writtenLaunchRunIds: Set<number>;
+  /** The session has an SDK startup: it is measured by the SDK, so adb rows are no longer written. */
+  sdkStartupSeen: boolean;
   readonly pendingStartups: Map<number, { run: AppStartupRun; timer: ReturnType<typeof setTimeout> | null }>;
   readonly detailTrackers: Map<string, ScreenDetailTracker>;
   readonly latestDetailByVisitId: Map<number, TrackedDetailVisit>;
@@ -197,6 +221,15 @@ export function createActiveRecordingState(params: {
     recordedVisitIds: new Set(),
     settledVisitIds: new Set(),
     recordedStartupIds: new Set(),
+    suppressedStartupIds: new Set(),
+    startupBudgetFull: false,
+    queuedStartups: new Map(),
+    writtenStartupLines: new Map(),
+    observedStartupRuns: new Map(),
+    latestStartupLines: new Map(),
+    writtenLaunchRunIds: new Set(),
+    sdkStartupSeen: false,
+    lineReplacements: [],
     pendingStartups: new Map(),
     detailTrackers: new Map(),
     latestDetailByVisitId: new Map(),

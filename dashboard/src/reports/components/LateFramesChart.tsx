@@ -3,6 +3,7 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { NOT_AVAILABLE_YET, type LateFrameMinuteBucket } from '@lionscope/protocol/reports';
 import { readReportsChartTokens, useReportsThemeAttribute } from '../lib/chartTokens.ts';
+import { computeMinuteAxisTicks, formatMinuteTick } from '../lib/minuteTicks.ts';
 import type { OverviewLateFramesModel } from '../lib/overviewModel.ts';
 import type { ResolvedReportsTheme } from '../lib/theme.ts';
 import { Disclosure, EvidenceChip, Panel } from '../ui/index.ts';
@@ -15,6 +16,8 @@ export interface LateFramesChartProps {
 
 const LATE_FRAMES_HEIGHT = 136;
 const FALLBACK_WIDTH = 280;
+/** Minimum gap between x-axis minute labels (fits "120 min" in the 11 px mono font). */
+const MINUTE_TICK_SPACING_PX = 64;
 
 function canRenderCanvas(): boolean {
   if (typeof window === 'undefined' || typeof ResizeObserver === 'undefined') return false;
@@ -93,11 +96,18 @@ export function LateFramesChart({ model, resolvedTheme }: LateFramesChartProps) 
           font: monoFont,
           size: 28,
           gap: 6,
-          space: 64,
+          space: MINUTE_TICK_SPACING_PX,
+          splits: (u) =>
+            computeMinuteAxisTicks(
+              model.xStartMin,
+              model.xEndMin,
+              u.bbox.width / uPlot.pxRatio,
+              MINUTE_TICK_SPACING_PX,
+            ),
           grid: { show: false },
           ticks: { stroke: tokens.borderStrong, width: 1, size: 4 },
           border: { show: true, stroke: tokens.borderStrong, width: 1 },
-          values: (_u, splits) => splits.map((v) => `${Math.round(v)} min`),
+          values: (_u, splits) => splits.map(formatMinuteTick),
         },
         {
           stroke: tokens.muted,

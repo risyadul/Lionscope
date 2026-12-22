@@ -2,11 +2,14 @@ import { performance } from 'node:perf_hooks';
 import type { AppStartupRun, ScreenRef } from '@lionscope/protocol';
 import {
   MAX_SESSION_TRUNCATION_MARKERS,
+  createDetailSlotAlias,
   createTruncationMarker,
+  sameDetailPayload,
   type CreateTruncationMarkerOptions,
   type DetailVisitSlot,
   type RecordedAnrRecord,
   type RecordedCrashRecord,
+  type RecordedDetailRecord,
   type RecordedSessionHeader,
   type RecordedSessionRecord,
   type TruncationReason,
@@ -36,6 +39,7 @@ import {
   type PendingWorkItem,
 } from './recorderBuffers.ts';
 import { markVisitSettled, type ActiveRecording } from './recorderTypes.ts';
+import { currentStartupLines, startupLineReplacements } from './startupSelection.ts';
 import type { SessionWriter } from './sessionWriter.ts';
 
 const TRUNCATION_MARKER_RESERVE_BYTES = 512;
@@ -67,7 +71,8 @@ export class SessionProcessor {
     private readonly writer: SessionWriter,
   ) {}
 
-  enqueueWork(recording: ActiveRecording, item: PendingWorkItem): void {
+  /** Queues work for the next processing slice; false when the queue is full and the item was dropped. */
+  enqueueWork(recording: ActiveRecording, item: PendingWorkItem): boolean {
     const totalPendingSpans = recording.pendingWorkSpans + recording.delayedVisitSpans;
     if (
       item.kind !== 'finalize' &&
@@ -80,7 +85,7 @@ export class SessionProcessor {
         markVisitSettled(recording, item.visit.id, this.limits.maxVisits);
       }
       this.writer.noteQueueOverflow(recording, this.offsetForWorkItem(recording, item));
-      return;
+      return false;
     }
     if (item.kind === 'visit') {
       recording.pendingVisitById.set(item.visit.id, item);
@@ -88,6 +93,7 @@ export class SessionProcessor {
     }
     recording.pendingWork.push(item);
     this.schedulePendingWork(recording);
+    return true;
   }
 
   private offsetForWorkItem(recording: ActiveRecording, item: PendingWorkItem): number {
@@ -155,6 +161,7 @@ export class SessionProcessor {
       if (entry.timer) clearTimeout(entry.timer);
     }
     recording.pendingStartups.clear();
+    recording.queuedStartups.clear();
     recording.pendingWork.length = 0;
     recording.pendingWorkHead = 0;
     recording.pendingVisitById.clear();
@@ -232,6 +239,7 @@ export class SessionProcessor {
         this.processBucketFlush(recording, item.bucket, item.screen, item.storageReadAtEvent);
         return;
       case 'startup':
+        recording.queuedStartups.delete(item.run.id);
         this.processStartupRecord(recording, item.run);
         return;
       case 'crash':
@@ -364,44 +372,40 @@ export class SessionProcessor {
     const slotsToWrite = selectDetailSlotsForVisit(tracker, visit.id, scoreMs);
     if (slotsToWrite.length === 0) return;
 
-    let trackedEntry = recording.latestDetailByVisitId.get(visit.id);
-    if (!trackedEntry) {
-      trackedEntry = {
+    // The payload is written once; another slot this visit fills gets a small alias that readers resolve to it.
+    const built = buildDetailRecord(
+      visit,
+      screenKey,
+      slotsToWrite[0]!,
+      visitSpans,
+      methodStats,
+      storageReadAllowed,
+      recording.header.app.packageName,
+    );
+    if (this.appendRecord(recording, built.detail, atMs)) {
+      recording.latestDetailByVisitId.set(visit.id, {
         screenKey,
         visit,
         readyCutoffMs: readyMs,
         builtWithStorageRead: storageReadAllowed,
-        details: {},
-      };
-      recording.latestDetailByVisitId.set(visit.id, trackedEntry);
-    }
-
-    for (const slot of slotsToWrite) {
-      const built = buildDetailRecord(
-        visit,
-        screenKey,
-        slot,
-        visitSpans,
-        methodStats,
-        storageReadAllowed,
-        recording.header.app.packageName,
-      );
-      if (this.appendRecord(recording, built.detail, atMs)) {
-        trackedEntry.details[slot] = built.detail;
-        if (built.spansDropped > 0) {
-          this.emitTruncationOnce(recording, 'max_detail_spans', atMs, {
-            dropped: built.spansDropped,
-            screenKey,
-            visitId: visit.id,
-          });
-        }
-        if (built.methodStatsDropped > 0) {
-          this.emitTruncationOnce(recording, 'max_detail_method_stats', atMs, {
-            dropped: built.methodStatsDropped,
-            screenKey,
-            visitId: visit.id,
-          });
-        }
+        detail: built.detail,
+      });
+      if (built.spansDropped > 0) {
+        this.emitTruncationOnce(recording, 'max_detail_spans', atMs, {
+          dropped: built.spansDropped,
+          screenKey,
+          visitId: visit.id,
+        });
+      }
+      if (built.methodStatsDropped > 0) {
+        this.emitTruncationOnce(recording, 'max_detail_method_stats', atMs, {
+          dropped: built.methodStatsDropped,
+          screenKey,
+          visitId: visit.id,
+        });
+      }
+      for (const slot of slotsToWrite.slice(1)) {
+        this.appendRecord(recording, createDetailSlotAlias(built.detail, slot), atMs);
       }
     }
 
@@ -429,34 +433,35 @@ export class SessionProcessor {
     const screenTracker = recording.detailTrackers.get(info.screenKey);
     if (!screenTracker) return;
 
-    const activeSlots: DetailVisitSlot[] = [];
-    if (screenTracker.slowest?.visitId === stats.visitId) activeSlots.push('slowest');
-    if (screenTracker.median?.visitId === stats.visitId) activeSlots.push('median');
-    if (activeSlots.length === 0) return;
+    // One payload line per change: an alias in the visit's other slot resolves to the latest payload.
+    let slot: DetailVisitSlot;
+    if (screenTracker.slowest?.visitId === stats.visitId) slot = 'slowest';
+    else if (screenTracker.median?.visitId === stats.visitId) slot = 'median';
+    else return;
 
     const storageReadAllowed = storageReadAtEvent && this.effectiveStorageRead(recording);
     const atMs = this.relativeMs(recording, stats.ts);
-
-    for (const slot of activeSlots) {
-      const existingDetail = info.details[slot];
-      if (!existingDetail) continue;
-      const updated = updateDetailWithMethodStats(
-        existingDetail,
-        stats,
-        storageReadAllowed,
-        recording.header.app.packageName,
-        info.builtWithStorageRead,
-      );
-      if (this.appendRecord(recording, updated.detail, atMs)) {
-        info.details[slot] = updated.detail;
-        info.builtWithStorageRead = info.builtWithStorageRead && storageReadAllowed;
-        if (updated.methodStatsDropped > 0) {
-          this.emitTruncationOnce(recording, 'max_detail_method_stats', atMs, {
-            dropped: updated.methodStatsDropped,
-            screenKey: info.screenKey,
-            visitId: stats.visitId,
-          });
-        }
+    const updated = updateDetailWithMethodStats(
+      info.detail,
+      stats,
+      storageReadAllowed,
+      recording.header.app.packageName,
+      info.builtWithStorageRead,
+    );
+    const record: RecordedDetailRecord = { ...updated.detail, slot };
+    if (sameDetailPayload(info.detail, record)) {
+      info.builtWithStorageRead = info.builtWithStorageRead && storageReadAllowed;
+      return;
+    }
+    if (this.appendRecord(recording, record, atMs)) {
+      info.detail = record;
+      info.builtWithStorageRead = info.builtWithStorageRead && storageReadAllowed;
+      if (updated.methodStatsDropped > 0) {
+        this.emitTruncationOnce(recording, 'max_detail_method_stats', atMs, {
+          dropped: updated.methodStatsDropped,
+          screenKey: info.screenKey,
+          visitId: stats.visitId,
+        });
       }
     }
   }
@@ -467,7 +472,8 @@ export class SessionProcessor {
 
     const record = buildStartupRecord(run, recording.header.startedAt);
     if (recording.startupsWritten >= this.limits.maxStartups) {
-      recording.recordedStartupIds.add(run.id);
+      // No more startup rows fit: say so once, and let the recorder ignore new runs instead of keeping their ids.
+      recording.startupBudgetFull = true;
       this.emitTruncationOnce(recording, 'max_startups', Math.max(0, record.atMs));
       return;
     }
@@ -475,6 +481,7 @@ export class SessionProcessor {
     if (this.appendRecord(recording, record, Math.max(0, record.atMs))) {
       recording.startupsWritten += 1;
       recording.recordedStartupIds.add(run.id);
+      recording.writtenStartupLines.set(run.id, `${JSON.stringify(record)}\n`);
     }
   }
 
@@ -638,6 +645,17 @@ export class SessionProcessor {
       status,
       endedAt,
     };
+    // Rows written after the last observation (queued before it) are refreshed once more from the observed runs.
+    const { lines } = currentStartupLines(
+      recording.writtenStartupLines.keys(),
+      [...recording.observedStartupRuns.values()],
+      recording.header.startedAt,
+    );
+    for (const [id, line] of lines) recording.latestStartupLines.set(id, line);
+    recording.lineReplacements = startupLineReplacements(
+      recording.writtenStartupLines,
+      recording.latestStartupLines,
+    );
     this.writer.finalizeTarget(recording, finalHeader);
   }
 }

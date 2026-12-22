@@ -125,16 +125,21 @@ function series(
   );
 }
 
-function startup(ttidMs: number): RecordedStartupRecord {
+function startup(ttidMs: number, atMs = 0): RecordedStartupRecord {
   return {
     type: 'startup',
-    atMs: 0,
+    atMs,
     launchType: 'cold',
     ttidMs,
     ttfdMs: ttidMs + 400,
     source: 'sdk',
     phases: [{ kind: 'process_init', startMs: 0, durationMs: 300 }],
   };
+}
+
+/** Three separate cold launches (Compare needs 3 per side before it calls a change). */
+function coldLaunches(ttidMs: number): RecordedStartupRecord[] {
+  return [0, 5_000, 10_000].map((atMs) => startup(ttidMs, atMs));
 }
 
 function buckets(late: number): RecordedBucketRecord[] {
@@ -178,7 +183,7 @@ export function buildBeforeSession(): RecordedSessionV1 {
       ...series(SETTINGS_KEY, 'Settings', 370_000, [480, 520], () => inflateOnly(150)),
       ...series(HELP_KEY, 'Help', 430_000, [700, 720, 740], () => inflateOnly(250)),
     ],
-    { startups: [startup(1_400)], buckets: buckets(12) },
+    { startups: coldLaunches(1_400), buckets: buckets(12) },
   );
 }
 
@@ -214,7 +219,7 @@ export function buildAfterSession(): RecordedSessionV1 {
       ...series(SETTINGS_KEY, 'Settings', 370_000, [500, 540], () => inflateOnly(160)),
       ...series(PROFILE_KEY, 'Profile', 430_000, [450, 470, 490], () => inflateOnly(120)),
     ],
-    { startups: [startup(1_900)], buckets: buckets(20) },
+    { startups: coldLaunches(1_900), buckets: buckets(20) },
   );
 }
 

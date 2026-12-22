@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // Mirrors WS_PATH / DEFAULT_DASHBOARD_PORT from @lionscope/protocol/wire. The protocol package ships
@@ -6,8 +6,27 @@ import react from '@vitejs/plugin-react';
 const WS_PATH = '/ws';
 const SERVER_PORT = 8701;
 
+/**
+ * Dev server only: `/reports` serves the Reports entry (`reports.html`) like the Lionscope server does, instead of
+ * Vite's SPA fallback to the Profiler's `index.html`, so the top bar's Reports link works under `npm run dev`.
+ */
+function reportsDevRoute(): Plugin {
+  return {
+    name: 'lionscope-reports-dev-route',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        const url = req.url ?? '';
+        if (url === '/reports' || url.startsWith('/reports?'))
+          req.url = `/reports.html${url.slice('/reports'.length)}`;
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), reportsDevRoute()],
   server: {
     proxy: {
       // Origin is forwarded unchanged (no changeOrigin): the server allowlists the Vite dev origin.

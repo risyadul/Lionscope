@@ -99,6 +99,21 @@ Three layers, each testable alone:
 `RecordedSessionV1` uses one JSONL file per profiling session. The first line is a header; each later line is
 one typed record, so a crash loses at most the last line.
 
+Startups are recorded as they settle (about 1.5 s after the launch, so the `am start` and `Displayed` rows of one
+launch can be paired first), like every other record. Every SDK startup report is written, with or without times;
+until the session's first SDK report, adb rows are written too, one per launch where the live Profiler's own
+association (`resolveAdbAssociations`) pairs `am start` with `Displayed`. Which source a session is measured by is
+decided at read time (see Comparison), so nothing is held back for a later SDK row and no side file is needed. A
+same-source update that arrives after its row was written (a late `am start` result or `Fully drawn` line the
+Profiler associates with it, or an SDK revision) is applied when the session finishes normally. The recorder keeps
+the latest revision of the startup runs it observed (the last 200, never dropping the rows of a written launch),
+refreshes each written row's line as updates arrive (following an `am start` or `Fully drawn` row to its `Displayed`
+launch), and on finish rewrites the changed lines and swaps the file in atomically; a rewrite that would pass the
+session byte limit is skipped. A session interrupted before or during the finish keeps whichever complete version of
+the file was installed: the lines as first written before the rename, the corrected ones after it. A screen's
+startup-derived time to ready uses SDK startups only. The 50 startup rows a session keeps are shared by both sources
+until the first SDK report.
+
 - **Header** (written at start, rewritten on finish via atomic rename of a small sidecar `<id>.meta.json`):
   - `id`, `schemaVersion`, `startedAt`, `endedAt`, `status` (`recording` | `complete` | `interrupted`), `title`,
     `kept` (user pinned it)
@@ -121,7 +136,8 @@ one typed record, so a crash loses at most the last line.
     screen.
   - `detail`: compact spans and method stats for a **bounded set of visits**: the slowest visit of each screen
     and one near its median (replaced as better candidates arrive). Feeds the flame graph and span table behind
-    Show details.
+    Show details. A visit's payload is written once: when it holds both slots, the second gets an empty alias
+    record that readers resolve to the visit's latest payload, so copies do not use the detail budget.
   - `crash` / `anr`: time and screen only, no stack text.
 - **Privacy** (ported from #141): no logcat text, no HTTP headers or bodies, URLs redacted to host + path
   template before truncation, DB labels masked when Storage read is off, no stack text outside `detail` method
@@ -152,6 +168,18 @@ one typed record, so a crash loses at most the last line.
   are shown as "Not comparable" with the reason, never silently compared.
 - **Comparison:** per screen, `Δmedian` time-to-ready. "No real change" when `|Δ| < max(100 ms, 10 %)`; "Not
   enough data" when either side has fewer than 3 visits. Deadbands ported from #142.
+  - App start (decided after the PR #167 device E2E): **one source per session.** A session with any SDK startup row
+    is measured by the SDK alone; its adb rows are ignored. A session without one is measured by its adb rows (one
+    per launch, see Data model). The SDK and adb time a launch on different clocks, so Reports never matches an SDK
+    row with an adb row or mixes them in one figure; matching them per launch was tried and dropped, as every timing
+    rule either merged separate launches or split one. Limitations: in an SDK session, a launch the SDK did not
+    report (e.g. before the SDK started) is not counted; in an adb session on a device clock not calibrated to
+    milliseconds, the Profiler's association cannot pair an `am start` result with its `Displayed` line, so such a
+    launch counts twice (an `am start`-only launch still counts once). Compare judges the median TTID of each launch
+    type by the same two rules as screens, counting launches with a TTID, instead of #142's latency deadband (5 ms /
+    25 ms / 5 %), because startup timings vary between launches far more than that; when both sides have enough
+    launches but one session is measured by the SDK and the other by adb, app start is "Not comparable" (different
+    measurement source).
 
 ## Server
 

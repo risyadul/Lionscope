@@ -25,6 +25,7 @@ import {
   createTableInterner,
   fitDetailToBudget,
 } from './detailBuilder.ts';
+import { redactHeaderFreeText } from './headerMetadata.ts';
 import { redactLibraryLabel } from './recordBuilders.ts';
 
 function redactScreenKeyForImport(rawKey: string, storageReadAllowed: boolean): string {
@@ -199,6 +200,7 @@ function redactDetailForImport(
 
 /**
  * Re-applies R1 write-time privacy redaction across an entire validated `RecordedSessionV1`:
+ * header free text (title, app version name, SDK version, device model) as the recorder writes it,
  * URL host/path `{id}` templating (stripping query/fragment/userinfo), DB/SQL masking according to
  * `header.privacy.storageRead`, consistent `screenKey` redaction across all record arrays, and
  * rebuilding fresh `labels`/`libraries` tables so unreferenced entries cannot smuggle secrets.
@@ -207,7 +209,7 @@ export function redactRecordedSession(session: RecordedSessionV1): RecordedSessi
   const storageReadAllowed = session.header.privacy.storageRead;
 
   return {
-    header: session.header,
+    header: redactHeaderFreeText(session.header),
     visits: session.visits.map((visit) => redactVisitForImport(visit, storageReadAllowed)),
     startups: session.startups,
     buckets: session.buckets.map((bucket) => ({
