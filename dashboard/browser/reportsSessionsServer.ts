@@ -16,6 +16,7 @@ import { applySecurityHeaders } from '../../server/src/http/securityHeaders.ts';
 import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 import type { RecorderStatus } from '../../server/src/reports/recorderTypes.ts';
 import { RecordedSessionStore } from '../../server/src/reports/sessionStore.ts';
+import { closeHttpServer } from './closeHttpServer.ts';
 
 const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
 export const shotsDir = process.env.LIONSCOPE_SESSIONS_SHOTS_DIR?.trim() || null;
@@ -83,13 +84,14 @@ export async function startReportsServer(
     activeSessionId: null,
     notice: null,
   };
+  let port = 0;
   let baseUrl = '';
   const server = createServer((req, res) => {
     applySecurityHeaders(res);
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
     if (handlesReportsPath(pathname)) {
       void handleReportsHttp(req, res, pathname, {
-        port: (server.address() as AddressInfo).port,
+        port,
         allowedOrigins: () => new Set([baseUrl]),
         store,
         recorderStatus: () => recorder,
@@ -99,12 +101,12 @@ export async function startReportsServer(
     void staticHandler(req, res, pathname);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  port = (server.address() as AddressInfo).port;
+  baseUrl = `http://127.0.0.1:${port}`;
   return {
     baseUrl,
     sessionsDir,
-    close: () =>
-      new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+    close: () => closeHttpServer(server),
   };
 }
 

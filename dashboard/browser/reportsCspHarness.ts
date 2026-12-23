@@ -20,6 +20,7 @@ import { CONTENT_SECURITY_POLICY, applySecurityHeaders } from '../../server/src/
 import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 import type { RecorderStatus } from '../../server/src/reports/recorderTypes.ts';
 import { RecordedSessionStore } from '../../server/src/reports/sessionStore.ts';
+import { closeHttpServer } from './closeHttpServer.ts';
 
 const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
 export const STALE_DASHBOARD_DIST = fileURLToPath(new URL('../dist', import.meta.url));
@@ -66,13 +67,14 @@ export async function startCspServer(
     notice: null,
   };
 
+  let port = 0;
   let baseUrl = '';
   const server: Server = createServer((req, res) => {
     applySecurityHeaders(res);
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
     if (handlesReportsPath(pathname)) {
       void handleReportsHttp(req, res, pathname, {
-        port: (server.address() as AddressInfo).port,
+        port,
         allowedOrigins: () => new Set([baseUrl]),
         store,
         recorderStatus: () => recorder,
@@ -83,13 +85,14 @@ export async function startCspServer(
   });
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  port = (server.address() as AddressInfo).port;
+  baseUrl = `http://127.0.0.1:${port}`;
 
   return {
     baseUrl,
     distDir,
     close: async () => {
-      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+      await closeHttpServer(server);
       rmSync(workDir, { recursive: true, force: true });
     },
   };

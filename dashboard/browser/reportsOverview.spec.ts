@@ -34,6 +34,7 @@ import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 import { RecordedSessionStore } from '../../server/src/reports/sessionStore.ts';
 import { computeTimelineYMaxSec } from '../src/reports/pages/overview/timelineModel.ts';
 import { REPORTS_PALETTE_DARK, REPORTS_PALETTE_LIGHT } from '../src/reports/styles/paletteTokens.ts';
+import { closeHttpServer } from './closeHttpServer.ts';
 
 const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
 const shotsDir = process.env.LIONSCOPE_OVERVIEW_SHOTS_DIR?.trim() || null;
@@ -696,6 +697,7 @@ async function startRealReportsServer(
     activeSessionId,
     notice: null,
   });
+  let port = 0;
   let baseUrl = '';
 
   const server = createServer((req, res) => {
@@ -703,7 +705,7 @@ async function startRealReportsServer(
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
     if (handlesReportsPath(pathname)) {
       void handleReportsHttp(req, res, pathname, {
-        port: (server.address() as AddressInfo).port,
+        port,
         allowedOrigins: () => new Set([baseUrl]),
         store,
         recorderStatus,
@@ -715,14 +717,15 @@ async function startRealReportsServer(
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const address = server.address() as AddressInfo;
-  baseUrl = `http://127.0.0.1:${address.port}`;
+  port = address.port;
+  baseUrl = `http://127.0.0.1:${port}`;
 
   return {
     server,
     baseUrl,
     sessionsDir,
     close: async () => {
-      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+      await closeHttpServer(server);
       rmSync(workDir, { recursive: true, force: true });
     },
   };
