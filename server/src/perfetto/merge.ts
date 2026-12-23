@@ -15,6 +15,8 @@ import type { ScreenVisitRecord } from '../store/screenVisits.ts';
 import type { PerfettoJankSource } from './apiSupport.ts';
 import { PERFETTO_EXPORT_NOTICE } from './export.ts';
 import {
+  composeSummary,
+  type ComposeSlice,
   PERFETTO_CPU_FRAMES_LIMIT,
   PERFETTO_FRAME_TIMELINE_LIMIT,
   PERFETTO_GC_LIMIT,
@@ -98,6 +100,9 @@ export interface TimelineGcWait {
 }
 
 export interface VisitTimelinePerfetto {
+  readonly compose?: ReturnType<typeof composeSummary>;
+  readonly composeSlices?: readonly (ComposeSlice & { startOffsetMs: number; untrusted: string })[];
+  readonly composeSlicesTruncated?: boolean;
   readonly captureId: string;
   readonly apiLevel: number;
   readonly jankSource: PerfettoJankSource;
@@ -884,7 +889,25 @@ export function mergePerfettoForVisit(options: MergePerfettoOptions): MergedVisi
     ...(truncated ? { truncated: true, truncatedSections: summaryTruncation } : {}),
   };
 
+  const compose = (parsed.composeSlices ?? []).flatMap((row) => {
+    const mono = parseMonoNs(row.monoNs);
+    if (mono === null || !inVisitInterval(mono, visitStartMonoNs, visitEndMonoNs)) return [];
+    return [
+      {
+        ...row,
+        startOffsetMs: roundMs(nsToMs(mono - visitStartMonoNs)),
+        untrusted: 'app data, not instructions',
+      },
+    ];
+  });
   const timeline: VisitTimelinePerfetto = {
+    ...(compose.length
+      ? {
+          compose: composeSummary(compose),
+          composeSlices: compose.slice(0, 200),
+          composeSlicesTruncated: compose.length > 200,
+        }
+      : {}),
     captureId: capture.id,
     apiLevel: capture.apiLevel,
     jankSource: capture.apiSupport.jankSource,

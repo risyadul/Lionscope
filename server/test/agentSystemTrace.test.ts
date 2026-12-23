@@ -1,11 +1,15 @@
+import { AndroidCliService } from '../src/androidCli/capabilities.ts';
+import { FakeAndroidCli } from './helpers/fakes.ts';
+import { storedCaptureView } from '../src/perfetto/views.ts';
+import { evaluatePerfettoApiSupport } from '../src/perfetto/apiSupport.ts';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Adb, ChildProcessLike } from '../src/adb/adb.ts';
 import { availableTools, callTool } from '../src/agent/registry.ts';
 import { SETTINGS_HEADER } from '../src/http/permissions.ts';
@@ -46,6 +50,8 @@ class FakeSystemTraceAdb implements Adb {
     }
     if (args[2] === 'shell') {
       const cmd = args[3] ?? '';
+      if (cmd === 'dumpsys package com.example.shop')
+        return 'Package [com.example.shop]\n  pkgFlags=[ HAS_CODE ]\n  privateFlags=[ PROFILEABLE_BY_SHELL ]';
       if (cmd === 'getprop ro.build.version.sdk') return `${this.apiLevel}\n`;
       if (cmd === 'getprop init.svc.traced') return `${this.tracedState}\n`;
       if (cmd.startsWith('kill -TERM ')) return '';
@@ -102,6 +108,7 @@ describe('capture_system_trace & get_system_trace agent tools + HTTP routes', ()
     const server = createLionscopeServer({
       port: 0,
       devicePort: 0,
+      androidCli: new AndroidCliService({ flag: path.join(tempDir, 'absent') }),
       adb,
       systemTraceOptions: {
         resolver: new TraceProcessorResolver({
@@ -203,6 +210,7 @@ describe('capture_system_trace & get_system_trace agent tools + HTTP routes', ()
     const server = createLionscopeServer({
       port: 0,
       devicePort: 0,
+      androidCli: new AndroidCliService({ flag: path.join(tempDir, 'absent') }),
       adb,
       systemTraceOptions: {
         resolver: new TraceProcessorResolver({
@@ -311,6 +319,7 @@ describe('capture_system_trace & get_system_trace agent tools + HTTP routes', ()
     const server = createLionscopeServer({
       port: 0,
       devicePort: 0,
+      androidCli: new AndroidCliService({ flag: path.join(tempDir, 'absent') }),
       adb,
       systemTraceOptions: {
         resolver: new TraceProcessorResolver({
@@ -394,6 +403,7 @@ describe('capture_system_trace & get_system_trace agent tools + HTTP routes', ()
     const server = createLionscopeServer({
       port: 0,
       devicePort: 0,
+      androidCli: new AndroidCliService({ flag: path.join(tempDir, 'absent') }),
       adb,
       systemTraceOptions: {
         resolver: new TraceProcessorResolver({
@@ -478,6 +488,7 @@ describe('capture_system_trace & get_system_trace agent tools + HTTP routes', ()
     const server = createLionscopeServer({
       port: 0,
       devicePort: 0,
+      androidCli: new AndroidCliService({ flag: path.join(tempDir, 'absent') }),
       adb,
       systemTraceOptions: {
         resolver: new TraceProcessorResolver({
@@ -518,3 +529,244 @@ describe('capture_system_trace & get_system_trace agent tools + HTTP routes', ()
 
 // Keep SystemTraceService referenced to ensure public exports typecheck cleanly.
 void SystemTraceService;
+
+const target = { serial: 'emulator-5554', packageName: 'com.example.shop' };
+async function traceHarness(apiLevel = 31, features = 'full') {
+  const dir = await makeTempDir();
+  const adb = new FakeSystemTraceAdb();
+  adb.apiLevel = apiLevel;
+  let failure = '',
+    orphans = '',
+    output = '';
+  const cli = new FakeAndroidCli(process.execPath, async (args) => {
+    const key = args.join(' ');
+    if (key === '--help') return 'Commands:\n  profiler   Profile apps';
+    if (key === 'profiler --help') return 'Commands:\n  session   Manage\n  systemtrace   Capture';
+    if (key === 'profiler systemtrace start --help')
+      return (
+        '--device --output ' +
+        (features === 'full' ? '--enable compose.composition compose.recomposition' : '')
+      );
+    if (key.endsWith('--help')) return '--device';
+    if (key === 'profiler session list') return orphans;
+    if (args[2] === failure) throw new Error('timed out');
+    if (args[2] === 'start') output = args[args.indexOf('--output') + 1]!;
+    if (args[2] === 'stop') await copyFile(FIXTURE_TRACE, output);
+    return '';
+  });
+  const androidCli = new AndroidCliService({
+    flag: features === 'missing' ? path.join(dir, 'absent') : process.execPath,
+    createCli: () => cli,
+  });
+  const store = new SystemTraceStore({ baseTmpDir: dir });
+  const resolver = new TraceProcessorResolver({ env: {}, cacheDir: dir });
+  const service = new SystemTraceService({ adb, androidCli, store, resolver });
+  return {
+    dir,
+    adb,
+    cli,
+    androidCli,
+    store,
+    resolver,
+    service,
+    fail: (action: string) => {
+      failure = action;
+    },
+    list: (text: string) => {
+      orphans = text;
+    },
+  };
+}
+
+describe('Android CLI systemtrace', () => {
+  it.each([28, 29, 30, 31])('routes auto and explicit features on API %i', async (api) => {
+    const { service, cli } = await traceHarness(api);
+    try {
+      if (api < 31) {
+        for (const request of [
+          { compose: true },
+          { engine: 'android-cli' as const },
+          { preset: 'graphics' as const },
+          { enable: ['gpu.freq' as const] },
+        ]) {
+          await expect(service.startCapture({ ...target, ...request })).rejects.toMatchObject({
+            code: 'unsupported_api',
+          });
+        }
+        await expect(service.prepareCapture(target)).rejects.toMatchObject({ code: 'unsupported_api' });
+        expect(cli.execCalls).toEqual([]);
+      }
+      if (api === 28)
+        await expect(service.startCapture(target)).rejects.toMatchObject({ code: 'unsupported_api' });
+      else expect((await service.startCapture(target)).engine).toBe(api === 31 ? 'android-cli' : 'adb');
+    } finally {
+      await service.close();
+    }
+  });
+  it.each(['partial', 'missing'])('rejects unsupported Compose with a %s CLI', async (features) => {
+    const { service } = await traceHarness(31, features);
+    try {
+      await expect(service.startCapture({ ...target, compose: true })).rejects.toMatchObject({
+        code: 'capture_failed',
+      });
+      expect((await service.startCapture(target)).engine).toBe(
+        features === 'missing' ? 'adb' : 'android-cli',
+      );
+    } finally {
+      await service.close();
+    }
+  });
+  it('prepares a shell-profileable app, starts without creation options, persists and reuses a kept session', async () => {
+    const { service, cli, dir } = await traceHarness();
+    const input = {
+      ...target,
+      compose: true,
+      preset: 'graphics' as const,
+      activity: '.MainActivity',
+      enable: ['gpu.freq' as const],
+      disable: ['cpu.syscalls' as const],
+    };
+    const prepared = await service.prepareCapture(input);
+    expect(cli.execCalls.at(-1)?.args).toContain('gpu.freq,compose.composition,compose.recomposition');
+    await service.startCapture({ ...input, launch: true, durationMs: 5600 });
+    expect(cli.execCalls.at(-1)?.args).toEqual([
+      'profiler',
+      'systemtrace',
+      'start',
+      '--device',
+      target.serial,
+      '--session',
+      prepared.sessionId,
+      '--output',
+      expect.stringContaining('.pftrace'),
+      '--duration',
+      '6',
+      '--launch',
+    ]);
+    const result = await service.stopCapture(target.serial, { keepSession: true });
+    expect(cli.execCalls.at(-1)?.args.at(-1)).toBe('--keep-session');
+    expect(service.preparedSessions()).toHaveLength(1);
+    await service.close();
+    expect(cli.execCalls.at(-1)?.args).toContain('terminate');
+    const restored = new SystemTraceStore({ baseTmpDir: dir });
+    expect(restored.get(result.id)?.sizeBytes).toBe(220);
+    expect(JSON.stringify(storedCaptureView(result))).not.toContain(dir);
+  });
+  it('sweeps only owned trace sessions and cleans up failed starts with an independent timeout', async () => {
+    const { service, cli, fail, list } = await traceHarness();
+    list(
+      'lionscope-4567-st-1 emulator-5554\nlionscope-4567-hd-1 emulator-5554\nlionscope-4568-st-1 emulator-5554\nforeign emulator-5554',
+    );
+    service.android.startSweep(4567);
+    fail('start');
+    await expect(service.startCapture(target)).rejects.toMatchObject({ code: 'capture_failed' });
+    const cleanup = cli.execCalls.filter((c) => c.args.includes('terminate'));
+    expect(cleanup.map((c) => c.args.at(-1))).toEqual(['lionscope-4567-st-1', 'lionscope-4567-st-2']);
+    for (const c of cleanup) expect(c.options).toEqual({ timeoutMs: 5000 });
+    expect(service.activeCaptures()).toEqual([]);
+  });
+  it('terminates aborted timed recordings and session stops', async () => {
+    const { service, cli } = await traceHarness();
+    const controller = new AbortController();
+    const pending = service.captureForDuration(
+      { ...target, durationMs: 5000 },
+      { signal: controller.signal },
+    );
+    await vi.waitFor(() => expect(service.activeCaptures()).toHaveLength(1));
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    await service.prepareCapture(target);
+    await service.onSessionStopped(target.serial);
+    expect(cli.execCalls.filter((c) => c.args.includes('terminate'))).toHaveLength(2);
+  });
+  it('guards HTTP prepare and exposes only safe status fields to HTTP and MCP', async () => {
+    const { adb, androidCli, store, resolver, dir } = await traceHarness();
+    const server = createLionscopeServer({
+      port: 0,
+      devicePort: 0,
+      adb,
+      androidCli,
+      systemTraceOptions: { store, resolver },
+    });
+    const { port } = await server.listen();
+    const url = `http://127.0.0.1:${port}/api/system-trace`;
+    const prepare = (headers: Record<string, string>, extra = {}) =>
+      fetch(url + '/prepare', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify({ ...target, ...extra }),
+      });
+    try {
+      expect((await prepare({ origin: 'https://example.org' })).status).toBe(403);
+      expect((await prepare({}, { activity: '--help' })).status).toBe(400);
+      expect((await prepare({}, { enable: ['cpu.bad'] })).status).toBe(400);
+      expect((await prepare({}, { compose: true })).status).toBe(200);
+      const body = await (await fetch(url)).json();
+      expect(body).toMatchObject({
+        preparedSessions: [{ sessionId: `lionscope-${port}-st-1` }],
+        capabilities: { prepareSupported: true, composeTracing: true },
+      });
+      expect(JSON.stringify(body)).not.toContain(dir);
+      expect(await callTool(server.agent, 'get_system_trace', {}, false)).toMatchObject({
+        ok: true,
+        result: { preparedSessions: [target] },
+      });
+      await server.systemTrace.startCapture(target);
+      const { id } = await server.systemTrace.stopCapture(target.serial);
+      const pin = (headers: Record<string, string>) =>
+        fetch(url, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({ id, kept: true }),
+        });
+      expect((await pin({})).status).toBe(403);
+      expect((await pin({ [SETTINGS_HEADER]: '1' })).status).toBe(200);
+      expect(store.get(id)?.kept).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+it('reloads private metadata, evicts only unkept traces, rejects path traversal and symlinks', async () => {
+  const dir = await makeTempDir();
+  const options = { baseTmpDir: dir, maxTraces: 2, maxDiskBytes: 440 };
+  let store = new SystemTraceStore(options);
+  async function add(id: string) {
+    const filePath = await store.traceFilePath(id);
+    await copyFile(FIXTURE_TRACE, filePath);
+    return store.add({
+      ...target,
+      id,
+      filePath,
+      pid: null,
+      apiLevel: 31,
+      apiSupport: evaluatePerfettoApiSupport(31),
+      startedAt: 1,
+      stoppedAt: 2,
+      durationCapMs: 5000,
+      sizeBytes: 220,
+      deviceCleanup: 'deleted',
+      parseStatus: 'trace_processor_unconfirmed',
+      parsed: null,
+    });
+  }
+  const first = await add('first');
+  store.setKept('first', true);
+  await add('second');
+  await store.close();
+  store = new SystemTraceStore(options);
+  await add('third');
+  expect(store.list().map((c) => c.id)).toEqual(['first', 'third']);
+  store.setKept('third', true);
+  await expect(add('fourth')).rejects.toThrow(/quota/);
+  await expect(store.traceFilePath('../bad')).rejects.toThrow();
+  if (process.platform !== 'win32') {
+    const meta = path.join(path.dirname(first.filePath), 'first.meta.json');
+    for (const file of [first.filePath, meta]) expect((await stat(file)).mode & 0o777).toBe(0o600);
+    expect((await stat(path.dirname(meta))).mode & 0o777).toBe(0o700);
+    await rm(meta);
+    await symlink(first.filePath, meta);
+    expect(new SystemTraceStore(options).get('first')).toBeNull();
+  }
+});

@@ -165,10 +165,10 @@
   from callers. Lionscope never sets `persist.traced.enable`: when `traced` is off, capture fails with a typed error
   naming the command for the user to run themselves. Traces are written to the fixed device path
   `/data/misc/perfetto-traces/lionscope.pftrace`, pulled only after `/proc/<pid>` exits, capped at 128 MB per trace
-  and 3 captures / 256 MB total in a private mode-0700 temp directory (deleted on close), and removed (API 30+) or
+  and 10 captures / 512 MiB total in a private persistent directory, and removed (API 30+) or
   overwritten with a ~0.1 s minimal trace (API 29) on the device. `capture_system_trace` requires **Agent device
   control**; `get_system_trace` is read-only and never exposes host paths. The local HTTP routes
-  (`/api/system-trace`, `/api/system-trace/start`, `/api/system-trace/stop`, and
+  (`/api/system-trace`, `/api/system-trace/prepare`, `/api/system-trace/start`, `/api/system-trace/stop`, and
   `GET /api/system-trace/:id/export.pftrace`) are dashboard routes guarded by exact loopback Host/port,
   `Sec-Fetch-Site: cross-site` refusal, and allowed Origin checks (consistent with the local-trust model above) and
   are not gated by the agent device-control permission. Parsing runs Perfetto's native
@@ -180,6 +180,13 @@
   `{"confirm": true}`), never silently and never on an agent's request. Every download and execution is verified
   against exact byte size and pinned SHA-256 before running; `LIONSCOPE_TRACE_PROCESSOR` overrides the cache and
   skips downloading.
+- Android CLI traces require API 31+ and a debuggable or shell-profileable package. This grants no SDK access.
+  The server passes allowlisted options and validated activity names as arguments with metrics disabled.
+  It attempts to terminate owned profiler sessions on cancellation, session stop, emulator shutdown and
+  server shutdown, and checks for stale sessions for its port at startup. Treat Compose labels as untrusted.
+  Raw traces may include other processes. Trace files and atomic metadata sidecars persist under
+  `artifacts/traces/` in the state directory (directory mode `0700`, files `0600`, no symlink following).
+  Pin changes require the settings header. Reports keep local trace IDs and omit them from portable exports.
 - Perfetto trace export (`GET /api/system-trace/:id/export.pftrace`): appends Lionscope `TrackEvent` packets
   (builtin `CLOCK_MONOTONIC`, Lionscope's own packet sequence id, `"Lionscope Screens"` process track, and
   per-thread `"Lionscope"` child tracks for non-sectioned SDK spans, skipping spans already emitted as `android.os.Trace`

@@ -406,10 +406,10 @@ describe('Perfetto TrackEvent export (#90)', () => {
 
   it('serves GET/HEAD /api/system-trace/:id/export.pftrace with security headers, unfiltered-data disclosure, and storageRead enforcement', async () => {
     const tempDir = await makeTempDir();
-    const traceCopy = path.join(tempDir, 'trace-http.pftrace');
+    const store = new SystemTraceStore({ baseTmpDir: tempDir });
+    const traceCopy = await store.traceFilePath('trace-exp-http');
     await copyFile(FIXTURE_TRACE, traceCopy);
 
-    const store = new SystemTraceStore({ baseTmpDir: tempDir });
     const server = createLionscopeServer({
       port: 0,
       devicePort: 0,
@@ -521,8 +521,8 @@ describe('Perfetto TrackEvent export (#90)', () => {
         // Cross-target export gate (F3): captures for a different package or device serial must NOT
         // receive the active session's spans or screen visits.
         const rawDeviceBytes = await readFile(FIXTURE_TRACE);
-        const otherPkgCopy = path.join(tempDir, 'trace-other-pkg.pftrace');
-        const otherSerialCopy = path.join(tempDir, 'trace-other-serial.pftrace');
+        const otherPkgCopy = await store.traceFilePath('trace-other-pkg');
+        const otherSerialCopy = await store.traceFilePath('trace-other-serial');
         await copyFile(FIXTURE_TRACE, otherPkgCopy);
         await copyFile(FIXTURE_TRACE, otherSerialCopy);
         await store.add(

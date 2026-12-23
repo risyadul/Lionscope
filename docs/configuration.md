@@ -59,6 +59,17 @@ lionscope --foreground            # foreground server, Ctrl+C stops it
 Use `--port <port>` consistently for an alternate instance. Background commands require a fixed dashboard
 port; `--port 0` is supported with `--foreground` only.
 
+## Persistent system traces
+
+Both capture engines store traces in `${LIONSCOPE_STATE_DIR:-~/.lionscope}/artifacts/traces/`.
+The server keeps up to 10 traces and 512 MiB total, with a 128 MiB limit per trace. It evicts the oldest
+unpinned traces first. To pin or unpin a trace, send `PATCH /api/system-trace` with `X-Lionscope-Settings: 1`
+and a JSON body such as `{"id":"trace-1-123","kept":true}`. If pinned captures leave too little space,
+unpin one before capturing again. A kept trace survives session cleanup independently of `keepSession`,
+which keeps an Android CLI profiler session ready for another recording.
+
+See [System traces](features/system-trace.md) for Android CLI capabilities, Compose and adb fallback.
+
 ## Permissions
 
 Agent device control, Network bodies for agents, Storage read and Storage write are enabled on a fresh

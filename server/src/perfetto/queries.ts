@@ -1,3 +1,5 @@
+import { redactFreeText } from '@lionscope/protocol/insights';
+import { sanitizeSingleLine } from '@lionscope/protocol/reports';
 import { isValidPackageName } from '@lionscope/protocol';
 import { evaluatePerfettoApiSupport } from './apiSupport.ts';
 import { PerfettoError } from './errors.ts';
@@ -106,7 +108,27 @@ export interface PerfettoGcWaitRow {
   readonly name: string;
 }
 
+const COMPOSE_LIMIT = 2000;
+export interface ComposeSlice {
+  monoNs: string | null;
+  durNs: string;
+  name: string;
+  recomposition: boolean;
+  skipped: boolean | null;
+  recompositionCount: number | null;
+}
+
+export function composeSummary(rows: readonly ComposeSlice[]) {
+  return {
+    sliceCount: rows.length,
+    recompositionSlices: rows.filter((r) => r.recomposition).length,
+    skippedSlices: rows.filter((r) => r.skipped).length,
+    durationMs: rows.reduce((sum, r) => sum + Number(r.durNs) / 1e6, 0),
+  };
+}
+
 export interface ParsedSystemTrace {
+  readonly composeSlices?: readonly ComposeSlice[];
   readonly target: PerfettoTargetProcess | null;
   readonly bounds: PerfettoClockBounds;
   readonly slices: readonly PerfettoSliceRow[];
@@ -186,6 +208,16 @@ FROM _ls_target_proc p;`,
   to_monotonic(trace_end()) AS trace_end_mono_ns,
   to_realtime(trace_start()) AS trace_start_realtime_ns,
   to_realtime(trace_end()) AS trace_end_realtime_ns;`,
+
+    sectionSql('compose_slices'),
+    `SELECT to_monotonic(t.ts) AS mono_ns, t.dur, substr(t.name,1,200) AS name,
+  coalesce(extract_arg(s.arg_set_id,'compose.recomposition_count'),extract_arg(s.arg_set_id,'recomposition_count')) AS recomposition_count,
+  coalesce(extract_arg(s.arg_set_id,'compose.skipped'),extract_arg(s.arg_set_id,'skipped')) AS skipped
+FROM thread_slice t JOIN slice s ON s.id=t.id
+WHERE t.upid=(SELECT upid FROM _ls_target) AND t.dur>=0
+ AND (t.name GLOB 'androidx.compose.*' OR t.name GLOB 'Compose:*'
+ OR t.name GLOB 'Recomposer:*' OR t.name GLOB '*.* (*kt:*' OR t.name GLOB '*.* (*kt)')
+ORDER BY t.ts LIMIT ${COMPOSE_LIMIT};`,
 
     sectionSql('slices'),
     `SELECT id, ts, to_monotonic(ts) AS mono_ns, dur, depth, parent_id, name, utid, tid, thread_name
@@ -473,6 +505,25 @@ export function parsePerfettoQueryOutput(
     traceEndRealtimeNs: decimalIntString(boundsRow?.trace_end_realtime_ns),
   };
 
+  const composeSlices: ComposeSlice[] = [];
+  const composeRows = sections.get('compose_slices') ?? [];
+  if (composeRows.length >= COMPOSE_LIMIT) truncated = true;
+  for (const row of composeRows.slice(0, COMPOSE_LIMIT)) {
+    const durNs = decimalIntString(row.dur);
+    if (!durNs || !Number.isSafeInteger(Number(durNs)) || Number(durNs) < 0) continue;
+    const name = sanitizeSingleLine(redactFreeText((row.name ?? '').slice(0, 200)), 160);
+    const recompositionCount = nullableInt(row.recomposition_count);
+    const item: ComposeSlice = {
+      monoNs: decimalIntString(row.mono_ns),
+      durNs,
+      name,
+      recomposition: /recompos/i.test(name) || (recompositionCount ?? 0) > 0,
+      skipped: nullableBool(row.skipped),
+      recompositionCount,
+    };
+    if (!canKeep(item)) break;
+    composeSlices.push(item);
+  }
   const slices: PerfettoSliceRow[] = [];
   for (const row of sections.get('slices') ?? []) {
     const id = nullableInt(row.id);
@@ -607,6 +658,7 @@ export function parsePerfettoQueryOutput(
   return {
     target,
     bounds,
+    composeSlices,
     slices,
     threadStates,
     frameTimeline,

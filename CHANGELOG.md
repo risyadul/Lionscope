@@ -8,6 +8,10 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **Persistent Perfetto traces and Compose** (#199). Keep up to 10 traces across restarts and link them
+  to local Reports. On API 31+, Android CLI can prepare a trace before launch and collect Compose evidence
+  for visit summaries and timelines. Basic capture still works over adb on API 29+.
+
 - **Optional Android CLI detection** (#197). Check `lionscope status`, the agent `status` tool or
   `GET /api/status` for availability. Lionscope probes supported commands with metrics disabled and
   continues profiling with adb when the CLI is absent.

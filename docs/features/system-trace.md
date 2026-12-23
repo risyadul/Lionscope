@@ -13,7 +13,27 @@ API 23+ without Perfetto.
 | API 29 (Android 10)   | Supported (emulators verified; real phone check pending) | SDK FrameMetrics (no app-against-system attribution); Perfetto gives CPU-side frame breakdowns | Fixed file overwritten with a ~0.1 s minimal trace when `rm` is denied |
 | API 28 and below      | Unsupported                                              | SDK / `gfxinfo` only                                                                           | –                                                                      |
 
-## How capture works
+## Choosing a capture engine
+
+`engine: "auto"` uses Android CLI systemtrace on API 31+ when available for a debuggable or
+shell-profileable app. Basic requests fall back to adb, including on API 29–30. Set `engine: "adb"`
+to force adb. Explicit `engine: "android-cli"`, preparation, graphics, launch and custom tracing options
+require Android 12 or later. Check `capabilities` and `preparedSessions` in `GET /api/system-trace`.
+
+Use `POST /api/system-trace/prepare` or the agent's `prepare` action to configure a session before launch.
+Supply `serial` and `packageName` when there is no active profiling session. Set `compose: true` to enable
+`compose.composition` and `compose.recomposition`. The CLI also accepts `preset` (`default` or `graphics`),
+`enable` and `disable` arrays of supported CPU, GPU, Vulkan or Compose options, and an optional `activity`.
+Start on the same target with `launch: true` to launch during recording. A prepared session keeps its original
+configuration. CLI durations are rounded to whole seconds. Stop with `keepSession: true` to record another
+segment with that configuration.
+
+When available, Compose metrics include slice count, recomposition and skip evidence and summed slice
+duration (nested slices may overlap). Timelines show up to 200 matching slices per visit from at most 2,000
+per trace. Labels are untrusted app data. Local Reports metadata can contain `linkedTraceIds` for completed
+captures on the same device and package. The recording remains usable after eviction.
+
+## How adb capture works
 
 1. **Binary TraceConfig.** Lionscope encodes a single server-owned binary protobuf `TraceConfig` using `protobufjs`
    and a vendored subset of Perfetto v59.1 config protos (`server/src/perfetto/protos/`), and pipes it to
@@ -32,12 +52,12 @@ API 23+ without Perfetto.
 
 3. **Stopping and pulling.** Stopping sends `kill -TERM <pid>`, polls `/proc/<pid>` until the `perfetto` process
    exits, checks that `/data/misc/perfetto-traces/lionscope.pftrace` is non-empty and within the 128 MB cap, pulls
-   it into a private temporary directory (mode `0700`, up to 3 captures / 256 MB on disk), and cleans up the
+   it into a private directory (mode `0700`, up to 10 captures / 512 MiB on disk), and cleans up the
    on-device file.
 4. **One capture per device.** Starting a second capture on the same device (including while a previous cleanup is
    still finishing) returns `capture_in_progress`. Active captures on the session's device are stopped and cleaned
    up automatically on session start/stop, emulator shutdown, and server close; captures on other devices and
-   already-stored traces stay available (up to 3 captures / 256 MB on disk) until evicted or server close.
+   stored traces [survive restarts](../configuration.md#persistent-system-traces) until evicted.
 
 ## Parsing with `trace_processor_shell`
 
@@ -142,7 +162,7 @@ Inside Profiler's **Screens** tab (Visit Summary and Wide Span Timeline):
   - `POST /api/system-trace/trace-processor/download` — one-time confirmed download (`X-Lionscope-Settings: 1`,
     `{ "confirm": true }`).
 - MCP / `lionscope query`:
-  - `capture_system_trace` (requires **Agent device control**): `action: "start" | "stop" | "capture"` with
+  - `capture_system_trace` (requires **Agent device control**): `action: "prepare" | "start" | "stop" | "capture"` with
     optional `durationMs` (`5000–120000`), `serial`, and `packageName`.
   - `get_system_trace` (read-only): lists active and stored captures (including `exportUrl` and `exportNotice`) or
     returns one capture by `id`.
