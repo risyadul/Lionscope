@@ -1,5 +1,5 @@
 /**
- * On-demand Perfetto system trace capture controller for the Visit Summary card (#90).
+ * On-demand Perfetto system trace capture controller shared by Performance and Visit Summary.
  * Fires zero unsolicited requests on mount; all calls run strictly on explicit user actions.
  */
 import { useCallback, useState } from 'react';
@@ -44,17 +44,17 @@ function extractError(data: Record<string, unknown>, fallback: string): string {
   return typeof data.error === 'string' && data.error.trim().length > 0 ? data.error : fallback;
 }
 
-export function useSystemTraceCapture({ onCaptured }: { onCaptured: () => void }): SystemTraceCaptureControl {
+export function useSystemTraceCapture({ onCaptured }: { onCaptured: () => void }) {
   const [phase, setPhase] = useState<SystemTraceCapturePhase>('idle');
   const [error, setError] = useState<string | null>(null);
   const [needsTraceProcessorConfirm, setNeedsTraceProcessorConfirm] = useState(false);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (options: Record<string, unknown> = {}) => {
     setPhase('starting');
     setError(null);
     setNeedsTraceProcessorConfirm(false);
     try {
-      const { ok, data } = await postJson('/api/system-trace/start', {});
+      const { ok, data } = await postJson('/api/system-trace/start', options);
       if (!ok) {
         setPhase('idle');
         setError(extractError(data, 'Could not start Perfetto capture.'));
@@ -67,28 +67,31 @@ export function useSystemTraceCapture({ onCaptured }: { onCaptured: () => void }
     }
   }, []);
 
-  const stop = useCallback(async () => {
-    setPhase('stopping');
-    setError(null);
-    try {
-      const { ok, data } = await postJson('/api/system-trace/stop', {});
-      setPhase('idle');
-      if (!ok) {
-        setError(extractError(data, 'Could not stop Perfetto capture.'));
-        return;
+  const stop = useCallback(
+    async (serial?: string) => {
+      setPhase('stopping');
+      setError(null);
+      try {
+        const { ok, data } = await postJson('/api/system-trace/stop', serial ? { serial } : {});
+        setPhase('idle');
+        if (!ok) {
+          setError(extractError(data, 'Could not stop Perfetto capture.'));
+          return;
+        }
+        const capture = data.capture as { parseStatus?: unknown } | undefined;
+        if (capture?.parseStatus === 'trace_processor_unconfirmed') {
+          setNeedsTraceProcessorConfirm(true);
+        } else {
+          setNeedsTraceProcessorConfirm(false);
+        }
+        onCaptured();
+      } catch (err: unknown) {
+        setPhase('idle');
+        setError(err instanceof Error ? err.message : 'Could not stop Perfetto capture.');
       }
-      const capture = data.capture as { parseStatus?: unknown } | undefined;
-      if (capture?.parseStatus === 'trace_processor_unconfirmed') {
-        setNeedsTraceProcessorConfirm(true);
-      } else {
-        setNeedsTraceProcessorConfirm(false);
-      }
-      onCaptured();
-    } catch (err: unknown) {
-      setPhase('idle');
-      setError(err instanceof Error ? err.message : 'Could not stop Perfetto capture.');
-    }
-  }, [onCaptured]);
+    },
+    [onCaptured],
+  );
 
   const confirmTraceProcessorDownload = useCallback(async () => {
     setPhase('downloading');
@@ -114,7 +117,16 @@ export function useSystemTraceCapture({ onCaptured }: { onCaptured: () => void }
 
   const clearError = useCallback(() => setError(null), []);
 
+  // A capture can finish at its duration cap or be stopped from a different dashboard.
+  const syncRecording = (recording: boolean) => {
+    if (phase === 'recording' && !recording) {
+      setPhase('idle');
+      onCaptured();
+    } else if (phase === 'idle' && recording) setPhase('recording');
+  };
+
   return {
+    syncRecording,
     phase,
     error,
     needsTraceProcessorConfirm,

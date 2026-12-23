@@ -295,7 +295,7 @@ describe('Inflation tracking toggle', () => {
 describe('Screens table', () => {
   it('adds Inflate and Views columns with tooltips for a v3 link', () => {
     setup(withLayouts(Date.now()));
-    const table = within(panel(/Screens/)).getByRole('table');
+    const table = within(panel(/Visits/)).getByRole('table');
     expect(within(table).getByRole('columnheader', { name: /Inflate/ })).toBeTruthy();
     expect(within(table).getByRole('columnheader', { name: /Views/ })).toBeTruthy();
     const row = within(table).getByText('homepage').closest('tr')!;
@@ -320,7 +320,7 @@ describe('Screens table', () => {
         { type: 'breakdown', sample: breakdown(Date.now() - 40_000, 'homepage') },
       ]),
     );
-    const table = within(panel(/Screens/)).getByRole('table');
+    const table = within(panel(/Visits/)).getByRole('table');
     expect(within(table).queryByRole('columnheader', { name: /Inflate/ })).toBeNull();
     expect(table.hasAttribute('data-layouts')).toBe(false);
   });

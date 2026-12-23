@@ -62,16 +62,16 @@
   --critical-wash: rgba(196, 47, 47, 0.08);
 
   /* Data series */
-  --viz-cpu: #2a78d6;
-  --viz-fps: #2a78d6;
-  --viz-frametime: #2a78d6;
+  --viz-cpu: var(--action);
+  --viz-fps: var(--inflate);
+  --viz-frametime: var(--inflate);
   --viz-framemax: #8b919c;
   --viz-mem-native: #1baf7a;
   --viz-mem-java: #2a78d6;
   --viz-mem-graphics: #e87ba4;
   --viz-mem-code: #008300;
   --viz-mem-other: #8b919c;
-  --viz-mem-total: #111418;
+  --viz-mem-total: var(--db);
   --viz-threshold: #5f6673;
 
   /* Frame stages: hue = pipeline thread, lightness = step within it (ordinal ramps, validated).
@@ -178,16 +178,16 @@
   --critical: var(--slow);
   --critical-wash: rgba(240, 112, 112, 0.1);
 
-  --viz-cpu: #3987e5;
-  --viz-fps: #3987e5;
-  --viz-frametime: #3987e5;
+  --viz-cpu: var(--action);
+  --viz-fps: var(--inflate);
+  --viz-frametime: var(--inflate);
   --viz-framemax: #6f7682;
   --viz-mem-native: #199e70;
   --viz-mem-java: #3987e5;
   --viz-mem-graphics: #d55181;
   --viz-mem-code: #008300;
   --viz-mem-other: #6f7682;
-  --viz-mem-total: #e9ebee;
+  --viz-mem-total: var(--db);
   --viz-threshold: #8a919c;
 
   --viz-stage-input: #256abf;

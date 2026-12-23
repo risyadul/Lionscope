@@ -87,7 +87,13 @@ because navigation, the emulator and a row editor are visible together.
   Android CLI, Install APK, Permissions, help and theme in the command bar. Installation requires U2.
 - Live, Reports and Artifacts share one Vite entry and a persistent session. Use real links, pushState
   and Back/Forward. Keep the live mirror, drafts and filters mounted when changing modes.
-- Profiler's **Screens** tab opens on **Visits** when protocol 16 visit data exists (with **By screen** one click
+- Live Performance docks the collapsible mirror on the right at 1280 px and above. Below that width the
+  mirror opens as a drawer. Six cards track CPU, memory, FPS, late frames, HTTP request count and threads.
+  Keep the p90 and budget with FPS so the Network card fits without losing frame warnings. Show capture
+  actions above the lanes and keep Logcat resizable. Heap expands across the chart and analysis columns
+  for snapshot comparison. Label file deltas separately from shallow bytes and only compare files from the
+  same app, device and format. Never infer retention or leak suspects from shallow size.
+- Profiler's **Visits** tab opens on **Visits** when protocol 16 visit data exists (with **By screen** one click
   away) and keeps the Visit Summary inside the side panel alongside live charts. Drilling into **Open Span
   Timeline** activates a reversible focus view (`data-focus="timeline"`) across Profiler's centre column so
   multi-thread Gantt swimlanes and a synchronized span table have horizontal width beside the Span/Summary
