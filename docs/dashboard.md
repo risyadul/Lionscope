@@ -5,12 +5,13 @@ workspaces (a drawer on narrow windows):
 
 - **Profiler**: CPU, memory and rendering charts on a shared timeline, logcat below them, and Screens, Stalls,
   Layouts, Startup and Saved State analysis tabs alongside. With a protocol 16 SDK, the Screens tab opens on
-  per-screen **Visits** (with the aggregated **By screen** table one click away): selecting a visit shows its
-  **Summary** in the side panel, and **Open Span Timeline** expands a wide multi-thread span timeline, span
-  table, and span/HTTP inspector in the centre canvas while recording continues (`← Live charts` or `Esc`
-  returns to the live charts). On Android 10+ (API 29+), capturing a Perfetto system trace from the Visit
+  per-screen **Visits** (with the aggregated **By screen** table one click away). Select a visit to open the same
+  **Visit waterfall** used in Reports. Search and filter loaded steps, select a step to inspect its parent
+  or linked request, and expand **Time per function** for call totals. Use **Summary** beside a visit for
+  findings alongside the charts. **Back to Live charts** or Escape returns without stopping the recording.
+  On Android 10+ (API 29+), capturing a Perfetto system trace from the Visit
   Summary's optional trace card overlays ruler-aligned FrameTimeline (API 31+) or CPU frame (API 29–30), ART GC,
-  and main-thread state strips above the `main` lane, adds thread-state/GC/slow-phase sections, and enables
+  and main-thread state strips above the waterfall, adds thread-state/GC/slow-phase sections, and enables
   **Export `.pftrace`** from both the summary card and timeline header (with a visible unfiltered-data notice,
   loading state, and error alert); see [System traces](features/system-trace.md). The device mirror is collapsible
   and becomes a drawer below 1280 px. Clicking a

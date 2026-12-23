@@ -22,7 +22,6 @@ import { LogcatDrawer } from './components/layout/LogcatDrawer.tsx';
 import { LogcatPanel } from './components/logcat/LogcatPanel.tsx';
 import { ScreenPanel } from './components/screens/ScreenPanel.tsx';
 import { ScreensHub } from './components/screens/ScreensHub.tsx';
-import { SpanInspectorPanel } from './components/screens/SpanInspectorPanel.tsx';
 
 import { SavedStatePanel } from './components/savedState/SavedStatePanel.tsx';
 import { StartupPanel } from './components/startup/StartupPanel.tsx';
@@ -138,9 +137,9 @@ function isStallThreshold(value: number): boolean {
 const LazyTimeline = lazy(() =>
   import('./components/timeline/Timeline.tsx').then((module) => ({ default: module.Timeline })),
 );
-const VisitTimelineCanvas = lazy(() =>
-  import('./components/screens/VisitTimelineCanvas.tsx').then((module) => ({
-    default: module.VisitTimelineCanvas,
+const LiveVisitWaterfall = lazy(() =>
+  import('./components/screens/LiveVisitWaterfall.tsx').then((module) => ({
+    default: module.LiveVisitWaterfall,
   })),
 );
 const ApkAnalyzerPage = lazy(() => import('./artifacts/ApkAnalyzerPage.tsx'));
@@ -167,7 +166,6 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
   const [networkDetailOrigin, setNetworkDetailOrigin] = useState<
     'visit_summary' | 'visit_timeline' | 'lane' | null
   >(null);
-  const pendingFocusSpanRef = useRef<number | null>(null);
   const prevNonNetworkTabRef = useRef<SideTab>('screens');
   const httpReturnFocusRef = useRef<
     { kind: 'summary_http'; httpId: number } | { kind: 'timeline_span'; spanId: number | null } | null
@@ -361,21 +359,26 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
   }, [changeView]);
   const closeVisitTimeline = useCallback(() => {
     pendingSideFocusRef.current = { kind: 'timeline_trigger' };
-    pendingFocusSpanRef.current = null;
+    setSelectedSpanId(null);
     setIsVisitTimelineOpen(false);
   }, []);
-  const openVisitTimeline = useCallback(() => {
-    if (selectedVisitId === null) return;
-    setNetworkDetailOrigin((origin) =>
-      origin === 'visit_summary' || origin === 'visit_timeline' ? null : origin,
-    );
-    setSideTab('screens');
-    setIsVisitTimelineOpen(true);
-  }, [selectedVisitId]);
+  const openVisitTimeline = useCallback(
+    (id?: number) => {
+      if (id !== undefined) {
+        setSelectedVisitId(id);
+        setSelectedSpanId(null);
+      } else if (selectedVisitId === null) return;
+      setNetworkDetailOrigin((origin) =>
+        origin === 'visit_summary' || origin === 'visit_timeline' ? null : origin,
+      );
+      setSideTab('screens');
+      setIsVisitTimelineOpen(true);
+    },
+    [selectedVisitId],
+  );
   const selectVisit = useCallback((visitId: number | null) => {
     setSelectedVisitId(visitId);
     setSelectedSpanId(null);
-    pendingFocusSpanRef.current = null;
     if (visitId === null) {
       setIsVisitTimelineOpen(false);
       setNetworkDetailOrigin((origin) =>
@@ -435,7 +438,6 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
       setSelectedVisitId(null);
       setIsVisitTimelineOpen(false);
       setSelectedSpanId(null);
-      pendingFocusSpanRef.current = null;
       setNetworkDetailOrigin(null);
       httpReturnFocusRef.current = null;
       pendingSideFocusRef.current = null;
@@ -462,7 +464,12 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
   });
   const visitTimelineState = useVisitTimeline({
     visitId: selectedVisitId,
-    enabled: live && isOpen && viewMode === 'profile' && isVisitTimelineOpen && selectedVisitId !== null,
+    enabled:
+      live &&
+      isOpen &&
+      viewMode === 'profile' &&
+      (isVisitTimelineOpen || networkDetailOrigin === 'visit_timeline') &&
+      selectedVisitId !== null,
     filters: timelineFilters,
   });
   const handlePerfettoCaptured = useCallback(() => {
@@ -496,19 +503,19 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
     isLive ? 4000 : 0,
   );
   const inspectHttpFromVisit = useCallback(
-    (http: VisitHttpSummary) => {
+    (http: VisitHttpSummary, spanId?: number) => {
       const fromTimeline = isVisitTimelineOpen;
       setVisitFallbackHttp(httpSummaryToExchange(http, endTs));
       setSelectedHttp(http.id);
       setNetworkView('requests');
       setNetworkDetailOrigin(fromTimeline ? 'visit_timeline' : 'visit_summary');
       httpReturnFocusRef.current = fromTimeline
-        ? { kind: 'timeline_span', spanId: selectedSpanId }
+        ? { kind: 'timeline_span', spanId: spanId ?? null }
         : { kind: 'summary_http', httpId: http.id };
       setIsVisitTimelineOpen(false);
       setSideTab('network');
     },
-    [endTs, isVisitTimelineOpen, selectedSpanId],
+    [endTs, isVisitTimelineOpen],
   );
   const openHttpInNetwork = useCallback(
     (http: VisitHttpSummary) => {
@@ -546,9 +553,7 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
     setNetworkDetailOrigin(null);
     setSideTab('screens');
     if (reopenTimeline) {
-      if (returnTarget?.kind === 'timeline_span' && returnTarget.spanId !== null) {
-        pendingFocusSpanRef.current = returnTarget.spanId;
-      }
+      setSelectedSpanId(returnTarget?.kind === 'timeline_span' ? returnTarget.spanId : null);
       setIsVisitTimelineOpen(true);
     } else if (returnTarget?.kind === 'summary_http') {
       pendingSideFocusRef.current = { kind: 'summary_http', httpId: returnTarget.httpId };
@@ -957,7 +962,7 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                   mode={performanceVisible && (sideTab !== 'heap' || showWideTimeline) ? 'visible' : 'hidden'}
                 >
                   <div className="instrument">
-                    {/* Keep live charts and LogcatDrawer mounted while Option A Wide Span Timeline is open
+                    {/* Keep live charts and LogcatDrawer mounted while the visit waterfall is open
                       so drawer height, search/level filters, and chart controls survive the round trip. */}
                     <Activity mode={showWideTimeline ? 'hidden' : 'visible'}>
                       <Frozen isFrozen={!live || viewMode !== 'profile' || showWideTimeline}>
@@ -1022,15 +1027,16 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                     </Activity>
                     {showWideTimeline && (
                       <Suspense fallback={<p>Loading timeline…</p>}>
-                        <VisitTimelineCanvas
+                        <LiveVisitWaterfall
+                          key={selectedVisitId}
                           visit={selectedVisitItem}
                           summary={visitSummaryState.data}
                           timelineState={visitTimelineState}
                           filters={timelineFilters}
                           onFiltersChange={setTimelineFilters}
                           selectedSpanId={selectedSpanId}
-                          onSelectSpan={setSelectedSpanId}
-                          pendingFocusSpanRef={pendingFocusSpanRef}
+                          onInspectHttp={inspectHttpFromVisit}
+                          onOpenInNetwork={openHttpInNetwork}
                           visitIndex={selectedVisitIndex}
                           totalVisits={visitsState.visits.length}
                           isRecording={isActive}
@@ -1057,24 +1063,6 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                     sessionTarget={
                       serial === state.session.serial && packageName === state.session.packageName
                     }
-                  />
-                )}
-                {showWideTimeline && (
-                  <SpanInspectorPanel
-                    visit={selectedVisitItem}
-                    summaryState={visitSummaryState}
-                    spans={visitTimelineState.spans}
-                    selectedSpanId={selectedSpanId}
-                    bodiesAvailable={
-                      visitTimelineState.data?.bodiesAvailable ?? state.permissions?.networkBodies ?? true
-                    }
-                    deviceApiLevel={deviceApiLevel}
-                    canCaptureTrace={canCaptureTrace}
-                    captureControl={systemTraceCapture}
-                    timelinePerfetto={visitTimelineState.data?.perfetto ?? null}
-                    onSelectSpan={setSelectedSpanId}
-                    onInspectHttp={inspectHttpFromVisit}
-                    onOpenInNetwork={openHttpInNetwork}
                   />
                 )}
                 <Activity mode={viewMode === 'device' || showWideTimeline ? 'hidden' : 'visible'}>

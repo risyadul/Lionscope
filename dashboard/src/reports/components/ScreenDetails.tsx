@@ -21,8 +21,8 @@ import {
   prepareDetailSpans,
 } from '../lib/visitDetailModel.ts';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../primitives/index.ts';
-import { FunctionTimesTable } from './FunctionTimesTable.tsx';
-import { VisitWaterfall } from './VisitWaterfall.tsx';
+import { FunctionTimesTable } from '../../ui/waterfall/FunctionTimesTable.tsx';
+import { VisitWaterfall } from '../../ui/waterfall/VisitWaterfall.tsx';
 
 type DetailLoadState =
   | { status: 'loading'; key: string }

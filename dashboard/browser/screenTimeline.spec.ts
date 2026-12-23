@@ -11,7 +11,7 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
   await info.attach(name, { path, contentType: 'image/png' });
 }
 
-test('Profiler Visits -> Summary -> Wide Span Timeline -> paging -> HTTP detail -> Escape unwind', async ({
+test('Profiler Visits -> Summary -> Visit waterfall -> paging -> HTTP detail -> Escape unwind', async ({
   page,
 }, info) => {
   const errors: string[] = [];
@@ -33,7 +33,7 @@ test('Profiler Visits -> Summary -> Wide Span Timeline -> paging -> HTTP detail 
   }
 
   // Click visit #14 -> Summary opens in Profiler's side panel.
-  await page.locator('button[data-visit-id="14"]').click();
+  await page.locator('button[data-summary-id="14"]').click();
   await expect(page.getByText('Top libraries · main-thread self time')).toBeVisible();
   const asyncSection = page.getByRole('region', { name: 'Async work during visit' });
   await expect(asyncSection).toBeVisible();
@@ -45,31 +45,24 @@ test('Profiler Visits -> Summary -> Wide Span Timeline -> paging -> HTTP detail 
   await noPageOverflow(page);
   await screenshot(page, info, 'screen-summary');
 
-  // Open Span Timeline -> centre canvas turns into Wide Span Timeline with thread lanes, table & inspector.
-  const openBtn = page.getByRole('button', { name: 'Open Span Timeline' });
+  // Open visit waterfall -> centre canvas turns into Visit waterfall with a tree and inspector.
+  const openBtn = page.getByRole('button', { name: 'Open visit waterfall' });
   if (touch) {
     const box = await openBtn.boundingBox();
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
   }
   await openBtn.click();
-  await expect(page.getByRole('region', { name: 'Thread swimlanes' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Span list' })).toBeVisible();
+  await expect(page.getByRole('tree')).toBeVisible();
   await expect(page.getByText('Session recording')).toBeVisible();
-
-  // Default #2: Background spans shown by default with dashed styling.
-  await expect(page.getByRole('checkbox', { name: /During-visit bg/ })).toBeChecked();
-  await expect(page.locator('.sv-span-bar[data-approx="true"]').first()).toBeVisible();
-
+  await expect(page.locator('.bar-striped').first()).toBeVisible();
   // Paging: Load next 100 appends page 2 and moves focus to the first newly appended span row.
   const loadMore = page.getByRole('button', { name: 'Load next 100' });
   await expect(loadMore).toBeVisible();
   await loadMore.click();
   await expect(page.getByText(/page 2/)).toBeVisible();
-  await expect(page.locator('.sv-table').getByText('HomeFragment.bindBadges')).toBeVisible();
-  await expect(page.locator('button[data-span-row-id="501"]')).toBeFocused();
-
-  // Select API span #202 -> Span Inspector shows linked HTTP exchange + primary & secondary actions.
-  await page.locator('button[data-span-row-id="202"]').click();
+  await expect(page.getByRole('tree')).toBeFocused();
+  await page.getByRole('searchbox', { name: /Find a step/ }).fill('catalog');
+  await page.locator('[data-span-id="202"]').click();
   await expect(page.getByText('Linked HTTP exchange (#42)')).toBeVisible();
   const inspectHttpBtn = page.getByRole('button', { name: 'Inspect HTTP detail' });
   const openNetworkBtn = page.getByRole('button', { name: 'Open in Network' });
@@ -88,13 +81,13 @@ test('Profiler Visits -> Summary -> Wide Span Timeline -> paging -> HTTP detail 
   await noPageOverflow(page);
   await screenshot(page, info, 'screen-timeline-http-detail');
 
-  // Escape unwind with focus restoration: HTTP detail -> Wide Timeline -> Summary -> Visits list.
+  // Escape unwind with focus restoration: HTTP detail -> Visit waterfall -> Summary -> Visits list.
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('region', { name: 'Thread swimlanes' })).toBeVisible();
-  await expect(page.locator('button[data-span-row-id="202"]')).toBeFocused();
+  await expect(page.getByRole('tree')).toBeVisible();
+  await expect(page.getByRole('tree')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.getByText('Top libraries · main-thread self time')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Timeline', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Open visit waterfall', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('list', { name: 'Recorded screen visits' })).toBeVisible();
   await expect(page.locator('button[data-visit-id="14"]')).toBeFocused();
@@ -146,7 +139,7 @@ test('Perfetto API 31+ overlays, non-red IO wait, keyboard strip focus, and Expo
 
   await page.goto('/?scenario=screen-timeline&state=perfetto-api31');
   await page.evaluate(() => document.fonts.ready);
-  await page.locator('button[data-visit-id="14"]').click();
+  await page.locator('button[data-summary-id="14"]').click();
 
   await expect(page.getByText('Perfetto trace')).toBeVisible();
   await expect(page.getByText('API 36', { exact: true })).toBeVisible();
@@ -180,8 +173,8 @@ test('Perfetto API 31+ overlays, non-red IO wait, keyboard strip focus, and Expo
   await noPageOverflow(page);
   await screenshot(page, info, 'perfetto-api31-summary');
 
-  // Open Wide Span Timeline and check ruler-aligned strips above main lane.
-  await page.getByRole('button', { name: 'Open Span Timeline' }).click();
+  // Open Visit waterfall and check ruler-aligned strips above the tree.
+  await page.getByRole('button', { name: 'Open visit waterfall' }).click();
   const canvas = page.locator('.sv-canvas');
   await expect(canvas.locator('[data-strip="frame-timeline"]')).toBeVisible();
   await expect(canvas.locator('[data-strip="gc"]')).toBeVisible();
@@ -201,11 +194,11 @@ test('Perfetto API 31+ overlays, non-red IO wait, keyboard strip focus, and Expo
   expect(timelineDownload.suggestedFilename()).toBe('lionscope-cap_api36_1.pftrace');
 
   const stripOrder = await canvas.evaluate((root) =>
-    Array.from(root.querySelectorAll('.sv-gantt-grid > .sv-swimlane')).map(
+    Array.from(root.querySelectorAll('.sv-strips > [data-strip]')).map(
       (el) => el.getAttribute('data-strip') ?? 'thread',
     ),
   );
-  expect(stripOrder.slice(0, 4)).toEqual(['frame-timeline', 'gc', 'main-state', 'thread']);
+  expect(stripOrder.slice(0, 4)).toEqual(['frame-timeline', 'compose', 'gc', 'main-state']);
 
   // Roving tabindex keyboard navigation across FrameTimeline jank markers.
   const firstFtBtn = canvas.locator('[data-strip="frame-timeline"] button[data-strip-idx="0"]');
@@ -229,7 +222,7 @@ test('Perfetto API 29-30 renders CPU frames strip, FrameMetrics note, and slow C
 
   await page.goto('/?scenario=screen-timeline&state=perfetto-api29');
   await page.evaluate(() => document.fonts.ready);
-  await page.locator('button[data-visit-id="14"]').click();
+  await page.locator('button[data-summary-id="14"]').click();
 
   await expect(page.getByText('API 29 · CPU frames')).toBeVisible();
   await expect(page.getByText(/Slow CPU frame phases · > 16\.67 ms \(est\.\)/i)).toBeVisible();
@@ -237,7 +230,7 @@ test('Perfetto API 29-30 renders CPU frames strip, FrameMetrics note, and slow C
   await expect(jankKpi).toHaveAttribute('data-confidence', 'measured');
   await noPageOverflow(page);
 
-  await page.getByRole('button', { name: 'Open Span Timeline' }).click();
+  await page.getByRole('button', { name: 'Open visit waterfall' }).click();
   const canvas = page.locator('.sv-canvas');
   await expect(canvas.locator('[data-strip="frame-timeline"]')).toHaveCount(0);
   await expect(canvas.locator('[data-strip="cpu-frames"]')).toBeVisible();
@@ -257,7 +250,7 @@ test('Perfetto empty states: optional capture on API 36 and SDK-only unavailable
   // No-trace on API 36
   await page.goto('/?scenario=screen-timeline');
   await page.evaluate(() => document.fonts.ready);
-  await page.locator('button[data-visit-id="14"]').click();
+  await page.locator('button[data-summary-id="14"]').click();
 
   await expect(page.getByText('System trace · Optional')).toBeVisible();
   const captureBtn = page.getByRole('button', { name: /Capture trace/i });
@@ -267,14 +260,14 @@ test('Perfetto empty states: optional capture on API 36 and SDK-only unavailable
   await expect(page.getByRole('button', { name: /Stop trace/i })).toBeVisible();
   await noPageOverflow(page);
 
-  await page.getByRole('button', { name: 'Open Span Timeline' }).click();
+  await page.getByRole('button', { name: 'Open visit waterfall' }).click();
   await expect(page.locator('.sv-canvas [data-strip]')).toHaveCount(0);
   await noPageOverflow(page);
 
   // API 28 SDK-only: capture and export both hidden
   await page.goto('/?scenario=screen-timeline&state=perfetto-api28');
   await page.evaluate(() => document.fonts.ready);
-  await page.locator('button[data-visit-id="14"]').click();
+  await page.locator('button[data-summary-id="14"]').click();
 
   await expect(page.getByText('System trace · Unavailable')).toBeVisible();
   await expect(page.getByText('API 28 · SDK-only')).toBeVisible();
@@ -293,7 +286,7 @@ test('Perfetto approximate and truncated findings are visually distinct without 
 
   await page.goto('/?scenario=screen-timeline&state=perfetto-approx');
   await page.evaluate(() => document.fonts.ready);
-  await page.locator('button[data-visit-id="14"]').click();
+  await page.locator('button[data-summary-id="14"]').click();
 
   await expect(page.getByText('Wall-clock approx')).toBeVisible();
   await expect(page.getByText('Truncated', { exact: true })).toBeVisible();
@@ -306,7 +299,7 @@ test('Perfetto approximate and truncated findings are visually distinct without 
   expect(borderStyle).toBe('dashed');
 
   await noPageOverflow(page);
-  await page.getByRole('button', { name: 'Open Span Timeline' }).click();
+  await page.getByRole('button', { name: 'Open visit waterfall' }).click();
   const canvas = page.locator('.sv-canvas');
   await expect(canvas.getByText(/wall-clock fallback \(approximate\)/i)).toBeVisible();
   await expect(canvas.getByText(/truncated before visit end/i)).toBeVisible();
@@ -323,7 +316,7 @@ test('Async work section renders approximate badge and mixed heading without ove
 
   await page.goto('/?scenario=screen-timeline&state=async-approx');
   await page.evaluate(() => document.fonts.ready);
-  await page.locator('button[data-visit-id="14"]').click();
+  await page.locator('button[data-summary-id="14"]').click();
 
   const asyncSection = page.getByRole('region', { name: 'Async work during visit' });
   await expect(asyncSection).toBeVisible();

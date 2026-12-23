@@ -1,9 +1,9 @@
 import { formatMsPlain } from '@lionscope/protocol/reports';
 import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
-import type { FunctionTime, FunctionTimesSummary } from '../lib/functionTimes.ts';
-import { pluralize } from '../lib/visitDetailModel.ts';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../primitives/index.ts';
+import type { FunctionTime, FunctionTimesSummary } from '../../reports/lib/functionTimes.ts';
+import { pluralize } from '../../reports/lib/visitDetailModel.ts';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../reports/primitives/index.ts';
 
 const SHOWN_AT_FIRST = 10;
 const NUMBER = 'py-1 pl-3 text-right whitespace-nowrap';

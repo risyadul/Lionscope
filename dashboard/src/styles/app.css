@@ -25,13 +25,13 @@
   grid-template-columns: minmax(0, 2fr) minmax(360px, 1fr);
 }
 
-/* Option A Visit Span Timeline focus view inside Profiler: give swimlanes and span table room alongside the inspector. */
+/* The waterfall owns its 268px inspector. */
 .workspace[data-focus='timeline'] {
-  grid-template-columns: auto minmax(0, 2.25fr) minmax(330px, 390px);
+  grid-template-columns: auto minmax(0, 1fr);
 }
 
 .workspace[data-device='overlay'][data-focus='timeline'] {
-  grid-template-columns: minmax(0, 2.25fr) minmax(330px, 390px);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* The Inspector and Device views: the (pinned) device column, then one panel taking the rest. */

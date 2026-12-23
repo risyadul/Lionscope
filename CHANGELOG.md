@@ -8,6 +8,10 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **Shared visit waterfall** (#204). Live and Reports now share step search, critical path, zoom and
+  function timings. Live traces align frame, Compose, GC and main-thread activity with the selected
+  time range. Inspect a linked HTTP call or open it in Network directly from a step.
+
 - **Storage and Device & E2E** (#207). Browse sources, run SQL and review conditional row edits in a
   three-pane workbench. Install local or uploaded APKs, open deep links, manage runtime permissions,
   confirm app data resets and read credential-redacted notifications alongside the device mirror.

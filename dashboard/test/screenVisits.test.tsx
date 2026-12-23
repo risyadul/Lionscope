@@ -1,14 +1,14 @@
+import { adaptLiveVisit } from '../src/ui/waterfall/liveVisit.ts';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceInfo, HttpExchange, SdkStatus, ServerMessage } from '@lionscope/protocol/wire';
 import { DEVICE_PROTOCOL_V16, PROTOCOL_VERSION } from '@lionscope/protocol/wire';
 import { App } from '../src/App.tsx';
 import { ServicesContext, type DashboardServices } from '../src/app/services.ts';
-import { VisitSummaryView } from '../src/components/screens/VisitSummaryView.tsx';
+import { VisitFindings } from '../src/components/screens/VisitFindings.tsx';
 import { useScreenVisits, useVisitTimeline } from '../src/hooks/useScreenVisits.ts';
 import {
   buildSummaryUrl,
-  buildTimelineLayout,
   buildTimelineUrl,
   buildVisitsUrl,
   DEFAULT_TIMELINE_FILTERS,
@@ -591,17 +591,16 @@ describe('screenVisits pure helpers', () => {
     );
   });
 
-  it('lays out thread swimlanes with main first, parent nesting depths, and carriedOver axis extension', () => {
-    const layout = buildTimelineLayout(PAGE_1_SPANS, 800);
-    expect(layout.swimlanes.map((l) => l.thread)).toEqual(['main', 4839, 4851]);
-    expect(layout.swimlanes[0]?.isMain).toBe(true);
-    expect(layout.swimlanes[2]?.isApproxOnly).toBe(true);
-    // Child span #102 sits at depth 1 beneath parent #101.
-    const child = layout.orderedRows.find((r) => r.span.id === 102);
-    expect(child?.depth).toBe(1);
-    expect(child?.row).toBe(1);
-    // Carried-over span ends at 560+340=900 > visitDurationMs=800, extending axis cleanly.
-    expect(layout.axisDurationMs).toBeGreaterThanOrEqual(900);
+  it('adapts a visit without a trace and binds HTTP actions by span id', () => {
+    const data = makeTimelineResponse(PAGE_1_SPANS, true, 'more');
+    const model = adaptLiveVisit(data, data.spans, SAMPLE_SUMMARY_RES);
+    expect(model.perfetto).toBeUndefined();
+    expect(model.httpById.get(202)?.id).toBe(42);
+    expect(model.httpById.has(101)).toBe(false);
+    expect(model.detail.spansTruncated).toBe(true);
+    expect(model.visit.timeToReadyMs).toBe(SAMPLE_SUMMARY_RES.timeToReady.ms);
+    expect(model.spans.find((s) => s.id === 102)?.parent).toBe(101);
+    expect(adaptLiveVisit(data, data.spans, null).visit.timeToReadyMs).toBeNull();
   });
 
   it('formats libraries, durations, bytes, and HTTP exchange fallbacks', () => {
@@ -617,8 +616,34 @@ describe('screenVisits pure helpers', () => {
   });
 });
 
-describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
-  it('opens Screens on Visits by default for v16 data, supports By screen toggle, Summary, Wide Timeline, paging, HTTP detail, and Escape unwind', async () => {
+describe('Profiler Visits, Summary, and Visit waterfall (#88)', () => {
+  it('retries a failed timeline from the visit row and opens its linked exchange in Network', async () => {
+    let requests = 0;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/14/timeline')) {
+        if (++requests === 1) return Response.json({ error: 'Synthetic timeline error' }, { status: 503 });
+        return Response.json(makeTimelineResponse(PAGE_1_SPANS, false, null));
+      }
+      return Response.json(url.includes('/14/summary') ? SAMPLE_SUMMARY_RES : SAMPLE_VISITS_RES);
+    });
+    setupApp();
+    const list = await screen.findByRole('list', { name: 'Recorded screen visits' });
+    fireEvent.click(within(list).getByRole('button', { name: /home_tab/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Synthetic timeline error');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+    await screen.findByRole('tree');
+    fireEvent.change(screen.getByRole('searchbox', { name: /Find a step/ }), {
+      target: { value: 'catalog' },
+    });
+    fireEvent.click(screen.getByRole('treeitem', { name: /GET \/v2\/catalog\/featured/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Network' }));
+    await waitFor(() => expect(document.querySelector('.workspace[data-view="network"]')).toBeTruthy());
+    expect(screen.getByText('https://api.shop.example/v2/catalog/featured?limit=20')).toBeTruthy();
+  });
+
+  it('opens Screens on Visits by default for v16 data, supports By screen toggle, Summary, Visit waterfall, paging, HTTP detail, and Escape unwind', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith('/api/screens/visits/14/summary')) {
@@ -652,7 +677,7 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
 
     // Visit -> Summary
     const visitsList = screen.getByRole('list', { name: 'Recorded screen visits' });
-    fireEvent.click(within(visitsList).getByRole('button', { name: /home_tab/ }));
+    fireEvent.click(within(visitsList).getByRole('button', { name: 'Summary #14' }));
     await waitFor(() => {
       expect(screen.getByText('Top libraries · main-thread self time')).toBeTruthy();
     });
@@ -663,27 +688,11 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
     expect(screen.queryByText(/3 GC events/i)).toBeNull();
     expect(screen.queryByText(/Running \/ Runnable/i)).toBeNull();
 
-    // Summary -> Wide Span Timeline (Option A)
-    // Summary/Timeline toggle uses plain pressed buttons, not tab roles (nit #12).
-    expect(screen.getByRole('group', { name: 'Visit detail view' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Open Span Timeline' }));
+    // Summary -> Visit waterfall
+    fireEvent.click(screen.getByRole('button', { name: 'Open visit waterfall' }));
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Thread swimlanes' })).toBeTruthy();
+      expect(screen.getByRole('tree')).toBeTruthy();
     });
-    // Inspector shows "Select a span" until the user explicitly selects one (nit #9).
-    expect(screen.getByText('Select a span')).toBeTruthy();
-    // Default #2: During-visit background spans checked by default & shown.
-    const bgCheckbox = screen.getByRole('checkbox', { name: /During-visit bg/ }) as HTMLInputElement;
-    expect(bgCheckbox.checked).toBe(true);
-    expect(screen.getAllByText(/ImageLoader\.decode hero_banner\.webp/).length).toBeGreaterThan(0);
-    expect(screen.getByText('Session recording')).toBeTruthy();
-
-    // Gantt bar arrow-key navigation moves focus and updates selection (nit #11).
-    const firstGanttBar = document.querySelector<HTMLButtonElement>('button[data-gantt-span-id="101"]')!;
-    firstGanttBar.focus();
-    fireEvent.keyDown(firstGanttBar, { key: 'ArrowDown' });
-    expect(document.activeElement?.getAttribute('data-gantt-span-id')).toBe('102');
-
     // Paging: Load next 100 appends page 2 spans and moves focus to the first newly appended span row (finding #6).
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Load next 100' }));
@@ -693,14 +702,14 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
     });
     expect(screen.getByText(/page 2/)).toBeTruthy();
     await waitFor(() => {
-      expect(document.activeElement?.getAttribute('data-span-row-id')).toBe('501');
+      expect(document.activeElement).toBe(screen.getByRole('tree'));
     });
 
-    // Select API span #202 -> Span Inspector shows linked HTTP exchange + primary & secondary actions (Default #3).
-    const spanTable = screen.getByRole('region', { name: 'Span list' });
-    fireEvent.click(within(spanTable).getByRole('button', { name: /GET \/v2\/catalog\/featured/ }));
+    fireEvent.change(screen.getByRole('searchbox', { name: /Find a step/ }), {
+      target: { value: 'catalog' },
+    });
+    fireEvent.click(screen.getByRole('treeitem', { name: /GET \/v2\/catalog\/featured/ }));
     expect(screen.getByText('Linked HTTP exchange (#42)')).toBeTruthy();
-
     // Primary action: Inspect HTTP detail inside Profiler (finding #7: renders detail even when series.http is empty).
     fireEvent.click(screen.getByRole('button', { name: 'Inspect HTTP detail' }));
     await waitFor(() => {
@@ -710,17 +719,17 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
     expect(screen.getByText('https://api.shop.example/v2/catalog/featured?limit=20')).toBeTruthy();
 
     // Layered Escape unwind with focus restoration (finding #6):
-    // HTTP detail -> Wide Timeline (focus returns to triggering span #202)
+    // HTTP detail -> Visit waterfall (focus returns to triggering span #202)
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Thread swimlanes' })).toBeTruthy();
-      expect(document.activeElement?.getAttribute('data-span-row-id')).toBe('202');
+      expect(screen.getByRole('tree')).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByRole('tree'));
     });
-    // Wide Timeline -> Visit Summary (focus returns to Timeline trigger button)
+    // Visit waterfall -> Visit Summary (focus returns to Timeline trigger button)
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await waitFor(() => {
       expect(screen.getByText('Top libraries · main-thread self time')).toBeTruthy();
-      expect(document.activeElement?.textContent).toBe('Timeline');
+      expect(document.activeElement?.textContent).toBe('Open visit waterfall');
     });
     // Summary HTTP request -> HTTP detail -> Escape restores focus to triggering summary request button (#42)
     fireEvent.click(document.querySelector<HTMLButtonElement>('button[data-visit-http-id="42"]')!);
@@ -817,7 +826,7 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
     expect(newerBtn.disabled).toBe(false);
   });
 
-  it('keeps live charts and Logcat drawer state mounted across opening and closing Wide Span Timeline (finding #2)', async () => {
+  it('keeps live charts and Logcat drawer state mounted across opening and closing Visit waterfall (finding #2)', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith('/api/screens/visits/14/summary')) {
@@ -836,23 +845,23 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
       expect(document.querySelector('button[data-visit-id="14"]')).toBeTruthy();
     });
 
-    // Mutate Logcat local filter state before entering Wide Span Timeline.
+    // Mutate Logcat local filter state before entering Visit waterfall.
     const logFilterInput = screen.getByPlaceholderText('Tag or message') as HTMLInputElement;
     fireEvent.change(logFilterInput, { target: { value: 'checkout_error' } });
     expect(logFilterInput.value).toBe('checkout_error');
 
-    // Open Visit Summary -> Open Span Timeline -> Escape back to live charts.
-    fireEvent.click(document.querySelector('button[data-visit-id="14"]')!);
+    // Open Visit Summary -> Open visit waterfall -> Escape back to live charts.
+    fireEvent.click(document.querySelector('button[data-summary-id="14"]')!);
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Open Span Timeline' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Open visit waterfall' })).toBeTruthy();
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Open Span Timeline' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open visit waterfall' }));
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Thread swimlanes' })).toBeTruthy();
+      expect(screen.getByRole('tree')).toBeTruthy();
     });
     fireEvent.click(screen.getByRole('button', { name: /Live charts/ }));
     await waitFor(() => {
-      expect(screen.queryByRole('region', { name: 'Thread swimlanes' })).toBeNull();
+      expect(screen.queryByRole('tree')).toBeNull();
     });
 
     // Logcat input kept its exact DOM/React state instead of resetting on unmount.
@@ -876,7 +885,7 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
     await waitFor(() => {
       expect(document.querySelector('button[data-visit-id="14"]')).toBeTruthy();
     });
-    fireEvent.click(document.querySelector('button[data-visit-id="14"]')!);
+    fireEvent.click(document.querySelector('button[data-summary-id="14"]')!);
     await waitFor(() => {
       expect(document.querySelector('button[data-visit-http-id="42"]')).toBeTruthy();
     });
@@ -934,7 +943,7 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
     await waitFor(() => {
       expect(document.querySelector('button[data-visit-id="14"]')).toBeTruthy();
     });
-    fireEvent.click(document.querySelector('button[data-visit-id="14"]')!);
+    fireEvent.click(document.querySelector('button[data-summary-id="14"]')!);
     await waitFor(() => {
       expect(screen.getByText('Top libraries · main-thread self time')).toBeTruthy();
     });
@@ -980,7 +989,7 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
     await waitFor(() => {
       expect(document.querySelector('button[data-visit-id="14"]')).toBeTruthy();
     });
-    fireEvent.click(document.querySelector('button[data-visit-id="14"]')!);
+    fireEvent.click(document.querySelector('button[data-summary-id="14"]')!);
     await waitFor(() => {
       expect(screen.getByText('Top libraries · main-thread self time')).toBeTruthy();
     });
@@ -1029,11 +1038,11 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
     await waitFor(() => {
       expect(document.querySelector('button[data-visit-id="14"]')).toBeTruthy();
     });
-    fireEvent.click(document.querySelector('button[data-visit-id="14"]')!);
+    fireEvent.click(document.querySelector('button[data-summary-id="14"]')!);
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Open Span Timeline' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Open visit waterfall' })).toBeTruthy();
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Open Span Timeline' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open visit waterfall' }));
     await waitFor(() => {
       expect(screen.getByText(/^Now 1\.84 s$/)).toBeTruthy();
     });
@@ -1205,7 +1214,7 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
     await waitFor(() => {
       expect(document.querySelector('button[data-visit-id="80"]')).toBeTruthy();
     });
-    fireEvent.click(document.querySelector('button[data-visit-id="80"]')!);
+    fireEvent.click(document.querySelector('button[data-summary-id="80"]')!);
     await waitFor(() => {
       expect(screen.getByText('Top libraries · main-thread self time')).toBeTruthy();
     });
@@ -1248,7 +1257,7 @@ describe('Profiler Visits, Summary, and Wide Span Timeline (#88)', () => {
       expect(screen.getByRole('list', { name: 'Recorded screen visits' })).toBeTruthy();
     });
     const visitsList = screen.getByRole('list', { name: 'Recorded screen visits' });
-    fireEvent.click(within(visitsList).getByRole('button', { name: /home_tab/ }));
+    fireEvent.click(within(visitsList).getByRole('button', { name: 'Summary #14' }));
     await waitFor(() => {
       expect(screen.getByText(/Ready 612 ms \(measured\)/)).toBeTruthy();
     });
@@ -1956,7 +1965,7 @@ describe('useScreenVisits and useVisitTimeline hook invariants (round-2 findings
     expect(result.current.total).toBe(4);
   });
 
-  it('renders async image spans in their own VisitSummaryView section (#127)', () => {
+  it('renders async image spans in their own VisitFindings section (#127)', () => {
     const glideSummary: ScreenVisitSummaryResponse = {
       ...SAMPLE_SUMMARY_RES,
       asyncWork: {
@@ -1993,11 +2002,9 @@ describe('useScreenVisits and useVisitTimeline hook invariants (round-2 findings
     };
 
     render(
-      <VisitSummaryView
+      <VisitFindings
         visit={SAMPLE_VISITS_RES.visits[0]!}
         summaryState={{ status: 'ready', data: glideSummary, error: null, reload: vi.fn() }}
-        visitIndex={0}
-        totalVisits={1}
         onSelectHttp={vi.fn()}
       />,
     );
@@ -2058,11 +2065,9 @@ describe('useScreenVisits and useVisitTimeline hook invariants (round-2 findings
     };
 
     render(
-      <VisitSummaryView
+      <VisitFindings
         visit={SAMPLE_VISITS_RES.visits[0]!}
         summaryState={{ status: 'ready', data: approxAsyncSummary, error: null, reload: vi.fn() }}
-        visitIndex={0}
-        totalVisits={1}
         onSelectHttp={vi.fn()}
       />,
     );
@@ -2112,11 +2117,9 @@ describe('useScreenVisits and useVisitTimeline hook invariants (round-2 findings
     };
 
     render(
-      <VisitSummaryView
+      <VisitFindings
         visit={SAMPLE_VISITS_RES.visits[0]!}
         summaryState={{ status: 'ready', data: otherOnlySummary, error: null, reload: vi.fn() }}
-        visitIndex={0}
-        totalVisits={1}
         onSelectHttp={vi.fn()}
       />,
     );
