@@ -8,7 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
-- **Obsidian Signal dashboard** (#202). Switch between Live, Reports and the APK Analyzer preview without
+- **APK Analyzer** (#205). Open Artifacts to inspect APK, AAB, AAR and JAR files without a device.
+  Compare recent builds, review R8 diagnostics and permission changes, or import Android CLI JSON locally.
+- **Obsidian Signal dashboard** (#202). Switch between Live, Reports and the APK Analyzer without
   interrupting a recording. The shared command bar includes Android CLI setup, a preview of APK installation,
   Permissions and a System, Light or Dark theme. Use the full-width navigation drawer on phones.
 - **JVM heap dumps** (#200). Capture HPROF on API 29+ or Perfetto on API 31+ with the Android CLI.

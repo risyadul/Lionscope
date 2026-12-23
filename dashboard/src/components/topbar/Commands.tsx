@@ -29,7 +29,13 @@ function Heading({ title }: { title: string }) {
   );
 }
 
-export function CliPopover({ status }: { status: AndroidCliStatusView | null }) {
+export function CliPopover({
+  status,
+  setupLabel,
+}: {
+  status: AndroidCliStatusView | null;
+  setupLabel?: string;
+}) {
   const services = useContext(ServicesContext);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -59,14 +65,15 @@ export function CliPopover({ status }: { status: AndroidCliStatusView | null }) 
     <Popover>
       <PopoverTrigger className="btn cli-trigger touch-target" data-ready={!!status?.installed}>
         <Terminal size={17} className="cli-icon" aria-hidden />
-        {status?.installed ? (
-          <>
-            <span className="ready-dot" />
-            CLI {status.version ? 'v' + status.version.replace(/^v/, '') : 'ready'}
-          </>
-        ) : (
-          'CLI optional'
-        )}
+        {setupLabel ??
+          (status?.installed ? (
+            <>
+              <span className="ready-dot" />
+              CLI {status.version ? 'v' + status.version.replace(/^v/, '') : 'ready'}
+            </>
+          ) : (
+            'CLI optional'
+          ))}
       </PopoverTrigger>
       <PopoverContent className="command-card">
         <Heading title="Android CLI" />

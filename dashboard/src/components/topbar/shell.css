@@ -32,7 +32,7 @@
   min-height: 100%;
 }
 .artifact-route {
-  padding: 24px;
+  padding: clamp(12px, 1.5vw, 24px);
 }
 .artifact-route h1 {
   font-size: 22px;

@@ -43,6 +43,17 @@ at most once every ten seconds unless you explicitly refresh.
 
 ### Artifact analysis
 
+Open **Artifacts → APK Analyzer** at `/artifacts/analyze` without a device or profiling session.
+Choose **Full (D8/R8)** or **Basic (offline)** before dropping a file, browsing for one or entering
+an absolute path on the server host. Full analysis can download the R8 pack on first use and falls back
+to Basic if the pack is unavailable offline. Use **Recent** to switch builds and **Baseline** to
+compare measurements and reported permissions. The solid Measured badge identifies a rule the CLI
+reported directly. The dashed Suspected badge flags a potential issue whose impact needs verification.
+
+Without Android CLI, use **Import analysis JSON** with a single-result `android analyze --format=json`
+report or a Lionscope analysis summary (up to 32 MiB). Imports stay in the browser until you leave
+the analyzer. Missing measurements appear as **Not available yet**.
+
 `GET /api/analyze` returns `androidCli.capabilities.analyze` and up to ten recent `analyses`. Both POST
 routes require `X-Lionscope-Analyze: 1` and return the summary directly. Send JSON such as
 `{"artifactPath":"/build/app.apk","analysis":"basic"}` to `POST /api/analyze` (4 KiB maximum), or stream

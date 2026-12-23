@@ -137,6 +137,7 @@ const VisitTimelineCanvas = lazy(() =>
     default: module.VisitTimelineCanvas,
   })),
 );
+const ApkAnalyzerPage = lazy(() => import('./artifacts/ApkAnalyzerPage.tsx'));
 const Reports = lazy(() =>
   import('./reports/ReportsApp.tsx').then((module) => ({ default: module.EmbeddedReports })),
 );
@@ -852,8 +853,9 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
             )}
             {artifacts && (
               <main className="artifact-route">
-                <h1>APK Analyzer</h1>
-                <p>APK analysis will be available in a future update.</p>
+                <Suspense fallback={<p>Loading APK Analyzer…</p>}>
+                  <ApkAnalyzerPage cli={state.androidCli} />
+                </Suspense>
               </main>
             )}
             {visitedLive && (
