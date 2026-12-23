@@ -1,3 +1,4 @@
+import '../../components/screens/screenVisits.css';
 import type { VisitTimelinePerfetto } from '../../lib/screenVisits.ts';
 import type { LiveActions } from './StepFacts.tsx';
 import {
@@ -70,8 +71,13 @@ export function VisitWaterfall({
   const threads = useMemo(() => listThreads(spans), [spans]);
   const source = live ? 'live' : 'recording';
   const fnSummary = useMemo(() => buildFunctionTimes(detail, spans, source), [detail, spans, source]);
-  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => slowBranchKeys(tree));
+  // Follow incoming readiness and newly loaded branches until the user chooses their own expansion.
+  const [manualKeys, setExpandedKeys] = useState<ReadonlySet<string> | null>(null);
   const [isAllOpen, setIsAllOpen] = useState(false);
+  const expandedKeys = useMemo(
+    () => manualKeys ?? (isAllOpen ? allBranchKeys(tree) : slowBranchKeys(tree)),
+    [manualKeys, isAllOpen, tree],
+  );
   const [query, setQuery] = useState('');
   const [thread, setThread] = useState<SpanThread | 'all'>('all');
   const [isWaitingOnly, setIsWaitingOnly] = useState(false);
@@ -81,8 +87,12 @@ export function VisitWaterfall({
   const [picked, setPicked] = useState<FunctionTime | null>(null);
 
   const range = useMemo(
-    () => zoom ?? { startMs: 0, endMs: visit.durationMs > 0 ? visit.durationMs : Math.max(1, tree.endMs) },
-    [zoom, visit.durationMs, tree.endMs],
+    () =>
+      zoom ?? {
+        startMs: Math.min(tree.startMs, perfetto?.window.startOffsetMs ?? 0),
+        endMs: Math.max(1, visit.durationMs, tree.endMs, perfetto?.window.endOffsetMs ?? 0),
+      },
+    [zoom, visit.durationMs, tree.startMs, tree.endMs, perfetto?.window],
   );
   const isSearching = query.trim().length > 0;
   const hasBranches = useMemo(() => allBranchKeys(tree).size > 0, [tree]);
@@ -110,7 +120,7 @@ export function VisitWaterfall({
   };
   const toggle = (key: string) =>
     setExpandedKeys((prev) => {
-      const next = new Set(prev);
+      const next = new Set(prev ?? expandedKeys);
       if (!next.delete(key)) next.add(key);
       return next;
     });
@@ -119,11 +129,11 @@ export function VisitWaterfall({
     if (!next) return;
     clearFilters();
     setZoom(null);
-    setExpandedKeys((prev) => new Set([...prev, ...keysAround(tree, next.spanIds)]));
+    setExpandedKeys((prev) => new Set([...(prev ?? expandedKeys), ...keysAround(tree, next.spanIds)]));
   };
 
-  return (
-    <div className="report-panel p-3">
+  const toolbar = spans.length > 0 && (
+    <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h4 className="mr-auto text-base font-semibold text-ink-strong">
           Visit waterfall{' '}
@@ -218,7 +228,7 @@ export function VisitWaterfall({
             <button
               type="button"
               onClick={() => {
-                setExpandedKeys(isAllOpen ? slowBranchKeys(tree) : allBranchKeys(tree));
+                setExpandedKeys(null);
                 setIsAllOpen((prev) => !prev);
               }}
               className="link touch-target"
@@ -248,7 +258,11 @@ export function VisitWaterfall({
           </button>
         </p>
       )}
-
+    </>
+  );
+  return (
+    <div className="report-panel p-3">
+      {toolbar}
       {rows.length > 0 || (spans.length === 0 && perfetto) ? (
         <WaterfallTree
           tree={tree}
@@ -273,14 +287,16 @@ export function VisitWaterfall({
         </p>
       ) : null}
 
-      <FunctionTimesTable
-        isOpen={isFunctionsOpen}
-        onOpenChange={setIsFunctionsOpen}
-        canMark={spans.length > 0}
-        summary={fnSummary}
-        pickedKey={picked?.key ?? null}
-        onPick={pickFunction}
-      />
+      {fnSummary.rows.length > 0 && (
+        <FunctionTimesTable
+          isOpen={isFunctionsOpen}
+          onOpenChange={setIsFunctionsOpen}
+          canMark={spans.length > 0}
+          summary={fnSummary}
+          pickedKey={picked?.key ?? null}
+          onPick={pickFunction}
+        />
+      )}
     </div>
   );
 }

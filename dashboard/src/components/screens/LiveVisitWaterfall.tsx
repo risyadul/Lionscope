@@ -144,7 +144,10 @@ export function LiveVisitWaterfall({
   };
   const availableThreads = data?.threads ?? [];
 
-  const model = useMemo(() => (data ? adaptLiveVisit(data, spans, summary) : null), [data, spans, summary]);
+  const model = useMemo(
+    () => (data ? adaptLiveVisit(data, spans, summary, visit) : null),
+    [data, spans, summary, visit],
+  );
   const [pageTarget, setPageTarget] = useState<number | null>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -355,7 +358,7 @@ export function LiveVisitWaterfall({
       {model && (
         <>
           {spans.length === 0 && <p role="status">{data?.note ?? 'No steps recorded for this selection.'}</p>}
-          {(spans.length > 0 || perfetto || model.detail.methodStats) && (
+          {(spans.length > 0 || perfetto || (model.detail.methodStats?.rows.length ?? 0) > 0) && (
             <VisitWaterfall
               key={visitId}
               {...model}

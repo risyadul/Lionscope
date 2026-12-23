@@ -311,6 +311,18 @@ function PerfettoTimelineLegend({
             </span>
           </>
         )}
+        {perfetto.apiLevel >= 31 && !!perfetto.composeSlices?.length && (
+          <>
+            <span className="sv-swatch-item">
+              <span className="sv-swatch bg-[var(--event)]" aria-hidden="true" />
+              Composed / recomposed
+            </span>
+            <span className="sv-swatch-item">
+              <span className="sv-swatch bar-striped" aria-hidden="true" />
+              Skipped
+            </span>
+          </>
+        )}
         {showThreadState && (
           <>
             <span className="sv-swatch-item">

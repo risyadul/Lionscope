@@ -1,5 +1,6 @@
 import type { RecordedDetailRecord, RecordedVisitRecord } from '@lionscope/protocol/reports';
 import type {
+  ScreenVisitListItem,
   ScreenVisitTimelineResponse,
   ScreenVisitSummaryResponse,
   TimelineSpanItem,
@@ -24,9 +25,14 @@ export function adaptLiveVisit(
   timeline: ScreenVisitTimelineResponse,
   items: readonly TimelineSpanItem[],
   summary: ScreenVisitSummaryResponse | null,
+  listItem: ScreenVisitListItem | null = null,
 ) {
   const matching = summary?.visit.id === timeline.visit.id ? summary : null;
-  const ready = matching?.timeToReady;
+  const fallback = listItem?.id === timeline.visit.id ? listItem : null;
+  // A matching summary can explicitly report unavailable readiness.
+  const ready = matching
+    ? matching.timeToReady
+    : { ms: fallback?.timeToReadyMs, confidence: fallback?.timeToReadyConfidence };
   const visit: Pick<RecordedVisitRecord, 'timeToReadyMs' | 'timeToReadyConfidence' | 'durationMs'> = {
     durationMs: timeline.visit.durationMs ?? timeline.perfetto?.window.endOffsetMs ?? 0,
     timeToReadyMs: ready?.ms ?? null,

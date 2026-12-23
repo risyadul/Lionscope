@@ -110,6 +110,7 @@ export function WaterfallTree(props: WaterfallTreeProps) {
     }
   }
 
+  const hasRows = rows.length > 0;
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
@@ -124,7 +125,7 @@ export function WaterfallTree(props: WaterfallTreeProps) {
     const observer = new ResizeObserver(measure);
     observer.observe(scroller);
     return () => observer.disconnect();
-  }, []);
+  }, [hasRows]);
 
   const reveal = (topPx: number, heightPx: number) => {
     const scroller = scrollRef.current;
@@ -251,6 +252,8 @@ export function WaterfallTree(props: WaterfallTreeProps) {
       ),
     [perfetto, range, ticksMs, readyPct, columns, isNarrow, viewport.width],
   );
+  // Trace-only visits still need a measured ruler, but have no navigable steps.
+  if (!hasRows) return <div ref={scrollRef}>{strips}</div>;
   const axisColumn = isNarrow ? 'col-start-2' : 'col-start-4';
 
   return (

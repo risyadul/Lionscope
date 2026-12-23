@@ -64,6 +64,8 @@ test('Live visits open the shared waterfall and synchronized strips under produc
     await expect(tree).toBeVisible();
     const compose = page.locator('[data-strip="compose"]');
     await expect(compose).toContainText('Compose recomposition (API 31+)');
+    await expect(page.locator('.sv-perfetto-legend')).toContainText('Composed / recomposed');
+    await expect(page.locator('.sv-perfetto-legend')).toContainText('Skipped');
     await compose
       .getByRole('button', { name: /Recomposed.*42 ms.*count 3.*Untrusted app data: CartRow/ })
       .press('Enter');
@@ -92,6 +94,13 @@ test('Live visits open the shared waterfall and synchronized strips under produc
         )
         .toBeLessThan(1.1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+      if (width < 640) {
+        const filters = page.locator('.sv-query summary');
+        await filters.click();
+        await expect(page.locator('.sv-lib-input')).toHaveCSS('font-size', '16px');
+        expect((await page.locator('.sv-check').boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        await filters.click();
+      }
       await assertDetailsContrast(page, 'Live waterfall ' + width, '.sv-canvas .report-panel');
       await assertCleanCspState(page, cspViolations, 'Live waterfall ' + width);
       await page.screenshot({ path: info.outputPath('live-waterfall-' + width + '.png'), fullPage: true });

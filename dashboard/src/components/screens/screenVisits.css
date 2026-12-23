@@ -918,10 +918,17 @@
   border-radius: var(--radius-m);
 }
 
+@media (width < 640px) {
+  .sv-lib-input,
+  .sv-filter-controls .select-wrap > select {
+    font-size: 1rem;
+  }
+}
 @media (max-width: 640px), (any-pointer: coarse) {
   .sv-btn-compact,
   .sv-kind-chip,
   .sv-toggle-chip,
+  .sv-check,
   .sv-lib-input,
   .sv-filter-controls .select-wrap > select,
   .sv-hub .segmented > button,
