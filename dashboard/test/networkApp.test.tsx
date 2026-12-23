@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ClientMessage,
@@ -148,6 +148,17 @@ describe('Network tab: the list', () => {
     expect(within(netPanel()).getByText('4 requests')).toBeTruthy();
   });
 
+  it('expands Requests independently and preserves the library and selected exchange', () => {
+    const now = Date.now();
+    setup(running(SDK_V7, now, http(exchange(1, now - 5000, { lib: 'io.coil:coil' }))));
+    openNetwork();
+    fireEvent.click(row(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Hide mirror' }));
+    expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(true);
+    expect(within(row(1)).getByText('io.coil:coil')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show mirror' }));
+    expect(row(1).getAttribute('aria-selected')).toBe('true');
+  });
   it('filters by text, method, status class and mocked', () => {
     const now = Date.now();
     setup(running(SDK_V7, now, http(...traffic(now))));
@@ -157,13 +168,13 @@ describe('Network tab: the list', () => {
     expect(rowIds()).toEqual([2]);
     expect(within(netPanel()).getByText('1 of 4')).toBeTruthy();
     fireEvent.change(search, { target: { value: '' } });
-    fireEvent.change(within(netPanel()).getByRole('combobox', { name: 'Method' }), {
-      target: { value: 'POST' },
-    });
+    fireEvent.click(within(netPanel()).getByRole('combobox', { name: 'Method' }));
+    fireEvent.pointerDown(screen.getByRole('option', { name: 'POST' }));
+    fireEvent.click(screen.getByRole('option', { name: 'POST' }));
     expect(rowIds()).toEqual([2]);
-    fireEvent.change(within(netPanel()).getByRole('combobox', { name: 'Method' }), {
-      target: { value: '*' },
-    });
+    fireEvent.click(within(netPanel()).getByRole('combobox', { name: 'Method' }));
+    fireEvent.pointerDown(screen.getByRole('option', { name: 'All methods' }));
+    fireEvent.click(screen.getByRole('option', { name: 'All methods' }));
     fireEvent.click(within(netPanel()).getByRole('radio', { name: 'Failed' }));
     expect(rowIds()).toEqual([3]);
     fireEvent.click(within(netPanel()).getByRole('radio', { name: '5xx' }));
@@ -355,8 +366,9 @@ describe('Network tab: empty states', () => {
     expect(screen.queryByRole('figure', { name: 'Network' })).toBeNull();
     openNetwork();
     expect(within(netPanel()).getByText('Network capture needs the SDK')).toBeTruthy();
-    expect(netPanel().textContent).toContain('It needs Lionscope SDK 0.9.0 (the app runs v0.4.0)');
-    expect(netPanel().textContent).toContain('Lionscope.okHttpInterceptor()');
+    fireEvent.click(within(netPanel()).getByRole('button', { name: 'Help' }));
+    expect(document.body.textContent).toContain('It needs Lionscope SDK 0.9.0 (the app runs v0.4.0)');
+    expect(document.body.textContent).toContain('Lionscope.okHttpInterceptor()');
   });
 
   it('with a 0.7.0 SDK and no call yet: the lane is there and the tab points at the interceptor', () => {
@@ -364,7 +376,8 @@ describe('Network tab: empty states', () => {
     expect(screen.getByRole('figure', { name: 'Network' })).toBeTruthy();
     openNetwork();
     expect(within(netPanel()).getByText('No requests yet')).toBeTruthy();
-    expect(netPanel().querySelector('.net-snippet')?.textContent).toContain('addInterceptor');
+    fireEvent.click(within(netPanel()).getByRole('button', { name: 'Help' }));
+    expect(document.querySelector('.net-snippet')?.textContent).toContain('addInterceptor');
   });
 });
 
@@ -374,9 +387,10 @@ describe('Network tab: an unverified link', () => {
     expect(screen.queryByRole('figure', { name: 'Network' })).toBeNull();
     openNetwork();
     expect(within(netPanel()).getByText('Network capture is off')).toBeTruthy();
-    expect(netPanel().textContent).toContain('couldn’t hand the app its link key over adb');
-    expect(netPanel().textContent).toContain('Restart the session');
-    expect(netPanel().textContent).toContain('LinkKeyReceiver');
+    fireEvent.click(within(netPanel()).getByRole('button', { name: 'Help' }));
+    expect(document.body.textContent).toContain('couldn’t hand the app its link key over adb');
+    expect(document.body.textContent).toContain('Restart the session');
+    expect(document.body.textContent).toContain('LinkKeyReceiver');
   });
 
   it('SdkStatus.network wins over the protocol version', () => {
@@ -399,7 +413,7 @@ describe('Mock editor', () => {
     expect((within(dialog()).getByLabelText('URL') as HTMLInputElement).value).toBe(
       'https://api.example.com/v1/items',
     );
-    expect(document.activeElement).toBe(within(dialog()).getByLabelText('URL'));
+    await waitFor(() => expect(document.activeElement === within(dialog()).getByLabelText('URL')).toBe(true));
     fireEvent.change(within(dialog()).getByLabelText('Delay (ms)'), { target: { value: '800' } });
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Save mock' }));
     expect(mockMessages(sent)).toEqual([
@@ -474,7 +488,7 @@ describe('Mock editor', () => {
     }
   });
 
-  it('a re-open while open starts from the new draft', async () => {
+  it('a re-open after cancelling starts from the new draft', async () => {
     const now = Date.now();
     const first = exchange(4, now - 5000, { url: 'https://api.example.com/v1/items' });
     const second = exchange(5, now - 4000, { url: 'https://api.example.com/v1/cart', method: 'POST' });
@@ -484,13 +498,14 @@ describe('Mock editor', () => {
     await push({ type: 'httpExchange', id: 4, exchange: exchangeDetail(first) });
     fireEvent.click(within(netPanel()).getByRole('button', { name: 'Mock this response' }));
     fireEvent.change(within(dialog()).getByLabelText('Delay (ms)'), { target: { value: '800' } });
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
     fireEvent.click(row(5));
     await push({ type: 'httpExchange', id: 5, exchange: exchangeDetail(second) });
     fireEvent.click(within(netPanel()).getByRole('button', { name: 'Mock this response' }));
     expect((within(dialog()).getByLabelText('URL') as HTMLInputElement).value).toBe(
       'https://api.example.com/v1/cart',
     );
-    expect((within(dialog()).getByLabelText('Method') as HTMLSelectElement).value).toBe('POST');
+    expect(within(dialog()).getByRole('combobox', { name: 'Method' }).textContent).toBe('POST');
     expect((within(dialog()).getByLabelText('Delay (ms)') as HTMLInputElement).value).toBe('0');
   });
 
@@ -554,14 +569,29 @@ describe('Mock editor', () => {
     openNetwork();
     fireEvent.click(within(netPanel()).getByRole('radio', { name: /Mocks/ }));
     fireEvent.click(within(netPanel()).getByRole('button', { name: 'Edit m3' }));
+    expect(dialog().dataset.slot).toBe('dialog-content');
     expect(within(dialog()).getByRole('heading').textContent).toBe('Edit mock m3');
+    fireEvent.click(within(dialog()).getByRole('switch', { name: 'Enabled' }));
+    fireEvent.change(within(dialog()).getByLabelText('Delay (ms)'), { target: { value: '30001' } });
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Save mock' }));
+    expect(within(dialog()).getByLabelText('Delay (ms)').getAttribute('aria-invalid')).toBe('true');
+    expect(mockMessages(sent)).toEqual([]);
+    fireEvent.change(within(dialog()).getByLabelText('Delay (ms)'), { target: { value: '30000' } });
     fireEvent.click(within(dialog()).getByRole('radio', { name: 'Timeout' }));
     expect(within(dialog()).queryByLabelText('Body')).toBeNull();
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Save mock' }));
     expect(mockMessages(sent)).toEqual([
       {
         type: 'setNetworkMock',
-        rule: expect.objectContaining({ id: 'm3', action: 'timeout', status: 200, headers: [], body: '' }),
+        rule: expect.objectContaining({
+          id: 'm3',
+          enabled: false,
+          delayMs: 30000,
+          action: 'timeout',
+          status: 200,
+          headers: [],
+          body: '',
+        }),
       },
     ]);
     fireEvent.keyDown(dialog(), { key: 'Escape' });
@@ -577,7 +607,7 @@ describe('Mocks list', () => {
       running(SDK_V7, Date.now(), [{ type: 'networkMocks', mocks: { rules, rev: 2, appliedRev: 2 } }]),
     );
     openNetwork();
-    fireEvent.click(within(netPanel()).getByRole('radio', { name: 'Mocks 2' }));
+    fireEvent.click(within(netPanel()).getByRole('radio', { name: 'Mocks (2)' }));
     const items = within(netPanel()).getAllByRole('listitem');
     expect(within(items[1]!).getByText('AI')).toBeTruthy();
     expect(within(items[0]!).queryByText('AI')).toBeNull();
@@ -654,7 +684,7 @@ describe('Mocks indicator', () => {
     fireEvent.click(indicator()!);
     expect(document.querySelector<HTMLElement>('.workspace')?.dataset.view).toBe('network');
     expect(tab(/Network/).getAttribute('aria-checked')).toBe('true');
-    expect(within(netPanel()).getByRole('radio', { name: 'Mocks 1' }).getAttribute('aria-checked')).toBe(
+    expect(within(netPanel()).getByRole('radio', { name: 'Mocks (1)' }).getAttribute('aria-checked')).toBe(
       'true',
     );
   });

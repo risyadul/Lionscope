@@ -863,6 +863,13 @@
 /* Mock editor ----------------------------------------------------------------
    Title and footer stay put; only the fields scroll, so Save is always in view. Every control is 30 px tall. */
 
+.mock-popup {
+  width: min(560px, calc(100vw - 32px));
+  max-width: none;
+  padding: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .mock-dialog {
   display: flex;
   flex-direction: column;
@@ -870,11 +877,10 @@
   max-height: calc(100dvh - 2 * var(--space-4));
   overflow: hidden;
   border: 1px solid var(--rule-strong);
-  border-left: 3px solid var(--mock-accent);
+  border-left: 3px solid var(--accent);
   border-radius: var(--radius-m);
   background: var(--surface-raised);
   box-shadow: var(--shadow-pop);
-  animation: confirm-rise var(--dur) var(--ease-out) both;
 }
 
 .mock-head {
@@ -1110,5 +1116,247 @@ select.mock-input {
 @container net (max-width: 379px) {
   .net-search {
     flex-basis: 100%;
+  }
+}
+
+.net {
+  background: var(--canvas);
+  gap: 12px;
+  overflow: auto;
+}
+.net-head {
+  padding: 0;
+  border: 0;
+  flex-wrap: wrap;
+}
+.net-columns,
+.net-requests {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+.net-columns {
+  gap: 12px;
+}
+.net-requests,
+.net .net-detail,
+.net > .net-scroll {
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  overflow: auto;
+}
+.net-requests {
+  container: requests / inline-size;
+  min-height: 320px;
+}
+.net-requests > h3,
+.net-detail > h3 {
+  margin: 0;
+  padding: 14px 16px 6px;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+.net-wait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  margin-inline: auto;
+}
+.net-wait svg {
+  color: var(--accent);
+}
+.net .segmented,
+.mock-dialog .segmented {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.net .segmented button,
+.net-toggle,
+.net-detail-tab,
+.mock-dialog .segmented button {
+  border-radius: 999px;
+  height: 30px;
+  border: 1px solid var(--divider);
+  color: var(--ink);
+}
+.net .segmented button[aria-checked='true'],
+.net-toggle[aria-pressed='true'],
+.net-detail-tab[aria-selected='true'],
+.mock-dialog .segmented button[aria-checked='true'] {
+  background: var(--accent-wash);
+  border-color: transparent;
+  color: var(--accent);
+  box-shadow: none;
+}
+.net-detail-tab::after {
+  display: none;
+}
+.net-detail-tabs {
+  padding-block: 8px;
+}
+.net-detail .net-mock-this {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 999px;
+  height: 32px;
+}
+.net-search input,
+.net-select,
+.mock-dialog .mock-input {
+  height: 32px;
+  border-color: var(--control-line);
+  background: var(--canvas);
+}
+.mock-dialog textarea.mock-input {
+  height: auto;
+}
+.net-list-host {
+  container: request-list / inline-size;
+  min-height: 164px;
+}
+.net-list {
+  top: 32px;
+}
+.net-columns-head,
+.net-row {
+  display: grid;
+  grid-template-columns: 6ch minmax(0, 1fr) minmax(58px, 0.55fr) 8ch 7.5ch 7ch;
+  gap: 6px;
+  align-items: center;
+  padding-inline: 12px;
+}
+.net-columns-head {
+  height: 32px;
+  border-bottom: 1px solid var(--divider);
+  color: var(--ink-muted);
+  font-size: var(--text-overline);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.net-columns-head span:nth-last-child(-n + 3) {
+  text-align: right;
+}
+.net-columns-head .net-host {
+  display: none;
+}
+.net-row .net-library {
+  background: var(--raised);
+  text-align: center;
+  border-radius: 6px;
+  padding: 2px 4px;
+  color: var(--ink-muted);
+  font-size: var(--text-overline);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.net-row[aria-selected='true'] {
+  background: var(--accent-wash);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.net-row .net-method {
+  color: var(--db);
+}
+.net-row .net-status::before {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  content: '';
+}
+.net-row .net-status:is([data-class='4xx'], [data-class='5xx'], [data-class='failed'])::before {
+  border-radius: 1px;
+  background: currentColor;
+}
+.net-row .net-status[data-class='3xx']::before {
+  border-radius: 0;
+  rotate: 45deg;
+}
+.net-row .net-status[data-class='2xx'] {
+  color: var(--ok-text);
+}
+.net-row .net-status:is([data-class='4xx'], [data-class='5xx'], [data-class='failed']) {
+  color: var(--slow-text);
+}
+@container request-list (min-width:660px) {
+  .net-columns-head,
+  .net-row {
+    grid-template-columns: 6ch minmax(0, 1fr) minmax(0, 0.85fr) minmax(74px, 0.45fr) 8ch 8ch 7ch;
+  }
+  .net-url {
+    display: contents;
+  }
+  .net-columns-head .net-host {
+    display: block;
+  }
+}
+@container request-list (max-width:509px) {
+  .net-columns-head,
+  .net-row {
+    grid-template-columns: 6ch minmax(0, 1fr) 8ch 7.5ch;
+  }
+  .net-library,
+  .net-size {
+    display: none;
+  }
+}
+@container request-list (max-width:355px) {
+  .net-columns-head,
+  .net-row {
+    grid-template-columns: 6ch minmax(0, 1fr) 8ch;
+  }
+  .net-time,
+  .net-columns-head span:nth-last-child(2) {
+    display: none;
+  }
+}
+@container net (min-width:810px) {
+  .net-columns {
+    flex-direction: row;
+  }
+  .net-columns > .net-requests {
+    flex: 1.3 1 0;
+  }
+  .net-columns > .net-detail {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+@container requests (max-width:680px) {
+  .net-status-filter {
+    flex-basis: 100%;
+  }
+  .net-toolbar {
+    padding-inline: 12px;
+  }
+  .net-status-filter > button {
+    flex: 1 0 auto;
+  }
+}
+@media (max-width: 1024px) {
+  .net-columns > .net-requests {
+    min-height: 56dvh;
+  }
+  .net-columns > .net-detail {
+    min-height: 60dvh;
+  }
+  .net-list-host {
+    min-height: 33dvh;
+  }
+}
+@media (max-width: 639px), (any-pointer: coarse) {
+  .net :is(.segmented button, .net-detail-tab, .net-toggle, .net-select, .net-search input),
+  .mock-dialog :is(.segmented button, .mock-input) {
+    min-height: 44px;
   }
 }

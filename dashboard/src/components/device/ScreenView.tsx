@@ -1,3 +1,4 @@
+import { AnnotatedFrame, useAnnotations } from '../inspector/Annotations.tsx';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type {
   DeviceStreamPreset,
@@ -278,6 +279,13 @@ export function ScreenView({ serial, name, label, kind, transport, isVisible, en
     streamEvents.current = { onOpen: onSocketOpen, onClipboard: onRemoteClipboard };
   }, [onSocketOpen, onRemoteClipboard]);
   const inspector = useInspectorContext();
+  const annotations = useAnnotations();
+  const bindMirror = annotations?.bindMirror;
+  const annotated = annotations?.frame;
+  useEffect(() => {
+    if (!bindMirror || !isLive || inputDenied) return;
+    return bindMirror({ serial, send });
+  }, [bindMirror, serial, send, isLive, inputDenied, info]);
   const locations = useLocationContext();
   const [isLocationOpen, setLocationOpen] = useState(false);
   const locationId = useId();
@@ -294,8 +302,9 @@ export function ScreenView({ serial, name, label, kind, transport, isVisible, en
 
   const streamAspect = info && info.frameHeight > 0 ? info.frameWidth / info.frameHeight : DEFAULT_ASPECT;
   // The frozen screenshot has its own size and rotation.
-  const aspect =
-    frozen !== null && frozen.display.height > 0
+  const aspect = annotated
+    ? annotated.width / annotated.height
+    : frozen !== null && frozen.display.height > 0
       ? frozen.display.width / frozen.display.height
       : streamAspect;
   const glass = fitDeviceGlass(stage.width, stage.height, aspect);
@@ -418,10 +427,11 @@ export function ScreenView({ serial, name, label, kind, transport, isVisible, en
               }}
               onFocus={pushFromDesktop}
             />
-            {inspector?.isActive && frozen !== null && (
+            {annotated && <AnnotatedFrame frame={annotated} />}
+            {!annotated && inspector?.isActive && frozen !== null && (
               <InspectorOverlay controller={inspector} snapshot={frozen} label={label} />
             )}
-            {inspector?.isActive && frozen === null && (
+            {!annotated && inspector?.isActive && frozen === null && (
               <div
                 className="device-glass-status"
                 data-tone={inspector.failure === null ? 'capturing' : 'failed'}
@@ -499,7 +509,9 @@ export function ScreenView({ serial, name, label, kind, transport, isVisible, en
         ))}
       </div>
       <p id={hintId} className="device-hint">
-        {inspector?.isActive ? (
+        {annotated ? (
+          'Frozen · select a label to inspect coordinates'
+        ) : inspector?.isActive ? (
           <>
             Frozen · hover to highlight · click to select, again for the view below · <kbd>Esc</kbd> exits
           </>

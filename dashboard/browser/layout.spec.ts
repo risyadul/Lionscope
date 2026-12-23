@@ -93,9 +93,9 @@ test('row drafts stay compact with several edited fields and a reachable footer'
 
 test('Query select keeps its long value clear of an inset chevron', async ({ page }, info) => {
   await openStorage(page);
-  await page.getByRole('button', { name: '+ New Query', exact: true }).click();
+  await page.getByRole('button', { name: 'SQL Query', exact: true }).click();
   const select = page.getByRole('combobox', { name: 'Query database' });
-  const arrow = page.locator('.storage-query-toolbar .select-chevron');
+  const arrow = page.locator('.storage-query-toolbar [data-slot=select-trigger] svg');
   const field = await bounds(select);
   const touch = await page.evaluate(() => innerWidth <= 640 || matchMedia('(any-pointer: coarse)').matches);
   expect(field.height).toBe(touch ? 44 : 30);
@@ -112,8 +112,9 @@ test('Query select keeps its long value clear of an inset chevron', async ({ pag
   await expect(select).toBeFocused();
   await select.press('Tab');
   await expect(page.getByRole('button', { name: 'History 0', exact: true })).toBeFocused();
-  await select.selectOption(ARCHIVE);
-  await expect(select).toHaveValue(ARCHIVE);
+  await select.click();
+  await page.getByRole('option', { name: ARCHIVE, exact: true }).click();
+  await expect(select).toHaveAttribute('title', ARCHIVE);
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('.storage-query-grid tbody tr')).toHaveCount(50);
   await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeEnabled();

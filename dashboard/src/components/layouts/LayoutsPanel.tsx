@@ -1,3 +1,4 @@
+import { PanelHelp } from '../performance/PanelHelp.tsx';
 import { Fragment, useMemo, useState } from 'react';
 import type { InflateSample } from '@lionscope/protocol/wire';
 import { SLOW_INFLATE_MS } from '@lionscope/protocol/wire';
@@ -159,11 +160,13 @@ function EmptyPanel({ empty, onEnableTracking }: { empty: LayoutsEmpty; onEnable
       return (
         <div className="layouts-empty">
           <p className="layouts-empty-title">Layout timing needs the SDK</p>
-          <p>
-            The SDK times every XML layout the app inflates, with no app changes. Add the Lionscope SDK (0.4.0
-            or newer), rebuild and reinstall the debug app; it connects to this session on launch.
-          </p>
-          <pre className="layouts-snippet mono">{SDK_GRADLE_SNIPPET}</pre>
+          <PanelHelp title="Connect the SDK">
+            <p>
+              The SDK times every XML layout the app inflates, with no app changes. Add the Lionscope SDK
+              (0.4.0 or newer), rebuild and reinstall the debug app; it connects to this session on launch.
+            </p>
+            <pre className="layouts-snippet mono">{SDK_GRADLE_SNIPPET}</pre>
+          </PanelHelp>
         </div>
       );
   }

@@ -1,3 +1,4 @@
+import { PanelHelp } from '../performance/PanelHelp.tsx';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SdkOptions, StallSample, StrictModeSample } from '@lionscope/protocol/wire';
 import { useStoredState } from '../../hooks/useStoredState.ts';
@@ -126,12 +127,14 @@ function EmptyPanel({ empty }: { empty: StallsEmpty }) {
       return (
         <div className="stalls-empty">
           <p className="stalls-empty-title">Stall detection needs the SDK</p>
-          <p>
-            A watchdog inside the debug app catches main-thread blocks and the line that caused them. Add the
-            Lionscope SDK (0.2.0 or newer), rebuild and reinstall the debug app; it connects to this session
-            on launch.
-          </p>
-          <pre className="stalls-snippet mono">{SDK_GRADLE_SNIPPET}</pre>
+          <PanelHelp title="Connect the SDK">
+            <p>
+              A watchdog inside the debug app catches main-thread blocks and the line that caused them. Add
+              the Lionscope SDK (0.2.0 or newer), rebuild and reinstall the debug app; it connects to this
+              session on launch.
+            </p>
+            <pre className="stalls-snippet mono">{SDK_GRADLE_SNIPPET}</pre>
+          </PanelHelp>
         </div>
       );
   }

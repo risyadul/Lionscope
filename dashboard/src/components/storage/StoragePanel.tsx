@@ -1,3 +1,4 @@
+import { Button, Input, Dialog, DialogContent, DialogTitle } from '../../ui/primitives/index.ts';
 import { memo, useCallback, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type {
   StorageAuditEntry,
@@ -28,7 +29,6 @@ import {
   readOnlyChip,
   readOnlyText,
   sameTarget,
-  shortLibraryLabel,
   showsSaved,
 } from '../../lib/storage.ts';
 import type { StorageAnswer, StorageOutcomeNotice } from '../../lib/store.ts';
@@ -227,9 +227,12 @@ function StorageTab({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [audit, setAudit] = useState<StorageAuditEntry[] | null>(null);
   const [auditOpen, setAuditOpen] = useState(false);
+  const sheetRef = useRef<HTMLDivElement>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   // Reads reconcile the sheet open when they finish, not the one open when they started.
   const currentSheet = useRef<Sheet | null>(null);
+  const [sourceSearch, setSourceSearch] = useState('');
+  const matchesSource = (name: string) => name.toLowerCase().includes(sourceSearch.trim().toLowerCase());
   const [filter, setFilter] = useState('');
   const [readOnlyOpen, setReadOnlyOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -310,7 +313,7 @@ function StorageTab({
           : {}),
       });
     }
-  }, [begin, run, storage.list]);
+  }, [begin, run, storage.list, setFilter]);
 
   const loadPrefs = useCallback(
     async (gen: number, name: string, cursors: (string | null)[]) => {
@@ -363,6 +366,7 @@ function StorageTab({
   const open = useCallback(
     async (next: Selected) => {
       setQueryOpen(false);
+      setAuditOpen(false);
       const gen = begin();
       setSelected(next);
       setPrefsView(null);
@@ -385,20 +389,22 @@ function StorageTab({
         });
       }
     },
-    [begin, loadPrefs, run, storage],
+    [begin, loadPrefs, run, storage, setFilter],
   );
 
   const openTable = useCallback(
     async (name: string) => {
       setQueryOpen(false);
+      setAuditOpen(false);
       if (!dbView) return;
       const gen = begin();
       setDirection('in');
+      setFilter('');
       const view = { ...dbView, table: name, page: null, cursors: [null] };
       setDbView(view);
       await loadPage(gen, view, name, [null]);
     },
-    [begin, dbView, loadPage],
+    [begin, dbView, loadPage, setFilter],
   );
 
   /** Reads the shown page again (after a write), in the generation that is current. */
@@ -595,14 +601,17 @@ function StorageTab({
 
   const openAudit = () => {
     setDirection('in');
+    setQueryOpen(false);
     setAuditOpen(true);
+    setConfirmDelete(false);
     void loadAudit();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape') return;
+    if (infoOpen) return;
+    if (queryOpen || auditOpen) return;
     if (editing) return setEditing(null);
-    if (infoOpen) return setInfoOpen(false);
     if (sheet) return openSheet(null);
   };
 
@@ -637,7 +646,7 @@ function StorageTab({
 
   if (consent === 'off') {
     return (
-      <section className="storage" aria-label="Storage">
+      <section className="storage tabular-nums" aria-label="Storage">
         <div className="storage-empty" data-testid="storage-consent-off">
           <p className="storage-empty-title">Storage is off</p>
           <p>
@@ -687,20 +696,28 @@ function StorageTab({
             </>
           )}
         </span>
-        {written.outcome.undo && (
-          <button
-            type="button"
-            className="storage-link"
-            disabled={busy}
-            onClick={() => {
-              const undo = written.outcome.undo!;
-              setLastWrite(null);
-              void submit(undo);
-            }}
-          >
-            {written.write.store === 'db' ? 'Revert row edit' : 'Undo'}
-          </button>
-        )}
+        {canWrite &&
+          isRunning &&
+          showsSaved(written.outcome) &&
+          written.outcome.undo?.target &&
+          'undoOf' in written.outcome.undo &&
+          !('undoOf' in written.write && written.write.undoOf) &&
+          !stale(written.outcome.undo.target) &&
+          written.outcome.undo.undoOf === written.outcome.opId && (
+            <Button
+              variant="ghost"
+              type="button"
+              className="storage-link"
+              disabled={busy}
+              onClick={() => {
+                const undo = written.outcome.undo!;
+                setLastWrite(null);
+                void submit(undo);
+              }}
+            >
+              {written.write.store === 'db' ? 'Revert row edit' : 'Undo'}
+            </Button>
+          )}
       </div>
     );
 
@@ -716,7 +733,8 @@ function StorageTab({
     { label: 'Storage', to: level === 'stores' ? null : 'stores' },
   ];
   if (level === 'audit') crumbs.push({ label: 'Write audit', to: null });
-  if (selected) crumbs.push({ label: selected.name, mono: true, to: level === 'rows' ? 'tables' : null });
+  if (!auditOpen && selected)
+    crumbs.push({ label: selected.name, mono: true, to: level === 'rows' ? 'tables' : null });
   if (level === 'rows' && dbView?.table) crumbs.push({ label: dbView.table, mono: true, to: null });
   const visibleCrumbs = queryOpen
     ? [
@@ -726,6 +744,12 @@ function StorageTab({
     : crumbs;
 
   const query = filter.trim().toLowerCase();
+  const filterLabel =
+    level === 'rows'
+      ? 'Filter rows on this page'
+      : level === 'tables'
+        ? 'Filter tables'
+        : 'Filter keys on this page';
 
   let body: ReactNode;
   if (level === 'audit') {
@@ -764,17 +788,18 @@ function StorageTab({
           </p>
         )}
         <div className="storage-empty-actions">
-          <button
+          <Button
+            variant="ghost"
             type="button"
             className="btn btn--primary"
             onClick={() => void refresh()}
             disabled={busy || !isRunning}
           >
             Load storage
-          </button>
-          <button type="button" className="btn" onClick={openAudit} disabled={busy}>
+          </Button>
+          <Button variant="ghost" type="button" className="btn" onClick={openAudit} disabled={busy}>
             Write audit
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -787,7 +812,8 @@ function StorageTab({
           </h3>
           {listing.prefs.length === 0 && <p className="storage-group-note">No prefs files.</p>}
           {listing.prefs.map((file) => (
-            <button
+            <Button
+              variant="ghost"
               key={`p:${file.name}`}
               type="button"
               className="storage-row"
@@ -797,7 +823,7 @@ function StorageTab({
               <span className="storage-row-name">{file.name}</span>
               {file.backupOnly && <span className="storage-chip">backup only</span>}
               <ChevronIcon />
-            </button>
+            </Button>
           ))}
           {listing.prefsTruncated && <p className="storage-group-note">More files than listed.</p>}
         </div>
@@ -813,7 +839,8 @@ function StorageTab({
           )}
           {listing.databases.map((db) =>
             db.status === 'ok' ? (
-              <button
+              <Button
+                variant="ghost"
                 key={`d:${db.name}`}
                 type="button"
                 className="storage-row"
@@ -829,7 +856,7 @@ function StorageTab({
                   </span>
                 )}
                 <ChevronIcon />
-              </button>
+              </Button>
             ) : (
               <div
                 key={`d:${db.name}`}
@@ -860,11 +887,6 @@ function StorageTab({
         </div>
         <div className="storage-group">
           <h3 className="storage-group-head">This server run</h3>
-          <button type="button" className="storage-row" onClick={openAudit} disabled={!isRunning}>
-            <AuditIcon />
-            <span>Write audit</span>
-            <ChevronIcon />
-          </button>
           {outcomes.length > 0 && (
             <div className="storage-late">
               <p className="storage-group-note">Final outcomes after the answer</p>
@@ -898,7 +920,8 @@ function StorageTab({
           const field = prefsField(entry);
           const saved = field !== null && marks(field, entry.value);
           return (
-            <button
+            <Button
+              variant="ghost"
               key={`${id}:${saved ? written?.seq : 0}`}
               type="button"
               className="storage-row storage-row--entry"
@@ -913,7 +936,7 @@ function StorageTab({
               <span className="storage-row-value mono" data-type={entry.value.t}>
                 {displayValue(entry.value)}
               </span>
-            </button>
+            </Button>
           );
         })}
         {entries.length === 0 && <p className="storage-group-note">No key matches.</p>}
@@ -945,7 +968,8 @@ function StorageTab({
               {canWrite ? 'Editable' : 'Tables'} <span className="mono">{editable.length}</span>
             </h3>
             {editable.map((table) => (
-              <button
+              <Button
+                variant="ghost"
                 key={table.name}
                 type="button"
                 className="storage-row"
@@ -954,7 +978,7 @@ function StorageTab({
                 <TableIcon />
                 <span className="storage-row-name">{table.name}</span>
                 <ChevronIcon />
-              </button>
+              </Button>
             ))}
             {editable.length === 0 && <p className="storage-group-note">None.</p>}
           </div>
@@ -963,7 +987,8 @@ function StorageTab({
           <div className="storage-group" data-collapsed={showReadOnly ? undefined : ''}>
             <h3 className="storage-group-head">
               Read-only <span className="mono">{readOnly.length}</span>
-              <button
+              <Button
+                variant="ghost"
                 type="button"
                 className="storage-group-toggle"
                 aria-expanded={showReadOnly}
@@ -972,11 +997,12 @@ function StorageTab({
               >
                 <DisclosureIcon />
                 {showReadOnly ? 'Hide' : 'Show'}
-              </button>
+              </Button>
             </h3>
             {showReadOnly &&
               readOnly.map((table) => (
-                <button
+                <Button
+                  variant="ghost"
                   key={table.name}
                   type="button"
                   className="storage-row"
@@ -990,7 +1016,7 @@ function StorageTab({
                     {readOnlyChip(table.readOnly!)}
                   </span>
                   <ChevronIcon />
-                </button>
+                </Button>
               ))}
           </div>
         )}
@@ -998,6 +1024,10 @@ function StorageTab({
       </>
     );
   } else {
+    // Preserve page indices for primary keys, saved marks and non-key row identities.
+    const visibleRows = page?.rows.map(
+      (row) => !query || row.cells.some((cell) => displayValue(cell).toLowerCase().includes(query)),
+    );
     body = shown && page && dbView && (
       <>
         {page.readOnly && (
@@ -1032,6 +1062,7 @@ function StorageTab({
             </thead>
             <tbody>
               {page.rows.map((row, rowIndex) => {
+                if (!visibleRows?.[rowIndex]) return null;
                 const savedColumn = savedRow(rowIndex, row.cells);
                 const key = identities[rowIndex]!.key;
                 const next: Sheet = { store: 'db', table: page.table, row: key };
@@ -1046,6 +1077,7 @@ function StorageTab({
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
                         openSheet(next);
+                        requestAnimationFrame(() => sheetRef.current?.querySelector('button')?.focus());
                       }
                     }}
                   >
@@ -1066,6 +1098,9 @@ function StorageTab({
               })}
             </tbody>
           </table>
+          {page.rows.length > 0 && !visibleRows?.some(Boolean) && (
+            <p className="storage-group-note">No matching rows on this page.</p>
+          )}
           {page.rows.length === 0 && <p className="storage-group-note">No rows.</p>}
         </div>
       </>
@@ -1101,6 +1136,7 @@ function StorageTab({
 
   // The open row's sheet: every field, one edited at a time, the last write's outcome under the field it named.
   let sheetBody: ReactNode = null;
+  let pinnedRow: ReactNode = null;
   /** The fields of the open sheet: the last write's outcome goes under its own one, else in the foot. */
   let sheetFields: (string | null)[] = [];
   const fieldOutcome = (id: string | null) =>
@@ -1182,10 +1218,36 @@ function StorageTab({
       const canDelete = canWrite && !page.readOnly && row.digest && pk !== null && !stale(shown.target);
       const schema = dbView.tables.find((table) => table.name === page.table);
       sheetFields = page.columns.map((column) => cellField(rowIndex, column));
+      if (queryOpen || auditOpen) {
+        pinnedRow = (
+          <div className="storage-pinned">
+            <p className="mono">
+              {dbView.name} / {page.table}
+            </p>
+            <p>Pinned from Tables · Read-only</p>
+            {row.cells.map((cell, i) => (
+              <Field key={i} label={page.columns[i] ?? ''} type={typeLabel(cell)}>
+                <ValueText value={cell} />
+              </Field>
+            ))}
+          </div>
+        );
+      }
       sheetBody = (
         <>
-          <SheetHead title="Row" detail={keyText || `#${rowIndex + 1}`} onClose={() => openSheet(null)} />
+          <SheetHead
+            title="Row editor"
+            detail={keyText || `#${rowIndex + 1}`}
+            onClose={() => openSheet(null)}
+          />
           <div className="storage-fields">
+            {rowEditing && <p className="storage-group-note">Original values · Unredacted</p>}
+            {rowDraft && (
+              <div className="storage-cas">
+                <strong>Compare and set · {Object.keys(rowDraft.fields).length} changed</strong>
+                <p>Apply all changes together only if the original values still match.</p>
+              </div>
+            )}
             {row.cells.map((cell, columnIndex) => {
               const column = page.columns[columnIndex] ?? '';
               const field = cellField(rowIndex, column);
@@ -1206,7 +1268,8 @@ function StorageTab({
                     <div className="storage-editor" data-changed="true">
                       <label className="storage-draft-label">
                         Draft
-                        <input
+                        <Input
+                          autoFocus
                           aria-label={`New value of ${column}`}
                           className="mono"
                           value={rowDraft.fields[column]!.text}
@@ -1297,17 +1360,30 @@ function StorageTab({
           </div>
           {rowDraft && (
             <div className="storage-sheet-foot">
-              <button type="button" className="btn btn--primary" disabled={busy} onClick={applyRow}>
+              <Button
+                variant="ghost"
+                type="button"
+                className="btn btn--primary"
+                disabled={busy}
+                onClick={applyRow}
+              >
                 Apply
-              </button>
-              <button type="button" className="btn" disabled={busy} onClick={() => setRowDraft(null)}>
+              </Button>
+              <Button
+                variant="ghost"
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => setRowDraft(null)}
+              >
                 Discard
-              </button>
+              </Button>
             </div>
           )}
           {canDelete && (
             <div className="storage-sheet-foot">
-              <button
+              <Button
+                variant="ghost"
                 type="button"
                 className="btn storage-delete"
                 data-armed={confirmDelete || undefined}
@@ -1317,7 +1393,7 @@ function StorageTab({
                 }
               >
                 {confirmDelete ? `Delete ${keyText}?` : 'Delete row'}
-              </button>
+              </Button>
             </div>
           )}
         </>
@@ -1340,6 +1416,7 @@ function StorageTab({
 
   const levelKey = `${level}:${selected?.name ?? ''}:${dbView?.table ?? ''}`;
   const showTables = () => {
+    setAuditOpen(false);
     setQueryOpen(false);
     if (queryChangedData) {
       setQueryChangedData(false);
@@ -1348,24 +1425,27 @@ function StorageTab({
   };
 
   return (
-    <section className="storage" aria-label="Storage" onKeyDown={onKeyDown}>
+    <section className="storage tabular-nums" aria-label="Storage" onKeyDown={onKeyDown}>
       <header className="storage-head">
-        <button
+        <Button
+          variant="ghost"
           type="button"
           className="storage-icon-btn"
           aria-label="Back"
           disabled={queryBusy || (!queryOpen && level === 'stores')}
-          onClick={() => (queryOpen ? showTables() : back())}
+          onClick={() => (queryOpen || auditOpen ? showTables() : back())}
         >
           <BackIcon />
-        </button>
+        </Button>
         <nav className="storage-crumbs" aria-label="Location">
           {visibleCrumbs.map((crumb, index) => (
             <span key={`${index}:${crumb.label}`} className="storage-crumb-item">
               {index > 0 && <span className="storage-crumb-sep">/</span>}
-              <button
+              <Button
+                variant="ghost"
                 type="button"
                 className={`storage-crumb${'mono' in crumb && crumb.mono ? ' mono' : ''}`}
+                title={crumb.label}
                 aria-current={index === visibleCrumbs.length - 1 ? 'page' : undefined}
                 disabled={queryBusy || crumb.to === null}
                 onClick={() => {
@@ -1375,23 +1455,20 @@ function StorageTab({
                 }}
               >
                 {crumb.label}
-              </button>
+              </Button>
             </span>
           ))}
         </nav>
         <span
           className="storage-mode"
           data-mode={canWrite ? 'edit' : 'read'}
-          title={
-            canWrite
-              ? 'Values can be edited'
-              : 'Started without --allow-storage-write: values can’t be edited'
-          }
+          title={canWrite ? 'Values can be edited' : 'Enable Storage write in Permissions to edit values'}
         >
           <i aria-hidden="true" />
-          {canWrite ? 'Edit' : 'Read only'}
+          {canWrite ? 'Read + write' : 'Read only'}
         </span>
-        <button
+        <Button
+          variant="ghost"
           type="button"
           className="storage-icon-btn"
           aria-label="How reads and edits reach the app"
@@ -1399,8 +1476,9 @@ function StorageTab({
           onClick={() => setInfoOpen(!infoOpen)}
         >
           <InfoIcon />
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="ghost"
           type="button"
           className="storage-icon-btn"
           aria-label="Refresh"
@@ -1409,10 +1487,11 @@ function StorageTab({
           onClick={refreshShown}
         >
           <RefreshIcon />
-        </button>
+        </Button>
       </header>
-      {infoOpen && (
-        <div className="storage-pop" role="dialog" aria-label="How reads and edits reach the app">
+      <Dialog open={infoOpen} onOpenChange={setInfoOpen}>
+        <DialogContent>
+          <DialogTitle>How reads and edits reach the app</DialogTitle>
           <p>
             <b>Reads</b> run in the app’s own transaction, one request at a time: consistent within that read
             only, and the app’s database writers wait while it runs (a budget of 250 ms, checked between
@@ -1424,30 +1503,8 @@ function StorageTab({
             was read. Room drafts apply changed fields together. Eligible edits offer Undo on the same link.
             SQL writes change matching rows directly and have no Undo.
           </p>
-        </div>
-      )}
-      {!queryOpen && (level === 'tables' || level === 'prefs') ? (
-        <div className="storage-toolbar">
-          <label className="storage-search">
-            <span className="sr-only">{level === 'tables' ? 'Filter tables' : 'Filter keys'}</span>
-            <SearchIcon />
-            <input
-              type="search"
-              value={filter}
-              placeholder={level === 'tables' ? 'Filter tables' : 'Filter keys on this page'}
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(event) => setFilter(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && filter !== '') {
-                  event.stopPropagation();
-                  setFilter('');
-                }
-              }}
-            />
-          </label>
-        </div>
-      ) : null}
+        </DialogContent>
+      </Dialog>
       {listing && !isRunning && (
         <p className="storage-banner">
           Start a profiling session of an app with the Lionscope SDK 0.13.0 or newer.
@@ -1467,99 +1524,122 @@ function StorageTab({
       <div className="storage-workspace">
         {listing && (
           <nav className="storage-browser" aria-label="Storage sources">
+            <div className="storage-source-head">
+              <strong>Sources</strong>
+              <Input
+                type="search"
+                placeholder="Find source"
+                aria-label="Find source"
+                value={sourceSearch}
+                onChange={(event) => setSourceSearch(event.target.value)}
+              />
+            </div>
             <section className="storage-source-group" aria-label="Preferences">
-              <h3>Preferences</h3>
+              <h3>SharedPreferences</h3>
               <ul className="storage-source-list">
-                {listing.prefs.map((file) => (
-                  <li key={file.name}>
-                    <button
-                      type="button"
-                      className="storage-row"
-                      aria-label={`Open preferences ${file.name}`}
-                      disabled={queryBusy}
-                      aria-current={
-                        selected?.store === 'prefs' && selected.name === file.name ? 'page' : undefined
-                      }
-                      title={file.name}
-                      onClick={() => void open({ store: 'prefs', name: file.name })}
-                    >
-                      <PrefsIcon />
-                      <span className="storage-source-name">{file.name}</span>
-                    </button>
-                  </li>
-                ))}
+                {listing.prefs
+                  .filter((file) => matchesSource(file.name))
+                  .map((file) => (
+                    <li key={file.name}>
+                      <Button
+                        variant="ghost"
+                        type="button"
+                        className="storage-row"
+                        aria-label={`Open preferences ${file.name}`}
+                        disabled={queryBusy}
+                        aria-current={
+                          selected?.store === 'prefs' && selected.name === file.name ? 'page' : undefined
+                        }
+                        title={file.name}
+                        onClick={() => void open({ store: 'prefs', name: file.name })}
+                      >
+                        <PrefsIcon />
+                        <span className="storage-source-name">{file.name}</span>
+                      </Button>
+                    </li>
+                  ))}
               </ul>
             </section>
             <section className="storage-source-group" aria-label="Databases">
-              <h3>Databases</h3>
+              <h3>Room databases</h3>
               <ul className="storage-source-list">
-                {listing.databases.map((database) => (
-                  <li key={database.name}>
-                    <button
-                      type="button"
-                      className="storage-row"
-                      aria-label={
-                        database.lib
-                          ? `Open database ${database.name} (${database.lib}, read-only)`
-                          : `Open database ${database.name}`
-                      }
-                      aria-expanded={dbView?.name === database.name}
-                      disabled={queryBusy || database.status !== 'ok'}
-                      title={
-                        database.status === 'ok'
-                          ? database.lib
-                            ? `${database.name} · ${database.lib} (read-only)`
-                            : database.name
-                          : database.lib
-                            ? `${database.name} · ${database.lib} · ${readOnlyText(database.status)}`
-                            : `${database.name}: ${readOnlyText(database.status)}`
-                      }
-                      onClick={() => void open({ store: 'db', name: database.name })}
-                    >
-                      <DatabaseIcon />
-                      <span className="storage-source-name">{database.name}</span>
-                      {database.lib && (
-                        <span
-                          className="storage-source-state storage-source-state--lib"
-                          title={`Library: ${database.lib} (read-only)`}
-                        >
-                          <LockIcon />
-                          <span className="storage-source-lib">{shortLibraryLabel(database.lib)}</span>
-                        </span>
+                {listing.databases
+                  .filter(
+                    (db) =>
+                      matchesSource(db.name) ||
+                      (dbView?.name === db.name && dbView.tables.some((table) => matchesSource(table.name))),
+                  )
+                  .map((database) => (
+                    <li key={database.name}>
+                      <Button
+                        variant="ghost"
+                        type="button"
+                        className="storage-row"
+                        aria-label={
+                          database.lib
+                            ? `Open database ${database.name} (${database.lib}, read-only)`
+                            : `Open database ${database.name}`
+                        }
+                        aria-expanded={dbView?.name === database.name}
+                        disabled={queryBusy || database.status !== 'ok'}
+                        title={
+                          database.status === 'ok'
+                            ? database.lib
+                              ? `${database.name} · ${database.lib} (read-only)`
+                              : database.name
+                            : database.lib
+                              ? `${database.name} · ${database.lib} · ${readOnlyText(database.status)}`
+                              : `${database.name}: ${readOnlyText(database.status)}`
+                        }
+                        onClick={() => void open({ store: 'db', name: database.name })}
+                      >
+                        <DatabaseIcon />
+                        <span className="storage-source-name">{database.name}</span>
+                        {database.lib && (
+                          <span
+                            className="storage-source-state storage-source-state--lib"
+                            title={`Library: ${database.lib} (read-only)`}
+                          >
+                            <LockIcon />
+                            <span className="storage-source-lib">lib · Read-only</span>
+                          </span>
+                        )}
+                      </Button>
+                      {dbView?.name === database.name && (
+                        <ul className="storage-source-tables" aria-label={`Tables in ${database.name}`}>
+                          {dbView.tables
+                            .filter((table) => matchesSource(database.name) || matchesSource(table.name))
+                            .map((table) => (
+                              <li key={table.name}>
+                                <Button
+                                  variant="ghost"
+                                  type="button"
+                                  className="storage-row storage-table-link"
+                                  aria-label={`Open table ${table.name}`}
+                                  disabled={queryBusy}
+                                  aria-current={dbView.table === table.name ? 'page' : undefined}
+                                  title={
+                                    table.readOnly
+                                      ? `${table.name}: read-only: ${readOnlyText(table.readOnly)}`
+                                      : table.name
+                                  }
+                                  onClick={() => void openTable(table.name)}
+                                >
+                                  <TableIcon />
+                                  <span className="storage-source-name">{table.name}</span>
+                                  {table.readOnly && (
+                                    <span className="storage-source-state">
+                                      <LockIcon />
+                                      <span className="sr-only">Read only</span>
+                                    </span>
+                                  )}
+                                </Button>
+                              </li>
+                            ))}
+                        </ul>
                       )}
-                    </button>
-                    {dbView?.name === database.name && (
-                      <ul className="storage-source-tables" aria-label={`Tables in ${database.name}`}>
-                        {dbView.tables.map((table) => (
-                          <li key={table.name}>
-                            <button
-                              type="button"
-                              className="storage-row storage-table-link"
-                              aria-label={`Open table ${table.name}`}
-                              disabled={queryBusy}
-                              aria-current={dbView.table === table.name ? 'page' : undefined}
-                              title={
-                                table.readOnly
-                                  ? `${table.name}: read-only: ${readOnlyText(table.readOnly)}`
-                                  : table.name
-                              }
-                              onClick={() => void openTable(table.name)}
-                            >
-                              <TableIcon />
-                              <span className="storage-source-name">{table.name}</span>
-                              {table.readOnly && (
-                                <span className="storage-source-state">
-                                  <LockIcon />
-                                  <span className="sr-only">Read only</span>
-                                </span>
-                              )}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </li>
-                ))}
+                    </li>
+                  ))}
               </ul>
               {untrackedText && (
                 <p className="storage-source-note" data-testid="storage-browser-untracked">
@@ -1570,22 +1650,24 @@ function StorageTab({
           </nav>
         )}
         <div className="storage-content">
-          {listing && listing.databases.some((database) => database.status === 'ok') && (
+          {listing && (
             <div className="storage-workbench-tabs" aria-label="Database views">
-              <button
+              <Button
+                variant="ghost"
                 type="button"
                 className="btn"
-                aria-pressed={!queryOpen}
+                aria-pressed={!queryOpen && !auditOpen}
                 disabled={queryBusy}
                 onClick={showTables}
               >
                 Tables
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="ghost"
                 type="button"
                 className="btn"
                 aria-pressed={queryOpen}
-                disabled={!queryEnabled}
+                disabled={!queryEnabled || busy || !listing.databases.some((db) => db.status === 'ok')}
                 title={
                   queryEnabled
                     ? 'Open SQL editor'
@@ -1598,14 +1680,50 @@ function StorageTab({
                         dbView?.name ?? listing.databases.find((database) => database.status === 'ok')!.name,
                       table: dbView?.table ?? null,
                     });
+                  setAuditOpen(false);
+                  setConfirmDelete(false);
                   setQueryOpen(true);
                 }}
               >
-                {querySeed ? 'Query' : '+ New Query'}
-              </button>
+                SQL Query
+              </Button>
+              <Button
+                variant="ghost"
+                type="button"
+                className="btn"
+                aria-pressed={auditOpen}
+                disabled={busy || queryBusy || !isRunning}
+                onClick={openAudit}
+              >
+                Write audit
+              </Button>
             </div>
           )}
           <div className="storage-table-view" hidden={queryOpen}>
+            {!queryOpen && (level === 'tables' || level === 'prefs' || level === 'rows') ? (
+              <div className="storage-toolbar">
+                {level === 'rows' && <strong title={page?.table}>{page?.table}</strong>}
+                <label className="storage-search">
+                  <span className="sr-only">{filterLabel}</span>
+                  <SearchIcon />
+                  <Input
+                    type="search"
+                    value={filter}
+                    placeholder={filterLabel}
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(event) => setFilter(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape' && filter !== '') {
+                        event.stopPropagation();
+                        setFilter('');
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+            ) : null}
+
             <div
               className="storage-body"
               key={levelKey}
@@ -1638,8 +1756,25 @@ function StorageTab({
             </div>
           )}
         </div>
-        {!queryOpen && sheetBody && (
-          <div className="storage-sheet" role="dialog" aria-label={sheet?.store === 'db' ? 'Row' : 'Key'}>
+        {listing && (!sheetBody || queryOpen || auditOpen) && (
+          <aside className="storage-placeholder">
+            <strong>Row editor</strong>
+            {pinnedRow}
+            <p>
+              {queryOpen ? 'Query results are read-only. ' : ''}
+              {sheetBody
+                ? 'Return to Tables to continue editing.'
+                : 'Select a row or key in Tables to inspect its values.'}
+            </p>
+          </aside>
+        )}
+        {!queryOpen && !auditOpen && sheetBody && (
+          <div
+            ref={sheetRef}
+            className="storage-sheet"
+            role="dialog"
+            aria-label={sheet?.store === 'db' ? 'Row' : 'Key'}
+          >
             {sheetBody}
             {written?.write.op === 'updateRow' &&
               sheet?.store === 'db' &&
@@ -1678,7 +1813,7 @@ function ValueEditor({
         onSave();
       }}
     >
-      <input
+      <Input
         aria-label={`New value of ${label}`}
         className="mono"
         value={editing.text}
@@ -1686,12 +1821,12 @@ function ValueEditor({
         onChange={(event) => onChange({ ...editing, text: event.target.value, error: null })}
         autoFocus
       />
-      <button type="submit" className="btn btn--primary" disabled={busy}>
+      <Button variant="ghost" type="submit" className="btn btn--primary" disabled={busy}>
         Save
-      </button>
-      <button type="button" className="btn" onClick={() => onChange(null)}>
+      </Button>
+      <Button variant="ghost" type="button" className="btn" onClick={() => onChange(null)}>
         Cancel
-      </button>
+      </Button>
       {editing.error && (
         <span className="storage-error" role="alert">
           {editing.error}
@@ -1713,9 +1848,9 @@ function SheetHead({ title, detail, onClose }: { title: string; detail: string; 
       <span className="storage-sheet-title">
         {title} <span className="mono">{detail}</span>
       </span>
-      <button type="button" className="storage-icon-btn" aria-label="Close" onClick={onClose}>
+      <Button variant="ghost" type="button" className="storage-icon-btn" aria-label="Close" onClick={onClose}>
         <CloseIcon />
-      </button>
+      </Button>
     </div>
   );
 }
@@ -1749,7 +1884,8 @@ function FieldValue({
     <>
       <ValueText value={value} />
       {editLabel ? (
-        <button
+        <Button
+          variant="ghost"
           type="button"
           className="storage-edit"
           aria-label={editLabel}
@@ -1758,7 +1894,7 @@ function FieldValue({
         >
           <PencilIcon />
           Edit
-        </button>
+        </Button>
       ) : (
         reason && <span className="storage-reason">read-only: {reason}</span>
       )}
@@ -1786,7 +1922,8 @@ function Pager({
       <span className="mono">{label}</span>
       {note && <span className="storage-pager-note">{note}</span>}
       <span className="storage-pager-gap" />
-      <button
+      <Button
+        variant="ghost"
         type="button"
         className="storage-icon-btn"
         aria-label="Previous"
@@ -1794,8 +1931,9 @@ function Pager({
         onClick={onPrevious}
       >
         <BackIcon />
-      </button>
-      <button
+      </Button>
+      <Button
+        variant="ghost"
         type="button"
         className="storage-icon-btn"
         aria-label="Next"
@@ -1803,7 +1941,7 @@ function Pager({
         onClick={onNext}
       >
         <ChevronIcon />
-      </button>
+      </Button>
     </div>
   );
 }
@@ -1921,13 +2059,6 @@ function TableIcon() {
     <svg className="storage-row-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
       <rect x="2.5" y="3" width="11" height="10" rx="1.5" {...stroke} strokeWidth="1.3" />
       <path d="M2.5 6.5h11M6.5 6.5V13" {...stroke} strokeWidth="1.3" />
-    </svg>
-  );
-}
-function AuditIcon() {
-  return (
-    <svg className="storage-row-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M3 3.5h10M3 8h10M3 12.5h6" {...stroke} strokeWidth="1.3" />
     </svg>
   );
 }

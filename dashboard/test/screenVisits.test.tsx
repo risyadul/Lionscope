@@ -1223,7 +1223,7 @@ describe('Profiler Visits, Summary, and Visit waterfall (#88)', () => {
     jumped = true;
     push({ type: 'screen', span: span(now - 100, null, 'fresh_top', 'fragment') });
     await waitFor(() => {
-      expect(screen.getByRole('tab', { name: /Screens\s*160/ })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: /Visits\s*160/ })).toBeTruthy();
     });
     expect(screen.getByText('Top libraries · main-thread self time')).toBeTruthy();
     expect(screen.queryByText(/^0 \/ /)).toBeNull();

@@ -73,8 +73,7 @@ export const stats: LiveStats = {
   noFramesHint: '',
 };
 
-export function createFixtureServices(): DashboardServices {
-  const store = createStore();
+export function createStorageResponder() {
   let rows: StorageValue[][] = Array.from({ length: 80 }, (_, index) => [
     { t: 'integer', v: String(index + 2) },
     { t: 'string', v: `SYN-${index + 2}` },
@@ -250,6 +249,11 @@ export function createFixtureServices(): DashboardServices {
     };
   }
 
+  return answer;
+}
+export function createFixtureServices(): DashboardServices {
+  const store = createStore();
+  const answer = createStorageResponder();
   return {
     store,
     probeTs: createSignal(null),

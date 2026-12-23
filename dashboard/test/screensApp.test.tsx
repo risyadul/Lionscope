@@ -209,7 +209,7 @@ describe('Screens', () => {
 
     expect(screen.getByRole('tab', { name: /Stalls/ }).getAttribute('aria-selected')).toBe('true');
     fireEvent.click(within(lane).getByRole('button', { name: 'View in Screens' }));
-    expect(screen.getByRole('tab', { name: /Screens/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: /Visits/ }).getAttribute('aria-selected')).toBe('true');
     expect(within(lane).queryByRole('button', { name: 'View in Screens' })).toBeNull();
     const table = screen.getByRole('table');
     const rows = within(table).getAllByRole('row').slice(1);
@@ -235,7 +235,7 @@ describe('Screens', () => {
   it('sorts rows by jank % (worst first) and toggles the direction', () => {
     const now = Date.now();
     setup(sdkSession(now));
-    fireEvent.click(screen.getByRole('tab', { name: /Screens/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Visits/ }));
     const names = () =>
       within(screen.getByRole('table'))
         .getAllByRole('row')
@@ -251,11 +251,13 @@ describe('Screens', () => {
     setup(running(MISSING, Date.now()));
     expect(screen.queryByRole('figure', { name: 'Screens' })).toBeNull();
     expect(screen.queryByRole('figure', { name: 'Frame breakdown' })).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: /Screens/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Visits/ }));
     expect(screen.getByText('No screen data yet')).toBeTruthy();
-    const panel = screen.getByRole('tabpanel', { name: /Screens/ });
-    expect(panel.textContent).toContain('includeGroup "com.github.risyadul.Lionscope"');
-    expect(panel.textContent).toContain('settings.gradle');
+    const panel = screen.getByRole('tabpanel', { name: /Visits/ });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Connect the SDK help' }));
+    const help = screen.getByRole('dialog');
+    expect(help.textContent).toContain('includeGroup "com.github.risyadul.Lionscope"');
+    expect(help.textContent).toContain('settings.gradle');
   });
 
   it('pause freezes the screen bands and the breakdown lane; Live resumes', () => {
@@ -316,17 +318,17 @@ describe('SDK review round 1', () => {
     const dialog = screen.getByRole('dialog', { name: 'SDK link failed (adb reverse)' });
     expect(dialog.textContent).toContain('adb reverse tcp:8700 failed: offline');
     expect(dialog.textContent).not.toContain('debugImplementation');
-    fireEvent.click(screen.getByRole('tab', { name: /Screens/ }));
-    const panel = screen.getByRole('tabpanel', { name: /Screens/ });
+    fireEvent.click(screen.getByRole('tab', { name: /Visits/ }));
+    const panel = screen.getByRole('tabpanel', { name: /Visits/ });
     expect(within(panel).getByText('SDK link failed')).toBeTruthy();
     expect(panel.textContent).not.toContain('debugImplementation');
   });
 
   it('a known SDK that dropped before any frame says disconnected in the Screens panel', () => {
     setup(running({ ...CONNECTED, connected: false, framesActive: false }, Date.now()));
-    fireEvent.click(screen.getByRole('tab', { name: /Screens/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Visits/ }));
     expect(
-      within(screen.getByRole('tabpanel', { name: /Screens/ })).getByText('SDK disconnected'),
+      within(screen.getByRole('tabpanel', { name: /Visits/ })).getByText('SDK disconnected'),
     ).toBeTruthy();
     expect(screen.queryByText('No screen data yet')).toBeNull();
   });
@@ -394,17 +396,23 @@ describe('SDK review round 1', () => {
   it('tabs move with Home / End and the panels are focusable; logcat is no longer a tab', () => {
     setup(running(MISSING, Date.now()));
     expect(screen.queryByRole('tab', { name: 'Logcat' })).toBeNull();
-    const screensTab = screen.getByRole('tab', { name: /Screens/ });
+    const screensTab = screen.getByRole('tab', { name: /Visits/ });
     expect(screensTab.getAttribute('aria-selected')).toBe('true');
     const layoutsTab = screen.getByRole('tab', { name: /Layouts/ });
     const startupTab = screen.getByRole('tab', { name: /Startup/ });
     const stateTab = screen.getByRole('tab', { name: /Saved State/ });
     expect(screen.queryByRole('tab', { name: /Network|Storage|Inspector/ })).toBeNull();
+    const crashesTab = screen.getByRole('tab', { name: /Crashes/ });
+    const heapTab = screen.getByRole('tab', { name: /Heap/ });
     fireEvent.keyDown(screensTab, { key: 'End' });
-    expect(stateTab.getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(stateTab, { key: 'ArrowRight' });
+    expect(crashesTab.getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(crashesTab, { key: 'ArrowRight' });
     expect(screensTab.getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(screensTab, { key: 'ArrowLeft' });
+    expect(crashesTab.getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(crashesTab, { key: 'ArrowLeft' });
+    expect(heapTab.getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(heapTab, { key: 'ArrowLeft' });
     expect(stateTab.getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(stateTab, { key: 'ArrowLeft' });
     expect(startupTab.getAttribute('aria-selected')).toBe('true');
@@ -414,7 +422,7 @@ describe('SDK review round 1', () => {
     expect(screen.getByRole('tab', { name: /Stalls/ }).getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(screen.getByRole('tab', { name: /Stalls/ }), { key: 'Home' });
     expect(screensTab.getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByRole('tabpanel', { name: /Screens/ }).getAttribute('tabindex')).toBe('0');
+    expect(screen.getByRole('tabpanel', { name: /Visits/ }).getAttribute('tabindex')).toBe('0');
   });
 
   it('shows the typical p90 with the worst bucket under it', () => {
@@ -426,7 +434,7 @@ describe('SDK review round 1', () => {
         { type: 'breakdown', sample: breakdown(now - 8000, 'list', { frameCount: 10, p90TotalMs: 44 }) },
       ]),
     );
-    fireEvent.click(screen.getByRole('tab', { name: /Screens/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Visits/ }));
     const cell = screen.getByRole('table').querySelector('td[data-col="typicalP90Ms"]');
     expect(cell?.textContent).toBe('12.0worst 44.0');
     expect(screen.getByRole('button', { name: 'p90 typ' }).title).toMatch(/frame-weighted median/);
