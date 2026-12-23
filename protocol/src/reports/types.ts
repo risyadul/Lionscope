@@ -77,6 +77,7 @@ export interface RecordedPrivacyInfo {
  * All session-relative record timestamps (`atMs`, `enterMs`, `exitMs`) are offsets from `startedAt`.
  */
 export interface RecordedSessionHeader {
+  linkedTraceIds?: string[];
   type: 'header';
   id: string;
   schemaVersion: typeof RECORDED_SESSION_SCHEMA_VERSION;

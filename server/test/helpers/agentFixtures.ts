@@ -15,6 +15,7 @@ import type {
   ViewTreeSample,
 } from '@lionscope/protocol';
 import { FRAME_STAGES } from '@lionscope/protocol';
+import { AnnotatedScreenshots } from '../../src/agent/annotatedScreenshots.ts';
 import { DeviceSettings } from '../../src/agent/deviceSettings.ts';
 import { DiffBaselines } from '../../src/agent/diffBaselines.ts';
 import { DontKeepActivities } from '../../src/agent/dontKeepActivities.ts';
@@ -339,6 +340,7 @@ export function fakeAgent(
     dashboardUrl: () => 'http://localhost:8701',
     sdkGatewayPort: () => 8700,
     now: () => options.now ?? T0 + 60_000,
+    annotatedScreenshots: new AnnotatedScreenshots(),
     screenshots: new Map(),
     uiDumps: new Map(),
     diffBaselines: new DiffBaselines(),

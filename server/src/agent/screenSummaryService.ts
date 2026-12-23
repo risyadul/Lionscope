@@ -901,6 +901,7 @@ export function getScreenVisitSummary(
     ...(mergedPerfetto !== null
       ? {
           perfetto: {
+            ...(mergedPerfetto.timeline.compose ? { compose: mergedPerfetto.timeline.compose } : {}),
             captureId: mergedPerfetto.captureId,
             apiLevel: mergedPerfetto.apiLevel,
             jankSource: mergedPerfetto.jankSource,

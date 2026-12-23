@@ -150,6 +150,7 @@ const HEADER_KEYS = new Set([
   'title',
   'kept',
   'importedAt',
+  'linkedTraceIds',
   'app',
   'device',
   'network',
@@ -573,6 +574,14 @@ function parseHeaderAt(value: unknown, path: string): RecordedSessionParseResult
   const kept = parseBoolean(value.kept, `${path}.kept`);
   if (!kept.ok) return kept;
 
+  const links = value.linkedTraceIds;
+  if (
+    links !== undefined &&
+    (!Array.isArray(links) ||
+      links.length > 10 ||
+      links.some((id) => typeof id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)))
+  )
+    return fail(`${path}.linkedTraceIds`, 'invalid trace ids');
   let importedAt: number | undefined;
   if (Object.hasOwn(value, 'importedAt') && value.importedAt !== undefined) {
     const parsedImportedAt = parseFiniteNumber(value.importedAt, 1, MAX_EPOCH_MS, `${path}.importedAt`);
@@ -598,6 +607,7 @@ function parseHeaderAt(value: unknown, path: string): RecordedSessionParseResult
     status: status.value,
     title: title.value,
     kept: kept.value,
+    ...(links ? { linkedTraceIds: links } : {}),
     ...(importedAt !== undefined ? { importedAt } : {}),
     app: app.value,
     device: device.value,

@@ -49,6 +49,7 @@ export interface SessionRecorderMetadataInput {
 }
 
 export interface SessionRecorderMetadataPatch {
+  linkedTraceIds?: string[];
   title?: string;
   app?: Partial<RecordedAppInfo>;
   device?: Partial<RecordedDeviceInfo>;
@@ -260,6 +261,7 @@ export function patchHeaderMetadata(
   return {
     ...current,
     title: nextTitle,
+    ...(patch.linkedTraceIds ? { linkedTraceIds: patch.linkedTraceIds } : {}),
     app: nextApp,
     device: nextDevice,
     network: nextNetwork,

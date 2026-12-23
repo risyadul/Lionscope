@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, lstat as stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ChildProcessLike } from '../adb/adb.ts';
@@ -99,6 +99,21 @@ export async function runTraceProcessorQueries(
   });
   const support = evaluatePerfettoApiSupport(options.apiLevel);
 
+  const stdout = await runTraceSql(options, sql, MAX_QUERY_STDOUT_BYTES);
+  return parsePerfettoQueryOutput(stdout, {
+    frameTimelineQueried: support.frameTimeline,
+    maxBytes: options.maxParsedBytes ?? MAX_PARSED_CAPTURE_BYTES,
+  });
+}
+
+export async function runTraceSql(
+  options: Pick<
+    RunTraceProcessorOptions,
+    'tracePath' | 'binaryPath' | 'signal' | 'timeoutMs' | 'spawnProcess'
+  >,
+  sql: string,
+  maxStdoutBytes: number,
+): Promise<string> {
   const sqlDir = await mkdtemp(path.join(tmpdir(), 'lionscope-tp-sql-'));
   const sqlFile = path.join(sqlDir, 'queries.sql');
   try {
@@ -114,15 +129,11 @@ export async function runTraceProcessorQueries(
       sqlFile,
       options.tracePath,
     ];
-    const stdout = await execTraceProcessor(options.binaryPath, args, {
+    return await execTraceProcessor(options.binaryPath, args, {
       timeoutMs: options.timeoutMs ?? TRACE_PROCESSOR_TIMEOUT_MS,
-      maxStdoutBytes: MAX_QUERY_STDOUT_BYTES,
+      maxStdoutBytes,
       ...(options.signal ? { signal: options.signal } : {}),
       spawnProcess: options.spawnProcess ?? defaultSpawn,
-    });
-    return parsePerfettoQueryOutput(stdout, {
-      frameTimelineQueried: support.frameTimeline,
-      maxBytes: options.maxParsedBytes ?? MAX_PARSED_CAPTURE_BYTES,
     });
   } finally {
     await rm(sqlDir, { recursive: true, force: true }).catch(() => undefined);

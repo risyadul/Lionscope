@@ -18,6 +18,7 @@ describe('parsePackageMetadata', () => {
       versionName: '2.4.0-debug',
       versionCode: 20400,
       debuggable: true,
+      profileable: false,
     });
   });
 
@@ -27,11 +28,13 @@ describe('parsePackageMetadata', () => {
       versionName: '1.2.3',
       versionCode: 10203,
       debuggable: false,
+      profileable: false,
     });
     expect(parsePackageMetadata(raw, 'com.example.other')).toEqual({
       versionName: '5.0.0-debug',
       versionCode: 500,
       debuggable: true,
+      profileable: false,
     });
   });
 
@@ -41,6 +44,7 @@ describe('parsePackageMetadata', () => {
       versionName: '2.4.0-debug',
       versionCode: 20400,
       debuggable: true,
+      profileable: false,
     });
 
     const partial = [
@@ -53,12 +57,14 @@ describe('parsePackageMetadata', () => {
       versionName: null,
       versionCode: 9007199254740991,
       debuggable: null,
+      profileable: null,
     });
 
     expect(parsePackageMetadata('', 'com.example.shop')).toEqual({
       versionName: null,
       versionCode: null,
       debuggable: null,
+      profileable: null,
     });
   });
 
@@ -76,6 +82,7 @@ describe('parsePackageMetadata', () => {
       versionName: null,
       versionCode: null,
       debuggable: null,
+      profileable: null,
     });
   });
 });
@@ -146,6 +153,7 @@ describe('probeAppMetadata', () => {
       versionName: '2.4.0-debug',
       versionCode: 20400,
       debuggable: true,
+      profileable: false,
       networkType: 'wifi',
     });
 
@@ -159,6 +167,7 @@ describe('probeAppMetadata', () => {
       versionName: null,
       versionCode: null,
       debuggable: null,
+      profileable: null,
       networkType: 'cellular',
     });
 
@@ -169,6 +178,7 @@ describe('probeAppMetadata', () => {
       versionName: null,
       versionCode: null,
       debuggable: null,
+      profileable: null,
       networkType: null,
     });
 
@@ -176,6 +186,7 @@ describe('probeAppMetadata', () => {
       versionName: null,
       versionCode: null,
       debuggable: null,
+      profileable: null,
       networkType: null,
     });
     expect(allFailAdb.execCalls).toHaveLength(2);

@@ -1,3 +1,4 @@
+import { composeSummary, PERFETTO_COMPOSE_SLICES_LIMIT } from './queries.ts';
 import { iso } from '../agent/views.ts';
 import { PERFETTO_EXPORT_NOTICE } from './export.ts';
 import type { ActiveCaptureInfo } from './systemTraceService.ts';
@@ -42,6 +43,7 @@ export function traceProcessorView(resolution: TraceProcessorResolution): Record
 export function activeCaptureView(active: ActiveCaptureInfo): Record<string, unknown> {
   return {
     id: active.id,
+    engine: active.engine,
     state: active.state,
     serial: active.serial,
     packageName: active.packageName,
@@ -58,6 +60,8 @@ export function storedCaptureView(record: StoredSystemTrace): Record<string, unk
   const parsed = record.parsed;
   return {
     id: record.id,
+    engine: record.engine ?? 'adb',
+    kept: record.kept ?? false,
     state: 'completed',
     serial: record.serial,
     packageName: record.packageName,
@@ -73,10 +77,19 @@ export function storedCaptureView(record: StoredSystemTrace): Record<string, unk
     parseStatus: record.parseStatus,
     exportUrl: `/api/system-trace/${encodeURIComponent(record.id)}/export.pftrace`,
     exportNotice: PERFETTO_EXPORT_NOTICE,
-    ...(record.parseError ? { parseError: record.parseError } : {}),
+    ...(record.parseError
+      ? {
+          parseError:
+            record.parseStatus === 'parse_failed'
+              ? 'Trace processor failed to parse capture.'
+              : record.parseError,
+        }
+      : {}),
     ...(parsed
       ? {
           parsed: {
+            compose: composeSummary(parsed.composeSlices ?? []),
+            composeSlicesTruncated: (parsed.composeSlices?.length ?? 0) >= PERFETTO_COMPOSE_SLICES_LIMIT,
             target: parsed.target,
             bounds: parsed.bounds,
             frameTimelineQueried: parsed.frameTimelineQueried,

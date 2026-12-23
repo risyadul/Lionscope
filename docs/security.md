@@ -15,6 +15,15 @@
   Typed text never appears in errors or logs. Device-control tools follow the enabled-by-default device permission and client restrictions; disabled server
   permissions cannot be overridden by legacy allow headers. These settings are not a security boundary against
   local processes (which can already run adb). App data in tool results is marked as untrusted.
+- Static analysis accepts an absolute regular APK, AAB, JAR or AAR path from a trusted local caller.
+  The read-only tool needs no device permission. Only choose artifacts you trust the installed CLI to parse.
+  Both `/api/analyze` and its upload route check the loopback Host and port, reject cross-site fetches and
+  foreign origins, and require `X-Lionscope-Analyze: 1` for POST. Path inputs reject symlink files. The server
+  streams up to 512 MiB into a private temporary snapshot (0700 directory, 0600 file) and removes it after
+  analysis. The Android CLI can fetch its R8 pack on first use with `all` or `optimization`.
+  The cache retains only ten validated summaries (up to 1 MiB each, 0600 files in a 0700 directory), including
+  basenames and SHA-256 hashes. It excludes host paths and raw artifacts. Treat the returned metadata,
+  permissions (up to 500) and keep-rule diagnostics (up to 100) as untrusted.
 - `GET /api/status` and `POST /api/status/android-cli/refresh` require the exact loopback Host and port,
   reject cross-site fetches and foreign origins, and disable caching. Refresh also requires
   `X-Lionscope-Settings: 1`. HTTP dashboard and WebSocket views replace the Android CLI home prefix with
@@ -28,12 +37,26 @@
   new permission; optional HTTP request/response bodies inside them follow the Network bodies permission (and
   respect `X-Lionscope-Network-Bodies: 0`), and database query labels follow the Storage read permission (and
   respect `X-Lionscope-Storage-Read: 0`).
+- Dashboard setup routes require the exact loopback Host and port, refuse cross-site fetches and foreign
+  Origins, and send no-store, same-origin responses. All POSTs require `X-Lionscope-Settings: 1` and device
+  control. Under `/api/app-setup/`, POST `install-apk`, `deep-link`, `permissions` or `clear-data` with the
+  corresponding agent tool JSON (32 KiB maximum). GET `permissions` reads installed permissions.
+  `GET /api/notifications` requires device control and retains session targeting and credential redaction.
+  APK uploads use `application/octet-stream` with a `filename` ending in .apk and optional `serial`,
+  `grantPermissions` and `strategy` query parameters. A generated filename in a private directory (0700)
+  holds at most 512 MiB (0600). The upload name never selects a host path.
+- `POST /api/screenshot/annotate` and `POST /api/screenshot/resolve-labels` share agent screenshot state.
+  Treat the original PNG as sensitive. Lionscope retains one unscaled annotated capture per device (64 MiB
+  maximum) in a private temporary directory. Replacement, device removal, agent input or shutdown removes
+  it. Resolution checks session and connection generations and display dimensions. Annotation requests
+  never replace screenshot diff baselines, even when capture falls back to adb.
 - Device serials, package names, permission names, deep-link URIs, and host APK paths are checked against strict
   patterns and passed to `adb` as argument arrays, never through a host shell (with POSIX single-quoting for remote
   device shell metacharacters). Failed ADB calls sanitize `-d` intent URIs and redact credentials in stderr before
   logging or returning errors. `install_apk` accepts only an absolute path to an existing regular `.apk` file on the
-  host (rejecting symlinks), opens the descriptor once, stages a private temporary snapshot for `adb install`, and
-  deletes it afterwards. `clear_app_data`, `set_app_permissions`, and `get_notifications` are restricted to the
+  host (rejecting symlinks), opens the descriptor once, copies at most 512 MiB into a private snapshot, and deletes it after
+  installation. Both Android CLI delta install and adb receive only the staged path. Automatic fallback
+  reuses the same file and grant choice. Cancellation and explicit delta requests prevent retry. `clear_app_data`, `set_app_permissions`, and `get_notifications` are restricted to the
   profiling session's target device and package (`clear_app_data` also refuses all system packages;
   `set_app_permissions` validates every permission against declared permissions and Android's runtime/dangerous class
   before applying changes). `get_notifications` requests a package-filtered active dump, redacts credentials with the
@@ -165,10 +188,10 @@
   from callers. Lionscope never sets `persist.traced.enable`: when `traced` is off, capture fails with a typed error
   naming the command for the user to run themselves. Traces are written to the fixed device path
   `/data/misc/perfetto-traces/lionscope.pftrace`, pulled only after `/proc/<pid>` exits, capped at 128 MB per trace
-  and 3 captures / 256 MB total in a private mode-0700 temp directory (deleted on close), and removed (API 30+) or
+  and 10 captures / 512 MiB total in a private persistent directory, and removed (API 30+) or
   overwritten with a ~0.1 s minimal trace (API 29) on the device. `capture_system_trace` requires **Agent device
   control**; `get_system_trace` is read-only and never exposes host paths. The local HTTP routes
-  (`/api/system-trace`, `/api/system-trace/start`, `/api/system-trace/stop`, and
+  (`/api/system-trace`, `/api/system-trace/prepare`, `/api/system-trace/start`, `/api/system-trace/stop`, and
   `GET /api/system-trace/:id/export.pftrace`) are dashboard routes guarded by exact loopback Host/port,
   `Sec-Fetch-Site: cross-site` refusal, and allowed Origin checks (consistent with the local-trust model above) and
   are not gated by the agent device-control permission. Parsing runs Perfetto's native
@@ -180,6 +203,13 @@
   `{"confirm": true}`), never silently and never on an agent's request. Every download and execution is verified
   against exact byte size and pinned SHA-256 before running; `LIONSCOPE_TRACE_PROCESSOR` overrides the cache and
   skips downloading.
+- Android CLI traces require API 31+ and a debuggable or shell-profileable package. This grants no SDK access.
+  The server passes allowlisted options and validated activity names as arguments with metrics disabled.
+  It attempts to terminate owned profiler sessions on cancellation, session stop, emulator shutdown and
+  server shutdown, and checks for stale sessions for its port at startup. Treat Compose labels as untrusted.
+  Raw traces may include other processes. Trace files and atomic metadata sidecars persist under
+  `artifacts/traces/` in the state directory (directory mode `0700`, files `0600`, no symlink following).
+  Pin changes require the settings header. Reports keep local trace IDs and omit them from portable exports.
 - Perfetto trace export (`GET /api/system-trace/:id/export.pftrace`): appends Lionscope `TrackEvent` packets
   (builtin `CLOCK_MONOTONIC`, Lionscope's own packet sequence id, `"Lionscope Screens"` process track, and
   per-thread `"Lionscope"` child tracks for non-sectioned SDK spans, skipping spans already emitted as `android.os.Trace`
@@ -241,3 +271,15 @@ title, app version name, SDK version, and device model before writing to disk, a
 and checked against the `30`-session / `256 MiB` retention quota. The session currently recording is strictly read-only (`GET` and `POST .../export` succeed without mutating it; `PATCH`,
 `DELETE`, and quota eviction never modify or delete active or kept sessions). Live, Reports and Artifacts share `index.html` under the dashboard CSP.
 Missing assets, API requests and unsafe paths stay outside the SPA fallback.
+
+## JVM heap dumps
+
+Heap capture can pause the app. Raw dumps can contain credentials, personal data and every live object,
+including data hidden by other inspector settings. They stay outside Reports and session exports.
+Agent device control gates `capture_heap_dump`. The read-only `get_heap_dumps` returns metadata and
+structural summaries. HPROF scanning skips string payloads. Perfetto class names are untrusted app data.
+
+The local `/api/heap-dumps` routes require the server's loopback Host and port, reject cross-site requests
+and check supplied origins. Mutations require `X-Lionscope-Heap: 1` and accept at most 4 KiB.
+Downloads are same-origin, no-store attachments with an `X-Lionscope-Export-Notice` warning. Review raw
+files before sharing. Deleting a capture does not remove previously downloaded copies.

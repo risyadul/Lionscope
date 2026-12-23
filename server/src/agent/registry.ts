@@ -1,4 +1,5 @@
 /** Every agent tool, and the one place calls are validated, gated and turned into results or errors. */
+import { analyzeArtifactTool } from './analyzeTools.ts';
 import { z } from 'zod';
 import type { StorageConsent } from '@lionscope/protocol';
 import { PublicError } from '../errors.ts';
@@ -14,6 +15,7 @@ import {
   bootEmulatorTool,
   launchAppTool,
   pressKeyTool,
+  resolveScreenshotLabelsTool,
   screenshotTool,
   shutdownEmulatorTool,
   stopAppTool,
@@ -51,6 +53,7 @@ import { executeStorageSqlTool, queryStorageSqlTool } from './storageSqlTools.ts
 import { sdkOptionsTool, startSessionTool, stopSessionTool } from './sessionTools.ts';
 import { strictModeTool, stallsTool } from './stallTools.ts';
 import { listAppsTool, statusTool } from './statusTools.ts';
+import { captureHeapDumpTool, getHeapDumpsTool } from './heapDumpTools.ts';
 import { captureSystemTraceTool, getSystemTraceTool } from './systemTraceTools.ts';
 import { waitForIdleTool, waitForNetworkTool, waitForScreenTool } from './syncTools.ts';
 import { scrollToTool, tapElementTool, typeTextTool, uiTreeTool, waitForTool } from './uiTools.ts';
@@ -65,6 +68,7 @@ import type { AgentBaseContext, AgentTool } from './tool.ts';
 
 export const AGENT_TOOLS: readonly AgentTool[] = [
   statusTool,
+  analyzeArtifactTool,
   listAppsTool,
   listAppPermissionsTool,
   summaryTool,
@@ -82,6 +86,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   savedStateTool,
   appStartupTool,
   getSystemTraceTool,
+  getHeapDumpsTool,
   networkTool,
   networkRequestTool,
   waitForNetworkTool,
@@ -91,6 +96,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   stopSessionTool,
   sdkOptionsTool,
   markTool,
+  resolveScreenshotLabelsTool,
   screenshotTool,
   uiTreeTool,
   diffUiTreeTool,
@@ -131,6 +137,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   bootEmulatorTool,
   shutdownEmulatorTool,
   captureSystemTraceTool,
+  captureHeapDumpTool,
   connectDeviceTool,
   disconnectDeviceTool,
   pairDeviceTool,

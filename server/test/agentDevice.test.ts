@@ -1,3 +1,6 @@
+import { readFile, writeFile, stat } from 'node:fs/promises';
+import { missingAndroidCli } from '../src/androidCli/capabilities.ts';
+import { FakeAndroidCli } from './helpers/fakes.ts';
 import { crc32, deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { describeArgs } from '../src/adb/adb.ts';
@@ -279,6 +282,144 @@ describe('device tools', () => {
     adb.execCalls
       .map((args) => args.join(' '))
       .filter((command) => !command.includes('shell wm size;') && !command.endsWith(INSETS_COMMAND));
+
+  it('keeps a private full-resolution annotation for one-shot labels without changing diff baselines', async () => {
+    const {
+      agent: { ctx },
+      adb,
+      display,
+    } = deviceAgent();
+    const serial = 'emulator-5554';
+    const png = rgbaPng(1080, 2400, Buffer.alloc(1080 * 2400 * 4, 100));
+    const original = Buffer.concat([
+      png.subarray(0, -12),
+      chunk('tEXt', Buffer.from('labels\0#1')),
+      png.subarray(-12),
+    ]);
+    const status = missingAndroidCli();
+    status.capabilities.annotatedScreenshot = true;
+    status.capabilities.screenResolve = true;
+    const cli = new FakeAndroidCli('android', async (args) => {
+      if (args[1] === 'capture') {
+        await writeFile(args[6]!, original);
+        return '';
+      }
+      return args
+        .at(-1)!
+        .replaceAll('#1', '540 1200')
+        .replaceAll('#2', '1079,2399')
+        .replaceAll('#3', '1080,1');
+    });
+    ctx.androidCli = { getStatus: () => status, exec: cli.exec.bind(cli) };
+    const capture = () =>
+      callTool(
+        ctx,
+        'screenshot',
+        { annotate: true, annotateFeatures: 'GREEDY', annotateThreshold: 20 },
+        true,
+      );
+    try {
+      await callTool(ctx, 'screenshot', {}, true);
+      const baseline = ctx.diffBaselines.getScreenshot(serial);
+      expect(baseline).toBeTruthy();
+      const result = await capture();
+      expect(result).toMatchObject({ ok: true, result: { annotated: true, width: 720, height: 1600 } });
+      expect(ctx.diffBaselines.getScreenshot(serial)).toBe(baseline);
+      const raw = ctx.annotatedScreenshots.get(serial)!.rawPath;
+      expect(cli.execCalls[0]).toMatchObject({
+        args: [
+          'screen',
+          'capture',
+          '--annotate',
+          '--device',
+          serial,
+          '--output',
+          raw,
+          '--features=GREEDY',
+          '--threshold=20',
+        ],
+        options: { timeoutMs: 20000 },
+      });
+      expect((await readFile(raw)).equals(original)).toBe(true);
+      expect(result.ok && Buffer.from(result.image!.data, 'base64').includes('labels')).toBe(false);
+      expect(
+        await callTool(ctx, 'resolve_screenshot_labels', { labels: ['1', '#2', '3', '4'] }, true),
+      ).toMatchObject({
+        ok: true,
+        result: {
+          resolved: {
+            '#1': { deviceX: 540, deviceY: 1200, shotX: 360, shotY: 800 },
+            '#2': { deviceX: 1079, deviceY: 2399 },
+            '#3': null,
+            '#4': null,
+          },
+        },
+      });
+      expect(cli.execCalls[1]?.args).toEqual([
+        'screen',
+        'resolve',
+        '--screenshot',
+        raw,
+        '--string',
+        '#1|#2|#3|#4',
+      ]);
+      for (const args of [
+        { label: '3' },
+        { label: '#4' },
+        { label: '#0' },
+        { x: 2, label: '1', y: 3 },
+        { x: 1 },
+      ]) {
+        expect(await callTool(ctx, 'tap', args, true)).toMatchObject({ ok: false });
+      }
+      expect(shellCommands(adb)).toEqual([]);
+      expect(await callTool(ctx, 'tap', { label: '1' }, true)).toMatchObject({
+        ok: true,
+        result: { label: '#1', tapped: { x: 540, y: 1200 }, shotPoint: { x: 360, y: 800 } },
+      });
+      expect(await callTool(ctx, 'tap', { label: '1' }, true)).toMatchObject({ ok: false });
+      await capture();
+      await expect(stat(raw)).rejects.toThrow();
+      display.orientation = 1;
+      expect(await callTool(ctx, 'tap', { label: '1' }, true)).toMatchObject({ ok: false });
+      display.orientation = 0;
+      await capture();
+      ctx.diffBaselines.sessionChanged(ctx.sessions.getSessionState());
+      expect(await callTool(ctx, 'tap', { label: '1' }, true)).toMatchObject({ ok: false });
+      expect(shellCommands(adb)).toEqual(['-s emulator-5554 shell input tap 540 1200']);
+      const last = ctx.annotatedScreenshots.get(serial)!.rawPath;
+      await ctx.annotatedScreenshots.close();
+      await expect(stat(last)).rejects.toThrow();
+    } finally {
+      await ctx.annotatedScreenshots.close();
+    }
+  });
+  it('degrades missing or broken annotation without saving even a plain diff baseline', async () => {
+    const {
+      agent: { ctx },
+    } = deviceAgent();
+    for (const code of ['android_cli_unavailable', 'cli_execution_failed']) {
+      expect(await callTool(ctx, 'screenshot', { annotate: true }, true)).toMatchObject({
+        ok: true,
+        result: {
+          annotated: false,
+          degradation: { code, capability: 'annotatedScreenshot', fallback: 'adb-screencap' },
+        },
+      });
+      expect(ctx.diffBaselines.screenshotCount).toBe(0);
+      const status = missingAndroidCli();
+      status.capabilities.annotatedScreenshot = true;
+      ctx.androidCli = {
+        getStatus: () => status,
+        exec: async () => {
+          throw new Error('failed');
+        },
+      };
+    }
+    expect(
+      await callTool(ctx, 'resolve_screenshot_labels', { labels: Array(51).fill('1') }, true),
+    ).toMatchObject({ code: 'invalid_arguments' });
+  });
 
   it('screenshots at 720 px and maps taps and swipes back to device pixels', async () => {
     const { agent, adb } = deviceAgent();

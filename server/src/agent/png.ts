@@ -77,6 +77,8 @@ export function decodePng(data: Buffer): DecodedPng | null {
   const channels = CHANNELS[data[25] ?? -1];
   const interlace = data[28];
   if (bitDepth !== 8 || channels === undefined || interlace !== 0) return null;
+  const expected = (width * channels + 1) * height;
+  if (!width || !height || expected > 128 * 1024 * 1024) return null;
   const idat: Buffer[] = [];
   for (let offset = 8; offset + 8 <= data.length;) {
     const length = data.readUInt32BE(offset);
@@ -85,11 +87,13 @@ export function decodePng(data: Buffer): DecodedPng | null {
     if (type === 'IEND') break;
     offset += 12 + length;
   }
+  const raw = inflateSync(Buffer.concat(idat), { maxOutputLength: expected });
+  if (raw.length !== expected) return null;
   return {
     width,
     height,
     channels,
-    pixels: unfilter(inflateSync(Buffer.concat(idat)), width, height, channels),
+    pixels: unfilter(raw, width, height, channels),
   };
 }
 

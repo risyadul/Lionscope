@@ -11,6 +11,19 @@ All notable changes to Lionscope are documented here. The format is based on
 - **Obsidian Signal dashboard** (#202). Switch between Live, Reports and the APK Analyzer preview without
   interrupting a recording. The shared command bar includes Android CLI setup, a preview of APK installation,
   Permissions and a System, Light or Dark theme. Use the full-width navigation drawer on phones.
+- **JVM heap dumps** (#200). Capture HPROF on API 29+ or Perfetto on API 31+ with the Android CLI.
+  Use `capture_heap_dump` and `get_heap_dumps` for agent summaries or the local `/api/heap-dumps` routes
+  for sensitive raw downloads and deletion.
+- **Persistent Perfetto traces and Compose** (#199). Keep up to 10 traces across restarts and link them
+  to local Reports. On API 31+, Android CLI can prepare a trace before launch and collect Compose evidence
+  for visit summaries and timelines. Basic capture still works over adb on API 29+.
+- **Static Android artifact analysis** (#201). Use `analyze_artifact` or the local HTTP API to inspect
+  APKs, AABs, JARs and AARs without a device. Stream uploads up to 512 MiB and review recent summaries.
+  Full analysis retries in basic mode when the R8 pack cannot download.
+- **App setup and screenshot labels** (#198). `install_apk` tries Android CLI delta install when available
+  and falls back to adb. Request numbered screenshots for sparse UI trees, tap by label or resolve labels
+  in batches. Dashboard HTTP routes support APK uploads, deep links, permissions, data reset, redacted
+  notifications and screenshot labels.
 
 - **Optional Android CLI detection** (#197). Check `lionscope status`, the agent `status` tool or
   `GET /api/status` for availability. Lionscope probes supported commands with metrics disabled and
