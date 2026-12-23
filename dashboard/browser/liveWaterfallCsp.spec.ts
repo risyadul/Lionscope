@@ -31,6 +31,8 @@ test('Live visits open the shared waterfall and synchronized strips under produc
         body: fixtures.get(new URL(route.request().url()).pathname),
       }),
     );
+    // Live Performance polls the crash count while this synthetic recording is active.
+    await page.route('**/api/crashes?count', (route) => route.fulfill({ json: { ok: true, count: 0 } }));
     await page.routeWebSocket('**/ws', (ws) =>
       ws.send(
         JSON.stringify({
