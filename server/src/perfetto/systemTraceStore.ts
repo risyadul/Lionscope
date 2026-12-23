@@ -77,11 +77,20 @@ export interface SystemTraceStoreOptions {
 }
 
 function privateFile<T>(file: string, read: (fd: number, size: number) => T): T {
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const before = lstatSync(file);
+  if (before.isSymbolicLink() || !before.isFile() || before.nlink !== 1) throw new Error('Unsafe trace file');
+  const repair = process.platform !== 'win32' && (before.mode & 0o777) !== 0o600;
+  const fd = openSync(
+    file,
+    (repair ? constants.O_RDWR : constants.O_RDONLY) |
+      (constants.O_NOFOLLOW ?? 0) |
+      (constants.O_NONBLOCK ?? 0),
+  );
   try {
     const info = fstatSync(fd);
-    if (!info.isFile() || info.nlink !== 1) throw new Error('Unsafe trace file');
-    if ((info.mode & 0o777) !== 0o600) fchmodSync(fd, 0o600);
+    if (!info.isFile() || info.nlink !== 1 || before.dev !== info.dev || before.ino !== info.ino)
+      throw new Error('Unsafe trace file');
+    if (repair) fchmodSync(fd, 0o600);
     return read(fd, info.size);
   } finally {
     closeSync(fd);
@@ -100,7 +109,23 @@ export class SystemTraceStore {
     this.dir = path.join(root, 'artifacts', 'traces');
     if (!lstatSync(this.dir, { throwIfNoEntry: false })) return;
     this.checkDirectory();
-    for (const name of readdirSync(this.dir)) {
+    const names = new Set(readdirSync(this.dir));
+    for (const name of names) {
+      // Other ports share this directory. Allow in-flight writers time to publish both files.
+      const match =
+        /^([a-z0-9][a-z0-9_-]{0,63})(\.tmp\.pftrace|\.meta\.json\.tmp|\.pftrace|\.meta\.json)$/.exec(name);
+      if (!match) continue;
+      const [, key, suffix] = match;
+      if (suffix?.includes('.tmp') || !names.has(key + (suffix === '.pftrace' ? '.meta.json' : '.pftrace'))) {
+        try {
+          const file = path.join(this.dir, name);
+          const info = lstatSync(file);
+          if (info.isFile() && info.nlink === 1 && Date.now() - info.mtimeMs > 3600000) rmSync(file);
+        } catch {
+          /* Best effort recovery of abandoned files. */
+        }
+        continue;
+      }
       if (!name.endsWith('.meta.json')) continue;
       const id = name.slice(0, -10);
       if (!TRACE_ID.test(id)) continue;
@@ -129,7 +154,7 @@ export class SystemTraceStore {
     for (const dir of [path.dirname(path.dirname(this.dir)), path.dirname(this.dir), this.dir]) {
       if (!lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir, { recursive: true, mode: 0o700 });
       if (!lstatSync(dir).isDirectory()) throw new PerfettoError('capture_failed', 'Unsafe trace directory.');
-      if (dir === this.dir) chmodSync(dir, 0o700);
+      if (dir === this.dir && process.platform !== 'win32') chmodSync(dir, 0o700);
     }
   }
   private file(id: string, suffix: string) {
@@ -143,7 +168,11 @@ export class SystemTraceStore {
     if (this.closed || this.get(id)) throw new PerfettoError('capture_failed', 'Trace unavailable.');
     this.checkDirectory();
     closeSync(
-      openSync(file, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600),
+      openSync(
+        file,
+        constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
+        0o600,
+      ),
     );
     return file;
   }
@@ -152,7 +181,7 @@ export class SystemTraceStore {
     const tmp = this.file(record.id, '.meta.json.tmp');
     const fd = openSync(
       tmp,
-      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
+      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
       0o600,
     );
     try {

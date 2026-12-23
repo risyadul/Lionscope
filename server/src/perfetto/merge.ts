@@ -17,6 +17,7 @@ import { PERFETTO_EXPORT_NOTICE } from './export.ts';
 import {
   composeSummary,
   type ComposeSlice,
+  PERFETTO_COMPOSE_SLICES_LIMIT,
   PERFETTO_CPU_FRAMES_LIMIT,
   PERFETTO_FRAME_TIMELINE_LIMIT,
   PERFETTO_GC_LIMIT,
@@ -579,6 +580,14 @@ export function mergePerfettoForVisit(options: MergePerfettoOptions): MergedVisi
     truncatedSections.push('gc_waits');
     summaryTruncation.gc = true;
   }
+  const summaryTruncated = truncatedSections.length > 0;
+  const composeTruncated = sectionTruncatedForVisit(
+    parsed.composeSlices ?? [],
+    PERFETTO_COMPOSE_SLICES_LIMIT,
+    visitStartMonoNs,
+    visitEndMonoNs,
+  );
+  if (composeTruncated) truncatedSections.push('compose_slices');
   const truncated = truncatedSections.length > 0;
 
   const vsyncPeriodEstimated = parsed.vsyncPeriodNs === null || parsed.vsyncPeriodNs <= 0;
@@ -886,7 +895,7 @@ export function mergePerfettoForVisit(options: MergePerfettoOptions): MergedVisi
     ...(cpuFramesSummary !== undefined ? { cpuFrames: cpuFramesSummary } : {}),
     gcEvents: gcEventsSummary,
     ...(approximate ? { approximate: true } : {}),
-    ...(truncated ? { truncated: true, truncatedSections: summaryTruncation } : {}),
+    ...(summaryTruncated ? { truncated: true, truncatedSections: summaryTruncation } : {}),
   };
 
   const compose = (parsed.composeSlices ?? []).flatMap((row) => {
@@ -901,11 +910,11 @@ export function mergePerfettoForVisit(options: MergePerfettoOptions): MergedVisi
     ];
   });
   const timeline: VisitTimelinePerfetto = {
-    ...(compose.length
+    ...(compose.length || composeTruncated
       ? {
           compose: composeSummary(compose),
           composeSlices: compose.slice(0, 200),
-          composeSlicesTruncated: compose.length > 200,
+          composeSlicesTruncated: composeTruncated || compose.length > 200,
         }
       : {}),
     captureId: capture.id,

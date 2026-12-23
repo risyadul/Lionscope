@@ -124,7 +124,7 @@ export type AgentSystemTrace = Pick<
   | 'preparedSessions'
   | 'android'
   | 'startCapture'
-  | 'stopCapture'
+  | 'stopOrCancel'
   | 'captureForDuration'
   | 'abortCaptureOn'
 >;

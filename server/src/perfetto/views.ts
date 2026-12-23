@@ -1,4 +1,4 @@
-import { composeSummary } from './queries.ts';
+import { composeSummary, PERFETTO_COMPOSE_SLICES_LIMIT } from './queries.ts';
 import { iso } from '../agent/views.ts';
 import { PERFETTO_EXPORT_NOTICE } from './export.ts';
 import type { ActiveCaptureInfo } from './systemTraceService.ts';
@@ -89,6 +89,7 @@ export function storedCaptureView(record: StoredSystemTrace): Record<string, unk
       ? {
           parsed: {
             compose: composeSummary(parsed.composeSlices ?? []),
+            composeSlicesTruncated: (parsed.composeSlices?.length ?? 0) >= PERFETTO_COMPOSE_SLICES_LIMIT,
             target: parsed.target,
             bounds: parsed.bounds,
             frameTimelineQueried: parsed.frameTimelineQueried,

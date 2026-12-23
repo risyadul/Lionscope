@@ -820,6 +820,30 @@ describe('Perfetto merge into per-screen summaries and timelines (#90)', () => {
       gcRunningDurNs: '4000000',
     };
 
+    const parsedCompose = parsePerfettoQueryOutput(
+      [
+        '__ls_marker,section',
+        '__lionscope_section__,compose_slices',
+        'mono_ns,dur,name',
+        ...Array<string>(2000).fill('99900000000,5000,Compose:recompose'),
+      ].join('\n'),
+      { frameTimelineQueried: true },
+    );
+    expect(parsedCompose.truncated).toBe(false);
+    const composeCapture = makeStoredCapture({
+      serial: 'R5CT123456',
+      apiLevel: 34,
+      parsed: makeParsedTrace({ composeSlices: parsedCompose.composeSlices!, frameTimeline: [baseFrame] }),
+    });
+    const composeDeps = agentDeps(agent, [composeCapture]);
+    const composeSummary = getScreenVisitSummary(composeDeps, visit);
+    expect(composeSummary.perfetto?.truncatedSections).toEqual(['compose_slices']);
+    expect(composeSummary.jank.confidence).toBe('measured');
+    expect(getScreenVisitTimeline(composeDeps, visit).perfetto).toMatchObject({
+      composeSlicesTruncated: true,
+      composeSlices: [],
+    });
+
     // 1. Memory-cap truncation (`parsed.truncated = true`) affects all Perfetto-backed findings.
     const memCapCapture = makeStoredCapture({
       id: 'trace-f2-memcap',

@@ -29,6 +29,7 @@ const pinBodySchema = z.object({ id: z.string().regex(TRACE_ID), kept: z.boolean
 const MAX_BODY_BYTES = 4096;
 
 const ERROR_STATUS: Readonly<Record<PerfettoErrorCode, number>> = {
+  android_cli_unavailable: 503,
   traced_disabled: 422,
   unsupported_api: 422,
   capture_in_progress: 409,
@@ -173,7 +174,7 @@ export async function handleSystemTrace(
         return;
       }
 
-      const handle = await open(prepared.filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const handle = await open(prepared.filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       await new Promise<void>((resolve) => {
         const stream = handle.createReadStream();
         const finish = () => resolve();
@@ -335,10 +336,14 @@ export async function handleSystemTrace(
         });
         return;
       }
-      const record = await options.systemTrace.stopCapture(serial, {
+      const record = await options.systemTrace.stopOrCancel(serial, {
         signal: abort.signal,
         keepSession: parsed.data.keepSession,
       });
+      if (!record) {
+        sendJson(res, 200, { ok: true, cancelled: true, serial });
+        return;
+      }
       const traceProcessor = await options.systemTrace.traceProcessorStatus();
       sendJson(res, 200, {
         ok: true,

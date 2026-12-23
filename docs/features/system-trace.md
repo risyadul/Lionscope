@@ -155,8 +155,11 @@ Inside Profiler's **Screens** tab (Visit Summary and Wide Span Timeline):
 - HTTP (loopback Host, cross-site refusal, and allowed Origin checks):
   - `GET /api/system-trace` — active captures, stored captures (with `exportUrl` and `exportNotice`), and
     `trace_processor` status.
-  - `POST /api/system-trace/start` — start a capture window (`{ serial?, packageName?, durationMs? }`).
-  - `POST /api/system-trace/stop` — stop, pull, clean up, and parse (`{ serial? }`).
+  - `PATCH /api/system-trace` — pin or unpin with `{ id, kept }` and `X-Lionscope-Settings: 1`.
+  - `POST /api/system-trace/prepare` — prepare or replace an Android CLI session with the trace options above.
+  - `POST /api/system-trace/start` — start with optional serial, packageName, durationMs, keepSession and trace options.
+  - `POST /api/system-trace/stop` — stop and parse, or cancel a prepared session (`{ serial?, keepSession? }`).
+    Request `keepSession` separately for each segment.
   - `GET /api/system-trace/:id/export.pftrace` — download merged `.pftrace` with Lionscope `TrackEvent` tracks
     appended.
   - `POST /api/system-trace/trace-processor/download` — one-time confirmed download (`X-Lionscope-Settings: 1`,

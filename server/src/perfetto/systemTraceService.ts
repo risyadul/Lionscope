@@ -72,7 +72,13 @@ interface StartingSlot {
 
 interface ActiveCaptureState {
   readonly kind: 'active';
-  cli?: { session: CliSession; file: string; controller: AbortController };
+  cli?: {
+    cliStartedAt: number;
+    durationSec: number | undefined;
+    session: CliSession;
+    file: string;
+    controller: AbortController;
+  };
   id: string;
   serial: string;
   packageName: string;
@@ -260,7 +266,10 @@ export class SystemTraceService {
     if (explicitSerial) return explicitSerial;
     if (sessionSerial && this.activeCapture(sessionSerial)) return sessionSerial;
     const active = this.activeCaptures();
-    return active.length === 1 ? active[0]!.serial : null;
+    if (active.length) return active.length === 1 ? active[0]!.serial : null;
+    const prepared = this.preparedSessions();
+    if (sessionSerial && prepared.some((s) => s.serial === sessionSerial)) return sessionSerial;
+    return prepared.length === 1 ? prepared[0]!.serial : null;
   }
 
   listCaptures(): StoredSystemTrace[] {
@@ -315,7 +324,7 @@ export class SystemTraceService {
         `Stored trace file for capture "${id}" is no longer available.`,
       );
     }
-    if (!info.isFile() || info.size === 0) {
+    if (info.isSymbolicLink() || !info.isFile() || info.nlink !== 1 || info.size === 0) {
       throw new PerfettoError('capture_failed', `Stored trace file for capture "${id}" is empty or invalid.`);
     }
     if (info.size > this.maxTraceBytes) {
@@ -435,10 +444,14 @@ export class SystemTraceService {
     const durationMs = validateCaptureDurationMs(input.durationMs);
 
     const existing = this.slotsBySerial.get(input.serial);
-    const prepared = existing?.kind === 'prepared' && !prepare ? existing.session : undefined;
-    if (prepared && (input.packageName !== prepared.packageName || input.engine === 'adb'))
-      throw new PerfettoError('capture_in_progress', 'Prepared session belongs to another target or engine.');
-    if (existing && !prepared) {
+    const prepared =
+      existing?.kind === 'prepared' &&
+      !prepare &&
+      input.engine !== 'adb' &&
+      input.packageName === existing.session.packageName
+        ? existing.session
+        : undefined;
+    if (existing && existing.kind !== 'prepared') {
       const reason =
         existing.kind === 'cleaning'
           ? `Previous system trace cleanup is still finishing on ${input.serial}. Retry once it completes.`
@@ -466,6 +479,7 @@ export class SystemTraceService {
         ? AbortSignal.any([signal, reservation.controller.signal])
         : reservation.controller.signal,
     };
+    if (existing?.kind === 'prepared' && !prepared) await terminate(existing.session);
     let session = prepared;
     let file: string | undefined;
     try {
@@ -486,6 +500,8 @@ export class SystemTraceService {
 
       const id = `trace-${++this.nextCaptureSeq}-${this.now()}`;
       let perfettoPid = 0;
+      let cliStartedAt = 0;
+      const durationSec = input.durationMs === undefined ? undefined : Math.round(durationMs / 1000);
       if (session) {
         const args = prepared ? [] : creationArgs(input);
         if (prepare) {
@@ -496,12 +512,15 @@ export class SystemTraceService {
           reservation.resolveSettled();
           return this.preparedSessions().find((p) => p.serial === input.serial)!;
         }
-        session.keepSession = input.keepSession ?? session.keepSession;
+        session.keepSession = input.keepSession ?? false;
         file = await this.store.traceFilePath(id);
         args.unshift('--output', file);
-        if (input.durationMs !== undefined && !session.keepSession)
-          args.push('--duration', String(Math.round(durationMs / 1000)));
+        if (durationSec !== undefined) {
+          args.push('--duration', String(durationSec));
+          if (session.keepSession) args.push('--keep-session');
+        }
         if (input.launch) args.push('--launch');
+        cliStartedAt = this.now();
         await command(session, 'start', args, options.signal);
         if (options.signal.aborted) throw new PerfettoError('capture_failed', 'Trace start aborted.');
       } else {
@@ -548,7 +567,9 @@ export class SystemTraceService {
       }
       const state: ActiveCaptureState = {
         kind: 'active',
-        ...(session && file ? { cli: { session, file, controller: reservation.controller } } : {}),
+        ...(session && file
+          ? { cli: { session, file, controller: reservation.controller, cliStartedAt, durationSec } }
+          : {}),
         id,
         serial: input.serial,
         packageName: input.packageName,
@@ -556,7 +577,7 @@ export class SystemTraceService {
         perfettoPid,
         apiLevel: probe.apiLevel,
         apiSupport: probe.apiSupport,
-        startedAt: this.now(),
+        startedAt: session ? cliStartedAt : this.now(),
         durationCapMs: durationMs,
         state: 'recording',
         stoppingPromise: null,
@@ -586,6 +607,16 @@ export class SystemTraceService {
         throw new PerfettoError('capture_failed', 'Unable to start Android CLI trace.');
       throw error;
     }
+  }
+
+  /** A prepared session has no recording to finalize. Cancel it under the cleanup reservation. */
+  async stopOrCancel(
+    serial: string,
+    options: { signal?: AbortSignal; keepSession?: boolean | undefined } = {},
+  ) {
+    if (this.slotsBySerial.get(serial)?.kind !== 'prepared') return this.stopCapture(serial, options);
+    await this.abortCaptureOn(serial);
+    return null;
   }
 
   /**
@@ -732,6 +763,15 @@ export class SystemTraceService {
     caller?: AbortSignal,
   ) {
     const { session, file, controller } = cli;
+    const startedKept = session.keepSession;
+    // A failed stop can itself leave a partial pull. Only accept output already present at expiry.
+    const expired = cli.durationSec !== undefined && this.now() - cli.cliStartedAt >= cli.durationSec * 1000;
+    const completedBytes = expired
+      ? await stat(file).then(
+          (info) => (info.isFile() ? info.size : 0),
+          () => 0,
+        )
+      : 0;
     session.keepSession = keep;
     const signal = caller ? AbortSignal.any([controller.signal, caller]) : controller.signal;
     try {
@@ -740,13 +780,13 @@ export class SystemTraceService {
       } catch (error) {
         // A --duration recording may already have auto-stopped and pulled its output.
         if (
-          keep ||
+          (keep && !startedKept) ||
           signal.aborted ||
-          this.now() - active.startedAt < Math.round(active.durationCapMs / 1000) * 1000 ||
-          !(await stat(file)).size
+          !completedBytes ||
+          (await stat(file)).size !== completedBytes
         )
           throw error;
-        await terminate(session);
+        if (!keep) await terminate(session);
       }
       const info = await stat(file);
       if (!info.isFile() || !info.size || signal.aborted)

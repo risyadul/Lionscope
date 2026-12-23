@@ -89,6 +89,15 @@ export function creationArgs(input: TraceOptions & { packageName: string }) {
   return args;
 }
 
+function unavailable(missingCapability: 'systemtrace' | 'systemtracePrepare' | 'composeTracing') {
+  const hint = 'Install or update Android CLI and check LIONSCOPE_ANDROID_CLI or PATH.';
+  return new PerfettoError(
+    'android_cli_unavailable',
+    `Missing Android CLI capability ${missingCapability}. ${hint}`,
+    { missingCapability, hint },
+  );
+}
+
 export class AndroidTrace {
   private seq = 0;
   private sweep?: Promise<void>;
@@ -162,14 +171,11 @@ export class AndroidTrace {
     await this.sweep;
     const status = await this.service?.probe();
     if (!this.service || !status?.path || !status.capabilities.systemtrace) {
-      if (required)
-        throw new PerfettoError('capture_failed', 'Install or update Android CLI with systemtrace support.');
+      if (required) throw unavailable('systemtrace');
       return null;
     }
-    if (prepare && !status.capabilities.systemtracePrepare)
-      throw new PerfettoError('capture_failed', 'Update Android CLI for systemtrace prepare.');
-    if (compose && !status.capabilities.composeTracing)
-      throw new PerfettoError('capture_failed', 'Update Android CLI for Compose tracing.');
+    if (prepare && !status.capabilities.systemtracePrepare) throw unavailable('systemtracePrepare');
+    if (compose && !status.capabilities.composeTracing) throw unavailable('composeTracing');
     const raw = await adbShell(this.adb, input.serial, `dumpsys package ${input.packageName}`, {
       timeoutMs: 5000,
       signal,

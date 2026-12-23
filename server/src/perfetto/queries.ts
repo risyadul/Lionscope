@@ -108,7 +108,7 @@ export interface PerfettoGcWaitRow {
   readonly name: string;
 }
 
-const COMPOSE_LIMIT = 2000;
+export const PERFETTO_COMPOSE_SLICES_LIMIT = 2_000;
 export interface ComposeSlice {
   monoNs: string | null;
   durNs: string;
@@ -217,7 +217,7 @@ FROM thread_slice t JOIN slice s ON s.id=t.id
 WHERE t.upid=(SELECT upid FROM _ls_target) AND t.dur>=0
  AND (t.name GLOB 'androidx.compose.*' OR t.name GLOB 'Compose:*'
  OR t.name GLOB 'Recomposer:*' OR t.name GLOB '*.* (*kt:*' OR t.name GLOB '*.* (*kt)')
-ORDER BY t.ts LIMIT ${COMPOSE_LIMIT};`,
+ORDER BY t.ts LIMIT ${PERFETTO_COMPOSE_SLICES_LIMIT};`,
 
     sectionSql('slices'),
     `SELECT id, ts, to_monotonic(ts) AS mono_ns, dur, depth, parent_id, name, utid, tid, thread_name
@@ -507,8 +507,7 @@ export function parsePerfettoQueryOutput(
 
   const composeSlices: ComposeSlice[] = [];
   const composeRows = sections.get('compose_slices') ?? [];
-  if (composeRows.length >= COMPOSE_LIMIT) truncated = true;
-  for (const row of composeRows.slice(0, COMPOSE_LIMIT)) {
+  for (const row of composeRows.slice(0, PERFETTO_COMPOSE_SLICES_LIMIT)) {
     const durNs = decimalIntString(row.dur);
     if (!durNs || !Number.isSafeInteger(Number(durNs)) || Number(durNs) < 0) continue;
     const name = sanitizeSingleLine(redactFreeText((row.name ?? '').slice(0, 200)), 160);

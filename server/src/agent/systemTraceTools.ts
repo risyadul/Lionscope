@@ -63,10 +63,11 @@ export const captureSystemTraceTool = defineTool({
         throw new ToolError('no_active_capture: No active system trace capture to stop.');
       }
       try {
-        const record = await svc.stopCapture(targetSerial, {
+        const record = await svc.stopOrCancel(targetSerial, {
           keepSession: options.keepSession,
           ...(ctx.signal ? { signal: ctx.signal } : {}),
         });
+        if (!record) return { data: { untrusted: UNTRUSTED_NOTE, cancelled: true, serial: targetSerial } };
         const traceProcessor = await svc.traceProcessorStatus();
         return {
           data: {

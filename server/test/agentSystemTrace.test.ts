@@ -4,7 +4,7 @@ import { storedCaptureView } from '../src/perfetto/views.ts';
 import { evaluatePerfettoApiSupport } from '../src/perfetto/apiSupport.ts';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { copyFile, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
+import { chmod, utimes, writeFile, copyFile, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -531,7 +531,7 @@ describe('capture_system_trace & get_system_trace agent tools + HTTP routes', ()
 void SystemTraceService;
 
 const target = { serial: 'emulator-5554', packageName: 'com.example.shop' };
-async function traceHarness(apiLevel = 31, features = 'full') {
+async function traceHarness(apiLevel = 31, features = 'full', now = Date.now) {
   const dir = await makeTempDir();
   const adb = new FakeSystemTraceAdb();
   adb.apiLevel = apiLevel;
@@ -547,6 +547,7 @@ async function traceHarness(apiLevel = 31, features = 'full') {
         '--device --output ' +
         (features === 'full' ? '--enable compose.composition compose.recomposition' : '')
       );
+    if (features === 'no-prepare' && key === 'profiler systemtrace prepare --help') return '';
     if (key.endsWith('--help')) return '--device';
     if (key === 'profiler session list') return orphans;
     if (args[2] === failure) throw new Error('timed out');
@@ -560,7 +561,7 @@ async function traceHarness(apiLevel = 31, features = 'full') {
   });
   const store = new SystemTraceStore({ baseTmpDir: dir });
   const resolver = new TraceProcessorResolver({ env: {}, cacheDir: dir });
-  const service = new SystemTraceService({ adb, androidCli, store, resolver });
+  const service = new SystemTraceService({ adb, androidCli, store, resolver, now });
   return {
     dir,
     adb,
@@ -607,7 +608,11 @@ describe('Android CLI systemtrace', () => {
     const { service } = await traceHarness(31, features);
     try {
       await expect(service.startCapture({ ...target, compose: true })).rejects.toMatchObject({
-        code: 'capture_failed',
+        code: 'android_cli_unavailable',
+        details: {
+          missingCapability: features === 'missing' ? 'systemtrace' : 'composeTracing',
+          hint: expect.any(String),
+        },
       });
       expect((await service.startCapture(target)).engine).toBe(
         features === 'missing' ? 'adb' : 'android-cli',
@@ -679,6 +684,98 @@ describe('Android CLI systemtrace', () => {
     await service.onSessionStopped(target.serial);
     expect(cli.execCalls.filter((c) => c.args.includes('terminate'))).toHaveLength(2);
   });
+  it.each([
+    ['missing', 'systemtrace'],
+    ['partial', 'composeTracing'],
+    ['no-prepare', 'systemtracePrepare'],
+  ] as const)('returns actionable 503 for %s CLI', async (features, missingCapability) => {
+    const { adb, androidCli, store, resolver } = await traceHarness(31, features);
+    const server = createLionscopeServer({
+      port: 0,
+      devicePort: 0,
+      adb,
+      androidCli,
+      systemTraceOptions: { store, resolver },
+    });
+    const { port } = await server.listen();
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/system-trace/prepare`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...target, compose: true }),
+      });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({
+        code: 'android_cli_unavailable',
+        details: { missingCapability, hint: expect.stringContaining('Android CLI') },
+      });
+    } finally {
+      await server.close();
+    }
+  });
+  it('replaces, cancels and switches prepared sessions without releasing the reservation early', async () => {
+    const { service, cli } = await traceHarness();
+    try {
+      const first = await service.prepareCapture(target);
+      const replacing = service.prepareCapture({ ...target, compose: true });
+      await expect(service.startCapture(target)).rejects.toMatchObject({ code: 'capture_in_progress' });
+      const next = await replacing;
+      expect(next.sessionId).not.toBe(first.sessionId);
+      expect(service.resolveStopSerial(undefined, null)).toBe(target.serial);
+      expect(await service.stopOrCancel(target.serial)).toBeNull();
+      expect(service.preparedSessions()).toEqual([]);
+      await service.prepareCapture(target);
+      expect((await service.startCapture({ ...target, engine: 'adb' })).engine).toBe('adb');
+      expect(cli.execCalls.filter((c) => c.args.includes('terminate'))).toHaveLength(3);
+    } finally {
+      await service.close();
+    }
+  });
+  it.each([false, undefined])('does not carry keepSession into another segment (%s)', async (keep) => {
+    const { service, cli } = await traceHarness();
+    try {
+      await service.startCapture({ ...target, durationMs: 5100, keepSession: true });
+      expect(cli.execCalls.at(-1)?.args).toEqual(
+        expect.arrayContaining(['--duration', '5', '--keep-session']),
+      );
+      await service.stopCapture(target.serial);
+      expect(service.preparedSessions()).toHaveLength(1);
+      await service.startCapture({ ...target, durationMs: 6000, keepSession: keep });
+      expect(cli.execCalls.at(-1)?.args.slice(-2)).toEqual(['--duration', '6']);
+      await service.stopCapture(target.serial);
+      expect(cli.execCalls.at(-1)?.args).not.toContain('--keep-session');
+      expect(service.preparedSessions()).toEqual([]);
+    } finally {
+      await service.close();
+    }
+  });
+  it.each([true, false])(
+    'accepts completed output only for expired timed CLI starts (timed %s)',
+    async (timed) => {
+      let time = 1000;
+      const { service, cli, fail } = await traceHarness(31, 'full', () => time);
+      const exec = cli.exec.bind(cli);
+      vi.spyOn(cli, 'exec').mockImplementation(async (args, opts) => {
+        const result = await exec(args, opts);
+        if (args.includes('--output')) {
+          await copyFile(FIXTURE_TRACE, args[args.indexOf('--output') + 1]!);
+          time += 800;
+        }
+        return result;
+      });
+      try {
+        await service.startCapture({ ...target, ...(timed ? { durationMs: 10000 } : {}) });
+        fail('stop');
+        time = timed ? 11100 : 63000;
+        const stop = service.stopCapture(target.serial);
+        if (timed) await expect(stop).resolves.toMatchObject({ sizeBytes: 220 });
+        else await expect(stop).rejects.toMatchObject({ code: 'capture_failed' });
+        expect(service.listCaptures()).toHaveLength(timed ? 1 : 0);
+      } finally {
+        await service.close();
+      }
+    },
+  );
   it('guards HTTP prepare and exposes only safe status fields to HTTP and MCP', async () => {
     const { adb, androidCli, store, resolver, dir } = await traceHarness();
     const server = createLionscopeServer({
@@ -755,7 +852,27 @@ it('reloads private metadata, evicts only unkept traces, rejects path traversal 
   store.setKept('first', true);
   await add('second');
   await store.close();
+  const folder = path.dirname(first.filePath);
+  const old = path.join(folder, 'old.tmp.pftrace');
+  const fresh = path.join(folder, 'fresh.tmp.pftrace');
+  await writeFile(old, 'stale');
+  await utimes(old, 1, 1);
+  await writeFile(fresh, 'active');
+  await chmod(first.filePath, 0o666);
+  if (process.platform !== 'win32') {
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(new SystemTraceStore(options).get('first')?.kept).toBe(true);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+    }
+    expect((await stat(first.filePath)).mode & 0o777).toBe(0o666);
+  }
   store = new SystemTraceStore(options);
+  expect(store.get('first')?.kept).toBe(true);
+  await expect(stat(old)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect((await stat(fresh)).size).toBe(6);
   await add('third');
   expect(store.list().map((c) => c.id)).toEqual(['first', 'third']);
   store.setKept('third', true);
