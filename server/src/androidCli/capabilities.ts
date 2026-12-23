@@ -139,8 +139,12 @@ export class AndroidCliService {
     private readonly options: DiscoveryOptions & { createCli?: (file: string) => AndroidCli } = {},
   ) {}
 
-  runner(file: string): AndroidCli {
-    return (this.options.createCli ?? createAndroidCli)(file);
+  runner(): AndroidCli | null;
+  runner(file: string): AndroidCli;
+  runner(file?: string): AndroidCli | null {
+    if (file !== undefined) return (this.options.createCli ?? createAndroidCli)(file);
+    const { installed, path } = this.current;
+    return installed && path ? this.runner(path) : null;
   }
 
   async exec(...args: Parameters<AndroidCli['exec']>) {

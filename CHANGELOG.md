@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **JVM heap dumps** (#200). Capture HPROF on API 29+ or Perfetto on API 31+ with the Android CLI.
+  Use `capture_heap_dump` and `get_heap_dumps` for agent summaries or the local `/api/heap-dumps` routes
+  for sensitive raw downloads and deletion.
 - **Persistent Perfetto traces and Compose** (#199). Keep up to 10 traces across restarts and link them
   to local Reports. On API 31+, Android CLI can prepare a trace before launch and collect Compose evidence
   for visit summaries and timelines. Basic capture still works over adb on API 29+.

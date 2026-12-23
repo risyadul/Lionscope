@@ -1,3 +1,5 @@
+import { HeapDumpService } from './heapDumps/heapDumpService.ts';
+import { handleHeapDumps } from './http/heapDumps.ts';
 import { AnnotatedScreenshots } from './agent/annotatedScreenshots.ts';
 import { handleAppSetup, handlesAppSetup } from './http/appSetup.ts';
 import { ArtifactAnalyzerService } from './analyze/artifactAnalyzerService.ts';
@@ -159,6 +161,12 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
   const systemTrace = new SystemTraceService({ androidCli, adb: options.adb, ...options.systemTraceOptions });
   const annotatedScreenshots = new AnnotatedScreenshots();
   const diffBaselines = new DiffBaselines();
+  const heapDumps = new HeapDumpService(
+    options.adb,
+    androidCli,
+    systemTrace.resolver,
+    () => address?.port ?? 0,
+  );
   const emulatorHost = options.emulatorHost ?? createEmulatorHost(options.adb.path);
   const emulators = new EmulatorManager({
     adb: options.adb,
@@ -166,7 +174,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     broadcast: (message) => gateway?.broadcast(message),
     pollMs: options.emulatorPollMs,
     stopSessionOn: async (serial, shutdownOptions) => {
-      await systemTrace.abortCaptureOn(serial);
+      await Promise.all([systemTrace.abortCaptureOn(serial), heapDumps.abortCaptureOn(serial)]);
       await manager.stopSessionOn(serial);
       // Unconditional restore barrier inside the serialized emulator shutdown operation.
       const restore = await deviceSettings.restore(serial);
@@ -262,7 +270,10 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
         deviceSettings.sessionChanged(message.session, () => manager.getSessionState());
         diffBaselines.sessionChanged(message.session);
         if (message.session.status === 'idle' || message.session.status === 'error') {
-          if (lastSessionSerial) void systemTrace.onSessionStopped(lastSessionSerial);
+          if (lastSessionSerial) {
+            void heapDumps.abortCaptureOn(lastSessionSerial);
+            void systemTrace.onSessionStopped(lastSessionSerial);
+          }
           lastSessionSerial = null;
           lastSessionStartedAt = null;
         } else if (message.session.startedAt !== null && message.session.startedAt !== lastSessionStartedAt) {
@@ -270,6 +281,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
           lastSessionStartedAt = message.session.startedAt;
           lastSessionSerial = message.session.serial;
           if (prevSerial && prevSerial !== message.session.serial) {
+            void heapDumps.abortCaptureOn(prevSerial);
             void systemTrace.onSessionStopped(prevSerial);
           }
           void systemTrace.onSessionStarted(message.session.serial);
@@ -504,6 +516,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     storage,
     wireless,
     systemTrace,
+    heapDumps,
     sessionRecorder,
   };
   const agentHttp = createAgentHttp({
@@ -551,6 +564,15 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     }
     if (pathname === PERMISSIONS_PATH) {
       await handlePermissions(req, res, { port: address?.port ?? 0, allowedOrigins, settings: permissions });
+      return;
+    }
+    if (pathname === '/api/heap-dumps' || pathname.startsWith('/api/heap-dumps/')) {
+      await handleHeapDumps(req, res, pathname, {
+        port: address?.port ?? 0,
+        allowedOrigins,
+        heapDumps,
+        sessions: manager,
+      });
       return;
     }
     if (handlesSystemTracePath(pathname)) {
@@ -678,6 +700,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
         });
       });
       address = bound;
+      heapDumps.start();
       systemTrace.android.startSweep(bound.port);
       allowedOrigins = buildAllowedOrigins(bound.port, options.dev ?? false);
       try {
@@ -721,6 +744,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       // Restore device settings and "Don't keep activities" before shutting down Lionscope-owned emulators.
       await Promise.all([
         systemTrace.close(),
+        heapDumps.close(),
         locations.close(),
         screenGateway.close(),
         Promise.all([

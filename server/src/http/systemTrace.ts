@@ -1,3 +1,4 @@
+import { sendJson, readJsonBody } from './captureJson.ts';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { isAllowedOrigin } from './httpGuards.ts';
@@ -7,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { isValidPackageName, isValidSerial } from '@lionscope/protocol';
 import type { Permissions } from '@lionscope/protocol';
-import { isAgentHost, isJsonContentType, STORAGE_READ_HEADER } from '../agent/http.ts';
+import { isAgentHost, STORAGE_READ_HEADER } from '../agent/http.ts';
 import { SETTINGS_HEADER } from './permissions.ts';
 import { PerfettoError } from '../perfetto/errors.ts';
 import type { PerfettoErrorCode } from '../perfetto/errors.ts';
@@ -25,8 +26,6 @@ export const EXPORT_NOTICE_HEADER = 'X-Lionscope-Export-Notice';
 const SYSTEM_TRACE_EXPORT_PATTERN = /^\/api\/system-trace\/([A-Za-z0-9_-]{1,128})\/export\.pftrace$/;
 
 const pinBodySchema = z.object({ id: z.string().regex(TRACE_ID), kept: z.boolean() }).strict();
-
-const MAX_BODY_BYTES = 4096;
 
 const ERROR_STATUS: Readonly<Record<PerfettoErrorCode, number>> = {
   android_cli_unavailable: 503,
@@ -62,44 +61,6 @@ const downloadBodySchema = z
     confirm: z.literal(true),
   })
   .strict();
-
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body);
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Content-Length', Buffer.byteLength(payload));
-  res.end(payload);
-}
-
-async function readJsonBody(
-  req: IncomingMessage,
-): Promise<{ ok: true; value: unknown } | { ok: false; status: number; error: string }> {
-  if (!isJsonContentType(req.headers['content-type'])) {
-    return { ok: false, status: 415, error: 'Content-Type must be application/json' };
-  }
-  const chunks: Buffer[] = [];
-  let size = 0;
-  req.setTimeout(3000, () => req.destroy());
-  try {
-    for await (const raw of req) {
-      const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        return { ok: false, status: 413, error: `Request body exceeds ${MAX_BODY_BYTES} bytes` };
-      }
-      chunks.push(chunk);
-    }
-  } finally {
-    req.setTimeout(0);
-  }
-  if (size === 0) return { ok: true, value: {} };
-  try {
-    return { ok: true, value: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
-  } catch {
-    return { ok: false, status: 400, error: 'Invalid JSON' };
-  }
-}
 
 export function handlesSystemTracePath(pathname: string): boolean {
   return (

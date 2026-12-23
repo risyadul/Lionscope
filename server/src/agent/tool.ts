@@ -1,3 +1,4 @@
+import type { HeapDumpService } from '../heapDumps/heapDumpService.ts';
 import type { AnnotatedScreenshots } from './annotatedScreenshots.ts';
 import type { StagedArtifact } from './stageArtifact.ts';
 import type { Permissions } from '@lionscope/protocol';
@@ -165,6 +166,7 @@ export interface AgentContext {
   wireless?: AgentWireless;
   /** Omitted: Perfetto system trace tools say capture is unavailable. */
   systemTrace?: AgentSystemTrace;
+  heapDumps?: Pick<HeapDumpService, 'capture' | 'list'>;
   /** Automatic session recorder status (`reports`). */
   sessionRecorder?: Pick<SessionRecorder, 'status'>;
   adb: Adb;

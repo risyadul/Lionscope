@@ -272,3 +272,15 @@ and checked against the `30`-session / `256 MiB` retention quota. The session cu
 `DELETE`, and quota eviction never modify or delete active or kept sessions). The `/reports` route serves
 `reports.html` under the dashboard CSP once built and returns a clean `404` (without SPA fallback to `index.html` or
 directory listing) when absent.
+
+## JVM heap dumps
+
+Heap capture can pause the app. Raw dumps can contain credentials, personal data and every live object,
+including data hidden by other inspector settings. They stay outside Reports and session exports.
+Agent device control gates `capture_heap_dump`. The read-only `get_heap_dumps` returns metadata and
+structural summaries. HPROF scanning skips string payloads. Perfetto class names are untrusted app data.
+
+The local `/api/heap-dumps` routes require the server's loopback Host and port, reject cross-site requests
+and check supplied origins. Mutations require `X-Lionscope-Heap: 1` and accept at most 4 KiB.
+Downloads are same-origin, no-store attachments with an `X-Lionscope-Export-Notice` warning. Review raw
+files before sharing. Deleting a capture does not remove previously downloaded copies.
