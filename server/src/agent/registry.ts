@@ -51,6 +51,7 @@ import { executeStorageSqlTool, queryStorageSqlTool } from './storageSqlTools.ts
 import { sdkOptionsTool, startSessionTool, stopSessionTool } from './sessionTools.ts';
 import { strictModeTool, stallsTool } from './stallTools.ts';
 import { listAppsTool, statusTool } from './statusTools.ts';
+import { captureHeapDumpTool, getHeapDumpsTool } from './heapDumpTools.ts';
 import { captureSystemTraceTool, getSystemTraceTool } from './systemTraceTools.ts';
 import { waitForIdleTool, waitForNetworkTool, waitForScreenTool } from './syncTools.ts';
 import { scrollToTool, tapElementTool, typeTextTool, uiTreeTool, waitForTool } from './uiTools.ts';
@@ -82,6 +83,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   savedStateTool,
   appStartupTool,
   getSystemTraceTool,
+  getHeapDumpsTool,
   networkTool,
   networkRequestTool,
   waitForNetworkTool,
@@ -131,6 +133,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   bootEmulatorTool,
   shutdownEmulatorTool,
   captureSystemTraceTool,
+  captureHeapDumpTool,
   connectDeviceTool,
   disconnectDeviceTool,
   pairDeviceTool,

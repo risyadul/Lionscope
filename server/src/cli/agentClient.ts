@@ -11,7 +11,7 @@ import {
 import type { ToolOutcome } from '../agent/registry.ts';
 
 export const PROBE_TIMEOUT_MS = 2000;
-/** Longer than any tool may take (scroll_to: 90 s), so the server's own limits always answer first. */
+/** Default tool budget. Heap capture gets extra time for the 180 s device timeout, preflight and analysis. */
 export const CALL_TIMEOUT_MS = 120_000;
 
 export type ProbeResult =
@@ -96,7 +96,14 @@ export async function callRemoteTool(
 ): Promise<ToolOutcome> {
   let response: Response;
   try {
-    response = await post(port, tool, args, options, options.timeoutMs ?? CALL_TIMEOUT_MS, options.signal);
+    response = await post(
+      port,
+      tool,
+      args,
+      options,
+      options.timeoutMs ?? (tool === 'capture_heap_dump' ? 215_000 : CALL_TIMEOUT_MS),
+      options.signal,
+    );
   } catch (error) {
     if (isConnectionRefused(error)) {
       return {

@@ -8,6 +8,10 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **JVM heap dumps** (#200). Capture HPROF on API 29+ or Perfetto on API 31+ with the Android CLI.
+  Use `capture_heap_dump` and `get_heap_dumps` for agent summaries or the local `/api/heap-dumps` routes
+  for sensitive raw downloads and deletion.
+
 - **Optional Android CLI detection** (#197). Check `lionscope status`, the agent `status` tool or
   `GET /api/status` for availability. Lionscope probes supported commands with metrics disabled and
   continues profiling with adb when the CLI is absent.

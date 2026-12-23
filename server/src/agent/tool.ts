@@ -1,3 +1,4 @@
+import type { HeapDumpService } from '../heapDumps/heapDumpService.ts';
 import type { Permissions } from '@lionscope/protocol';
 /**
  * The agent tool layer: one typed definition per tool, served over MCP (HTTP and stdio) and the JSON tool API
@@ -156,6 +157,7 @@ export interface AgentContext {
   wireless?: AgentWireless;
   /** Omitted: Perfetto system trace tools say capture is unavailable. */
   systemTrace?: AgentSystemTrace;
+  heapDumps?: Pick<HeapDumpService, 'capture' | 'list'>;
   /** Automatic session recorder status (`reports`). */
   sessionRecorder?: Pick<SessionRecorder, 'status'>;
   adb: Adb;

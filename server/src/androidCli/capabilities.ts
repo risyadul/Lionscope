@@ -139,6 +139,11 @@ export class AndroidCliService {
     private readonly options: DiscoveryOptions & { createCli?: (file: string) => AndroidCli } = {},
   ) {}
 
+  runner(): AndroidCli | null {
+    const { installed, path } = this.current;
+    return installed && path ? (this.options.createCli ?? createAndroidCli)(path) : null;
+  }
+
   getStatus(): AndroidCliStatusView {
     void this.probe();
     return this.current;
