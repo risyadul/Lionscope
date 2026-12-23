@@ -18,7 +18,9 @@ metadata:
 # Lionscope
 
 Lionscope is a local Android profiler and Layout Inspector (server and dashboard on 127.0.0.1, default
-`http://localhost:8701`). Everything it reports comes from one app on one device, during a profiling session.
+`http://localhost:8701`). Live profiles one app on one device at a time. The dashboard rail (Workspaces on phones)
+opens Reports at `/reports` without ending the live session. Use the Android CLI badge to check detected
+capabilities. The Install APK and APK Analyzer previews do not install or analyze files yet.
 
 ## Two ways to call it
 

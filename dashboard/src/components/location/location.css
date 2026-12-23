@@ -122,16 +122,21 @@
 }
 
 /* OSM tiles are light only: darkened (not inverted, so parks stay green and water blue) in the dark theme. */
-@media (prefers-color-scheme: dark) {
-  .loc-map.leaflet-container .leaflet-tile-pane {
-    filter: brightness(0.72) contrast(1.08) saturate(0.85);
-  }
+:root:is([data-theme='dark'], [data-system-dark]:not([data-theme]))
+  .loc-map.leaflet-container
+  .leaflet-tile-pane {
+  filter: brightness(0.72) contrast(1.08) saturate(0.85);
+}
 
-  .loc-map.leaflet-container .leaflet-control-zoom a,
-  .loc-map.leaflet-container .leaflet-control-attribution {
-    background: color-mix(in srgb, var(--surface-raised) 88%, transparent);
-    color: var(--ink);
-  }
+:root:is([data-theme='dark'], [data-system-dark]:not([data-theme]))
+  .loc-map.leaflet-container
+  .leaflet-control-zoom
+  a,
+:root:is([data-theme='dark'], [data-system-dark]:not([data-theme]))
+  .loc-map.leaflet-container
+  .leaflet-control-attribution {
+  background: color-mix(in srgb, var(--surface-raised) 88%, transparent);
+  color: var(--ink);
 }
 
 /* Pins: the point to send (draggable, focus blue) and the device's set location (event violet). */

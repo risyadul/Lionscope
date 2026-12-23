@@ -8,11 +8,15 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **Obsidian Signal dashboard** (#202). Switch between Live, Reports and the APK Analyzer preview without
+  interrupting a recording. The shared command bar includes Android CLI setup, a preview of APK installation,
+  Permissions and a System, Light or Dark theme. Use the full-width navigation drawer on phones.
+
 - **Optional Android CLI detection** (#197). Check `lionscope status`, the agent `status` tool or
   `GET /api/status` for availability. Lionscope probes supported commands with metrics disabled and
   continues profiling with adb when the CLI is absent.
 
-- **Reports** (ADR 0006, epic `#147`, `#148`–`#157`): a separate performance dashboard at `/reports` for sessions
+- **Reports** (ADR 0006, epic `#147`, `#148`–`#157`): a recorded performance workspace at `/reports` for sessions
   Lionscope records automatically, answering which screen was slow, by how much, why, and whether a change fixed it
   (the before/after request in `#41`). See [Reports](docs/features/reports.md).
   - **Recording** (`#151`): every profiling session is written while it runs, on by default, to
@@ -74,25 +78,18 @@ start` and `Displayed` written as one row where the Profiler's own association p
     the shortest possible id run before the shared store queue, so those refusals never wait for it; the store
     scan, id allocation, the exact size check under the server id, quota eviction and the file writes run queued,
     alongside recorder disk writes (the parsing itself still runs on the server's single thread).
-  - **Dashboard** (`#153`–`#156`): its own Vite entry and bundle (the Profiler bundle only gains its top-bar
-    **Reports** link; a build guard keeps Reports modules out of it), designed dark and light themes with a
-    System/Light/Dark switch, and a kit on Base UI (inside its CSP provider), TanStack Table, `lucide-react` and
-    `uPlot`. **Overview**: headline, five tiles, visits over time against threshold bands, slowest screens,
+  - **Dashboard** (`#153`–`#156`): recorded sessions in a lazy route with a shared System/Light/Dark switch,
+    Base UI, `lucide-react` and `uPlot`. **Overview**: headline, five tiles, visits over time against threshold bands, slowest screens,
     findings, and late frames per minute. **Screens**: per-screen table with a bar per visit, "Where the time went"
     waterfall, `MEASURED` / `SUSPECTED` / advice panels, and Show details with TTID/TTFD, Time order and
     Left-heavy flame graphs (`FlameCanvas` and `flameGraph.ts` ported from closed PR `#144`) and a span table.
     **Sessions**: keep, rename, export, import and delete, with an in-page delete confirmation. **Compare**:
     before/after pickers, comparability banner, delta tiles, per-screen verdicts and why-it-changed panels. Every
     view keeps its state in the URL, fits 320–1440 px and passes AA contrast in both themes under the production
-    CSP; a **Live Profiler** link goes back. Under `npm run dev`, `/reports` serves the Reports entry like the
-    server does.
+    CSP. Return to Live from the shared rail or drawer.
   - **Console framework, tokens, and shell (R11, `#169`)**: adds Tailwind CSS v4, `shadcn/ui` Base UI (`base-nova`)
-    primitives under strict `CSPProvider`, final Neutral Dark (`#141414`) and Light (`#EFF1F4`) named-role palette
-    tokens (keeping interaction `--color-link` separate from shadcn hover `--color-accent`), and the shared page-neutral
-    `ConsoleShell` and compact `SessionHeader` (navigation with **Live Profiler** at every width, `"Recorder off"`
-    visibility across all pages, `SessionPicker`, `RecordingStatus`, `SessionInfo` dialog, `ExportMenu`, `VerdictLabel`
-    with `Not comparable`, `StatusLabel`, `EvidenceLabel`, `Notice`, state views, and sortable table headers), isolated to
-    the `/reports` entry without altering the Profiler bundle while keeping unredesigned pages working inside `.r-view`.
+    primitives under strict `CSPProvider` and a compact `SessionHeader` with recorder status, session picker,
+    session information, export menu, shared verdicts, status and evidence labels.
   - **Sessions redesign and imported marker (R16, `#174`)**: moves Sessions onto the Console design (sessions table
     beside a sticky detail panel with top screens, `Compare with`, `Keep` switch, `Export`, collapsible `Everything
 recorded about it`, and isolated `Delete this session…` confirmation dialog; storage capacity and next-to-remove
@@ -118,7 +115,7 @@ recorded about it`, and isolated `Delete this session…` confirmation dialog; s
     deleted-session recovery prompts, and URL/reload/keyboard verification.
   - **Legacy Reports kit removal, integration fixes, and docs (R18, `#176`)**: removes `dashboard/src/reports/ui/`,
     `overviewModel.ts`, `tokenDefinitions.ts`, `details/header.tsx`, legacy `--r-*` CSS/tokens, `reportsFixture.css`,
-    and `@tanstack/react-table` while keeping the Live Profiler JS bundle byte-identical (`852,942 B`); excludes imported
+    and `@tanstack/react-table`; excludes imported
     copies from Overview's comparison link, restricts deleted-`After` Compare recovery to newer comparable complete
     non-imported sessions (falling cleanly into `pick_after` when none fits), routes Compare's `onOpenScreen` through
     `ReportsShell` while keeping the fallback test, updates `docs/features/reports.md` (with synthetic screenshots),

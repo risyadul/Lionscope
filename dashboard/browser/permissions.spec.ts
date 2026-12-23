@@ -13,8 +13,9 @@ test('permissions fit the workbench, update live, show errors and restore keyboa
       return;
     }
     const patch: unknown = route.request().postDataJSON();
-    expect(patch).toEqual({ storageRead: false });
-    permissions = { ...permissions, storageRead: false, storageWrite: false };
+    expect(patch).toEqual(permissions.storageRead ? { storageRead: false } : { storageWrite: true });
+    const enabled = !permissions.storageRead;
+    permissions = { ...permissions, storageRead: enabled, storageWrite: enabled };
     await page.evaluate(
       (value) => window.dispatchEvent(new CustomEvent('fixture-permissions', { detail: value })),
       permissions,
@@ -30,11 +31,13 @@ test('permissions fit the workbench, update live, show errors and restore keyboa
   const dialog = page.getByRole('dialog', { name: 'Permissions', exact: true });
   await expect(dialog).toBeVisible();
   for (const name of ['Agent device control', 'Network bodies for agents', 'Storage read', 'Storage write']) {
-    await expect(dialog.getByRole('switch', { name, exact: true })).toBeChecked();
+    const toggle = dialog.getByRole('switch', { name, exact: true });
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toHaveCSS('width', '32px');
   }
   await dialog.getByRole('switch', { name: 'Storage read', exact: true }).click();
   await expect(dialog.getByRole('switch', { name: 'Storage read', exact: true })).not.toBeChecked();
-  await expect(dialog.getByRole('switch', { name: 'Storage write', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('switch', { name: 'Storage write', exact: true })).toBeEnabled();
   await expect(dialog.getByRole('switch', { name: 'Storage write', exact: true })).not.toBeChecked();
   const bounds = await dialog.boundingBox();
   expect(bounds).not.toBeNull();
@@ -44,6 +47,9 @@ test('permissions fit the workbench, update live, show errors and restore keyboa
   expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(info.project.use.viewport!.height);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: info.outputPath('permissions.png'), fullPage: true });
+  await dialog.getByRole('switch', { name: 'Storage write', exact: true }).click();
+  await expect(dialog.getByRole('switch', { name: 'Storage read', exact: true })).toBeChecked();
+  await expect(dialog.getByRole('switch', { name: 'Storage write', exact: true })).toBeChecked();
   fail = true;
   await dialog.getByRole('switch', { name: 'Agent device control', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText('Could not confirm');

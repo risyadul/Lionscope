@@ -33,6 +33,7 @@ import {
   cleanupTempDirs,
   isTouchLayout,
   makeTempDir,
+  reportsLink,
   startReportsServer,
   textContrast,
   trackPageProblems,
@@ -74,7 +75,7 @@ async function checkHelp(page: Page, label: string, expected: string | RegExp) {
 
 async function assertNoDirectionWordsInCompareUi(page: Page) {
   const mainText = (await page.getByRole('main').textContent()) ?? '';
-  const headerText = (await page.locator('header').textContent()) ?? '';
+  const headerText = (await page.locator('.report-wrap > header').textContent()) ?? '';
   expect(mainText).not.toMatch(/\b(slower|faster)\b/i);
   for (const popup of await page.getByRole('dialog').all())
     await expect(popup).not.toContainText(/\b(slower|faster)\b/i);
@@ -90,7 +91,7 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
   await page.evaluate(() => document.fonts.ready);
 
   await expect(page).toHaveURL(new RegExp(`session=${AFTER_ID}`));
-  const header = page.locator('header');
+  const header = page.locator('.report-wrap > header');
   await expect(header.getByRole('combobox', { name: 'Before session' })).toContainText('Lantern route check');
   await expect(header.getByRole('combobox', { name: 'After session' })).toContainText(
     'Lantern route check again',
@@ -168,7 +169,7 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
     await page.emulateMedia({ colorScheme: scheme });
     await expect(page.locator('body')).toHaveCSS(
       'background-color',
-      scheme === 'light' ? 'rgb(245, 247, 250)' : 'rgb(16, 18, 22)',
+      scheme === 'light' ? 'rgb(248, 247, 244)' : 'rgb(11, 11, 13)',
     );
     await assertNoHorizontalOverflow(page);
     expect(await textContrast(page.locator('#answer-heading'))).toBeGreaterThanOrEqual(4.5);
@@ -333,7 +334,7 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
       await page.setViewportSize({ width, height: 900 });
       await page.goto(url(shared!, `menu=compare&before=ses_deleted&after=${AFTER_ID}`));
       await expect(page.getByRole('heading', { level: 1, name: 'Session not found' })).toBeVisible();
-      await expect(page.getByRole('status')).toContainText('ses_deleted');
+      await expect(page.locator('.reports-route').getByRole('status')).toContainText('ses_deleted');
       await assertNoDirectionWordsInCompareUi(page);
       await assertNoHorizontalOverflow(page);
     }
@@ -472,7 +473,7 @@ test('Compare explains same session twice, fewer than two sessions, and is reach
 
 test('the Compare menu picks up the session selected in Sessions as after', async ({ page }) => {
   await page.goto(url(shared!, `menu=sessions&session=${CUT_ID}`));
-  await page.getByRole('button', { name: 'Compare', exact: true }).focus();
+  await (await reportsLink(page, 'Compare')).focus();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/menu=compare/);
   await expect(page.getByRole('combobox', { name: 'After session' })).toContainText('Lantern stopped early');
@@ -508,7 +509,7 @@ test('the header, Export and the pair follow one after session, also across relo
   await expect(page.getByRole('combobox', { name: 'After session' })).toContainText(
     'Lantern on a field phone',
   );
-  await page.getByRole('button', { name: 'Overview' }).click();
+  await (await reportsLink(page, 'Overview')).click();
   await expect(page.getByRole('combobox', { name: 'Recorded session' })).toContainText(
     'Lantern on a field phone',
   );
@@ -519,7 +520,7 @@ test('the header, Export and the pair follow one after session, also across relo
   await expect(page.getByRole('combobox', { name: 'After session' })).toContainText(
     'Lantern route check again',
   );
-  await page.getByRole('button', { name: 'Overview' }).click();
+  await (await reportsLink(page, 'Overview')).click();
   await expect(page.getByRole('combobox', { name: 'Recorded session' })).toContainText(
     'Lantern route check again',
   );
@@ -532,17 +533,20 @@ test('deleting the compared after session falls back to a real pair, also after 
   try {
     await page.goto(url(server, `menu=compare&before=${BEFORE_ID}&after=${AFTER_ID}`));
     await expect(page.getByRole('region', { name: 'Per-screen comparison' })).toBeVisible();
-    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await (await reportsLink(page, 'Sessions')).click();
     await expect(page.getByRole('heading', { level: 2, name: 'Lantern route check again' })).toBeVisible();
     await page.getByRole('button', { name: 'Delete this session…', exact: true }).click();
     await page.getByRole('button', { name: 'Delete session' }).click();
     await expect(
-      page.getByRole('status').filter({ hasText: 'Deleted “Lantern route check again”' }),
+      page
+        .locator('.reports-route')
+        .getByRole('status')
+        .filter({ hasText: 'Deleted “Lantern route check again”' }),
     ).toBeFocused();
     await expect(page).toHaveURL(new RegExp(`session=${BEFORE_ID}`));
     expect(new URL(page.url()).searchParams.get('before')).toBeNull();
 
-    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    await (await reportsLink(page, 'Compare')).click();
     await expect(page.getByRole('region', { name: 'Per-screen comparison' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Pick two different sessions' })).toHaveCount(0);
     await expect(page.getByRole('combobox', { name: 'After session' })).toContainText('Lantern route check');
@@ -579,7 +583,7 @@ test('a delayed DELETE response never overrides a newer Compare selection', asyn
     await page.getByRole('button', { name: 'Delete session' }).click();
     await expect.poll(() => deleteSeen).toBe(true);
 
-    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    await (await reportsLink(page, 'Compare')).click();
     await page.getByRole('combobox', { name: 'Before session' }).click();
     await page.getByRole('option', { name: /Lantern first run/ }).click();
     await expect(page.getByRole('listbox')).toHaveCount(0);

@@ -1,7 +1,8 @@
 @import 'tailwindcss' source(none);
 @import 'tw-animate-css';
 @source '../';
-@import './palette.css';
+@import '../../styles/palette.css';
+@source '../../ui/';
 
 @custom-variant dark {
   @media (prefers-color-scheme: dark) {
@@ -26,7 +27,7 @@
   --color-ink-strong: var(--ink-strong);
   --color-ink: var(--ink);
   --color-ink-muted: var(--ink-muted);
-  /* Interaction blue (`link`/`link-ink`/`wash`) stays distinct from shadcn `accent` hover (`--hover`). */
+  /* Interaction colour (`link`/`link-ink`/`wash`) stays distinct from shadcn `accent` hover (`--hover`). */
   --color-link: var(--accent);
   --color-link-ink: var(--accent-ink);
   --color-wash: var(--accent-wash);
@@ -51,13 +52,13 @@
   --color-foreground: var(--ink);
   --color-popover: var(--overlay);
   --color-popover-foreground: var(--ink);
-  --color-primary: var(--accent);
+  --color-primary: var(--action);
   --color-primary-foreground: var(--accent-ink);
   --color-secondary: var(--raised);
   --color-secondary-foreground: var(--ink);
   --color-muted: var(--raised);
   --color-muted-foreground: var(--ink-muted);
-  /* shadcn hover/selected menu surface (`bg-accent`), never interaction blue (`bg-link`). */
+  /* shadcn hover/selected menu surface (`bg-accent`), separate from interaction colours (`bg-link`). */
   --color-accent: var(--hover);
   --color-accent-foreground: var(--ink-strong);
   --color-destructive: var(--slow-text);
@@ -241,12 +242,12 @@
   gap: 6px;
   margin-left: auto;
 }
-.status-pill {
+.status-pill:not([data-status]) {
   padding: 2px 6px;
   border-radius: 4px;
 }
-.status-pill:not(.bg-slow-fill) {
-  background: color-mix(in srgb, currentColor 8%, transparent);
+.status-pill:not([data-status]):not(.bg-slow-fill) {
+  background: color-mix(in srgb, currentColor 4%, transparent);
 }
 @media (max-width: 1023px) {
   .reports-nav {

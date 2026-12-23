@@ -1,4 +1,15 @@
-import { Activity, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  lazy,
+  Suspense,
+  Activity,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { HttpExchange, SdkOptions } from '@lionscope/protocol/wire';
 import { DEFAULT_SDK_OPTIONS, isValidSerial, STALL_THRESHOLDS_MS } from '@lionscope/protocol/wire';
 import { exchangesInWindow, summarizeAppStartups } from '@lionscope/protocol/insights';
@@ -11,7 +22,7 @@ import { LogcatPanel } from './components/logcat/LogcatPanel.tsx';
 import { ScreenPanel } from './components/screens/ScreenPanel.tsx';
 import { ScreensHub } from './components/screens/ScreensHub.tsx';
 import { SpanInspectorPanel } from './components/screens/SpanInspectorPanel.tsx';
-import { VisitTimelineCanvas } from './components/screens/VisitTimelineCanvas.tsx';
+
 import { SavedStatePanel } from './components/savedState/SavedStatePanel.tsx';
 import { StartupPanel } from './components/startup/StartupPanel.tsx';
 import { StoragePanel } from './components/storage/StoragePanel.tsx';
@@ -25,12 +36,13 @@ import { LayoutsPanel } from './components/layouts/LayoutsPanel.tsx';
 import { MockEditor } from './components/network/MockEditor.tsx';
 import { NetworkPanel, type NetworkView } from './components/network/NetworkPanel.tsx';
 import { StallsPanel } from './components/stalls/StallsPanel.tsx';
+import type { Timeline as LiveTimeline } from './components/timeline/Timeline.tsx';
 import { StatStrip } from './components/stats/StatStrip.tsx';
 import { WindowControls } from './components/stats/WindowControls.tsx';
 import { ConnectionBanner, ErrorBanner, SoftwareRendererBanner } from './components/states/Banners.tsx';
 import { INFLATE_UPDATE_HINT, RX_UPDATE_HINT } from './components/stalls/StallControls.tsx';
 import { EmptyState } from './components/states/EmptyState.tsx';
-import { Timeline } from './components/timeline/Timeline.tsx';
+
 import { EmulatorActions } from './components/topbar/EmulatorActions.tsx';
 import { MocksIndicator } from './components/topbar/MocksIndicator.tsx';
 import { TopBar } from './components/topbar/TopBar.tsx';
@@ -50,7 +62,8 @@ import { useNow } from './hooks/useNow.ts';
 import { useScreenVisits, useVisitSummary, useVisitTimeline } from './hooks/useScreenVisits.ts';
 import { useSystemTraceCapture } from './hooks/useSystemTraceCapture.ts';
 import { useSdkOptions } from './hooks/useSdkOptions.ts';
-import { useViewMode } from './hooks/useViewMode.ts';
+import { useReportsTheme } from './ui/lib/theme.ts';
+import { isPlainClick, liveHref, navigate, useDashboardUrl, useViewMode } from './hooks/useViewMode.ts';
 import { useWirelessActions } from './hooks/useWirelessActions.ts';
 import type { ViewMode } from './lib/viewMode.ts';
 import { serialUnavailableReason } from './lib/devices.ts';
@@ -116,7 +129,18 @@ function isStallThreshold(value: number): boolean {
   return (STALL_THRESHOLDS_MS as readonly number[]).includes(value);
 }
 
-export function App() {
+const LazyTimeline = lazy(() =>
+  import('./components/timeline/Timeline.tsx').then((module) => ({ default: module.Timeline })),
+);
+const VisitTimelineCanvas = lazy(() =>
+  import('./components/screens/VisitTimelineCanvas.tsx').then((module) => ({
+    default: module.VisitTimelineCanvas,
+  })),
+);
+const Reports = lazy(() =>
+  import('./reports/ReportsApp.tsx').then((module) => ({ default: module.EmbeddedReports })),
+);
+export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimeline | typeof LiveTimeline }) {
   const { store, send, probeTs, cursorX } = useServices();
   const state = useDashboardState();
   const [chosenPackage, setChosenPackage] = useState<string | null>(null);
@@ -159,6 +183,13 @@ export function App() {
   const now = useNow(windowMs <= 60_000 ? 250 : 1000);
   const chartsRef = useRef<HTMLDivElement>(null);
   const [viewMode, setViewMode] = useViewMode();
+  const theme = useReportsTheme();
+  const url = useDashboardUrl();
+  const reports = /^\/reports(\/|$)/.test(url.pathname);
+  const artifacts = url.pathname === '/artifacts/analyze';
+  const live = !reports && !artifacts;
+  const [visitedLive, setVisitedLive] = useState(live);
+  if (live && !visitedLive) setVisitedLive(true);
   const deviceColumn = useDeviceColumn(
     viewMode === 'inspect' || viewMode === 'device',
     viewMode === 'network' || viewMode === 'storage' ? viewMode : null,
@@ -286,7 +317,7 @@ export function App() {
     }
     toggleInspect();
   }, [isInspecting, toggleInspect, setViewMode]);
-  useEscape(isInspecting, exitInspect);
+  useEscape(live && isInspecting, exitInspect);
   const inspectorValue = useMemo(
     () => ({ ...inspector, toggle: toggleInspector }),
     [inspector, toggleInspector],
@@ -406,7 +437,10 @@ export function App() {
   }, [sessionKey]);
   const visitsRefreshKey = `${state.screens.length}:${state.screensResyncSeq}:${state.permissions?.storageRead ?? ''}`;
   const visitsEnabled =
-    isOpen && viewMode === 'profile' && (isV16Sdk || state.screens.length > 0 || selectedVisitId !== null);
+    live &&
+    isOpen &&
+    viewMode === 'profile' &&
+    (isV16Sdk || state.screens.length > 0 || selectedVisitId !== null);
   const visitsState = useScreenVisits({
     enabled: visitsEnabled,
     windowMs,
@@ -416,12 +450,12 @@ export function App() {
   });
   const visitSummaryState = useVisitSummary({
     visitId: selectedVisitId,
-    enabled: isOpen && viewMode === 'profile' && selectedVisitId !== null,
+    enabled: live && isOpen && viewMode === 'profile' && selectedVisitId !== null,
     refreshKey: `${sessionKey}:${visitsRefreshKey}`,
   });
   const visitTimelineState = useVisitTimeline({
     visitId: selectedVisitId,
-    enabled: isOpen && viewMode === 'profile' && isVisitTimelineOpen && selectedVisitId !== null,
+    enabled: live && isOpen && viewMode === 'profile' && isVisitTimelineOpen && selectedVisitId !== null,
     filters: timelineFilters,
   });
   const handlePerfettoCaptured = useCallback(() => {
@@ -594,11 +628,12 @@ export function App() {
     } else setSelectedScreen(null);
   };
   useEscape(
-    isStallDetailOpen ||
-      isNetworkDetailOpen ||
-      showWideTimeline ||
-      isVisitSummaryOpen ||
-      selectedScreen !== null,
+    live &&
+      (isStallDetailOpen ||
+        isNetworkDetailOpen ||
+        showWideTimeline ||
+        isVisitSummaryOpen ||
+        selectedScreen !== null),
     handleEscape,
   );
   const hasInflateData = series.inflates.length > 0;
@@ -708,11 +743,14 @@ export function App() {
               />
             }
             deviceToggle={
+              live &&
               deviceColumn.mode === 'overlay' && (
                 <DeviceToggle isOpen={deviceColumn.isOpen} onOpenChange={deviceColumn.setOpen} />
               )
             }
             viewSwitch={null}
+            theme={theme}
+            androidCli={state.androidCli}
             mocksIndicator={mocksState && <MocksIndicator indicator={mocksState} onOpen={openMocks} />}
             onRefreshDevices={() => send({ type: 'refreshDevices' })}
             onOpenWireless={openWireless}
@@ -783,297 +821,346 @@ export function App() {
             />
           </div>
           <div className="app-shell">
-            <ViewSwitch value={viewMode} onChange={changeView} />
-            <main
-              className="workspace"
-              data-device={deviceColumn.mode}
-              data-view={viewMode}
-              data-focus={showWideTimeline ? 'timeline' : undefined}
-            >
-              <DeviceColumn
-                mode={deviceColumn.mode}
-                isOpen={deviceColumn.isOpen}
-                onOpenChange={deviceColumn.setOpen}
-                subtitle={emulator !== null ? emulatorLabel(emulator) : serial}
-                isPinned={deviceColumn.isPinned}
+            <ViewSwitch
+              value={viewMode}
+              onChange={changeView}
+              session={state.session}
+              now={now}
+              onStop={stop}
+              disabled={isPending || !isOpen}
+              permissions={<PermissionsMenu permissions={state.permissions} isOnline={isOpen} />}
+              device={state.devices?.find((d) => d.serial === serial)?.model ?? serial}
+              app={packageName}
+              mocks={mocksState?.count ?? 0}
+              cli={state.androidCli}
+            />
+            {reports && (
+              <div
+                className="reports-route"
+                onClick={(event) => {
+                  const anchor = event.target instanceof Element ? event.target.closest('a') : null;
+                  if (anchor?.getAttribute('href') === '/' && isPlainClick(event)) {
+                    event.preventDefault();
+                    navigate(liveHref(viewMode));
+                  }
+                }}
               >
-                <DevicePanel
-                  target={selection.target}
-                  device={serial === null ? null : (state.devices?.find((d) => d.serial === serial) ?? null)}
-                  hasDeviceList={state.devices !== null}
-                  isOnline={isOpen}
-                  isVisible={deviceColumn.isVisible}
-                  pending={emulatorActions.pending}
-                  isInSession={isInSession}
-                  onBoot={emulatorActions.boot}
-                  onShutdown={emulatorActions.shutdown}
-                />
-              </DeviceColumn>
-              {/* The Inspector and Device views hide the charts: effects torn down (no plots), renders frozen (no
+                <Suspense fallback={<p>Loading reports…</p>}>
+                  <Reports theme={theme} />
+                </Suspense>
+              </div>
+            )}
+            {artifacts && (
+              <main className="artifact-route">
+                <h1>APK Analyzer</h1>
+                <p>APK analysis will be available in a future update.</p>
+              </main>
+            )}
+            {visitedLive && (
+              <main
+                className="workspace"
+                hidden={!live}
+                data-device={deviceColumn.mode}
+                data-view={viewMode}
+                data-focus={showWideTimeline ? 'timeline' : undefined}
+              >
+                <DeviceColumn
+                  mode={deviceColumn.mode}
+                  isOpen={deviceColumn.isOpen}
+                  onOpenChange={deviceColumn.setOpen}
+                  subtitle={emulator !== null ? emulatorLabel(emulator) : serial}
+                  isPinned={deviceColumn.isPinned}
+                >
+                  <DevicePanel
+                    target={selection.target}
+                    device={
+                      serial === null ? null : (state.devices?.find((d) => d.serial === serial) ?? null)
+                    }
+                    hasDeviceList={state.devices !== null}
+                    isOnline={isOpen}
+                    isVisible={deviceColumn.isVisible}
+                    pending={emulatorActions.pending}
+                    isInSession={isInSession}
+                    onBoot={emulatorActions.boot}
+                    onShutdown={emulatorActions.shutdown}
+                  />
+                </DeviceColumn>
+                {/* The Inspector and Device views hide the charts: effects torn down (no plots), renders frozen (no
               work per clock tick), state kept (logcat filters, Clear, the CPU mode are there when you come back). */}
-              <Activity mode={viewMode === 'profile' ? 'visible' : 'hidden'}>
-                <div className="instrument">
-                  {/* Keep live charts and LogcatDrawer mounted while Option A Wide Span Timeline is open
+                <Activity mode={live && viewMode === 'profile' ? 'visible' : 'hidden'}>
+                  <div className="instrument">
+                    {/* Keep live charts and LogcatDrawer mounted while Option A Wide Span Timeline is open
                       so drawer height, search/level filters, and chart controls survive the round trip. */}
-                  <Activity mode={showWideTimeline ? 'hidden' : 'visible'}>
-                    <Frozen isFrozen={viewMode !== 'profile' || showWideTimeline}>
-                      <StatStrip stats={stats} />
-                      {/* What the timeline and the logcat drawer share: the drawer's height is bounded by this box. */}
-                      <div ref={chartsRef} className="instrument-charts">
-                        <Timeline
-                          cpu={series.cpu}
-                          memory={series.memory}
-                          frames={series.frames}
-                          events={series.events}
-                          screens={series.screens}
-                          breakdown={series.breakdown}
-                          stalls={series.stalls}
-                          strictMode={series.strictMode}
-                          inflates={series.inflates}
-                          http={series.http}
-                          showScreens={showScreens}
-                          showBreakdown={showBreakdown}
-                          showMainThread={showMainThread}
-                          stallThresholdMs={sdkOptions.stallThresholdMs}
-                          isStrictModeOn={isActive && sdkOptions.strictMode}
-                          selectedStall={selectedStall}
-                          onSelectStall={selectStall}
-                          onViewStalls={sideTab === 'stalls' ? undefined : viewStalls}
-                          onViewLayouts={sideTab === 'layouts' ? undefined : viewLayouts}
-                          isInflateTrackingOn={isActive && sdkOptions.inflateTracking && isLayoutCapable(sdk)}
-                          showNetwork={showNetwork}
-                          selectedHttp={selectedHttp}
-                          onSelectHttp={selectHttp}
-                          onViewNetwork={sideTab === 'network' ? undefined : viewNetwork}
-                          isSdkConnected={isSdkConnected}
-                          selectedScreen={selectedScreen}
-                          onSelectScreen={setSelectedScreen}
-                          onViewScreens={sideTab === 'screens' ? undefined : viewScreens}
-                          endTs={endTs}
-                          windowMs={windowMs}
-                          probeTs={probeTs}
-                          cursorX={cursorX}
-                          toolbar={
-                            <WindowControls
+                    <Activity mode={showWideTimeline ? 'hidden' : 'visible'}>
+                      <Frozen isFrozen={!live || viewMode !== 'profile' || showWideTimeline}>
+                        <StatStrip stats={stats} />
+                        {/* What the timeline and the logcat drawer share: the drawer's height is bounded by this box. */}
+                        <div ref={chartsRef} className="instrument-charts">
+                          <Suspense fallback={<p>Loading timeline…</p>}>
+                            <Timeline
+                              cpu={series.cpu}
+                              memory={series.memory}
+                              frames={series.frames}
+                              events={series.events}
+                              screens={series.screens}
+                              breakdown={series.breakdown}
+                              stalls={series.stalls}
+                              strictMode={series.strictMode}
+                              inflates={series.inflates}
+                              http={series.http}
+                              showScreens={showScreens}
+                              showBreakdown={showBreakdown}
+                              showMainThread={showMainThread}
+                              stallThresholdMs={sdkOptions.stallThresholdMs}
+                              isStrictModeOn={isActive && sdkOptions.strictMode}
+                              selectedStall={selectedStall}
+                              onSelectStall={selectStall}
+                              onViewStalls={sideTab === 'stalls' ? undefined : viewStalls}
+                              onViewLayouts={sideTab === 'layouts' ? undefined : viewLayouts}
+                              isInflateTrackingOn={
+                                isActive && sdkOptions.inflateTracking && isLayoutCapable(sdk)
+                              }
+                              showNetwork={showNetwork}
+                              selectedHttp={selectedHttp}
+                              onSelectHttp={selectHttp}
+                              onViewNetwork={sideTab === 'network' ? undefined : viewNetwork}
+                              isSdkConnected={isSdkConnected}
+                              selectedScreen={selectedScreen}
+                              onSelectScreen={setSelectedScreen}
+                              onViewScreens={sideTab === 'screens' ? undefined : viewScreens}
+                              endTs={endTs}
                               windowMs={windowMs}
-                              onWindowChange={setWindowMs}
-                              isPaused={paused !== null}
-                              pausedAt={paused?.at ?? null}
-                              onPause={pause}
-                              onResume={() => setPaused(null)}
+                              probeTs={probeTs}
                               cursorX={cursorX}
+                              toolbar={
+                                <WindowControls
+                                  windowMs={windowMs}
+                                  onWindowChange={setWindowMs}
+                                  isPaused={paused !== null}
+                                  pausedAt={paused?.at ?? null}
+                                  onPause={pause}
+                                  onResume={() => setPaused(null)}
+                                  cursorX={cursorX}
+                                />
+                              }
+                              overlay={overlay}
+                              notice={notice && <p className="timeline-notice">{notice}</p>}
+                            />
+                          </Suspense>
+                          <LogcatDrawer columnRef={chartsRef}>
+                            <LogcatPanel logs={state.logs} pid={state.session.pid} probeTs={probeTs} />
+                          </LogcatDrawer>
+                        </div>
+                      </Frozen>
+                    </Activity>
+                    {showWideTimeline && (
+                      <Suspense fallback={<p>Loading timeline…</p>}>
+                        <VisitTimelineCanvas
+                          visit={selectedVisitItem}
+                          summary={visitSummaryState.data}
+                          timelineState={visitTimelineState}
+                          filters={timelineFilters}
+                          onFiltersChange={setTimelineFilters}
+                          selectedSpanId={selectedSpanId}
+                          onSelectSpan={setSelectedSpanId}
+                          pendingFocusSpanRef={pendingFocusSpanRef}
+                          visitIndex={selectedVisitIndex}
+                          totalVisits={visitsState.visits.length}
+                          isRecording={isActive}
+                          onStepVisit={stepVisit}
+                          onCloseTimeline={closeVisitTimeline}
+                        />
+                      </Suspense>
+                    )}
+                  </div>
+                </Activity>
+                {viewMode === 'device' && <AgentPanel />}
+                {showWideTimeline && (
+                  <SpanInspectorPanel
+                    visit={selectedVisitItem}
+                    summaryState={visitSummaryState}
+                    spans={visitTimelineState.spans}
+                    selectedSpanId={selectedSpanId}
+                    bodiesAvailable={
+                      visitTimelineState.data?.bodiesAvailable ?? state.permissions?.networkBodies ?? true
+                    }
+                    deviceApiLevel={deviceApiLevel}
+                    canCaptureTrace={canCaptureTrace}
+                    captureControl={systemTraceCapture}
+                    timelinePerfetto={visitTimelineState.data?.perfetto ?? null}
+                    onSelectSpan={setSelectedSpanId}
+                    onInspectHttp={inspectHttpFromVisit}
+                    onOpenInNetwork={openHttpInNetwork}
+                  />
+                )}
+                <Activity mode={viewMode === 'device' || showWideTimeline ? 'hidden' : 'visible'}>
+                  <Frozen isFrozen={viewMode === 'device' || showWideTimeline}>
+                    <SidePanel
+                      tab={sideTab}
+                      lockedTab={
+                        viewMode === 'inspect'
+                          ? 'inspector'
+                          : viewMode === 'network'
+                            ? 'network'
+                            : viewMode === 'storage'
+                              ? 'storage'
+                              : sideTab === 'network'
+                                ? 'network'
+                                : undefined
+                      }
+                      contextAction={
+                        viewMode === 'profile' && sideTab === 'network' ? (
+                          <>
+                            <button type="button" className="btn" onClick={() => changeView('network')}>
+                              Open in Network
+                            </button>
+                            {isContextualVisitNetwork ? (
+                              <button type="button" className="btn" onClick={closeContextualNetwork}>
+                                ← Visit #{selectedVisitId}
+                              </button>
+                            ) : (
+                              <button type="button" className="btn" onClick={closeLaneNetworkPanel}>
+                                Close details
+                              </button>
+                            )}
+                          </>
+                        ) : null
+                      }
+                      onTabChange={setSideTab}
+                      screenCount={visitsState.hasV16Data ? visitsState.total : screenRows.length}
+                      stallCount={stallTabCount}
+                      layoutCount={layoutTabCount}
+                      startupCount={startupTabCount}
+                      networkCount={networkTabCount}
+                      stateCount={stateTabCount}
+                      inspectorCount={inspector.snapshot?.nodes.length ?? 0}
+                      screens={
+                        <ScreensHub
+                          visitsState={visitsState}
+                          summaryState={visitSummaryState}
+                          hasV16Capability={isV16Sdk || visitsState.hasV16Data}
+                          deviceApiLevel={deviceApiLevel}
+                          canCaptureTrace={canCaptureTrace}
+                          captureControl={systemTraceCapture}
+                          timelinePerfetto={visitTimelineState.data?.perfetto ?? null}
+                          byScreenCount={screenRows.length}
+                          selectedVisitId={selectedVisitId}
+                          onSelectVisit={selectVisit}
+                          onOpenTimeline={openVisitTimeline}
+                          onSelectHttp={inspectHttpFromVisit}
+                          timelineTriggerRef={timelineTriggerRef}
+                          focusVisitRowRef={focusVisitRowRef}
+                          focusSummaryHttpRef={focusSummaryHttpRef}
+                          byScreenPanel={
+                            <ScreenPanel
+                              rows={screenRows}
+                              empty={screensEmpty}
+                              selected={selectedScreen}
+                              onSelect={setSelectedScreen}
+                              showStalls={showMainThread}
+                              showLayouts={showLayouts}
                             />
                           }
-                          overlay={overlay}
-                          notice={notice && <p className="timeline-notice">{notice}</p>}
                         />
-                        <LogcatDrawer columnRef={chartsRef}>
-                          <LogcatPanel logs={state.logs} pid={state.session.pid} probeTs={probeTs} />
-                        </LogcatDrawer>
-                      </div>
-                    </Frozen>
-                  </Activity>
-                  {showWideTimeline && (
-                    <VisitTimelineCanvas
-                      visit={selectedVisitItem}
-                      summary={visitSummaryState.data}
-                      timelineState={visitTimelineState}
-                      filters={timelineFilters}
-                      onFiltersChange={setTimelineFilters}
-                      selectedSpanId={selectedSpanId}
-                      onSelectSpan={setSelectedSpanId}
-                      pendingFocusSpanRef={pendingFocusSpanRef}
-                      visitIndex={selectedVisitIndex}
-                      totalVisits={visitsState.visits.length}
-                      isRecording={isActive}
-                      onStepVisit={stepVisit}
-                      onCloseTimeline={closeVisitTimeline}
-                    />
-                  )}
-                </div>
-              </Activity>
-              {viewMode === 'device' && <AgentPanel />}
-              {showWideTimeline && (
-                <SpanInspectorPanel
-                  visit={selectedVisitItem}
-                  summaryState={visitSummaryState}
-                  spans={visitTimelineState.spans}
-                  selectedSpanId={selectedSpanId}
-                  bodiesAvailable={
-                    visitTimelineState.data?.bodiesAvailable ?? state.permissions?.networkBodies ?? true
-                  }
-                  deviceApiLevel={deviceApiLevel}
-                  canCaptureTrace={canCaptureTrace}
-                  captureControl={systemTraceCapture}
-                  timelinePerfetto={visitTimelineState.data?.perfetto ?? null}
-                  onSelectSpan={setSelectedSpanId}
-                  onInspectHttp={inspectHttpFromVisit}
-                  onOpenInNetwork={openHttpInNetwork}
-                />
-              )}
-              <Activity mode={viewMode === 'device' || showWideTimeline ? 'hidden' : 'visible'}>
-                <Frozen isFrozen={viewMode === 'device' || showWideTimeline}>
-                  <SidePanel
-                    tab={sideTab}
-                    lockedTab={
-                      viewMode === 'inspect'
-                        ? 'inspector'
-                        : viewMode === 'network'
-                          ? 'network'
-                          : viewMode === 'storage'
-                            ? 'storage'
-                            : sideTab === 'network'
-                              ? 'network'
-                              : undefined
-                    }
-                    contextAction={
-                      viewMode === 'profile' && sideTab === 'network' ? (
-                        <>
-                          <button type="button" className="btn" onClick={() => changeView('network')}>
-                            Open in Network
-                          </button>
-                          {isContextualVisitNetwork ? (
-                            <button type="button" className="btn" onClick={closeContextualNetwork}>
-                              ← Visit #{selectedVisitId}
-                            </button>
-                          ) : (
-                            <button type="button" className="btn" onClick={closeLaneNetworkPanel}>
-                              Close details
-                            </button>
-                          )}
-                        </>
-                      ) : null
-                    }
-                    onTabChange={setSideTab}
-                    screenCount={visitsState.hasV16Data ? visitsState.total : screenRows.length}
-                    stallCount={stallTabCount}
-                    layoutCount={layoutTabCount}
-                    startupCount={startupTabCount}
-                    networkCount={networkTabCount}
-                    stateCount={stateTabCount}
-                    inspectorCount={inspector.snapshot?.nodes.length ?? 0}
-                    screens={
-                      <ScreensHub
-                        visitsState={visitsState}
-                        summaryState={visitSummaryState}
-                        hasV16Capability={isV16Sdk || visitsState.hasV16Data}
-                        deviceApiLevel={deviceApiLevel}
-                        canCaptureTrace={canCaptureTrace}
-                        captureControl={systemTraceCapture}
-                        timelinePerfetto={visitTimelineState.data?.perfetto ?? null}
-                        byScreenCount={screenRows.length}
-                        selectedVisitId={selectedVisitId}
-                        onSelectVisit={selectVisit}
-                        onOpenTimeline={openVisitTimeline}
-                        onSelectHttp={inspectHttpFromVisit}
-                        timelineTriggerRef={timelineTriggerRef}
-                        focusVisitRowRef={focusVisitRowRef}
-                        focusSummaryHttpRef={focusSummaryHttpRef}
-                        byScreenPanel={
-                          <ScreenPanel
-                            rows={screenRows}
-                            empty={screensEmpty}
-                            selected={selectedScreen}
-                            onSelect={setSelectedScreen}
-                            showStalls={showMainThread}
-                            showLayouts={showLayouts}
-                          />
-                        }
-                      />
-                    }
-                    stalls={
-                      <StallsPanel
-                        stalls={series.stalls}
-                        strictMode={series.strictMode}
-                        fromTs={startTs}
-                        toTs={endTs}
-                        empty={stallsEmpty}
-                        options={optionsControl.shown}
-                        optionsBlocker={optionsBlocker}
-                        isOptionsPending={optionsControl.isPending}
-                        onOptionsChange={changeOptions}
-                        inflateBlocker={inflateBlocker}
-                        rxBlocker={rxBlocker}
-                        selectedKey={selectedStall}
-                        onSelect={setSelectedStall}
-                      />
-                    }
-                    inspector={<InspectorPanel />}
-                    storage={
-                      <StoragePanel
-                        key={`storage-${state.permissions?.storageRead ?? false}`}
-                        consent={state.storageConsent}
-                        rowEditing={(sdk?.protocolVersion ?? 0) >= 12}
-                        queryEnabled={(sdk?.protocolVersion ?? 0) >= 13}
-                        answers={state.storageAnswers}
-                        outcomes={state.storageOutcomes}
-                        isRunning={state.session.status === 'running'}
-                        sessionKey={storageSessionKey(state.session)}
-                      />
-                    }
-                    state={
-                      <SavedStatePanel
-                        savedStates={savedStatesInWindow}
-                        failures={state.transactionFailures}
-                        instances={state.savedStateInstances}
-                        fromTs={startTs}
-                        toTs={endTs}
-                        isMeasuring={isActive && isSavedStateCapable(sdk) && sdkOptions.savedStateTracking}
-                        tracking={isActive && isSavedStateCapable(sdk) ? sdkOptions.savedStateTracking : null}
-                        onTrackingChange={
-                          optionsBlocker === null && isSavedStateCapable(sdk)
-                            ? (savedStateTracking) => changeOptions({ savedStateTracking })
-                            : undefined
-                        }
-                      />
-                    }
-                    network={
-                      // Off screen (another tab, the Inspector view) it holds its last render: no work per clock tick.
-                      <Frozen
-                        isFrozen={viewMode !== 'network' && (viewMode !== 'profile' || sideTab !== 'network')}
-                      >
-                        <NetworkPanel
-                          exchanges={networkExchanges}
+                      }
+                      stalls={
+                        <StallsPanel
+                          stalls={series.stalls}
+                          strictMode={series.strictMode}
                           fromTs={startTs}
                           toTs={endTs}
-                          openEnd={endTs}
-                          empty={networkEmpty}
-                          view={networkView}
-                          onViewChange={setNetworkView}
-                          selectedId={selectedExchange === null ? null : selectedHttp}
-                          onSelect={handleSelectHttpInPanel}
-                          detail={httpDetail}
-                          mocks={state.networkMocks}
-                          mockControl={mockRules}
+                          empty={stallsEmpty}
+                          options={optionsControl.shown}
+                          optionsBlocker={optionsBlocker}
+                          isOptionsPending={optionsControl.isPending}
+                          onOptionsChange={changeOptions}
+                          inflateBlocker={inflateBlocker}
+                          rxBlocker={rxBlocker}
+                          selectedKey={selectedStall}
+                          onSelect={setSelectedStall}
                         />
-                      </Frozen>
-                    }
-                    layouts={
-                      <LayoutsPanel
-                        inflates={series.inflates}
-                        fromTs={startTs}
-                        toTs={endTs}
-                        empty={layoutsEmpty}
-                        isTrackingOff={isActive && isLayoutCapable(sdk) && !sdkOptions.inflateTracking}
-                        onEnableTracking={
-                          optionsBlocker === null && isLayoutCapable(sdk)
-                            ? () => changeOptions({ inflateTracking: true })
-                            : undefined
-                        }
-                      />
-                    }
-                    startup={
-                      <StartupPanel
-                        runs={state.appStartups}
-                        stalls={series.stalls}
-                        inflates={series.inflates}
-                        isSdkCapable={isActive && isStartupCapable(sdk)}
-                      />
-                    }
-                  />
-                </Frozen>
-              </Activity>
-            </main>
+                      }
+                      inspector={<InspectorPanel />}
+                      storage={
+                        <StoragePanel
+                          key={`storage-${state.permissions?.storageRead ?? false}`}
+                          consent={state.storageConsent}
+                          rowEditing={(sdk?.protocolVersion ?? 0) >= 12}
+                          queryEnabled={(sdk?.protocolVersion ?? 0) >= 13}
+                          answers={state.storageAnswers}
+                          outcomes={state.storageOutcomes}
+                          isRunning={state.session.status === 'running'}
+                          sessionKey={storageSessionKey(state.session)}
+                        />
+                      }
+                      state={
+                        <SavedStatePanel
+                          savedStates={savedStatesInWindow}
+                          failures={state.transactionFailures}
+                          instances={state.savedStateInstances}
+                          fromTs={startTs}
+                          toTs={endTs}
+                          isMeasuring={isActive && isSavedStateCapable(sdk) && sdkOptions.savedStateTracking}
+                          tracking={
+                            isActive && isSavedStateCapable(sdk) ? sdkOptions.savedStateTracking : null
+                          }
+                          onTrackingChange={
+                            optionsBlocker === null && isSavedStateCapable(sdk)
+                              ? (savedStateTracking) => changeOptions({ savedStateTracking })
+                              : undefined
+                          }
+                        />
+                      }
+                      network={
+                        // Off screen (another tab, the Inspector view) it holds its last render: no work per clock tick.
+                        <Frozen
+                          isFrozen={
+                            viewMode !== 'network' && (viewMode !== 'profile' || sideTab !== 'network')
+                          }
+                        >
+                          <NetworkPanel
+                            exchanges={networkExchanges}
+                            fromTs={startTs}
+                            toTs={endTs}
+                            openEnd={endTs}
+                            empty={networkEmpty}
+                            view={networkView}
+                            onViewChange={setNetworkView}
+                            selectedId={selectedExchange === null ? null : selectedHttp}
+                            onSelect={handleSelectHttpInPanel}
+                            detail={httpDetail}
+                            mocks={state.networkMocks}
+                            mockControl={mockRules}
+                          />
+                        </Frozen>
+                      }
+                      layouts={
+                        <LayoutsPanel
+                          inflates={series.inflates}
+                          fromTs={startTs}
+                          toTs={endTs}
+                          empty={layoutsEmpty}
+                          isTrackingOff={isActive && isLayoutCapable(sdk) && !sdkOptions.inflateTracking}
+                          onEnableTracking={
+                            optionsBlocker === null && isLayoutCapable(sdk)
+                              ? () => changeOptions({ inflateTracking: true })
+                              : undefined
+                          }
+                        />
+                      }
+                      startup={
+                        <StartupPanel
+                          runs={state.appStartups}
+                          stalls={series.stalls}
+                          inflates={series.inflates}
+                          isSdkCapable={isActive && isStartupCapable(sdk)}
+                        />
+                      }
+                    />
+                  </Frozen>
+                </Activity>
+              </main>
+            )}
           </div>
           {wirelessDialogId !== null && (
             <WirelessDialog

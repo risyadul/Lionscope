@@ -34,7 +34,7 @@ import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 import { RecordedSessionStore } from '../../server/src/reports/sessionStore.ts';
 import { computeTimelineYMaxSec } from '../src/reports/pages/overview/timelineModel.ts';
 import { REPORTS_PALETTE_DARK, REPORTS_PALETTE_LIGHT } from '../src/reports/styles/paletteTokens.ts';
-import { closeHttpServer } from './closeHttpServer.ts';
+import { attachLiveFixture, serveStatus, closeHttpServer } from './closeHttpServer.ts';
 
 const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
 const shotsDir = process.env.LIONSCOPE_OVERVIEW_SHOTS_DIR?.trim() || null;
@@ -66,7 +66,7 @@ const LIGHT_RGB = {
   mid: hexToRgb(REPORTS_PALETTE_LIGHT.mid),
   data1: hexToRgb(REPORTS_PALETTE_LIGHT['data-1']),
   data2: hexToRgb(REPORTS_PALETTE_LIGHT['data-2']),
-  canvas: 'rgb(245, 247, 250)',
+  canvas: 'rgb(248, 247, 244)',
 } as const;
 
 const DARK_RGB = {
@@ -74,7 +74,7 @@ const DARK_RGB = {
   mid: hexToRgb(REPORTS_PALETTE_DARK.mid),
   data1: hexToRgb(REPORTS_PALETTE_DARK['data-1']),
   data2: hexToRgb(REPORTS_PALETTE_DARK['data-2']),
-  canvas: 'rgb(16, 18, 22)',
+  canvas: 'rgb(11, 11, 13)',
 } as const;
 
 function makeHeader(overrides: Partial<RecordedSessionHeader> = {}): RecordedSessionHeader {
@@ -703,6 +703,7 @@ async function startRealReportsServer(
   const server = createServer((req, res) => {
     applySecurityHeaders(res);
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+    if (serveStatus(pathname, res)) return;
     if (handlesReportsPath(pathname)) {
       void handleReportsHttp(req, res, pathname, {
         port,
@@ -715,6 +716,7 @@ async function startRealReportsServer(
     void staticHandler(req, res, pathname);
   });
 
+  attachLiveFixture(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const address = server.address() as AddressInfo;
   port = address.port;
@@ -1236,11 +1238,11 @@ test('Overview shows recording-in-progress, Not available yet, honest Not enough
   // Recording-in-progress + partial metrics (no prior comparable build -> no compare link)
   await page.goto(`${mainServer!.baseUrl}/reports?menu=overview&session=ses_field_live`);
   await expect(page.getByText(/Recording in progress\./)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Refresh' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'App start timing' }).click();
   await expect(page.getByText('Launch type not available yet')).toBeVisible();
   expect(await page.getByText(/Not available yet/).count()).toBeGreaterThanOrEqual(4);
-  await expect(page.getByRole('link', { name: /than|compare/i })).toHaveCount(0);
+  await expect(page.locator('#reports-main').getByRole('link', { name: /than|compare/i })).toHaveCount(0);
   await assertNoHorizontalOverflow(page);
 
   // Small comparable session -> honest "Not enough data" comparison link (never claims slower/faster)

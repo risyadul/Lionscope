@@ -33,7 +33,7 @@ describe('top bar status pills', () => {
     const pill = status.closest('.status-pill') as HTMLElement;
     expect(pill.title).toBe('Recording · PID 9048');
     const elapsed = pill.querySelector('.status-elapsed') as HTMLElement;
-    expect(elapsed.textContent).toBe('1 h 39 m');
+    expect(elapsed.textContent).toBe('99:00');
     expect(elapsed.getAttribute('aria-hidden')).toBe('true');
   });
 
@@ -44,7 +44,7 @@ describe('top bar status pills', () => {
     rerender(<StatusPill session={running(9048, 725_000)} now={NOW} />);
     expect(screen.getByRole('status').closest('.status-pill')).toBe(pill);
     expect(pill?.querySelectorAll('*').length).toBe(nodes);
-    expect(pill?.querySelector('.status-elapsed')?.textContent).toBe('12 m 05 s');
+    expect(pill?.querySelector('.status-elapsed')?.textContent).toBe('12:05');
   });
 
   it('puts every SDK detail in the tooltip and keeps them as text for screen readers', () => {

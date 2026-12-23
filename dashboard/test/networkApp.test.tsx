@@ -13,6 +13,7 @@ import {
   MAX_MOCK_CLIENT_MESSAGE_BYTES,
   PROTOCOL_VERSION,
 } from '@lionscope/protocol/wire';
+import { Timeline } from '../src/components/timeline/Timeline.tsx';
 import { App } from '../src/App.tsx';
 import { ServicesContext, type DashboardServices } from '../src/app/services.ts';
 import { DETAIL_REQUEST_GAP_MS } from '../src/hooks/useHttpDetail.ts';
@@ -79,7 +80,7 @@ function setup(messages: ServerMessage[]) {
   store.flush();
   render(
     <ServicesContext.Provider value={services}>
-      <App />
+      <App Timeline={Timeline} />
     </ServicesContext.Provider>,
   );
   const push = (...msgs: ServerMessage[]) =>

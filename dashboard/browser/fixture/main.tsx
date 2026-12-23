@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@fontsource/ibm-plex-sans/latin-400.css';
-import '@fontsource/ibm-plex-sans/latin-500.css';
-import '@fontsource/ibm-plex-sans/latin-600.css';
 import '@fontsource/ibm-plex-mono/latin-400.css';
 import '@fontsource/ibm-plex-mono/latin-500.css';
 import '../../src/styles/tokens.css';
 import '../../src/styles/base.css';
+import '../../src/reports/styles/tailwind.css';
+import '@fontsource-variable/inter';
 import './fixture.css';
 import { ServicesContext, useDashboardState } from '../../src/app/services.ts';
 import { StoragePanel } from '../../src/components/storage/StoragePanel.tsx';

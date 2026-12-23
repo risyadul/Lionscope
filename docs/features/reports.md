@@ -2,11 +2,11 @@
 
 The live Profiler answers "what is happening right now" and keeps only the last 10 minutes in memory. **Reports**
 answers the questions that come after a session: which screen was slow, by how much, what it was waiting for, and
-whether a change made it faster. It is its own page at `http://localhost:8701/reports`, reached from the **Reports**
-link in the Profiler top bar; **Live Profiler** in the Reports menu goes back. The decision behind it is
-[ADR 0006](../adr/0006-reports-performance-dashboard.md).
+whether a change made it faster. Open `http://localhost:8701/reports` or choose a Reports view from the
+left rail. On smaller screens open Workspaces and choose Reports. Switching modes keeps the current Live
+target, recording and device connection. See [ADR 0007](../adr/0007-unify-obsidian-signal-shell-and-android-cli.md).
 
-The top bar links to four views. Use the question mark to check the timing thresholds, or select a
+Use the question mark to check the timing thresholds, or select a
 measurement for more context. The theme follows the system unless you choose Light or Dark.
 
 ### Overview

@@ -7,13 +7,11 @@
   overflow: auto;
   padding: var(--space-4);
   border: 1px solid var(--rule-strong);
-  border-radius: var(--radius-m);
-  background: var(--surface-raised);
+  border-radius: var(--radius-panel);
+  gap: 10px;
+  background: var(--panel);
   color: var(--ink);
   box-shadow: var(--shadow-pop);
-}
-.permissions-dialog::backdrop {
-  background: rgba(11, 13, 16, 0.36);
 }
 .permissions-heading {
   display: flex;
@@ -28,21 +26,18 @@
 .permissions-note {
   color: var(--ink-2);
   font-size: var(--text-body);
-  margin: var(--space-3) 0 0;
-}
-.permissions-rows {
-  margin-top: var(--space-3);
+  margin: 0;
 }
 .permissions-row {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   min-height: 44px;
-  padding: var(--space-3) 0;
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--rule);
   cursor: pointer;
 }
-.permissions-row > span {
+.permissions-row > span:first-child {
   flex: 1;
   min-width: 0;
 }
@@ -54,23 +49,8 @@
 .permissions-description {
   display: block;
   color: var(--ink-2);
-  font-size: var(--text-body);
+  font-size: var(--text-small);
   margin-top: var(--space-1);
-}
-.permissions-row input {
-  flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
-  accent-color: var(--brand);
-  cursor: pointer;
-}
-.permissions-row:has(input:disabled),
-.permissions-row input:disabled {
-  cursor: not-allowed;
-}
-.permissions-row input:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
 }
 .permissions-error {
   color: var(--critical);

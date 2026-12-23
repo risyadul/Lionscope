@@ -1,5 +1,11 @@
 import type { ReactNode } from 'react';
-import type { AppInfo, DeviceInfo, EmulatorInfo, SessionState } from '@lionscope/protocol/wire';
+import type {
+  AndroidCliStatusView,
+  AppInfo,
+  DeviceInfo,
+  EmulatorInfo,
+  SessionState,
+} from '@lionscope/protocol/wire';
 import type { PendingPublicTcpip } from '../../hooks/useWirelessActions.ts';
 import type { ConnectionStatus } from '../../lib/store.ts';
 import { BrandMark } from '../brand/BrandMark.tsx';
@@ -7,9 +13,16 @@ import { AppCombobox } from './AppCombobox.tsx';
 import { DevicePicker } from './DevicePicker.tsx';
 import { SdkStatus } from './SdkStatus.tsx';
 import { SessionButton, StatusPill } from './SessionControls.tsx';
+import { Sun, Moon, Contrast } from 'lucide-react';
+import { Help } from '../../ui/console/Help.tsx';
+import { REPORTS_THEME_LABELS, nextReportsThemeMode, type useReportsTheme } from '../../ui/lib/theme.ts';
+import { CliPopover, InstallPopover } from './Commands.tsx';
 import './topbar.css';
+import './shell.css';
 
 type Props = {
+  theme?: ReturnType<typeof useReportsTheme>;
+  androidCli?: AndroidCliStatusView | null;
   connection: ConnectionStatus;
   serverVersion: string | null;
   devices: readonly DeviceInfo[] | null;
@@ -54,6 +67,8 @@ type Props = {
 };
 
 export function TopBar({
+  theme,
+  androidCli = null,
   connection,
   serverVersion,
   devices,
@@ -102,11 +117,8 @@ export function TopBar({
         : undefined;
   return (
     <header className="topbar">
-      <div className="topbar-brand">
+      <div className="topbar-brand" title={serverVersion ? 'Lionscope v' + serverVersion : 'Lionscope'}>
         <BrandMark />
-        <span className="topbar-version mono" title="Server version">
-          {serverVersion ? `v${serverVersion}` : 'adb profiler'}
-        </span>
       </div>
       <div className="topbar-controls">
         {deviceToggle}
@@ -138,32 +150,58 @@ export function TopBar({
           isDisabled={serial === null || isSessionActive || isOffline}
           disabledReason={appDisabledReason}
         />
+        <InstallPopover delta={!!androidCli?.capabilities.deltaInstall} />
         <div className="topbar-session">
-          <SessionButton
-            isActive={isSessionActive}
-            canStart={canStart}
-            startHint={startHint}
-            isPending={isPending}
-            isOffline={isOffline}
-            onStart={onStart}
-            onStop={onStop}
-          />
-          <StatusPill session={session} now={now} />
+          <div className="record-capsule">
+            <StatusPill session={session} now={now} />
+            <SessionButton
+              isActive={isSessionActive}
+              canStart={canStart}
+              startHint={startHint}
+              isPending={isPending}
+              isOffline={isOffline}
+              onStart={onStart}
+              onStop={onStop}
+            />
+          </div>
           <SdkStatus sdk={session.sdk} linkError={sdkLinkError} isSessionActive={isSessionActive} />
           {mocksIndicator}
         </div>
       </div>
       {viewSwitch}
-      {/* A plain link: Reports is its own page and bundle (ADR 0006), so nothing of it loads here. */}
-      <a
-        className="btn topbar-reports"
-        href="/reports"
-        title="Recorded sessions: Overview, Screens, Sessions, Compare"
-      >
-        Reports
-      </a>
+      <CliPopover status={androidCli} />
       {permissionsAction}
-      <div className="topbar-link" data-state={connection} title={`Server connection: ${connection}`}>
+      <Help label="Help">
+        Select a device and app, then start recording. Open Reports to review saved sessions without stopping
+        Live.
+      </Help>
+      {theme && (
+        <button
+          className="theme-trigger touch-target"
+          onClick={theme.cycleTheme}
+          aria-label={
+            'Color theme: ' +
+            REPORTS_THEME_LABELS[theme.mode] +
+            '. Switch to ' +
+            REPORTS_THEME_LABELS[nextReportsThemeMode(theme.mode)]
+          }
+          title={REPORTS_THEME_LABELS[theme.mode]}
+        >
+          {theme.mode === 'system' ? (
+            <Contrast size={17} />
+          ) : theme.mode === 'dark' ? (
+            <Moon size={17} />
+          ) : (
+            <Sun size={17} />
+          )}
+        </button>
+      )}
+      <div
+        aria-label={connection === 'open' ? 'Connected' : 'Offline'}
+        className="topbar-link"
+        data-state={connection}
+        title={`Server connection: ${connection}`}
+      >
         <span className="link-dot" aria-hidden="true" />
         <span className="link-label">{connection === 'open' ? 'Connected' : 'Offline'}</span>
       </div>

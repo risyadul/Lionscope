@@ -177,12 +177,12 @@ describe('Lionscope server', () => {
       expect((await rawRequest(port, WS_PATH)).status).toBe(426);
     });
 
-    it('returns clean 404 for /reports until reports.html exists (no SPA fallback or directory listing)', async () => {
+    it('keeps missing assets and API paths out of the SPA fallback', async () => {
       const reportsDir = path.join(dist, 'reports');
       mkdirSync(reportsDir, { recursive: true });
       writeFileSync(path.join(reportsDir, 'nested.txt'), 'secret-nested');
 
-      for (const route of ['/reports', '/reports/', '/reports/unknown']) {
+      for (const route of ['/reports/missing.js', '/assets/missing', '/api/missing']) {
         const res = await rawRequest(port, route);
         expect(res.status).toBe(404);
         expect(res.body).toBe('Not found\n');
@@ -197,7 +197,7 @@ describe('Lionscope server', () => {
       expect((await rawRequest(port, '/reports/leak.txt')).status).toBe(404);
     });
 
-    it('serves reports.html for /reports once present while enforcing loopback and method guards', async () => {
+    it('serves one SPA for dashboard routes while enforcing loopback and method guards', async () => {
       const reportsDist = path.join(tmp, 'dist-with-reports');
       mkdirSync(reportsDist, { recursive: true });
       writeFileSync(path.join(reportsDist, 'index.html'), '<!doctype html><title>Profiler</title>');
@@ -212,13 +212,13 @@ describe('Lionscope server', () => {
       });
       const { port: rPort } = await withReports.listen();
       try {
-        for (const route of ['/reports', '/reports/']) {
+        for (const route of ['/reports', '/reports/', '/reports/nested', '/artifacts/analyze']) {
           const getRes = await rawRequest(rPort, route);
           expect(getRes.status).toBe(200);
           expect(getRes.headers['content-type']).toBe('text/html; charset=utf-8');
           expect(getRes.headers['cache-control']).toBe('no-cache');
           expect(getRes.headers['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
-          expect(getRes.body).toContain('<title>Reports</title>');
+          expect(getRes.body).toContain('<title>Profiler</title>');
 
           const headRes = await rawRequest(rPort, route, 'HEAD');
           expect(headRes.status).toBe(200);

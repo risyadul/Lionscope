@@ -1,8 +1,7 @@
 # Lionscope dashboard design contract
 
 Lionscope is a compact debugging workbench. Data, the selected app and the consequences of an action stay
-visible together. Keep the approved instrument-panel direction: graphite surfaces, thin separators, IBM Plex
-Sans for controls and prose, IBM Plex Mono for identifiers and exact values. ENERGY 1 / RHYTHM 1 / MOTION 1.
+visible together. Use Obsidian Signal with thin separators and self-hosted Inter for controls and prose, IBM Plex Mono for identifiers and exact values. ENERGY 1 / RHYTHM 1 / MOTION 1.
 
 Read this before changing dashboard layout, controls, typography, themes or responsive behavior. Existing
 components and [tokens](dashboard/src/styles/tokens.css) are the implementation reference. Deliberate changes
@@ -80,14 +79,14 @@ because navigation, the emulator and a row editor are visible together.
   Copy cURL reuses the shared copy control, with a visible, accessible reason when unavailable; action targets
   are at least 44 px below 640 px or with a coarse pointer.
 - Keep empty, loading, error, disabled and success states readable at the same panel widths as populated data.
-- Permissions live in one top-bar action, with four labeled switches in a native modal dialog. Keep it within
+- Permissions live in one top-bar action, with four labeled switches in a Base UI modal dialog. Keep it within
   the viewport with internal scrolling. Show server-confirmed state, pending/offline/error feedback and the
   Storage read/write dependency; Escape closes and returns focus. Permission changes do not add workspace tabs.
-- A plain **Reports** link (`href="/reports"`, the `.btn` look of Permissions, just before it in the tab order) opens
-  the separate Reports page; it is a link, not a workspace, and the Profiler imports nothing from Reports for it.
-  Touch-sized (`44 px`) below 640 px or with a coarse pointer. On phones it joins the brand row, and what no longer
-  fits wraps by available width: at 320 px Permissions moves beside the connection status, at 430 px Permissions stays
-  beside Reports and only the connection status moves down (about 25 px more header height at both widths).
+- Use a 56 px icon rail at 1024 px and above. Below that width, open a full-width navigation
+  drawer with the recording timer and Stop above the mode selector. Keep device, app, session controls,
+  Android CLI, Install APK, Permissions, help and theme in the command bar. Installation requires U2.
+- Live, Reports and Artifacts share one Vite entry and a persistent session. Use real links, pushState
+  and Back/Forward. Keep the live mirror, drafts and filters mounted when changing modes.
 - Profiler's **Screens** tab opens on **Visits** when protocol 16 visit data exists (with **By screen** one click
   away) and keeps the Visit Summary inside the side panel alongside live charts. Drilling into **Open Span
   Timeline** activates a reversible focus view (`data-focus="timeline"`) across Profiler's centre column so
@@ -107,11 +106,7 @@ because navigation, the emulator and a row editor are visible together.
   `Lower bound`). Without a trace, strips stay hidden and Visit Summary shows one quiet **System trace ·
   Optional** card on API 29+ (with Capture/Stop) or **System trace · Unavailable** on API 28 and below (capture
   and export hidden).
-- **Reports standalone page (`/reports`, [ADR 0006](docs/adr/0006-reports-performance-dashboard.md)):** separate
-  Vite entry (`dashboard/reports.html` + `dashboard/src/reports/main.tsx`). The [Reports design](#reports) covers the R20 layout and themes.
-  The **Live Profiler** link (`/`) stays
-  in the Reports shell at every width (below `1024 px` it may sit in a menu; `44 px` below `640 px` or on coarse
-  pointers).
+- Load Reports lazily at `/reports` or `/reports/` under [ADR 0007](docs/adr/0007-unify-obsidian-signal-shell-and-android-cli.md).
 
 ## Themes and interaction
 
@@ -130,9 +125,8 @@ For `/reports`, theme tokens, contrast/colour-vision rules, and CSP constraints 
 
 ## Reports
 
-R20 (#191, [ADR 0006](docs/adr/0006-reports-performance-dashboard.md)) uses a horizontal navigation bar.
-The reticle, four destinations, Live Profiler link, reading guide and theme control stay reachable down to 320 px.
-Below 1024 px navigation wraps under the brand. Keep one DOM instance per action and a skip link to main.
+Use the shared rail and drawer for Overview, Screens, Sessions and Compare. Keep the reading guide,
+recorder state and skip link available down to 320 px.
 Session, screen and comparison picks live in the URL. Show details adds `details=1` to Screens and supports
 Back, Forward and reload.
 
@@ -157,27 +151,27 @@ On the three-record browser fixture the default views must use at least 60% fewe
 
 ### Tokens and theme
 
-Use `styles/palette.css` and its tested mirror `paletteTokens.ts` under `dashboard/src/reports/`.
-System follows the OS. Explicit overrides use `lionscope.reports.theme` and update the theme-color metadata.
-Repaint canvases on palette changes, including changes from another tab.
+Use `dashboard/src/styles/palette.css` and its tested mirror `paletteTokens.ts`. System follows the OS.
+Explicit choices use `lionscope.theme` and migrate `lionscope.reports.theme` when the shared key is absent.
+Repaint canvases and update theme metadata on changes, including changes from another tab.
 
-| Role                          | Dark                              | Light                             |
-| ----------------------------- | --------------------------------- | --------------------------------- |
-| Canvas / panel                | `#101216` / `#171A20`             | `#F5F7FA` / `#FFFFFF`             |
-| Strong / secondary text       | `#F2F4FA` / `#ADB7C7`             | `#161E2C` / `#4C5B6F`             |
-| Action / API                  | `#86B6FF`                         | `#135AB6`                         |
-| Database / layout             | `#4ED3C2` / `#B597FF`             | `#08766F` / `#7451B3`             |
-| Main thread / third-party SDK | `#E7B570` / `#ED90C5`             | `#8C5B13` / `#A0387C`             |
-| Slow / mid / OK marks         | `#FF897E` / `#F4BE57` / `#5FD5AE` | `#B22A21` / `#AB6F00` / `#086C53` |
+| Role                    | Dark                              | Light                             |
+| ----------------------- | --------------------------------- | --------------------------------- |
+| Canvas / panel          | `#0B0B0D` / `#141417`             | `#F8F7F4` / `#FFFFFF`             |
+| Raised / divider        | `#1C1C21` / `#27272E`             | `#F0EEE9` / `#E2DFD7`             |
+| Strong / secondary text | `#F4F3F0` / `#A1A09A`             | `#181715` / `#5E5B54`             |
+| Action / on action      | `#F59E0B` / `#141007`             | `#B45309` / `#FFFFFF`             |
+| Active text             | `#FBBF24`                         | `#702D05`                         |
+| Slow / mid / OK marks   | `#F87171` / `#FFEB79` / `#34D399` | `#B91C1C` / `#AB6F00` / `#047857` |
 
-Require at least 4.5:1 text and 3:1 graphical contrast. Use `#885305` for light-theme mid text.
-The lighter amber marker preserves simulated protan/deutan separation from red. Keep the OKLab minimums of
-10 normally and 6 under simulation for the tested pairs. Category keys pair colours with labels and values.
-Unattributed time uses diagonal hatching.
+Require 4.5:1 text and 3:1 graphical contrast. Use the deeper copper for light links on all five
+surfaces and a separate gold for the mid diamond to keep statuses distinct from the amber action. Keep the OKLab
+minimums of 10 normally and 6 under protan, deutan and tritan simulation for tested pairs. Pair colours
+with labels and values. Unattributed time uses diagonal hatching.
 
 ### Density and typography
 
-Reports uses self-hosted `IBM Plex Sans` (`--font-ui`, with `font-variant-numeric: tabular-nums`) for UI and prose,
+Reports uses self-hosted `Inter Variable` (`--font-ui`, with `font-variant-numeric: tabular-nums`) for UI and prose,
 and `IBM Plex Mono` (`--font-code`) for screen keys and function/method names. Type steps are `12 px` (`0.75rem`,
 labels, meta, axes, waterfall), `13 px` (`0.8125rem`, default body, controls, tables), `15 px` (`0.9375rem`, section
 headings, brand), `22 px` (`1.375rem`, page/screen headings and detail figures), and responsive metric values up to `34 px`. Use tabular numerals. Panel corners are 8–10 px.
@@ -252,7 +246,7 @@ them:
 
 ### Component framework: stock, adapted and own
 
-Reports uses `shadcn/ui` built on Base UI with Tailwind CSS, isolated to the Reports entry (`dashboard/reports.html`).
+Use the shared `dashboard/src/ui/` primitives built on Base UI with Tailwind CSS.
 Exact package versions are decided in R11 (`#169`); the contract is static build-time CSS compatible with
 `style-src 'self'`, component source owned in this repository, and role tokens mapped through Tailwind's `@theme inline`
 block.
@@ -299,14 +293,13 @@ For changes to the components below, keep the matching browser checks meaningful
   Perfetto overlays across API 31+ (FrameTimeline, GC, Main state with non-red IO wait), API 29–30 (CPU frames
   and FrameMetrics note), no-trace optional card, API 28 SDK-only card (capture/export hidden), approximate/
   truncated styling, and Export `.pftrace`.
-- **Profiler ↔ Reports links:** the top-bar Reports link and the Reports shell's Live Profiler link at every
-  viewport: inside the viewport (below `1024 px` Live Profiler may sit in a menu), not overlapping the brand,
-  Permissions or server link, touch-sized where required, keyboard-reachable and opening their page with Enter.
+- **SPA navigation:** keyboard activation and history traversal preserve the live recording and socket.
+  Check focus restoration, the CLI states, Install APK and Permissions under production CSP.
 - **Reports shared checks (R20, `#191`):** verified at `320`, `390`, `768`, `1024`, and `1440 px` (`320 px`
   stays supported; `390 px` replaces `430 px` for Reports only) in dark and light themes under production
   `CONTENT_SECURITY_POLICY`: `0` CSP violations, `0` `<style>` elements, keyboard traversal with visible focus, WCAG AA
   contrast, and zero horizontal page overflow (wide tables scroll internally).
-- **Reports shell & UI kit (R11, `#169`):** Profiler bundle and styles unchanged, System/Light/Dark override,
+- **Reports shell & UI kit (R11, `#169`):** Lazy route chunks, System/Light/Dark override,
   `?menu=&session=&screen=&details=&before=&after=` reload survival, unknown-session recovery, popups/selects under CSP,
   self-hosted fonts, Live Profiler reachable at every width, and the pre-redesign recording loading in every view.
 - **Reports Overview (R13, `#171`):** exact fidelity to R12 output, slowest-screen hero above the fold at `390 px`,

@@ -95,10 +95,10 @@ test('loads built /reports shell under production CSP with open Select, Popover,
 
   await page.reload();
   await page.evaluate(() => document.fonts.ready);
-  await expect(page.getByRole('button', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.desktop-rail [aria-label=Overview]')).toHaveAttribute('aria-current', 'page');
   await assertCleanCspState(page, cspViolations, 'page reload');
 
-  // Trailing-slash /reports/ also serves reports.html with exact production CSP headers.
+  // Trailing-slash /reports/ also serves index.html with exact production CSP headers.
   const slashRes = await page.goto(`${cspServer!.baseUrl}/reports/`);
   expect(slashRes!.status()).toBe(200);
   expect(slashRes!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);

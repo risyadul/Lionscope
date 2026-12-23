@@ -396,7 +396,7 @@ test('pre-redesign (cd89480) recording renders across all Reports views, import 
       'com.example.shop session',
     );
     await expect(page.locator('#slowest-heading')).toContainText('Screen0');
-    const overviewCompareLink = page.locator('a[href*="menu=compare"]');
+    const overviewCompareLink = page.locator('#reports-main a[href*="menu=compare"]');
     await expect(overviewCompareLink).toHaveAttribute('href', new RegExp(`before=${legacyBaselineId}`));
     await assertNoHorizontalOverflow(page);
 
@@ -448,11 +448,11 @@ test('pre-redesign (cd89480) recording renders across all Reports views, import 
     expect(existsSync(path.join(server.sessionsDir, `${legacyFixtureId}.import.json`))).toBe(false);
 
     await page.goto(url(server, `menu=overview&session=${legacyFixtureId}`));
-    await expect(page.locator('a[href*="menu=compare"]')).toHaveAttribute(
+    await expect(page.locator('#reports-main a[href*="menu=compare"]')).toHaveAttribute(
       'href',
       new RegExp(`before=${legacyBaselineId}`),
     );
-    await expect(page.locator('a[href*="menu=compare"]')).not.toHaveAttribute(
+    await expect(page.locator('#reports-main a[href*="menu=compare"]')).not.toHaveAttribute(
       'href',
       new RegExp(`before=${importedId}`),
     );
@@ -609,7 +609,8 @@ test('integrated stack passes 320/390/768/1024/1440 px dark & light sweeps with 
           }
           if (target.name === 'sessions')
             await expect(page.getByRole('img', { name: /slow of/ })).toHaveCount(3);
-          if (target.name === 'overview') await expect(page.locator('a[href*="menu=compare"]')).toBeVisible();
+          if (target.name === 'overview')
+            await expect(page.locator('#reports-main a[href*="menu=compare"]')).toBeVisible();
           await page.mouse.move(0, 0);
           await page.evaluate(() => window.scrollTo(0, 0));
           await assertIntegratedContrast(page, `${target.name}-default-${scheme}-${viewport.width}`);

@@ -239,6 +239,5 @@ credentials, masking `db`/SQL labels per
 title, app version name, SDK version, and device model before writing to disk, assigned a fresh server session ID
 (normalizing `status: "recording"` to `"interrupted"`), tagged with a `<sessionId>.import.json` marker sidecar (`0600`),
 and checked against the `30`-session / `256 MiB` retention quota. The session currently recording is strictly read-only (`GET` and `POST .../export` succeed without mutating it; `PATCH`,
-`DELETE`, and quota eviction never modify or delete active or kept sessions). The `/reports` route serves
-`reports.html` under the dashboard CSP once built and returns a clean `404` (without SPA fallback to `index.html` or
-directory listing) when absent.
+`DELETE`, and quota eviction never modify or delete active or kept sessions). Live, Reports and Artifacts share `index.html` under the dashboard CSP.
+Missing assets, API requests and unsafe paths stay outside the SPA fallback.

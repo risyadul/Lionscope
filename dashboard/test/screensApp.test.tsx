@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceInfo, SdkStatus, ServerMessage } from '@lionscope/protocol/wire';
 import { PROTOCOL_VERSION } from '@lionscope/protocol/wire';
+import { Timeline } from '../src/components/timeline/Timeline.tsx';
 import { App } from '../src/App.tsx';
 import { SDK_GRADLE_SNIPPET } from '../src/components/topbar/SdkStatus.tsx';
 import { ServicesContext, type DashboardServices } from '../src/app/services.ts';
@@ -63,7 +64,7 @@ function setup(messages: ServerMessage[]) {
   store.flush();
   render(
     <ServicesContext.Provider value={services}>
-      <App />
+      <App Timeline={Timeline} />
     </ServicesContext.Provider>,
   );
   const push = (...msgs: ServerMessage[]) =>

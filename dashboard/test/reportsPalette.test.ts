@@ -9,7 +9,7 @@ import {
   contrastRatio,
   oklabDistance,
   type PaletteTokenName,
-} from '../src/reports/styles/paletteTokens.ts';
+} from '../src/styles/paletteTokens.ts';
 
 function parseColorTokens(blockBody: string): Record<string, string> {
   const result: Record<string, string> = {};
@@ -22,9 +22,9 @@ function parseColorTokens(blockBody: string): Record<string, string> {
 }
 
 function resolvePaletteCssPath(): string {
-  const fromRoot = path.resolve(process.cwd(), 'dashboard/src/reports/styles/palette.css');
+  const fromRoot = path.resolve(process.cwd(), 'dashboard/src/styles/palette.css');
   if (existsSync(fromRoot)) return fromRoot;
-  return path.resolve(process.cwd(), 'src/reports/styles/palette.css');
+  return path.resolve(process.cwd(), 'src/styles/palette.css');
 }
 
 function extractPaletteBlocks() {
@@ -38,7 +38,7 @@ function extractPaletteBlocks() {
   const darkAttrMatch = /:root\[data-theme='dark'\]\s*\{([\s\S]*?)\n\}/.exec(css);
 
   if (!lightRootMatch?.[1] || !darkMediaMatch?.[1] || !lightAttrMatch?.[1] || !darkAttrMatch?.[1]) {
-    throw new Error('Could not locate expected theme blocks in dashboard/src/reports/styles/palette.css');
+    throw new Error('Could not locate expected theme blocks in dashboard/src/styles/palette.css');
   }
 
   return {
@@ -102,9 +102,10 @@ describe('Reports redesigned palette tokens, WCAG AA contrast, and CVD separatio
         if (normal < NORMAL_MIN) {
           failures.push(`${themeName}: ${a}/${b} normal distance ${normal.toFixed(1)} < ${NORMAL_MIN}`);
         }
-        if (Math.min(protan, deutan) < CVD_MIN) {
+        const tritan = oklabDistance(tokens[a], tokens[b], 'tritan');
+        if (Math.min(protan, deutan, tritan) < CVD_MIN) {
           failures.push(
-            `${themeName}: ${a}/${b} CVD distance min(${protan.toFixed(1)}, ${deutan.toFixed(1)}) < ${CVD_MIN}`,
+            `${themeName}: ${a}/${b} CVD distance min(${protan.toFixed(1)}, ${deutan.toFixed(1)},${tritan.toFixed(1)}) < ${CVD_MIN}`,
           );
         }
       }
@@ -117,7 +118,7 @@ describe('Reports redesigned palette tokens, WCAG AA contrast, and CVD separatio
     // Canary utility (`w-[1337px]`): `tailwind.css` uses `@import 'tailwindcss' source(none)` + `@source '../'`,
     // so test files like this one must never inject utilities into built production CSS (verified in reportsCsp.spec.ts).
     const testOnlyUtilityCanary = 'w-[1337px]';
-    const cssPath = path.resolve(path.dirname(resolvePaletteCssPath()), 'tailwind.css');
+    const cssPath = path.resolve(path.dirname(resolvePaletteCssPath()), '../reports/styles/tailwind.css');
     const tailwindCss = readFileSync(cssPath, 'utf8');
     expect(tailwindCss).toContain('source(none)');
     expect(tailwindCss).not.toContain('overflow-x: clip');

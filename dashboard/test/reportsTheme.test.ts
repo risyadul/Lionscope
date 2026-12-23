@@ -41,9 +41,9 @@ function ensureThemeColorMetas(): { light: HTMLMetaElement; dark: HTMLMetaElemen
 }
 
 function resolveReportsHtmlPath(): string {
-  const fromRoot = path.resolve(process.cwd(), 'dashboard/reports.html');
+  const fromRoot = path.resolve(process.cwd(), 'dashboard/index.html');
   if (existsSync(fromRoot)) return fromRoot;
-  return path.resolve(process.cwd(), 'reports.html');
+  return path.resolve(process.cwd(), 'index.html');
 }
 
 afterEach(() => {
@@ -58,8 +58,8 @@ afterEach(() => {
 
 describe('Reports theme preference', () => {
   it('cycles System -> Light -> Dark -> System and persists overrides cleanly', () => {
-    expect(REPORTS_THEME_COLOR_LIGHT).toBe('#F5F7FA');
-    expect(REPORTS_THEME_COLOR_DARK).toBe('#101216');
+    expect(REPORTS_THEME_COLOR_LIGHT).toBe('#F8F7F4');
+    expect(REPORTS_THEME_COLOR_DARK).toBe('#0B0B0D');
 
     expect(nextReportsThemeMode('system')).toBe('light');
     expect(nextReportsThemeMode('light')).toBe('dark');
@@ -72,30 +72,40 @@ describe('Reports theme preference', () => {
     applyReportsTheme('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(meta.content).toBe('dark');
-    expect(themeMetas.light.content).toBe('#101216');
-    expect(themeMetas.dark.content).toBe('#101216');
+    expect(themeMetas.light.content).toBe('#0B0B0D');
+    expect(themeMetas.dark.content).toBe('#0B0B0D');
 
     applyReportsTheme('light');
-    expect(themeMetas.light.content).toBe('#F5F7FA');
-    expect(themeMetas.dark.content).toBe('#F5F7FA');
+    expect(themeMetas.light.content).toBe('#F8F7F4');
+    expect(themeMetas.dark.content).toBe('#F8F7F4');
 
     writeStoredReportsTheme('system');
     expect(window.localStorage.getItem(REPORTS_THEME_STORAGE_KEY)).toBeNull();
     applyReportsTheme('system');
     expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
     expect(meta.content).toBe('light dark');
-    expect(themeMetas.light.content).toBe('#F5F7FA');
-    expect(themeMetas.dark.content).toBe('#101216');
+    expect(themeMetas.light.content).toBe('#F8F7F4');
+    expect(themeMetas.dark.content).toBe('#0B0B0D');
   });
 
-  it('ships matching color-scheme and fixed light/dark theme-color metas in dashboard/reports.html', () => {
+  it('migrates the Reports preference only when no shared override exists', () => {
+    localStorage.setItem('lionscope.reports.theme', 'dark');
+    expect(readStoredReportsTheme()).toBe('dark');
+    expect(localStorage.getItem('lionscope.theme')).toBe('dark');
+    expect(localStorage.getItem('lionscope.reports.theme')).toBeNull();
+    localStorage.setItem('lionscope.reports.theme', 'light');
+    expect(readStoredReportsTheme()).toBe('dark');
+    writeStoredReportsTheme('system');
+    expect(readStoredReportsTheme()).toBe('system');
+  });
+  it('ships matching color-scheme and fixed light/dark theme-color metas in dashboard/index.html', () => {
     const html = readFileSync(resolveReportsHtmlPath(), 'utf8');
     expect(html).toMatch(/<meta\s+name="color-scheme"\s+content="light dark"\s*\/?>/i);
     expect(html).toMatch(
-      /<meta\s+name="theme-color"\s+media="\(prefers-color-scheme:\s*light\)"\s+content="#F5F7FA"\s*\/?>/i,
+      /<meta\s+name="theme-color"\s+media="\(prefers-color-scheme:\s*light\)"\s+content="#F8F7F4"\s*\/?>/i,
     );
     expect(html).toMatch(
-      /<meta\s+name="theme-color"\s+media="\(prefers-color-scheme:\s*dark\)"\s+content="#101216"\s*\/?>/i,
+      /<meta\s+name="theme-color"\s+media="\(prefers-color-scheme:\s*dark\)"\s+content="#0B0B0D"\s*\/?>/i,
     );
   });
 

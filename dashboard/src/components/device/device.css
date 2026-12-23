@@ -23,12 +23,10 @@
   --device-col-w: clamp(420px, 36vw, 620px);
 }
 
-@media (prefers-color-scheme: dark) {
-  .device-col {
-    --bezel: #050608;
-    --bezel-ring: rgba(233, 235, 238, 0.12);
-    --bezel-shine: rgba(255, 255, 255, 0.05);
-  }
+:root:is([data-theme='dark'], [data-system-dark]:not([data-theme])) .device-col {
+  --bezel: #050608;
+  --bezel-ring: rgba(233, 235, 238, 0.12);
+  --bezel-shine: rgba(255, 255, 255, 0.05);
 }
 
 /* Collapsed: a slim rail that keeps the column discoverable. */
