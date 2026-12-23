@@ -41,6 +41,12 @@ Capabilities come from command help. The version is for display. Status reads re
 while Lionscope checks for a changed executable in the background. Missing installations are rechecked
 at most once every ten seconds unless you explicitly refresh.
 
+In the Obsidian Signal command bar, open the CLI badge and choose **Re-check** after installation.
+Check each capability separately. Automatic APK installs can fall back to adb, and basic Perfetto capture
+works with adb from API 29. Screenshot annotation and label resolution have separate checks.
+Heap dumps require compatible CLI support. The dashboard can import analysis JSON even when the
+analyzer command is missing.
+
 ### Artifact analysis
 
 Open **Artifacts → APK Analyzer** at `/artifacts/analyze` without a device or profiling session.

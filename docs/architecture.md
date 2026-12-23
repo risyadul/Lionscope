@@ -23,6 +23,21 @@
 | `android-sdk/` | Gradle build: `:lionscope` (debug SDK), `:lionscope-noop` (release no-op), `:sample` (demo app)                                                                                                                                                              |
 | `cli/`         | The `lionscope` npm package: the server bundled with esbuild into `dist/lionscope.mjs`, plus the built dashboard                                                                                                                                             |
 
+## Dashboard and Android CLI
+
+[ADR 0007](adr/0007-unify-obsidian-signal-shell-and-android-cli.md) unifies Live (`/`), Reports
+(`/reports`) and Artifacts (`/artifacts/analyze`) in one Obsidian Signal shell. The server returns
+`index.html` for these routes. One store and one main `/ws` connection outlive workspace changes.
+History navigation loads Reports and APK Analyzer on demand. The device mirror uses its own screen socket.
+Reports reads recorded sessions over HTTP independently of the live metric buffers.
+
+The server probes the [optional Android CLI](configuration.md#optional-android-cli) in the background.
+The dashboard and agent tools read the same capability snapshot. Standard profiling uses adb.
+Automatic installs and basic traces can fall back to adb. Heap capture and local artifact analysis
+require their respective CLI commands.
+
+## SDK transport
+
 The SDK talks to the server over plain TCP with one JSON object per line rather than WebSocket: apps with
 `usesCleartextTraffic=false` (or a network security config without localhost) would block `ws://localhost`,
 while plain sockets are not subject to that policy. The Kotlin encoders and the server's validator are both

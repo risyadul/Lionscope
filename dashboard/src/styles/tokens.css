@@ -112,7 +112,6 @@
   --viz-thread-running: #0b7d32;
   --viz-thread-runnable: #c26a00;
   --viz-thread-io: var(--io-wait);
-  --viz-thread-io-wash: rgba(12, 110, 140, 0.14);
   --viz-thread-sleeping: #c4c8cf;
 
   /* Network (HTTP calls by status class): success green-teal, redirect blue, client-error amber, server error and
@@ -218,7 +217,6 @@
   --viz-thread-running: #3cc26a;
   --viz-thread-runnable: #f0a420;
   --viz-thread-io: var(--io-wait);
-  --viz-thread-io-wash: rgba(76, 195, 224, 0.16);
   --viz-thread-sleeping: #343a45;
 
   --viz-http-2xx: #199e70;

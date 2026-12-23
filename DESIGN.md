@@ -7,6 +7,15 @@ Read this before changing dashboard layout, controls, typography, themes or resp
 components and [tokens](dashboard/src/styles/tokens.css) are the implementation reference. Deliberate changes
 to these contracts need an updated rule and a reason in the same scope as their implementation and checks.
 
+## Unified navigation
+
+In Live, arrows move through the visible radio options, Home and End jump to the ends and Space activates the focused option.
+Keep the drawer open during arrow navigation so a filtered list remains usable.
+
+Use 12 px corners for Reports cards, including loading, empty and error states. Below 640 px use
+at least 1rem for editable Inspector and Network fields to avoid focus zoom. Check selected text on
+`--accent-wash`, including Compose labels and HTTP redirects.
+
 ## Workflow
 
 1. Identify the affected components and their available panel widths, including the device mirror.
@@ -92,7 +101,7 @@ because navigation, the emulator and a row editor are visible together.
   Storage read/write dependency; Escape closes and returns focus. Permission changes do not add workspace tabs.
 - Use a 56 px icon rail at 1024 px and above. Below that width, open a full-width navigation
   drawer with the recording timer and Stop above the mode selector. Keep device, app, session controls,
-  Android CLI, Install APK, Permissions, help and theme in the command bar. Installation requires U2.
+  Android CLI, Install APK, Permissions, help and theme in the command bar. Installation requires a selected device and device control.
 - Live, Reports and Artifacts share one Vite entry and a persistent session. Use real links, pushState
   and Back/Forward. Keep the live mirror, drafts and filters mounted when changing modes.
 - Live Performance docks the collapsible mirror on the right at 1280 px and above. Below that width the
@@ -179,7 +188,7 @@ Repaint canvases and update theme metadata on changes, including changes from an
 | Active text             | `#FBBF24`                         | `#702D05`                         |
 | Slow / mid / OK marks   | `#F87171` / `#FFEB79` / `#34D399` | `#B91C1C` / `#AB6F00` / `#047857` |
 
-Require 4.5:1 text and 3:1 graphical contrast. Use the deeper copper for light links on all five
+Require 4.5:1 text and 3:1 graphical contrast. Use the deeper copper for light links on all tested
 surfaces and a separate gold for the mid diamond to keep statuses distinct from the amber action. Keep the OKLab
 minimums of 10 normally and 6 under protan, deutan and tritan simulation for tested pairs. Pair colours
 with labels and values. Unattributed time uses diagonal hatching.
@@ -197,7 +206,7 @@ pair when the metric has no verdict. Overview sparklines show up to 24 recent ti
 
 | Element                                                  | Desktop mouse                            | Narrow (`< 640 px`) or coarse pointer                                              | Purpose                                                 |
 | -------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Horizontal top bar                                       | `62 px` navigation items                 | Top bar (`< 1024 px`), `44 px` touch items                                         | Compact navigation without stealing table width         |
+| Shared workspace rail                                    | `56 px` wide                             | Workspaces drawer (`< 1024 px`), `44 px` touch items                               | Compact navigation without stealing table width         |
 | Primary buttons, default selects, inputs, screen rows    | `32 px`                                  | `44 px` min-height (`.touch-target`), `16 px` input text below `640 px`            | Dense desktop alignment with accessible touch targets   |
 | Compact toolbar buttons, small selects, waterfall search | `28 px`                                  | `44 px` min-height (`.touch-target`), `16 px` input text for search below `640 px` | High-density detail toolbars                            |
 | Visit waterfall rows                                     | `36 px` wide mouse / `44 px` wide coarse | `52 px` narrow (`< 640 px` container, bar under name); `28 px` sticky axis         | Multi-thread timeline alignment and readable phone rows |
@@ -311,7 +320,9 @@ For changes to the components below, keep the matching browser checks meaningful
   Perfetto overlays across API 31+ (FrameTimeline, GC, Main state with non-red IO wait), API 29–30 (CPU frames
   and FrameMetrics note), no-trace optional card, API 28 SDK-only card (capture/export hidden), approximate/
   truncated styling, and Export `.pftrace`.
-- **SPA navigation:** keyboard activation and history traversal preserve the live recording and socket.
+- **SPA navigation:** run `unifiedShellSweep.spec.ts` across all ten routes in both themes at 320, 390,
+  768, 1024 and 1440 px. Check visible focus, text and focus contrast, page width, local assets and zero
+  style elements under production CSP. Keyboard activation and history traversal preserve the live recording and socket.
   Check focus restoration, the CLI states, Install APK and Permissions under production CSP.
 - **Reports shared checks (R20, `#191`):** verified at `320`, `390`, `768`, `1024`, and `1440 px` (`320 px`
   stays supported; `390 px` replaces `430 px` for Reports only) in dark and light themes under production

@@ -1,5 +1,9 @@
 # Security model
 
+- The Obsidian Signal shell serves Live, Reports and Artifacts from one loopback origin. Production uses
+  `style-src 'self'` and `font-src 'self'`. Styles and fonts ship with the dashboard. Components must avoid
+  runtime `<style>` injection. The Location map may request OpenStreetMap images when opened.
+  Switching workspaces preserves the live connection and its permission checks.
 - Background CLI instances additionally expose `/api/daemon/status` and `/api/daemon/stop`. They require an
   exact loopback Host/port, a POST with JSON content type, no Origin header and the instance's random control
   key from its private ownership record. The key is not returned by status or placed in process arguments.
@@ -28,7 +32,7 @@
   reject cross-site fetches and foreign origins, and disable caching. Refresh also requires
   `X-Lionscope-Settings: 1`. HTTP dashboard and WebSocket views replace the Android CLI home prefix with
   `~`. The local agent status includes the full executable path. Choose a trusted executable and PATH.
-  Lionscope runs only version and help probes, using argument arrays with `--no-metrics` first, a restricted
+  Discovery runs only version and help probes, using argument arrays with `--no-metrics` first, a restricted
   environment, time and output limits, and redacted diagnostics. It never invokes a host shell.
 - `GET /api/crashes` serves bounded, redacted Java and native reports for the current or last session.
   The tab badge uses `?count` to omit report contents. The endpoint requires the server's loopback Host and

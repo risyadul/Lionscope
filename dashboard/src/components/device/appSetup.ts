@@ -18,7 +18,7 @@ export async function request(path: string, body?: File | Record<string, unknown
     ...(body ? { body: body instanceof File ? body : JSON.stringify(body) } : {}),
     ...(signal ? { signal } : {}),
   });
-  const data: unknown = await response.json();
+  const data: unknown = await response.json().catch(() => null);
   if (!response.ok || !record(data) || data.ok !== true || !record(data.result))
     throw new Error(
       record(data) && typeof data.error === 'string' ? data.error : 'The device request failed.',

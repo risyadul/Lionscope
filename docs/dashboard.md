@@ -1,9 +1,10 @@
 # What the dashboard shows
 
-Device/app selection and session Start/Stop controls stay in the top bar. A labeled left sidebar selects five
-workspaces (a drawer on narrow windows):
+Device/app selection and session Start/Stop controls stay in the top bar. The Obsidian Signal rail
+switches between Live, Reports and Artifacts. Below 1024 px, open **Workspaces** and search within a group.
+Live has five views.
 
-- **Profiler**: CPU, memory and rendering charts on a shared timeline, logcat below them, and Screens, Stalls,
+- **Performance**: CPU, memory and rendering charts on a shared timeline, logcat below them, and Screens, Stalls,
   Layouts, Startup and Saved State analysis tabs alongside. With a protocol 16 SDK, the Screens tab opens on
   per-screen **Visits** (with the aggregated **By screen** table one click away). Select a visit to open the same
   **Visit waterfall** used in Reports. Search and filter loaded steps, select a step to inspect its parent
@@ -22,12 +23,13 @@ workspaces (a drawer on narrow windows):
 - **Storage**: preferences and registered databases, with a source list, grid, row editor and SQL Query console;
   the device mirror
   starts shown and can be hidden independently from Network. See [Storage](features/storage.md).
-- **Device**: the device screen and guidance for letting an AI agent operate it.
+- **Device & E2E** shows the mirror, APK installation, deep links, runtime permissions, app data reset
+  and redacted notifications.
 
 A running session keeps recording when workspaces change. Hidden charts stop drawing while retaining their
 state, and Storage drafts survive workspace changes on the same app link. Switching apps or SDK connections
 clears old Storage drafts. Each workspace is bookmarkable: `?view=inspect`, `?view=network`, `?view=storage`, and
-`?view=device`; Profiler uses the default address. Existing Inspector and Device bookmarks still work, and the
+`?view=device`; Performance uses the default address. Existing Inspector and Device bookmarks still work, and the
 viewer remembers the last workspace.
 
 | Panel                                                 | Source                                                                                   | Interval |
@@ -75,9 +77,9 @@ stacks.</sub>
 
 <!-- docs:added -->
 
-**Reports** in the top bar opens a separate page, `/reports`, for the sessions Lionscope records automatically:
-which screen was slow, why, and whether a change made it faster. It is not a workspace: it has its own menu and
-links back to the live Profiler. See [Reports](features/reports.md).
+Open [Reports](features/reports.md) at `/reports` to explore recorded visits and compare sessions.
+Open [APK Analyzer](configuration.md#artifact-analysis) at `/artifacts/analyze` to inspect a build.
+Both share the live connection and the System, Light or Dark theme.
 
 ## Each part in detail
 

@@ -81,7 +81,14 @@ export const REPORTS_PALETTE_DARK: Record<PaletteTokenName, string> = {
   'io-wait': '#4CC3E0',
 };
 
-const ALL_SURFACES: readonly PaletteTokenName[] = ['canvas', 'panel', 'raised', 'hover', 'overlay'];
+const ALL_SURFACES: readonly PaletteTokenName[] = [
+  'canvas',
+  'panel',
+  'raised',
+  'hover',
+  'overlay',
+  'accent-wash',
+];
 const PAGE_SURFACES: readonly PaletteTokenName[] = ['canvas', 'panel'];
 
 export type PaletteContrastRule = readonly [
@@ -91,7 +98,8 @@ export type PaletteContrastRule = readonly [
 ];
 
 export const REPORTS_PALETTE_CONTRAST_RULES: readonly PaletteContrastRule[] = [
-  ['db', [...PAGE_SURFACES, 'raised'], 4.5],
+  ['db', [...PAGE_SURFACES, 'raised', 'accent-wash'], 4.5],
+  ['data-1', ['panel', 'accent-wash'], 4.5],
   ['inflate', [...PAGE_SURFACES, 'raised'], 4.5],
   ['main', [...PAGE_SURFACES, 'raised'], 4.5],
   ['third', [...PAGE_SURFACES, 'raised'], 4.5],

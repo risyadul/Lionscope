@@ -24,10 +24,6 @@
   background: var(--canvas);
   font: 1rem/1.5 var(--font-ui);
 }
-.reports-route .reports-nav {
-  display: flex;
-  min-height: 38px;
-}
 .reports-route > .flex {
   min-height: 100%;
 }

@@ -51,8 +51,18 @@ screens by jank.</sub>
 
 ## What the dashboard shows
 
-Five workspaces: Profiler (charts on one time axis, logcat, Screens, Stalls, Layouts, Startup and Saved State), Layout
-Inspector, Network, Storage and Device. See [What the dashboard shows](docs/dashboard.md), and each part in detail:
+The Obsidian Signal dashboard keeps your recording running as you move between three areas.
+Use the rail or open **Workspaces** on a narrow screen.
+
+- **Live** shows Performance, Layout Inspector, Network, Storage and Device & E2E.
+- **Reports** at `/reports` opens Overview, Screens, Sessions and Compare for saved recordings.
+- **Artifacts → APK Analyzer** at `/artifacts/analyze` compares builds without a connected device.
+
+Start with adb. The [optional Android CLI](docs/configuration.md#optional-android-cli) adds capabilities
+individually, including delta installs, screenshot labels, advanced traces, heap dumps and build analysis.
+Check the CLI badge for support. Without the CLI, you can still import analysis JSON.
+
+See [What the dashboard shows](docs/dashboard.md) for the full tour.
 
 - [Finding the line that blocks the main thread](docs/features/stalls.md)
 - [Layouts: what inflating XML costs](docs/features/layouts.md)

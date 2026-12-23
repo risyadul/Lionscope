@@ -8,7 +8,7 @@ interface State {
   error: Error | null;
 }
 
-/** Contains unexpected render crashes inside the standalone Reports entry. */
+/** Contains unexpected render crashes inside the Reports workspace. */
 export class ReportsErrorBoundary extends Component<Props, State> {
   override state: State = { error: null };
 

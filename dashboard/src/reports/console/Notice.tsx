@@ -27,7 +27,7 @@ export function Notice({ notice, onDismiss }: NoticeProps) {
       ref={ref}
       role={notice.isProblem ? 'alert' : 'status'}
       tabIndex={-1}
-      className="flex items-start gap-2.5 rounded-[8px] bg-panel py-2.5 pr-2 pl-3 text-sm outline-none"
+      className="flex items-start gap-2.5 rounded-[12px] bg-panel py-2.5 pr-2 pl-3 text-sm outline-none"
     >
       <Icon
         className={`mt-0.5 size-4 shrink-0 ${notice.isProblem ? 'text-slow' : 'text-ink-muted'}`}

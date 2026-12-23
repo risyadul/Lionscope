@@ -322,3 +322,9 @@ textarea.attr-input {
     width: 44px;
   }
 }
+
+@media (max-width: 639px) {
+  .inspector :is(.attr-input, .attr-box-input) {
+    font-size: 1rem;
+  }
+}

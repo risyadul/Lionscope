@@ -80,7 +80,7 @@ export function ScreensPage({
         <h1 id="r-h-screens" className="text-lg font-semibold text-ink-strong">
           Screens
         </h1>
-        <div className="rounded-[8px] bg-panel p-4 text-sm ring-1 ring-divider">
+        <div className="rounded-[12px] bg-panel p-4 text-sm ring-1 ring-divider">
           <h2 className="text-base font-semibold text-ink-strong">No screen visits recorded</h2>
           <p className="mt-1 text-ink">
             This session has no closed screen visits yet. Screens appear once the app embeds the Lionscope SDK

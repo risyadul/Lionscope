@@ -350,6 +350,20 @@ const OK = (opId: string, more: Partial<StorageWriteOutcome> = {}): StorageRespo
 });
 
 describe('Storage tab', () => {
+  it('keeps the row draft open when Escape clears Find source', async () => {
+    const h = setup('read_write');
+    await openItem(h);
+    fireEvent.click(rowOf('Milk'));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit v' }));
+    fireEvent.change(screen.getByLabelText('New value of v'), { target: { value: 'Cream' } });
+    const search = screen.getByRole('searchbox', { name: 'Find source' });
+    fireEvent.change(search, { target: { value: 'other' } });
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(search).toHaveProperty('value', '');
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(screen.getByLabelText('New value of v')).toHaveProperty('value', 'Cream');
+  });
+
   it('keeps the original row identity when a page filter hides the draft and audit opens', async () => {
     const h = setup('read_write');
     await openItem(h);

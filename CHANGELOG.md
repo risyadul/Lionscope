@@ -441,6 +441,11 @@ recorded about it`, and isolated `Delete this session…` confirmation dialog; s
 
 ### Fixed
 
+- **Obsidian Signal** (#209). Escape in Find source now preserves the open Storage row editor.
+  Workspace arrows follow filtered results and Space selects a Live view. APK uploads reject empty,
+  oversized or non-APK files before sending them. Inspector and Network improve selected text contrast
+  and phone input sizing. Reports uses consistent corners for empty and error cards.
+
 - Reports R21 (#193) keeps long screen names clear of comparison bars, aligns ranking bars with typical
   times, distinguishes startup types and makes signed estimates easier to read. Visit details fit more
   thread and timing information, and Sessions makes partial capture details easier to find.
