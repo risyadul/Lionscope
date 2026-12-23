@@ -1,3 +1,5 @@
+import * as artifacts from '../src/agent/stageArtifact.ts';
+import { log } from '../src/log.ts';
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
@@ -136,6 +138,85 @@ it('guards all dashboard setup routes, streams only APK bytes and reuses redacte
     expect((await rawRequest(port, '/api/app-setup/permissions?runtimeOnly=true')).status).toBe(200);
     expect((await upload('sample.apk')).status).toBe(403);
     expect(installs).toHaveLength(1);
+  } finally {
+    vi.restoreAllMocks();
+    await server.close();
+  }
+});
+
+it('closes rejected uploads and returns a specific size error without installing', async () => {
+  const adb = new FakeAdb(() => '');
+  const server = createLionscopeServer({ port: 0, devicePort: 0, adb, emulatorHost: noEmulatorHost() });
+  try {
+    const { port } = await server.listen();
+    const route = '/api/app-setup/install-apk?filename=test.apk';
+    const headers = { 'X-Lionscope-Settings': '1', 'Content-Type': 'application/octet-stream' };
+    const declared = await rawRequest(port, route, 'POST', {
+      ...headers,
+      'Content-Length': String(artifacts.MAX_ARTIFACT_BYTES + 1),
+    });
+    expect(declared.status).toBe(413);
+    expect(declared.headers.connection).toBe('close');
+    const url = 'http://127.0.0.1:' + port + route;
+    const json = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: 'x'.repeat(32769),
+    });
+    expect(json.status).toBe(413);
+    expect(json.headers.get('connection')).toBe('close');
+    const stage = artifacts.stageArtifactStream;
+    vi.spyOn(artifacts, 'stageArtifactStream').mockImplementationOnce((stream, options) =>
+      stage(stream, { ...options, maxBytes: 3 }),
+    );
+    const streamed = await fetch(url, { method: 'POST', headers, body: 'abcd' });
+    expect(streamed.status).toBe(413);
+    expect(streamed.headers.get('connection')).toBe('close');
+    expect(await streamed.json()).toEqual({ ok: false, error: new ArtifactTooLarge(3).message });
+    const unsupported = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'text/plain' },
+      body: 'abc',
+    });
+    expect(unsupported.status).toBe(415);
+    expect(unsupported.headers.get('connection')).toBe('close');
+    expect(adb.execCalls.some((args) => args[2] === 'install')).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
+    await server.close();
+  }
+});
+
+it('keeps rejected adb commands and snapshot paths out of HTTP 422 replies and logs', async () => {
+  const warn = vi.spyOn(log, 'warn');
+  let snapshot = '';
+  const adb = new FakeAdb((args) => {
+    if (args[2] !== 'install') return '';
+    snapshot = args.at(-1)!;
+    throw new Error(
+      `adb ${args.join(' ')} failed: adb: failed to install ${snapshot}: Failure [INSTALL_FAILED_VERSION_DOWNGRADE] private detail`,
+    );
+  });
+  const server = createLionscopeServer({ port: 0, devicePort: 0, adb, emulatorHost: noEmulatorHost() });
+  try {
+    const { port } = await server.listen();
+    vi.spyOn(server.agent.sessions, 'getDevices').mockReturnValue(DEVICES);
+    const response = await fetch(
+      `http://127.0.0.1:${port}/api/app-setup/install-apk?filename=sample.apk&strategy=adb`,
+      {
+        method: 'POST',
+        headers: { 'X-Lionscope-Settings': '1', 'Content-Type': 'application/octet-stream' },
+        body: 'synthetic-apk',
+      },
+    );
+    expect(snapshot).toMatch(/artifact\.apk$/);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      ok: false,
+      code: 'failed',
+      error: 'APK installation failed: INSTALL_FAILED_VERSION_DOWNGRADE',
+    });
+    expect(warn.mock.calls.flat().join(' ')).not.toContain(snapshot);
   } finally {
     vi.restoreAllMocks();
     await server.close();

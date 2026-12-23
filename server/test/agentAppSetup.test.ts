@@ -752,3 +752,37 @@ describe('install_apk', () => {
     }
   });
 });
+
+it.each([false, true])('sanitizes rejected adb installs (mid-command cancellation: %s)', async (cancel) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'lionscope-install-test-'));
+  const apkPath = path.join(dir, 'sample.apk');
+  const controller = new AbortController();
+  const warn = vi.spyOn(log, 'warn');
+  let snapshot = '';
+  const adb = new FakeAdb((args) => {
+    snapshot = args.at(-1)!;
+    if (cancel) controller.abort();
+    throw new Error(
+      `adb ${args.join(' ')} ${cancel ? 'aborted' : 'failed: Failure [INSTALL_PARSE_FAILED_BAD_MANIFEST] private detail'}`,
+    );
+  });
+  try {
+    await writeFile(apkPath, 'apk');
+    const { ctx } = fakeAgent({}, { adb });
+    const result = await callTool(ctx, 'install_apk', { apkPath, strategy: 'adb' }, true, {
+      signal: controller.signal,
+    });
+    expect(snapshot).toMatch(/artifact\.apk$/);
+    expect(adb.execOptions[0]?.redactValues).toEqual([snapshot]);
+    expect(result).toEqual({
+      ok: false,
+      code: 'failed',
+      error: cancel ? 'APK install cancelled' : 'APK installation failed: INSTALL_PARSE_FAILED_BAD_MANIFEST',
+    });
+    expect(warn.mock.calls.flat().join(' ')).not.toContain(snapshot);
+    await expect(stat(snapshot)).rejects.toThrow();
+  } finally {
+    warn.mockRestore();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

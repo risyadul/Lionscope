@@ -596,6 +596,16 @@ export function stageApkSnapshot(
   return stageArtifactSnapshot(apkPath, { ...options, allowedExtensions: ['apk'] });
 }
 
+// adb includes the full command (including the temporary path) even when stderr is redacted.
+// Only expose a package manager code or a fixed diagnostic to the registry.
+function installFailure(message: string, snapshotPath: string) {
+  const safe = message.replaceAll(snapshotPath, '');
+  const code = /\bINSTALL_(?:PARSE_)?FAILED_[A-Z0-9_]+\b/.exec(safe)?.[0];
+  const detail =
+    code ?? (/timed out/i.test(safe) ? 'adb install timed out' : 'adb install did not report Success');
+  return new ToolError('APK installation failed: ' + detail);
+}
+
 async function installSnapshot(
   ctx: AgentContext,
   serial: string,
@@ -642,10 +652,19 @@ async function installSnapshot(
   }
   check();
   const args = ['-s', serial, 'install', '-r', ...(grant ? ['-g'] : []), snapshotPath];
-  const output = await ctx.adb.exec(args, { timeoutMs: INSTALL_TIMEOUT_MS, signal: ctx.signal });
-  if (!/\bSuccess\b/i.test(output) || /Failure\s*\[|INSTALL_FAILED_/i.test(output)) {
-    const detail = /INSTALL_FAILED_[A-Z0-9_]+/.exec(output)?.[0] ?? 'adb install did not report Success';
-    throw new ToolError('APK installation failed: ' + detail);
+  let output: string;
+  try {
+    output = await ctx.adb.exec(args, {
+      timeoutMs: INSTALL_TIMEOUT_MS,
+      signal: ctx.signal,
+      redactValues: [snapshotPath],
+    });
+  } catch (error) {
+    check();
+    throw installFailure(errorMessage(error), snapshotPath);
+  }
+  if (!/\bSuccess\b/i.test(output) || /Failure\s*\[|INSTALL_(?:PARSE_)?FAILED_/i.test(output)) {
+    throw installFailure(output, snapshotPath);
   }
   return { method: 'adb', ...(hint ? { hint } : {}), ...(fallbackReason ? { fallbackReason } : {}) };
 }

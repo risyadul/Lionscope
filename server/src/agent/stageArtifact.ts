@@ -107,7 +107,12 @@ export async function stageArtifactSnapshot(
       throw new ToolError('Artifact must be the same regular file');
     const max = options.maxBytes ?? MAX_ARTIFACT_BYTES;
     if (stat.size > max) throw new ArtifactTooLarge(max);
-    return await stageArtifactStream(file.createReadStream({ autoClose: false }), { ...options, extension });
+    const stream = file.createReadStream({ autoClose: false });
+    try {
+      return await stageArtifactStream(stream, { ...options, extension });
+    } finally {
+      stream.destroy();
+    }
   } finally {
     await file.close().catch(() => log.warn('Closing artifact descriptor failed'));
   }

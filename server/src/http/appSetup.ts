@@ -40,6 +40,13 @@ export async function handleAppSetup(
   options: { port: number; allowedOrigins: ReadonlySet<string>; agent: AgentBaseContext },
 ) {
   const reply = (status: number, body: unknown) => {
+    if (status === 413 || (status >= 400 && !req.readableEnded)) {
+      res.setHeader('Connection', 'close');
+      req.resume();
+      res.once('finish', () => {
+        if (!req.socket.destroyed) req.socket.end();
+      });
+    }
     res.writeHead(status, {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
@@ -124,7 +131,9 @@ export async function handleAppSetup(
     }[outcome.code];
     return reply(status, outcome);
   } catch (error) {
-    if (!res.destroyed) fail(error instanceof ArtifactTooLarge ? 413 : 400, 'Could not read request body');
+    if (res.destroyed) return;
+    if (error instanceof ArtifactTooLarge) return fail(413, error.message);
+    fail(400, 'Could not read request body');
   } finally {
     await uploadedApk?.cleanup();
   }
