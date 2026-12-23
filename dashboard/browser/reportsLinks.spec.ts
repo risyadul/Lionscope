@@ -1,115 +1,161 @@
 import { expect, test } from '@playwright/test';
-import type { Locator, Page } from '@playwright/test';
-import { resolveUiTestPort } from './testPort.ts';
-
-/** Links between the live Profiler and the separate Reports page (ADR 0006): plain navigation both ways. */
-
-async function bounds(locator: Locator) {
-  const box = await locator.boundingBox();
-  expect(box).not.toBeNull();
-  return box!;
-}
-
-async function isTouchOrNarrow(page: Page): Promise<boolean> {
-  return page.evaluate(() => window.innerWidth <= 640 || window.matchMedia('(any-pointer: coarse)').matches);
-}
-
-function overlaps(a: { x: number; y: number; width: number; height: number }, b: typeof a): boolean {
-  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-}
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(async ({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(error.message));
+import {
+  startCspServer,
+  assertCleanCspState,
+  attachCspViolationTracker,
+  type CspServerHandle,
+} from './reportsCspHarness.ts';
+let server: CspServerHandle;
+test.beforeAll(async () => {
+  server = await startCspServer([]);
+});
+test.afterAll(async () => {
+  await server?.close();
 });
 
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page)).toEqual([]);
-});
-
-test('the Profiler top bar links to Reports, fits every viewport and is reachable by keyboard', async ({
+test('keeps the live recording and socket across history, Reports and Artifacts under production CSP', async ({
   page,
 }, info) => {
-  const viewportWidth = info.project.use.viewport!.width;
-  await page.goto('/?scenario=permissions');
-  await page.evaluate(() => document.fonts.ready);
-
-  const reports = page.locator('header.topbar').getByRole('link', { name: 'Reports', exact: true });
-  const permissions = page.getByRole('button', { name: 'Permissions', exact: true });
-  await expect(reports).toBeVisible();
-  await expect(reports).toHaveAttribute('href', '/reports');
-
-  const box = await bounds(reports);
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(viewportWidth + 1);
-  expect(box.height).toBeGreaterThanOrEqual((await isTouchOrNarrow(page)) ? 44 : 30);
-  for (const neighbour of [permissions, page.locator('.topbar-link'), page.locator('.topbar-brand')]) {
-    expect(overlaps(box, await bounds(neighbour))).toBe(false);
+  const { cspViolations, pageErrors } = await attachCspViolationTracker(page);
+  let sockets = 0,
+    closed = 0;
+  await page.routeWebSocket('**/ws', (ws) => {
+    sockets++;
+    ws.onClose(() => {
+      closed++;
+    });
+    ws.send(
+      JSON.stringify({
+        type: 'permissions',
+        permissions: { deviceControl: true, networkBodies: true, storageRead: true, storageWrite: true },
+      }),
+    );
+    ws.send(
+      JSON.stringify({
+        type: 'session',
+        session: {
+          status: 'running',
+          serial: 'emulator-5554',
+          packageName: 'com.example.shop',
+          pid: 42,
+          startedAt: Date.now() - 134000,
+        },
+      }),
+    );
+  });
+  await page.goto(server.baseUrl + '/?view=network&keep=yes');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.dataset.live = 'persisted';
+  });
+  const narrow = page.viewportSize()!.width < 1024;
+  const mirror = page.getByRole('button', { name: 'Close the device screen' });
+  if (await mirror.isVisible()) await mirror.click();
+  async function select(mode: string, label: string) {
+    if (narrow) {
+      await page.getByRole('button', { name: /Workspaces/ }).click();
+      const drawer = page.locator('.mode-drawer');
+      await expect(drawer.locator('.session-btn')).toBeVisible();
+      await drawer.getByRole('button', { name: mode, exact: true }).click();
+    }
+    const link = page
+      .locator(narrow ? '.mode-drawer' : '.desktop-rail')
+      .getByRole('link', { name: label, exact: true });
+    await link.focus();
+    await page.keyboard.press('Enter');
+    if (narrow) await expect(page.locator('.mode-drawer')).toHaveCount(0);
   }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-  await expect(reports).toHaveCSS('text-decoration-line', 'none');
-  await page.locator('header.topbar').screenshot({ path: info.outputPath('profiler-topbar-reports.png') });
-
-  // Keyboard: the link sits just before Permissions in the tab order and opens with Enter.
-  await permissions.focus();
-  await page.keyboard.press('Shift+Tab');
-  await expect(reports).toBeFocused();
-  await page.route('**/reports', (route) =>
-    route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Reports</title><h1>Reports</h1>' }),
+  await select('Reports', 'Overview');
+  await expect(page.locator('#reports-main')).toBeVisible();
+  await select('Artifacts', 'APK Analyzer');
+  await expect(page).toHaveURL(/artifacts\/analyze.*keep=yes/);
+  await page.goBack();
+  await expect(page.locator('#reports-main')).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('.workspace[data-view=network]')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-live', 'persisted');
+  expect({ sockets, closed }).toEqual({ sockets: 1, closed: 0 });
+  await expect(page.locator('.topbar .record-capsule .status-elapsed')).toHaveText(/02:\d\d/);
+  await page.route('**/api/status/android-cli/refresh', (route) =>
+    route.fulfill({ status: 503, body: '{}' }),
   );
-  await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/reports$/);
-  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
+  await page.getByRole('button', { name: 'CLI optional' }).click();
+  await page.getByRole('button', { name: 'Re-check' }).click();
+  await expect(page.getByText('Could not check Android CLI. Try again.')).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss hint' }).click();
+  await expect(page.getByText('ADB profiling still works.')).toBeVisible();
+  await assertCleanCspState(page, cspViolations, 'CLI setup');
+  await page.route('**/api/status/android-cli/refresh', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().headers()['x-lionscope-settings']).toBe('1');
+    await route.fulfill({
+      json: {
+        androidCli: { installed: true, version: '1.1', capabilities: { deltaInstall: true }, hints: [] },
+      },
+    });
+  });
+  await page.getByRole('button', { name: 'Re-check' }).click();
+  await expect(page.getByText('Delta install', { exact: true })).toBeVisible();
+  await assertCleanCspState(page, cspViolations, 'CLI ready');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'CLI v1.1' })).toBeFocused();
+  await page.locator('.install-trigger').click();
+  await expect(page.getByText('Delta install is supported.')).toBeVisible();
+  await assertCleanCspState(page, cspViolations, 'Install APK');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Permissions', exact: true }).click();
+  await expect(page.getByRole('switch')).toHaveCount(4);
+  await assertCleanCspState(page, cspViolations, 'Permissions');
+  await page.keyboard.press('Escape');
+  expect(pageErrors).toEqual([]);
+  await page.screenshot({ path: info.outputPath('live.png') });
 });
 
-test('Reports links back to the live Profiler from its menu', async ({ page }, info) => {
-  const viewportWidth = info.project.use.viewport!.width;
-  await page.route('**/api/reports/sessions', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        sessions: [],
-        totalBytes: 0,
-        limits: { maxStoredSessions: 30, maxStoreBytes: 268_435_456, maxSessionBytes: 8_388_608 },
-      }),
-    }),
-  );
-  await page.goto('/?scenario=reports&menu=overview');
+test('fits the unified rail, command bar and drawer at B00 breakpoints', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('mouse-'), 'Desktop projects exercise both OS themes');
+  await page.goto(server.baseUrl + '/');
   await page.evaluate(() => document.fonts.ready);
-
-  const profiler = page.getByRole('navigation', { name: 'Reports menu' }).getByRole('link', {
-    name: 'Live Profiler',
-  });
-  await expect(profiler).toBeVisible();
-  await expect(profiler).toHaveAttribute('href', '/');
-  const box = await bounds(profiler);
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(viewportWidth + 1);
-  if (await isTouchOrNarrow(page)) expect(box.height).toBeGreaterThanOrEqual(44);
-
-  if (viewportWidth <= 520) {
-    const nav = page.locator('.reports-nav');
-    await nav.evaluate((el) => {
-      el.style.marginTop = '32px';
-    });
-    expect((await bounds(profiler)).y).toBe((await bounds(nav)).y);
+  await page.getByPlaceholder('Tag or message').fill('synthetic filter');
+  await page.locator('.desktop-rail').getByRole('link', { name: 'Overview' }).click();
+  await expect(page.locator('#reports-main')).toBeVisible();
+  await page.locator('.desktop-rail [data-view=profile]').click();
+  await expect(page.getByPlaceholder('Tag or message')).toHaveValue('synthetic filter');
+  await page.getByPlaceholder('Tag or message').clear();
+  await page.mouse.move(600, 500);
+  await expect(page.locator('.timeline').first()).toBeVisible();
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(page.locator('.workspace')).toBeVisible();
+    // The media query fires asynchronously after a desktop-to-phone resize.
+    await expect(page.locator('.workspace')).toHaveAttribute(
+      'data-device',
+      width < 1280 ? 'overlay' : 'docked',
+    );
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+      String(width),
+    ).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: info.outputPath('shell-' + width + '.png') });
+    if (width >= 1024) {
+      await expect(page.locator('.workspace-navigation')).toHaveCSS('width', '56px');
+      continue;
+    }
+    const trigger = page.locator('.workspace-menu');
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const drawer = page.locator('.mode-drawer');
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toHaveCSS('width', width + 'px');
+    await expect(drawer.locator('input')).toHaveCSS('font-size', '16px');
+    await expect
+      .poll(() =>
+        drawer
+          .locator('.drawer-head button,.drawer-body button,.drawer-body a')
+          .evaluateAll((nodes) => nodes.every((n) => n instanceof HTMLElement && n.offsetHeight >= 44)),
+      )
+      .toBe(true);
+    await page.screenshot({ path: info.outputPath('drawer-' + width + '.png') });
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
   }
-  await profiler.focus();
-  await expect(profiler).toBeFocused();
-  await page.route(
-    (url) => url.pathname === '/' && !url.search,
-    (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'text/html',
-        body: '<title>Profiler</title><h1>Profiler</h1>',
-      }),
-  );
-  await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(new RegExp(`127\\.0\\.0\\.1:${resolveUiTestPort()}\\/$`));
-  await expect(page.getByRole('heading', { name: 'Profiler' })).toBeVisible();
 });

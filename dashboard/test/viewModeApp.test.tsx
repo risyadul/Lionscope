@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { waitFor, act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientMessage, DeviceInfo, ServerMessage } from '@lionscope/protocol/wire';
 import { PROTOCOL_VERSION } from '@lionscope/protocol/wire';
+import { Timeline } from '../src/components/timeline/Timeline.tsx';
 import { App } from '../src/App.tsx';
 import { DEVICE_OVERLAY_QUERY } from '../src/hooks/useDeviceColumn.ts';
 import { ServicesContext, type DashboardServices } from '../src/app/services.ts';
@@ -10,6 +11,7 @@ import { LAYOUT_KEYS } from '../src/lib/layoutPrefs.ts';
 import { createSignal } from '../src/lib/signal.ts';
 import { createStore, type ConnectionState } from '../src/lib/store.ts';
 import { emulator, FakeScreenSocket, installCanvasStubs } from './screenFakes.ts';
+import { session } from './fixtures.ts';
 import { resetPlots } from './uplotMock.ts';
 
 vi.mock('uplot', () => import('./uplotMock.ts'));
@@ -67,10 +69,10 @@ function setup() {
   store.flush();
   render(
     <ServicesContext.Provider value={services}>
-      <App />
+      <App Timeline={Timeline} />
     </ServicesContext.Provider>,
   );
-  return { sent };
+  return { sent, store };
 }
 
 const option = (name: string) => screen.getByRole('radio', { name });
@@ -164,15 +166,16 @@ describe('View switch', () => {
     expect(document.querySelector('.device-col')?.getAttribute('data-mode')).toBe('overlay');
   });
 
-  it('dismisses the navigation drawer with Escape and returns focus to the menu button', () => {
+  it('dismisses the navigation drawer with Escape and returns focus to the menu button', async () => {
     setup();
     const menu = screen.getByRole('button', { name: '☰ Workspaces' });
     fireEvent.click(menu);
     expect(menu.getAttribute('aria-expanded')).toBe('true');
-    expect(document.activeElement).toBe(option('Profiler'));
-    fireEvent.keyDown(option('Profiler'), { key: 'Escape' });
+    const close = screen.getByRole('button', { name: 'Close navigation' });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    fireEvent.keyDown(close, { key: 'Escape' });
     expect(menu.getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement).toBe(menu);
+    await waitFor(() => expect(document.activeElement).toBe(menu));
   });
 
   it('Inspector view: no charts, only the Inspector panel under a heading, and the URL says so', () => {
@@ -236,6 +239,95 @@ describe('View switch', () => {
     fireEvent.click(option('Layout Inspector'));
     fireEvent.click(option('Profiler'));
     expect(singleCore().getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('keeps the active screen socket and paused chart across Artifacts and Reports', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          sessions: [],
+          totalBytes: 0,
+          limits: { maxStoredSessions: 30, maxStoreBytes: 268435456, maxSessionBytes: 8388608 },
+        }),
+      ),
+    );
+    setup();
+    const socket = FakeScreenSocket.latest();
+    act(() => socket.open());
+    fireEvent.click(screen.getByRole('button', { name: /1 core/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Pause/ }));
+    fireEvent.click(screen.getByRole('link', { name: 'APK Analyzer' }));
+    expect(location.pathname).toBe('/artifacts/analyze');
+    expect(socket.readyState).toBe(1);
+    fireEvent.click(screen.getByRole('link', { name: 'Overview' }));
+    await screen.findByText('No recorded sessions yet');
+    expect(location.pathname).toBe('/reports');
+    fireEvent.click(option('Profiler'));
+    expect(screen.getByRole('button', { name: /1 core/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: /Live/ })).toBeTruthy();
+    expect(FakeScreenSocket.latest()).toBe(socket);
+    expect(socket.readyState).toBe(1);
+  });
+
+  it('retains SQL on the same link and clears it on a hidden link replacement', async () => {
+    const { store, sent } = setup();
+    const publish = async (msg: ServerMessage) =>
+      act(async () => {
+        store.dispatch({ kind: 'server', msg });
+        store.flush();
+      });
+    const connect = (linkGeneration: number) =>
+      publish({
+        type: 'session',
+        session: session({
+          sdk: {
+            connected: true,
+            sdkVersion: '0.14.0',
+            protocolVersion: 13,
+            processName: 'com.example.shop',
+            apiLevel: 34,
+            framesActive: false,
+            linkGeneration,
+          },
+        }),
+      });
+    await publish({
+      type: 'hello',
+      protocolVersion: PROTOCOL_VERSION,
+      serverVersion: '0.14.0',
+      bufferWindowMs: 600000,
+      storageConsent: 'read_write',
+    });
+    await connect(1);
+    fireEvent.click(option('Storage'));
+    fireEvent.click(screen.getByRole('button', { name: 'Load storage' }));
+    const request = sent.find((msg) => msg.type === 'storageList');
+    if (!request) throw new Error('Storage list was not requested');
+    await publish({
+      type: 'storage',
+      requestId: request.requestId,
+      response: {
+        ok: true,
+        kind: 'list',
+        target: { serial: 'emulator-5554', packageName: 'com.example.shop', link: 1 },
+        prefs: [],
+        prefsTruncated: false,
+        databases: [{ name: 'shop.db', status: 'ok' }],
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /New Query/ }));
+    const sql = 'SELECT 42';
+    fireEvent.change(screen.getByRole('textbox', { name: /SQL editor/ }), { target: { value: sql } });
+    const leave = () => fireEvent.click(screen.getByRole('link', { name: 'APK Analyzer' }));
+    leave();
+    fireEvent.click(option('Storage'));
+    expect(screen.getByDisplayValue(sql)).toBeTruthy();
+    leave();
+    await connect(2);
+    fireEvent.click(option('Storage'));
+    expect(screen.queryByDisplayValue(sql)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Load storage' })).toBeTruthy();
   });
 
   it('switching to the Device view ends inspect mode (live screen again)', () => {

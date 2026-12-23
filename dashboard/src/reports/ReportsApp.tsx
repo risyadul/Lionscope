@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { compareRecordedSessions } from '@lionscope/protocol/reports';
+import { ReportsErrorBoundary } from './components/ReportsErrorBoundary.tsx';
 import { ReportsShell } from './components/ReportsShell.tsx';
 import {
   fetchReportsSession,
@@ -35,10 +36,28 @@ export interface SessionDetailLoadState {
   error: string | null;
 }
 
-/** Root application component for the standalone `/reports` page (ADR 0006 §7). */
+/** Self-contained mount for the Reports component fixtures. Production uses EmbeddedReports. */
 export function ReportsApp() {
+  const theme = useReportsTheme();
+  return (
+    <ReportsCspProvider>
+      <TooltipProvider>
+        <ReportPages theme={theme} />
+      </TooltipProvider>
+    </ReportsCspProvider>
+  );
+}
+type Props = { theme: ReturnType<typeof useReportsTheme>; embedded?: boolean };
+export const EmbeddedReports = memo(function EmbeddedReports({ theme }: Props) {
+  return (
+    <ReportsErrorBoundary>
+      <ReportPages theme={theme} embedded />
+    </ReportsErrorBoundary>
+  );
+});
+function ReportPages({ theme, embedded }: Props) {
   const { route, updateRoute } = useReportsUrlState();
-  const { mode: themeMode, resolved: resolvedTheme, cycleTheme } = useReportsTheme();
+  const { mode: themeMode, resolved: resolvedTheme, cycleTheme } = theme;
   const [reloadCount, setReloadCount] = useState(0);
   const [detailReloadCount, setDetailReloadCount] = useState(0);
   const [sessionsState, setSessionsState] = useState<SessionsLoadState>({
@@ -295,36 +314,33 @@ export function ReportsApp() {
   }, []);
 
   return (
-    <ReportsCspProvider>
-      <TooltipProvider>
-        <ReportsShell
-          route={route}
-          onSelectMenu={handleSelectMenu}
-          onSelectSession={handleSelectSession}
-          onClearSession={handleClearSession}
-          themeMode={themeMode}
-          resolvedTheme={resolvedTheme}
-          onCycleTheme={cycleTheme}
-          sessionsState={sessionsState}
-          activeSession={activeSession}
-          headerSession={headerSession}
-          missingSessionId={missingSessionId}
-          sessionDetailState={sessionDetailState}
-          previousComparable={previousComparable}
-          overviewComparison={overviewComparison}
-          onRetryLoad={handleRetryLoad}
-          onRetryDetail={handleRetryDetail}
-          onRefreshOverview={handleRefreshOverview}
-          onOpenScreen={handleOpenScreen}
-          onSelectScreen={handleSelectScreen}
-          onDetails={(screen, details) => updateRoute({ screen, details })}
-          onOpenCompare={handleOpenCompare}
-          onSessionsChanged={handleRefreshOverview}
-          onSessionDeleted={handleSessionDeleted}
-          onOpenOverview={handleOpenOverview}
-          onChangeComparePair={handleChangeComparePair}
-        />
-      </TooltipProvider>
-    </ReportsCspProvider>
+    <ReportsShell
+      embedded={embedded}
+      route={route}
+      onSelectMenu={handleSelectMenu}
+      onSelectSession={handleSelectSession}
+      onClearSession={handleClearSession}
+      themeMode={themeMode}
+      resolvedTheme={resolvedTheme}
+      onCycleTheme={cycleTheme}
+      sessionsState={sessionsState}
+      activeSession={activeSession}
+      headerSession={headerSession}
+      missingSessionId={missingSessionId}
+      sessionDetailState={sessionDetailState}
+      previousComparable={previousComparable}
+      overviewComparison={overviewComparison}
+      onRetryLoad={handleRetryLoad}
+      onRetryDetail={handleRetryDetail}
+      onRefreshOverview={handleRefreshOverview}
+      onOpenScreen={handleOpenScreen}
+      onSelectScreen={handleSelectScreen}
+      onDetails={(screen, details) => updateRoute({ screen, details })}
+      onOpenCompare={handleOpenCompare}
+      onSessionsChanged={handleRefreshOverview}
+      onSessionDeleted={handleSessionDeleted}
+      onOpenOverview={handleOpenOverview}
+      onChangeComparePair={handleChangeComparePair}
+    />
   );
 }

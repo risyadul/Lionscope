@@ -11,8 +11,8 @@
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
+    "@fontsource-variable/inter": "^5.3.2",
     "@fontsource/ibm-plex-mono": "^5.3.0",
-    "@fontsource/ibm-plex-sans": "^5.3.0",
     "@lionscope/protocol": "0.14.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",

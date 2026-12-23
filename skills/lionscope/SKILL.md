@@ -18,7 +18,11 @@ metadata:
 # Lionscope
 
 Lionscope is a local Android profiler and Layout Inspector (server and dashboard on 127.0.0.1, default
-`http://localhost:8701`). Everything it reports comes from one app on one device, during a profiling session.
+`http://localhost:8701`). Live profiles one app on one device at a time. The dashboard rail (Workspaces on phones)
+opens Reports at `/reports` without ending the live session. Use the Android CLI badge to check detected
+capabilities. The Install APK and APK Analyzer previews do not install or analyze files yet.
+For static builds, skip session setup and use
+[artifact analysis](references/analyze.md).
 
 ## Two ways to call it
 
@@ -37,6 +41,10 @@ Device tools need the server's device-control permission and an unrestricted cli
 enabled; saved server choices and client disable flags can restrict them. Check status before using them. If a
 permission is disabled, explain the block and let the user enable it through dashboard Permissions or the CLI;
 do not silently re-enable it. Operate only the device the user named.
+
+For sparse UI trees, try `screenshot --annotate` and use `tap --label "#3"` only when the image has labels.
+If annotation is unavailable, use screenshot coordinates. `install_apk` automatically tries delta install
+when supported. Check the returned method and fallback details.
 
 ## Start every task the same way
 

@@ -16,7 +16,7 @@ import { applySecurityHeaders } from '../../server/src/http/securityHeaders.ts';
 import { createStaticHandler } from '../../server/src/http/staticFiles.ts';
 import type { RecorderStatus } from '../../server/src/reports/recorderTypes.ts';
 import { RecordedSessionStore } from '../../server/src/reports/sessionStore.ts';
-import { closeHttpServer } from './closeHttpServer.ts';
+import { attachLiveFixture, serveStatus, closeHttpServer } from './closeHttpServer.ts';
 
 const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
 export const shotsDir = process.env.LIONSCOPE_SESSIONS_SHOTS_DIR?.trim() || null;
@@ -89,6 +89,7 @@ export async function startReportsServer(
   const server = createServer((req, res) => {
     applySecurityHeaders(res);
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+    if (serveStatus(pathname, res)) return;
     if (handlesReportsPath(pathname)) {
       void handleReportsHttp(req, res, pathname, {
         port,
@@ -100,6 +101,7 @@ export async function startReportsServer(
     }
     void staticHandler(req, res, pathname);
   });
+  attachLiveFixture(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   port = (server.address() as AddressInfo).port;
   baseUrl = `http://127.0.0.1:${port}`;
@@ -187,4 +189,12 @@ export async function shoot(page: Page, name: string) {
 
 export function shouldShoot(width: number, projectName: string): boolean {
   return (width === 1440 || width === 430) && !projectName.startsWith('wide');
+}
+
+export async function reportsLink(page: Page, name: string) {
+  if (page.viewportSize()!.width < 1024) {
+    await page.getByRole('button', { name: /Workspaces/ }).click();
+    await page.locator('.mode-drawer').getByRole('button', { name: 'Reports', exact: true }).click();
+  }
+  return page.getByRole('link', { name, exact: true });
 }

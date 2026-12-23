@@ -26,6 +26,7 @@ import {
   cleanupTempDirs,
   isTouchLayout,
   makeTempDir,
+  reportsLink,
   startReportsServer,
   textContrast,
   trackPageProblems,
@@ -56,7 +57,7 @@ test('Sessions lists the real store with imported marker, R2 facts, contrast, an
   expect(response!.headers()['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
   await page.evaluate(() => document.fonts.ready);
 
-  const header = page.locator('header');
+  const header = page.locator('.report-wrap > header');
   await expect(header).toContainText('5 of 30 sessions');
   await expect(header).toContainText(
     'When this is full, the oldest one you have not kept is removed first: “Lantern stopped early”.',
@@ -129,7 +130,7 @@ test('Sessions lists the real store with imported marker, R2 facts, contrast, an
     await page.emulateMedia({ colorScheme: scheme });
     await expect(page.locator('body')).toHaveCSS(
       'background-color',
-      scheme === 'light' ? 'rgb(245, 247, 250)' : 'rgb(16, 18, 22)',
+      scheme === 'light' ? 'rgb(248, 247, 244)' : 'rgb(11, 11, 13)',
     );
     await assertNoHorizontalOverflow(page);
     expect(
@@ -189,7 +190,7 @@ test('fits 320, 390, 768, 1024, and 1440 px in dark and light with Recorder off 
 
         const fullAlert = page.getByRole('alert').filter({ hasText: 'New sessions cannot be saved' });
         await expect(fullAlert).toBeVisible();
-        await expect(page.locator('header')).toContainText('2 of 2 sessions');
+        await expect(page.locator('.report-wrap > header')).toContainText('2 of 2 sessions');
         expect(await textContrast(fullAlert)).toBeGreaterThanOrEqual(4.5);
         await assertNoHorizontalOverflow(page);
 
@@ -356,7 +357,7 @@ test('deleting the last session clears the selection and shows the empty state a
     ).toBeFocused();
     await expect(page.getByRole('heading', { name: 'No recorded sessions yet' })).toBeVisible();
     await expect(page.getByText('Session not found')).toHaveCount(0);
-    await expect(page.locator('header')).toContainText('0 of 30 sessions');
+    await expect(page.locator('.report-wrap > header')).toContainText('0 of 30 sessions');
     expect(new URL(page.url()).searchParams.get('session')).toBeNull();
     await assertNoHorizontalOverflow(page);
 
@@ -395,7 +396,7 @@ test('a delayed DELETE response keeps the session picked meanwhile (fix round 2,
 
     const table = page.getByRole('region', { name: 'Recorded sessions' });
     await table.getByRole('button', { name: 'Lantern on a field phone' }).click();
-    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    await (await reportsLink(page, 'Overview')).click();
     await expect(page).toHaveURL(new RegExp(`menu=overview&session=${PHONE_ID}`));
 
     const refreshed = page.waitForResponse((response) => response.url().endsWith('/api/reports/sessions'));
@@ -408,7 +409,7 @@ test('a delayed DELETE response keeps the session picked meanwhile (fix round 2,
       'Lantern on a field phone',
     );
 
-    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await (await reportsLink(page, 'Sessions')).click();
     await expect(page.getByRole('region', { name: 'Recorded sessions' }).locator('tbody tr')).toHaveCount(3);
     await expect(page).toHaveURL(new RegExp(`session=${PHONE_ID}`));
   } finally {

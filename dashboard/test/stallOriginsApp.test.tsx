@@ -9,6 +9,7 @@ import type {
   StallRx,
 } from '@lionscope/protocol/wire';
 import { PROTOCOL_VERSION } from '@lionscope/protocol/wire';
+import { Timeline } from '../src/components/timeline/Timeline.tsx';
 import { App } from '../src/App.tsx';
 import { ServicesContext, type DashboardServices } from '../src/app/services.ts';
 import { RX_UPDATE_HINT } from '../src/components/stalls/StallControls.tsx';
@@ -65,7 +66,7 @@ function setup(messages: ServerMessage[]) {
   store.flush();
   const view = render(
     <ServicesContext.Provider value={services}>
-      <App />
+      <App Timeline={Timeline} />
     </ServicesContext.Provider>,
   );
   return { sent, view, services };

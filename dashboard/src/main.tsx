@@ -1,20 +1,26 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@fontsource/ibm-plex-sans/latin-400.css';
-import '@fontsource/ibm-plex-sans/latin-500.css';
-import '@fontsource/ibm-plex-sans/latin-600.css';
 import '@fontsource/ibm-plex-mono/latin-400.css';
 import '@fontsource/ibm-plex-mono/latin-500.css';
 import './styles/tokens.css';
 import './styles/base.css';
+import '@fontsource-variable/inter';
+import './reports/styles/tailwind.css';
+import { initReportsTheme } from './ui/lib/theme.ts';
+import { ReportsCspProvider, TooltipProvider } from './ui/primitives/index.ts';
 import { App } from './App.tsx';
 import { ErrorBoundary } from './app/ErrorBoundary.tsx';
 import { ServicesContext, type DashboardServices } from './app/services.ts';
 import { createConnection, wsUrl } from './lib/connection.ts';
 import { createSignal } from './lib/signal.ts';
 import { createStore } from './lib/store.ts';
+import { loadCli } from './lib/androidCli.ts';
 
+initReportsTheme();
 const store = createStore();
+void loadCli(store).catch(() => {
+  /* Optional on older servers. */
+});
 const connection = createConnection({
   url: wsUrl(window.location),
   onMessage: (msg) => store.dispatch({ kind: 'server', msg }),
@@ -42,7 +48,11 @@ createRoot(root).render(
   <StrictMode>
     <ErrorBoundary>
       <ServicesContext.Provider value={services}>
-        <App />
+        <ReportsCspProvider>
+          <TooltipProvider>
+            <App />
+          </TooltipProvider>
+        </ReportsCspProvider>
       </ServicesContext.Provider>
     </ErrorBoundary>
   </StrictMode>,

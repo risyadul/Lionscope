@@ -91,7 +91,11 @@ export function useReportsUrlState() {
       setRoute(next);
     };
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('dashboard-route', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('dashboard-route', onPopState);
+    };
   }, []);
 
   const updateRoute = useCallback((updater: ReportsRouteUpdater, options?: { replace?: boolean }) => {
@@ -115,6 +119,7 @@ export function useReportsUrlState() {
         window.history.pushState(null, '', nextUrl);
       }
     }
+    window.dispatchEvent(new Event('dashboard-route'));
     setRoute(next);
   }, []);
 

@@ -18,13 +18,11 @@
   --span-mix-selected: 28%;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --span-method: var(--viz-framemax);
-    --span-mix: 18%;
-    --span-mix-hover: 26%;
-    --span-mix-selected: 30%;
-  }
+:root:is([data-theme='dark'], [data-system-dark]:not([data-theme])) {
+  --span-method: var(--viz-framemax);
+  --span-mix: 18%;
+  --span-mix-hover: 26%;
+  --span-mix-selected: 30%;
 }
 
 /* Shared compact controls & semantic chips --------------------------------- */

@@ -71,6 +71,7 @@ export interface ReportsShellProps {
   onSelectMenu: (menu: ReportsMenu) => void;
   onSelectSession: (sessionId: string) => void;
   onClearSession?: () => void;
+  embedded?: boolean;
   themeMode: ReportsThemeMode;
   resolvedTheme: ResolvedReportsTheme;
   onCycleTheme: () => void;
@@ -101,6 +102,7 @@ export function ReportsShell({
   onSelectMenu,
   onSelectSession,
   onClearSession,
+  embedded,
   themeMode,
   resolvedTheme,
   onCycleTheme,
@@ -163,6 +165,7 @@ export function ReportsShell({
 
   return (
     <ConsoleShell
+      embedded={embedded}
       menu={route.menu}
       header={headerSlot.header}
       onSelectMenu={onSelectMenu}

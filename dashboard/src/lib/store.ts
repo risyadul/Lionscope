@@ -1,4 +1,4 @@
-import type { Permissions } from '@lionscope/protocol/wire';
+import type { AndroidCliStatusView, Permissions } from '@lionscope/protocol/wire';
 /**
  * Dashboard state: a pure, immutable reducer over `ServerMessage`s plus a tiny external
  * store that batches high-frequency messages into one notification per animation frame.
@@ -148,6 +148,7 @@ export interface DashboardState {
   /** Count of `viewEdit` messages: the answers past the one a reader saw last are the newest ones. */
   viewEditSeq: number;
   /** What the server's storage flags allow (0.13.0; `off` until its hello says otherwise, and from older servers). */
+  androidCli: AndroidCliStatusView | null;
   permissions: Permissions | null;
   storageConsent: StorageConsent;
   /** The latest answers to this client's storage requests, oldest first (at most MAX_STORAGE_ANSWERS). */
@@ -277,6 +278,7 @@ export function createInitialState(): DashboardState {
     locationError: null,
     viewEditAnswers: [],
     viewEditSeq: 0,
+    androidCli: null,
     permissions: null,
     storageConsent: 'off',
     storageAnswers: [],
@@ -796,7 +798,7 @@ export function applyServerMessageAt(state: DashboardState, msg: ServerMessage, 
       });
     }
     case 'androidCli':
-      return state; // The legacy dashboard has no Android CLI controls.
+      return { ...state, androidCli: msg.androidCli };
     case 'permissions':
       return {
         ...state,

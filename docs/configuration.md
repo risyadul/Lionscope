@@ -41,6 +41,21 @@ Capabilities come from command help. The version is for display. Status reads re
 while Lionscope checks for a changed executable in the background. Missing installations are rechecked
 at most once every ten seconds unless you explicitly refresh.
 
+### Artifact analysis
+
+`GET /api/analyze` returns `androidCli.capabilities.analyze` and up to ten recent `analyses`. Both POST
+routes require `X-Lionscope-Analyze: 1` and return the summary directly. Send JSON such as
+`{"artifactPath":"/build/app.apk","analysis":"basic"}` to `POST /api/analyze` (4 KiB maximum), or stream
+`application/octet-stream` to `POST /api/analyze/upload?filename=app.apk&analysis=all`.
+APK, AAB, JAR and AAR files are limited to 512 MiB. A missing analyze capability returns HTTP 503 with
+`android_cli_unavailable` and an installation hint.
+
+Use `basic` to avoid fetching the R8 optimization pack. The default `all` retries in basic mode if the
+download fails offline. Explicit `optimization` reports failure directly. Each CLI invocation allows
+120 seconds and 32 MiB of output. Lionscope caches summaries by content SHA-256, mode and CLI version
+in memory and under `LIONSCOPE_STATE_DIR/artifacts/analyses/` (default `~/.lionscope/artifacts/analyses/`).
+A read-only or unsafe cache directory leaves the in-memory cache available.
+
 ## Background lifecycle
 
 After global installation (`npm install -g lionscope@latest`), run `lionscope` from any directory. It starts in
@@ -58,6 +73,17 @@ lionscope --foreground            # foreground server, Ctrl+C stops it
 
 Use `--port <port>` consistently for an alternate instance. Background commands require a fixed dashboard
 port; `--port 0` is supported with `--foreground` only.
+
+## Persistent system traces
+
+Both capture engines store traces in `${LIONSCOPE_STATE_DIR:-~/.lionscope}/artifacts/traces/`.
+The server keeps up to 10 traces and 512 MiB total, with a 128 MiB limit per trace. It evicts the oldest
+unpinned traces first. To pin or unpin a trace, send `PATCH /api/system-trace` with `X-Lionscope-Settings: 1`
+and a JSON body such as `{"id":"trace-1-123","kept":true}`. If pinned captures leave too little space,
+unpin one before capturing again. A kept trace survives session cleanup independently of `keepSession`,
+which keeps an Android CLI profiler session ready for another recording.
+
+See [System traces](features/system-trace.md) for Android CLI capabilities, Compose and adb fallback.
 
 ## Permissions
 
@@ -118,3 +144,18 @@ append-only JSONL with a sidecar metadata file under `${LIONSCOPE_STATE_DIR:-~/.
 - **Late-span handling**: Visit record construction waits until the `2 s` late-span grace window passes (or releases earlier at the `32`-bucket open-bucket cap, explicit flush, or session stop) so causal spans and method stats from the SDK's next ~300 ms flush attach without emitting a truncation marker. Spans lost after the visit record has been written, after grace expiry, or after open-bucket eviction still emit an aggregated `late_spans_dropped` marker and flag session comparisons with `data_truncated`.
 - **Store retention and notices**: The session directory is bounded to `30` sessions and `256 MiB`, evicting the oldest unkept sessions first and never deleting sessions marked kept. When kept-only sessions fill the store, Lionscope stops recording new sessions and surfaces a visible `reports_store_full` notice on dashboard clients and `status` output. Write failures emit a rate-limited `reports_write_error` notice and never block or abort profiling sessions. On startup, unfinished sessions are marked `interrupted` and trailing partial JSONL lines are tolerated during reads.
 - **Recorded vs omitted data**: Recordings include app metadata (`versionName`, `versionCode`, debuggable flag from `dumpsys package`, network type from `dumpsys connectivity`), visit timing/breakdown metrics, 10 s resource/frame/stall buckets, startup metrics, and top slowest/near-median per-screen detail references. HTTP bodies and headers are never written (even when network bodies are enabled); URLs in span, visit, screen, library and method labels are redacted to sanitized `host/path/{id}` templates without query strings, fragments or credentials, and each URL in a `db` span label is replaced with `{url}` from its scheme up to the next ASCII whitespace or line break (a raw ASCII space inside a URL ends the replacement, so the text after it is kept) (header free text such as the title only has credential-like values masked, and a renamed title is stored without credential filtering). `db` and SQL-shaped span labels are masked (`[hidden: storage read disabled]`) whenever Storage read permission is disabled, and Storage values, Logcat text, and raw stack traces are never written.
+
+## JVM heap capture
+
+Install or upgrade the optional Android CLI for heap capture. Use `GET /api/heap-dumps` to check support,
+active captures and disk usage. Send JSON to `POST /api/heap-dumps/capture` with `X-Lionscope-Heap: 1`.
+The optional `serial` and `packageName` default to the active session. An explicit positive `pid` skips
+the process lookup. Set `timeoutSeconds` from 10 to 180 (default 60). The default `type` is `hprof`
+(API 29+, `gc` defaults to true). On API 31+, `perfetto` skips GC and reports shallow sizes when a
+verified trace processor is available. Capture never downloads the processor. One capture can run per device.
+
+Under `${LIONSCOPE_STATE_DIR:-~/.lionscope}/artifacts/heapdumps/`, private directories (0700) hold raw files
+and metadata (0600). The store retains up to five dumps of at most 512 MiB each and 1 GiB combined across
+restarts, evicting the oldest unkept dump first. Allow additional space for staging. Inspect metadata with
+`GET /api/heap-dumps/:id`, download sensitive raw data with `GET /api/heap-dumps/:id/download` (also HEAD),
+or remove it with `DELETE /api/heap-dumps/:id` and `X-Lionscope-Heap: 1`. Review files before sharing.

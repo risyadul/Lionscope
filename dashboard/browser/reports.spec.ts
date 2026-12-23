@@ -326,10 +326,10 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   await expect(page).toHaveURL(/session=ses_fixture_01/);
   await assertNoHorizontalOverflow(page);
 
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(245, 247, 250)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(248, 247, 244)');
 
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 18, 22)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(11, 11, 13)');
   await assertNoHorizontalOverflow(page);
 
   for (const locator of [
@@ -362,10 +362,10 @@ test('Reports shell fits viewport in both themes, persists URL state across relo
   const themeButton = page.getByRole('button', { name: /Color theme:/ });
   await themeButton.click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(245, 247, 250)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(248, 247, 244)');
   await themeButton.click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 18, 22)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(11, 11, 13)');
   await themeButton.click();
   expect(await page.evaluate(() => document.documentElement.hasAttribute('data-theme'))).toBe(false);
 
@@ -608,7 +608,7 @@ test('passes 320, 390, 768, 1024, and 1440 px layout across all four views, hori
       });
       expect(mainStyles.fontSize).toBe('16px');
       expect(mainStyles.lineHeight).toBe('24px');
-      expect(mainStyles.color).toBe(scheme === 'light' ? 'rgb(35, 44, 55)' : 'rgb(222, 222, 222)');
+      expect(mainStyles.color).toBe(scheme === 'light' ? 'rgb(24, 23, 21)' : 'rgb(244, 243, 240)');
 
       if (width >= 1024) {
         const railBox = await bounds(page.locator('aside'));
@@ -633,7 +633,7 @@ test('passes 320, 390, 768, 1024, and 1440 px layout across all four views, hori
         const recorderBtn = page.getByRole('button', { name: 'Recorder off' });
         await expect(recorderBtn).toBeVisible();
         expect(await recorderBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
-          scheme === 'light' ? 'rgb(76, 91, 111)' : 'rgb(173, 183, 199)',
+          scheme === 'light' ? 'rgb(94, 91, 84)' : 'rgb(161, 160, 154)',
         );
         await assertNoHorizontalOverflow(page);
         expect(await measureContrast()).toEqual([]);
@@ -924,7 +924,7 @@ test('Button touch sizes, secondary hover background, AlertDialog scroll, and To
     await secondary.hover();
     await expect(secondary).toHaveCSS(
       'background-color',
-      scheme === 'light' ? 'rgb(230, 236, 244)' : 'rgb(38, 45, 55)',
+      scheme === 'light' ? 'rgb(237, 235, 230)' : 'rgb(36, 36, 41)',
     );
   }
 

@@ -534,7 +534,8 @@ export class RecordedSessionStore {
    */
   async exportSession(id: string): Promise<ExportedRecordedSession> {
     const { session } = await this.read(id);
-    const portableSession: RecordedSessionV1 = { ...session, header: stripImportedMarker(session.header) };
+    const { linkedTraceIds: _links, ...portableHeader } = stripImportedMarker(session.header);
+    const portableSession: RecordedSessionV1 = { ...session, header: portableHeader };
     const rawJson = JSON.stringify({
       ...portableSession,
       details: compactLatestDetails(portableSession.details, portableSession.visits),
@@ -615,7 +616,7 @@ export class RecordedSessionStore {
     // Validate with the shortest legal id: the file's own id may be longer than the server id it gets once queued,
     // and only the stored JSONL with that server id decides whether the session fits (serializeWithId).
     // Strip any incoming `importedAt` so line 1 of `.jsonl` stays on the 12 legacy keys for old builds.
-    const source = stripImportedMarker(parsed.value.header);
+    const { linkedTraceIds: _links, ...source } = stripImportedMarker(parsed.value.header);
     const header: RecordedSessionHeader =
       source.status === 'recording'
         ? { ...source, id: PREPARE_SESSION_ID, status: 'interrupted', endedAt: null }

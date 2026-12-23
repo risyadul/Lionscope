@@ -25,11 +25,13 @@ body {
   min-height: 100dvh;
 }
 
-button,
-input,
-select {
-  font: inherit;
-  color: inherit;
+@layer base {
+  button,
+  input,
+  select {
+    font: inherit;
+    color: inherit;
+  }
 }
 
 button {

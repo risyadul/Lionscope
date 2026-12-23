@@ -1,13 +1,6 @@
-/*
- * Lionscope design tokens — "instrument panel".
- * Cool graphite planes, hairline rules, IBM Plex Sans for UI, IBM Plex Mono for values.
- * Brand red marks identity and active navigation; it never encodes data.
- * Series hues come from the validated data-viz palette (adjacent CVD ΔE ≥ 8 in both modes).
- */
+/* Live series and compatibility aliases for the shared Obsidian Signal palette. */
 :root {
-  color-scheme: light;
-
-  --font-sans: 'IBM Plex Sans', ui-sans-serif, -apple-system, 'Segoe UI', sans-serif;
+  --font-sans: 'Inter Variable', ui-sans-serif, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
 
   /* Type scale (px): 10.5 overline · 11.5 meta · 12.5 body-s · 13.5 body · 16 title · 26 readout */
@@ -25,7 +18,7 @@
   --space-5: 24px;
   --space-6: 32px;
 
-  /* Top bar: one fixed row on desktop, so nothing it shows can resize the panels under it. */
+  /* Nominal header allowance for the map popover. */
   --topbar-h: 70px;
 
   --radius-s: 3px;
@@ -37,25 +30,23 @@
   --dur: 220ms;
 
   /* Planes */
-  --plane: #eceef1;
-  --surface: #fbfbfc;
-  --surface-sunk: #f3f4f6;
-  --surface-raised: #ffffff;
+  --plane: var(--canvas);
+  --surface: var(--panel);
+  --surface-sunk: var(--canvas);
+  --surface-raised: var(--raised);
   --hover-wash: rgba(17, 20, 24, 0.045);
   --active-wash: rgba(17, 20, 24, 0.08);
 
   /* Ink (all ≥ 4.5:1 on --surface and --plane) */
-  --ink: #111418;
-  --ink-2: #474e5a;
-  --ink-muted: #5f6673;
+  --ink-2: var(--ink-muted);
   --ink-inverse: #fbfbfc;
 
   /* Rules */
-  --rule: #e2e4e8;
-  --rule-strong: #c4c8cf;
+  --rule: var(--divider);
+  --rule-strong: var(--divider);
 
-  --focus: #2a6fdb;
-  --brand: #d7262f;
+  --focus: var(--accent);
+  --brand: var(--accent);
 
   /* Semantic: events (process lifecycle) and jank (frames over budget) */
   --event: #6250d6;
@@ -63,11 +54,11 @@
   --jank: #c26a00;
   --jank-text: #9a5200;
   --jank-wash: rgba(194, 106, 0, 0.1);
-  --good: #0b7d32;
+  --good: var(--ok);
   /* Composables in the Layout Inspector (text, ≥ 4.5:1). */
   --compose: #0f7a6c;
   --good-wash: rgba(11, 125, 50, 0.1);
-  --critical: #c42f2f;
+  --critical: var(--slow);
   --critical-wash: rgba(196, 47, 47, 0.08);
 
   /* Data series */
@@ -120,7 +111,7 @@
      uses cerulean-teal (≥ 5.2:1 on all light surfaces) plus a diagonal hatch pattern. */
   --viz-thread-running: #0b7d32;
   --viz-thread-runnable: #c26a00;
-  --viz-thread-io: #0c6e8c;
+  --viz-thread-io: var(--io-wait);
   --viz-thread-io-wash: rgba(12, 110, 140, 0.14);
   --viz-thread-sleeping: #c4c8cf;
 
@@ -157,99 +148,95 @@
   --shadow-pop: 0 1px 0 rgba(17, 20, 24, 0.04), 0 14px 36px -10px rgba(17, 20, 24, 0.22);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
+:root[data-theme='dark'],
+:root[data-system-dark]:not([data-theme]) {
+  --plane: var(--canvas);
+  --surface: var(--panel);
+  --surface-sunk: var(--canvas);
+  --surface-raised: var(--raised);
+  --hover-wash: rgba(233, 235, 238, 0.05);
+  --active-wash: rgba(233, 235, 238, 0.09);
 
-    --plane: #0b0d10;
-    --surface: #13161b;
-    --surface-sunk: #0f1216;
-    --surface-raised: #1a1e24;
-    --hover-wash: rgba(233, 235, 238, 0.05);
-    --active-wash: rgba(233, 235, 238, 0.09);
+  --ink-2: var(--ink-muted);
 
-    --ink: #e9ebee;
-    --ink-2: #b1b7c1;
-    --ink-muted: #8a919c;
-    --ink-inverse: #0b0d10;
+  --ink-inverse: #0b0d10;
 
-    --rule: #232831;
-    --rule-strong: #343a45;
+  --rule: var(--divider);
+  --rule-strong: var(--divider);
 
-    --focus: #6b9cf0;
-    --brand: #f0434b;
+  --focus: var(--accent);
+  --brand: var(--accent);
 
-    --event: #9085e9;
-    --event-wash: rgba(144, 133, 233, 0.14);
-    --jank: #f0a420;
-    --jank-text: #f3b23a;
-    --jank-wash: rgba(240, 164, 32, 0.12);
-    --good: #3cc26a;
-    --compose: #3cc2ae;
-    --good-wash: rgba(60, 194, 106, 0.12);
-    --critical: #f07070;
-    --critical-wash: rgba(240, 112, 112, 0.1);
+  --event: #9085e9;
+  --event-wash: rgba(144, 133, 233, 0.14);
+  --jank: #f0a420;
+  --jank-text: #f3b23a;
+  --jank-wash: rgba(240, 164, 32, 0.12);
+  --good: var(--ok);
+  --compose: #3cc2ae;
+  --good-wash: rgba(60, 194, 106, 0.12);
+  --critical: var(--slow);
+  --critical-wash: rgba(240, 112, 112, 0.1);
 
-    --viz-cpu: #3987e5;
-    --viz-fps: #3987e5;
-    --viz-frametime: #3987e5;
-    --viz-framemax: #6f7682;
-    --viz-mem-native: #199e70;
-    --viz-mem-java: #3987e5;
-    --viz-mem-graphics: #d55181;
-    --viz-mem-code: #008300;
-    --viz-mem-other: #6f7682;
-    --viz-mem-total: #e9ebee;
-    --viz-threshold: #8a919c;
+  --viz-cpu: #3987e5;
+  --viz-fps: #3987e5;
+  --viz-frametime: #3987e5;
+  --viz-framemax: #6f7682;
+  --viz-mem-native: #199e70;
+  --viz-mem-java: #3987e5;
+  --viz-mem-graphics: #d55181;
+  --viz-mem-code: #008300;
+  --viz-mem-other: #6f7682;
+  --viz-mem-total: #e9ebee;
+  --viz-threshold: #8a919c;
 
-    --viz-stage-input: #256abf;
-    --viz-stage-animation: #3987e5;
-    --viz-stage-layout: #6da7ec;
-    --viz-stage-draw: #9ec5f4;
-    --viz-stage-sync: #56c050;
-    --viz-stage-command: #33a02e;
-    --viz-stage-swap: #008000;
-    --viz-stage-delay: #4a505b;
-    --viz-stage-gpu: #d55181;
+  --viz-stage-input: #256abf;
+  --viz-stage-animation: #3987e5;
+  --viz-stage-layout: #6da7ec;
+  --viz-stage-draw: #9ec5f4;
+  --viz-stage-sync: #56c050;
+  --viz-stage-command: #33a02e;
+  --viz-stage-swap: #008000;
+  --viz-stage-delay: #4a505b;
+  --viz-stage-gpu: #d55181;
 
-    --viz-screen-1: #3987e5;
-    --viz-screen-2: #d55181;
-    --viz-screen-3: #008300;
-    --viz-screen-wash: 0.085;
+  --viz-screen-1: #3987e5;
+  --viz-screen-2: #d55181;
+  --viz-screen-3: #008300;
+  --viz-screen-wash: 0.085;
 
-    /* Dark: the ramp flips so the most severe stall is the brightest. */
-    --viz-stall-1: #96353b;
-    --viz-stall-2: #d64e57;
-    --viz-stall-3: #f08e8e;
-    --viz-stall-debug: #6f7682;
-    --viz-strictmode: #20a89b;
-    --viz-inflate: #d9a824;
-    --stall-wash: rgba(214, 78, 87, 0.12);
+  /* Dark: the ramp flips so the most severe stall is the brightest. */
+  --viz-stall-1: #96353b;
+  --viz-stall-2: #d64e57;
+  --viz-stall-3: #f08e8e;
+  --viz-stall-debug: #6f7682;
+  --viz-strictmode: #20a89b;
+  --viz-inflate: #d9a824;
+  --stall-wash: rgba(214, 78, 87, 0.12);
 
-    /* Perfetto main-thread scheduler states (#90): cerulean-teal IO wait (≥ 8.1:1 on dark surfaces). */
-    --viz-thread-running: #3cc26a;
-    --viz-thread-runnable: #f0a420;
-    --viz-thread-io: #4cc3e0;
-    --viz-thread-io-wash: rgba(76, 195, 224, 0.16);
-    --viz-thread-sleeping: #343a45;
+  /* Perfetto main-thread scheduler states (#90): cerulean-teal IO wait (≥ 8.1:1 on dark surfaces). */
+  --viz-thread-running: #3cc26a;
+  --viz-thread-runnable: #f0a420;
+  --viz-thread-io: var(--io-wait);
+  --viz-thread-io-wash: rgba(76, 195, 224, 0.16);
+  --viz-thread-sleeping: #343a45;
 
-    --viz-http-2xx: #199e70;
-    --viz-http-3xx: #3987e5;
-    --viz-http-4xx: #f0a420;
-    --viz-http-5xx: #f07070;
-    --viz-http-pending: #6f7682;
-    --http-4xx-text: #f3b23a;
-    --http-5xx-text: #f07070;
-    --mock-accent: #9085e9;
-    --mock-wash: rgba(144, 133, 233, 0.14);
+  --viz-http-2xx: #199e70;
+  --viz-http-3xx: #3987e5;
+  --viz-http-4xx: #f0a420;
+  --viz-http-5xx: #f07070;
+  --viz-http-pending: #6f7682;
+  --http-4xx-text: #f3b23a;
+  --http-5xx-text: #f07070;
+  --mock-accent: #9085e9;
+  --mock-wash: rgba(144, 133, 233, 0.14);
 
-    --log-v: #8a919c;
-    --log-d: #c9ced6;
-    --log-i: #6aa8f0;
-    --log-w: #e8b04a;
-    --log-e: #f07070;
-    --log-f: #ff6b81;
+  --log-v: #8a919c;
+  --log-d: #c9ced6;
+  --log-i: #6aa8f0;
+  --log-w: #e8b04a;
+  --log-e: #f07070;
+  --log-f: #ff6b81;
 
-    --shadow-pop: 0 0 0 1px rgba(233, 235, 238, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.7);
-  }
+  --shadow-pop: 0 0 0 1px rgba(233, 235, 238, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.7);
 }

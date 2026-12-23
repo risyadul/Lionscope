@@ -1,16 +1,22 @@
+import { fileURLToPath } from 'node:url';
+import { SystemTraceService } from '../src/perfetto/systemTraceService.ts';
+import { SystemTraceStore } from '../src/perfetto/systemTraceStore.ts';
+import { TraceProcessorResolver } from '../src/perfetto/traceProcessorResolver.ts';
 import type * as ChildProcess from 'node:child_process';
 import { appendFileSync, chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAndroidCli, buildAndroidCliArgv } from '../src/androidCli/androidCli.ts';
-import { AndroidCliService } from '../src/androidCli/capabilities.ts';
+import { AndroidCliService, missingAndroidCli } from '../src/androidCli/capabilities.ts';
 import { resolveAndroidCli, resolveAndroidCliCandidates } from '../src/androidCli/resolveAndroidCli.ts';
 import { parseCliArgs, loadConfig, SERVER_VERSION } from '../src/config.ts';
 import { callRemoteTool, probeServer } from '../src/cli/agentClient.ts';
 import { createLionscopeServer } from '../src/server.ts';
 import { FakeAdb, FakeAndroidCli } from './helpers/fakes.ts';
 import { noEmulatorHost } from './helpers/emulators.ts';
+import { fakeAgent } from './helpers/agentFixtures.ts';
+import { callTool } from '../src/agent/registry.ts';
 import { Client, rawRequest } from './helpers/net.ts';
 import { REFRESH_PATH, STATUS_PATH } from '../src/http/status.ts';
 
@@ -57,7 +63,12 @@ const responses = ${JSON.stringify(responses)};
 if (args[0] === 'hang') setInterval(()=>{},1000);
 else if (args[0] === 'fail') { console.error('oops private-value'); process.exitCode=3; }
 else if (args[0] === 'echo' || args[0].startsWith('--sdk=')) { console.error('private-value'); console.log(JSON.stringify(args)); }
+else if (args[0]==='install' && args.at(-1).endsWith('artifact.apk')) console.error('Failure [INSTALL_FAILED_TEST] private-value');
 else if (key in responses) console.log(responses[key]);
+else if (key.startsWith('profiler systemtrace start ') && args.includes('--output') && args.includes('--session')) {
+  require('node:fs').copyFileSync(${JSON.stringify(fileURLToPath(new URL('./fixtures/perfetto-synthetic.pftrace', import.meta.url)))}, args[args.indexOf('--output')+1]);
+}
+else if (key.startsWith('profiler systemtrace stop ') && args.includes('--session')) process.exit(0);
 else process.exit(2);
 `,
     { mode: 0o755 },
@@ -363,3 +374,111 @@ it('guards HTTP and refresh, preserves trusted paths and broadcasts only browser
     rmSync(homeDir, { recursive: true, force: true });
   }
 }, 15000);
+
+it('executes a complete CLI recording against a metrics-disabled stand-in executable', async () => {
+  standIn();
+  const adb = new FakeAdb((args) =>
+    args[3] === 'getprop ro.build.version.sdk'
+      ? '31'
+      : args[3] === 'getprop init.svc.traced'
+        ? 'running'
+        : 'Package [com.example.shop]\n  flags=[ DEBUGGABLE ]',
+  );
+  const service = new SystemTraceService({
+    adb,
+    androidCli: new AndroidCliService({ flag: file }),
+    store: new SystemTraceStore({ baseTmpDir: dir }),
+    resolver: new TraceProcessorResolver({ env: {}, cacheDir: dir }),
+  });
+  try {
+    const active = await service.startCapture({
+      serial: 'emulator-5554',
+      packageName: 'com.example.shop',
+      compose: true,
+    });
+    expect(await service.stopCapture(active.serial)).toMatchObject({ engine: 'android-cli', sizeBytes: 220 });
+  } finally {
+    await service.close();
+  }
+});
+
+it('recognizes a zero-exit install failure on stderr from the metrics-disabled stand-in', async () => {
+  standIn();
+  const androidCli = new AndroidCliService({ flag: file });
+  await androidCli.probe();
+  const apkPath = path.join(dir, 'app.apk');
+  writeFileSync(apkPath, 'apk');
+  const { ctx } = fakeAgent({}, { adb: new FakeAdb(() => 'Success') });
+  ctx.androidCli = androidCli;
+  const outcome = await callTool(ctx, 'install_apk', { apkPath }, true);
+  expect(outcome).toMatchObject({
+    ok: true,
+    result: { method: 'adb', fallbackReason: 'Android CLI reported an installation failure' },
+  });
+  expect(JSON.stringify(outcome)).not.toContain('private-value');
+});
+
+it('uses one snapshot across engines and never retries explicit delta or cancellation', async () => {
+  const apkPath = path.join(dir, 'example.apk');
+  writeFileSync(apkPath, 'apk');
+  const adb = new FakeAdb(() => 'Success');
+  const { ctx } = fakeAgent({}, { adb });
+  const controller = new AbortController();
+  let mode = 'success';
+  const fake = new FakeAndroidCli('android', () => {
+    if (mode === 'abort') controller.abort();
+    if (mode === 'throw') throw new Error('private-value');
+    return mode === 'success' ? '' : 'INSTALL_FAILED_TEST';
+  });
+  const status = missingAndroidCli();
+  status.capabilities.deltaInstall = true;
+  ctx.androidCli = { getStatus: () => status, exec: fake.exec.bind(fake) };
+  const args = { apkPath, grantPermissions: true };
+  expect(await callTool(ctx, 'install_apk', args, true)).toMatchObject({
+    ok: true,
+    result: { method: 'android-cli-delta', durationMs: expect.any(Number) },
+  });
+  expect(fake.execCalls[0]).toMatchObject({
+    args: [
+      'install',
+      '--device',
+      'emulator-5554',
+      '--use-delta-install',
+      '--install-options=-g',
+      '--apks',
+      expect.stringMatching(/artifact\.apk$/),
+    ],
+    options: { timeoutMs: 60000 },
+  });
+  expect(adb.execCalls).toEqual([]);
+  mode = 'throw';
+  const failure = await callTool(ctx, 'install_apk', { ...args, strategy: 'delta' }, true);
+  expect(failure).toMatchObject({ ok: false });
+  expect(JSON.stringify(failure)).not.toContain('private-value');
+  mode = 'abort';
+  expect(await callTool(ctx, 'install_apk', args, true, { signal: controller.signal })).toMatchObject({
+    ok: false,
+    error: expect.stringMatching(/cancelled/),
+  });
+  expect(adb.execCalls).toEqual([]);
+  mode = 'failure';
+  expect(await callTool(ctx, 'install_apk', args, true)).toMatchObject({
+    ok: true,
+    result: { method: 'adb', fallbackReason: expect.any(String) },
+  });
+  expect(adb.execCalls[0]).toEqual([
+    '-s',
+    'emulator-5554',
+    'install',
+    '-r',
+    '-g',
+    fake.execCalls.at(-1)!.args.at(-1),
+  ]);
+  await callTool(ctx, 'install_apk', { ...args, strategy: 'adb' }, true);
+  expect(fake.execCalls).toHaveLength(4);
+  status.capabilities.deltaInstall = false;
+  expect(await callTool(ctx, 'install_apk', { ...args, strategy: 'delta' }, true)).toMatchObject({
+    ok: false,
+  });
+  expect(adb.execCalls).toHaveLength(2);
+});

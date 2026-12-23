@@ -122,6 +122,7 @@ export interface ConsoleShellProps {
   /** Context header rendered above `<main>`: `SessionHeader` on Overview/Screens, or null on Compare/Sessions. */
   header: ReactNode;
   onSelectMenu: (menu: ReportsMenu) => void;
+  embedded?: boolean;
   themeMode: ReportsThemeMode;
   resolvedTheme: ResolvedReportsTheme;
   onCycleTheme: () => void;
@@ -140,6 +141,7 @@ export function ConsoleShell({
   menu,
   header,
   onSelectMenu,
+  embedded,
   themeMode,
   resolvedTheme,
   onCycleTheme,
@@ -159,37 +161,41 @@ export function ConsoleShell({
         href="#reports-main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-panel focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-ink-strong focus:ring-2 focus:ring-ring"
       >
-        Skip to main content
+        Skip to report
       </a>
 
       <aside className="reports-nav">
-        <div className="flex items-center gap-2 font-semibold text-ink-strong">
-          <BrandMark />
-          <span className="truncate">Lionscope</span>
-        </div>
+        {!embedded && (
+          <>
+            <div className="flex items-center gap-2 font-semibold text-ink-strong">
+              <BrandMark />
+              <span className="truncate">Lionscope</span>
+            </div>
 
-        <nav aria-label="Reports menu" className="flex items-stretch">
-          {REPORTS_MENUS.map((id) => {
-            const isCurrent = menu === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-current={isCurrent ? 'page' : undefined}
-                onClick={() => onSelectMenu(id)}
-                className="touch-target"
-              >
-                <MenuIcon menu={id} />
-                <span>{REPORTS_MENU_LABELS[id]}</span>
-              </button>
-            );
-          })}
+            <nav aria-label="Reports menu" className="flex items-stretch">
+              {REPORTS_MENUS.map((id) => {
+                const isCurrent = menu === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-current={isCurrent ? 'page' : undefined}
+                    onClick={() => onSelectMenu(id)}
+                    className="touch-target"
+                  >
+                    <MenuIcon menu={id} />
+                    <span>{REPORTS_MENU_LABELS[id]}</span>
+                  </button>
+                );
+              })}
 
-          <a href="/" className="touch-target">
-            <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
-            <span>Live Profiler</span>
-          </a>
-        </nav>
+              <a href="/" className="touch-target">
+                <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
+                <span>Live Profiler</span>
+              </a>
+            </nav>
+          </>
+        )}
 
         <div className="nav-tools">
           <Help label="Reading the report">
@@ -203,16 +209,18 @@ export function ConsoleShell({
             </dl>
           </Help>
           {showRecorderOff && <RecorderOffNotice recorder={recorder} align="start" />}
-          <button
-            type="button"
-            onClick={onCycleTheme}
-            aria-label={themeAria}
-            title={themeAria}
-            className="touch-target flex min-h-8 items-center gap-2 rounded-[4px] px-2 text-xs text-ink-muted hover:bg-raised hover:text-ink-strong max-lg:px-2.5 lg:text-sm"
-          >
-            <ThemeIcon mode={themeMode} />
-            <span className="max-sm:sr-only">{REPORTS_THEME_LABELS[themeMode]}</span>
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={onCycleTheme}
+              aria-label={themeAria}
+              title={themeAria}
+              className="touch-target flex min-h-8 items-center gap-2 rounded-[4px] px-2 text-xs text-ink-muted hover:bg-raised hover:text-ink-strong max-lg:px-2.5 lg:text-sm"
+            >
+              <ThemeIcon mode={themeMode} />
+              <span className="max-sm:sr-only">{REPORTS_THEME_LABELS[themeMode]}</span>
+            </button>
+          )}
         </div>
       </aside>
 

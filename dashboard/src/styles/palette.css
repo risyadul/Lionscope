@@ -1,0 +1,185 @@
+/*
+ * Obsidian Signal colour roles shared by Live, Reports and Artifacts.
+ *
+ * Each role has one job, and the three jobs never share a token:
+ *   --accent*                 interaction: links, current page, picked control, focus
+ *                             (exposed in Tailwind as link/link-ink/wash so it stays
+ *                             separate from shadcn's hover token `--color-accent`)
+ *   --slow* --mid* --ok* --none*  status, always paired with a shape and a word
+ *   --data-*                  measured amounts that are not a verdict
+ *
+ * `--brand-dot` belongs only to the Lionscope reticle mark and encodes nothing.
+ * Theme follows OS preference by default and supports manual System / Light / Dark
+ * selection via `data-theme` on `:root` (`dashboard/src/ui/lib/theme.ts`).
+ */
+
+:root {
+  color-scheme: light;
+
+  --font-ui: 'Inter Variable', system-ui, -apple-system, sans-serif;
+  --font-code: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius-control: 4px;
+  --radius-panel: 12px;
+
+  --canvas: #f8f7f4;
+  --panel: #ffffff;
+  --raised: #f0eee9;
+  --hover: #edebe6;
+  --overlay: #ffffff;
+  --divider: #e2dfd7;
+  --control-line: #788597;
+  --ink-strong: #181715;
+  --ink: #181715;
+  --ink-muted: #5e5b54;
+  --accent: #702d05;
+  --accent-ink: #ffffff;
+  --accent-wash: #fbebd9;
+  --slow: #b91c1c;
+  --slow-text: #b91c1c;
+  --slow-fill: #b91c1c;
+  --slow-fill-ink: #ffffff;
+  --slow-zone: #fdf3f2;
+  --mid: #ab6f00;
+  --mid-text: #885305;
+  --ok: #047857;
+  --ok-text: #047857;
+  --none: #65738a;
+  --data-1: #084181;
+  --data-2: #707c8e;
+  --data-line: #65738a;
+  --track: #f0eee9;
+  --grid: #e2dfd7;
+  --brand-dot: #b45309;
+  --db: #08766f;
+  --inflate: #7451b3;
+  --main: #8c5b13;
+  --third: #a0387c;
+
+  --action: #b45309;
+  --io-wait: #0c6e8c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --canvas: #0b0b0d;
+    --panel: #141417;
+    --raised: #1c1c21;
+    --hover: #242429;
+    --overlay: #1c1c21;
+    --divider: #27272e;
+    --control-line: #707c8e;
+    --ink-strong: #f4f3f0;
+    --ink: #f4f3f0;
+    --ink-muted: #a1a09a;
+    --accent: #fbbf24;
+    --accent-ink: #141007;
+    --accent-wash: #382a12;
+    --slow: #f87171;
+    --slow-text: #f87171;
+    --slow-fill: #f87171;
+    --slow-fill-ink: #240503;
+    --slow-zone: #2a1e1d;
+    --mid: #ffeb79;
+    --mid-text: #ffeb79;
+    --ok: #34d399;
+    --ok-text: #34d399;
+    --none: #adb7c7;
+    --data-1: #66e7ff;
+    --data-2: #8996a9;
+    --data-line: #adb7c7;
+    --track: #1c1c21;
+    --grid: #27272e;
+    --brand-dot: #f59e0b;
+    --db: #4ed3c2;
+    --inflate: #b597ff;
+    --main: #e7b570;
+    --third: #ed90c5;
+
+    --action: #f59e0b;
+    --io-wait: #4cc3e0;
+  }
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --canvas: #f8f7f4;
+  --panel: #ffffff;
+  --raised: #f0eee9;
+  --hover: #edebe6;
+  --overlay: #ffffff;
+  --divider: #e2dfd7;
+  --control-line: #788597;
+  --ink-strong: #181715;
+  --ink: #181715;
+  --ink-muted: #5e5b54;
+  --accent: #702d05;
+  --accent-ink: #ffffff;
+  --accent-wash: #fbebd9;
+  --slow: #b91c1c;
+  --slow-text: #b91c1c;
+  --slow-fill: #b91c1c;
+  --slow-fill-ink: #ffffff;
+  --slow-zone: #fdf3f2;
+  --mid: #ab6f00;
+  --mid-text: #885305;
+  --ok: #047857;
+  --ok-text: #047857;
+  --none: #65738a;
+  --data-1: #084181;
+  --data-2: #707c8e;
+  --data-line: #65738a;
+  --track: #f0eee9;
+  --grid: #e2dfd7;
+  --brand-dot: #b45309;
+  --db: #08766f;
+  --inflate: #7451b3;
+  --main: #8c5b13;
+  --third: #a0387c;
+
+  --action: #b45309;
+  --io-wait: #0c6e8c;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --canvas: #0b0b0d;
+  --panel: #141417;
+  --raised: #1c1c21;
+  --hover: #242429;
+  --overlay: #1c1c21;
+  --divider: #27272e;
+  --control-line: #707c8e;
+  --ink-strong: #f4f3f0;
+  --ink: #f4f3f0;
+  --ink-muted: #a1a09a;
+  --accent: #fbbf24;
+  --accent-ink: #141007;
+  --accent-wash: #382a12;
+  --slow: #f87171;
+  --slow-text: #f87171;
+  --slow-fill: #f87171;
+  --slow-fill-ink: #240503;
+  --slow-zone: #2a1e1d;
+  --mid: #ffeb79;
+  --mid-text: #ffeb79;
+  --ok: #34d399;
+  --ok-text: #34d399;
+  --none: #adb7c7;
+  --data-1: #66e7ff;
+  --data-2: #8996a9;
+  --data-line: #adb7c7;
+  --track: #1c1c21;
+  --grid: #27272e;
+  --brand-dot: #f59e0b;
+  --db: #4ed3c2;
+  --inflate: #b597ff;
+  --main: #e7b570;
+  --third: #ed90c5;
+
+  --action: #f59e0b;
+  --io-wait: #4cc3e0;
+}

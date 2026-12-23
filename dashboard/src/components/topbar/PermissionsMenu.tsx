@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ShieldCheck } from 'lucide-react';
+import { useCallback, useId, useState } from 'react';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger, Switch } from '../../ui/primitives/index.ts';
 import type { Permissions } from '@lionscope/protocol/wire';
 import './permissions.css';
 
@@ -37,11 +38,11 @@ export function PermissionsMenu({
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   return (
-    <>
-      <button
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger
         type="button"
         className="btn permissions-trigger"
-        onClick={() => setOpen(true)}
+        aria-label="Permissions"
         disabled={!isOnline || permissions === null}
         aria-haspopup="dialog"
         title={
@@ -52,12 +53,13 @@ export function PermissionsMenu({
               : 'Manage debugging permissions'
         }
       >
-        Permissions
-      </button>
+        <ShieldCheck size={17} />
+        <span>Permissions</span>
+      </DialogTrigger>
       {open && permissions && (
         <PermissionDialog permissions={permissions} isOnline={isOnline} onClose={close} />
       )}
-    </>
+    </Dialog>
   );
 }
 
@@ -71,36 +73,8 @@ function PermissionDialog({
   onClose: () => void;
 }) {
   const id = useId();
-  const ref = useRef<HTMLDialogElement>(null);
-  const changedInput = useRef<HTMLInputElement | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    document.addEventListener('keydown', escape, true);
-    dialog?.showModal();
-    return () => {
-      dialog?.close();
-      document.removeEventListener('keydown', escape, true);
-      if (opener?.isConnected) opener.focus();
-    };
-  }, [onClose]);
-  useEffect(() => {
-    if (
-      !pending &&
-      changedInput.current?.isConnected &&
-      (document.activeElement === document.body || document.activeElement === ref.current)
-    ) {
-      changedInput.current.focus();
-    }
-  }, [pending]);
   const change = async (key: keyof Permissions, value: boolean) => {
     if (pending || !isOnline) return;
     setPending(true);
@@ -122,26 +96,25 @@ function PermissionDialog({
       setPending(false);
     }
   };
-  return createPortal(
-    <dialog
-      ref={ref}
+  return (
+    <DialogContent
       className="permissions-dialog"
-      aria-labelledby={`${id}-title`}
-      onCancel={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
+      showCloseButton={false}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }
       }}
     >
       <div className="permissions-heading">
-        <h2 id={`${id}-title`}>Permissions</h2>
+        <DialogTitle>Permissions</DialogTitle>
         <button type="button" className="btn" onClick={onClose} autoFocus>
           Close
         </button>
       </div>
-      <p className="permissions-note">
-        Changes apply without restarting Lionscope and are remembered on this computer for this server port.
-      </p>
+      <p className="permissions-note">Changes apply immediately and are saved for this server port.</p>
       <div className="permissions-rows" aria-busy={pending}>
         {ROWS.map(({ key, title, description }) => (
           <label className="permissions-row" key={key}>
@@ -151,17 +124,12 @@ function PermissionDialog({
                 {description}
               </span>
             </span>
-            <input
-              type="checkbox"
-              role="switch"
+            <Switch
               checked={permissions[key]}
-              disabled={!isOnline || pending || (key === 'storageWrite' && !permissions.storageRead)}
+              disabled={!isOnline || pending}
               aria-label={title}
-              aria-describedby={`${id}-${key}`}
-              onChange={(event) => {
-                changedInput.current = event.target;
-                void change(key, event.target.checked);
-              }}
+              aria-describedby={id + '-' + key}
+              onCheckedChange={(checked) => void change(key, checked)}
             />
           </label>
         ))}
@@ -171,14 +139,13 @@ function PermissionDialog({
           ? 'Offline — waiting for the server.'
           : pending
             ? 'Saving permissions…'
-            : 'Actions already running may finish. Disabling Storage read also disables writes.'}
+            : 'Turning read off also turns off write. Enabling write also enables read. Actions in progress may finish.'}
       </p>
       {error && (
         <p className="permissions-error" role="alert">
           {error}
         </p>
       )}
-    </dialog>,
-    document.body,
+    </DialogContent>
   );
 }

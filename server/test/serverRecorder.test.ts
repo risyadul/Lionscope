@@ -9,6 +9,8 @@ import {
   type RecordedSessionHeader,
 } from '@lionscope/protocol/reports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SystemTraceStore } from '../src/perfetto/systemTraceStore.ts';
+import { evaluatePerfettoApiSupport } from '../src/perfetto/apiSupport.ts';
 import { statusData } from '../src/agent/statusTools.ts';
 import { createLionscopeServer, type LionscopeServer } from '../src/server.ts';
 import { PS_NAMES_COMMAND } from '../src/session/appPids.ts';
@@ -145,6 +147,7 @@ describe('Lionscope server automatic session recording', () => {
       port: 0,
       devicePort: 0,
       adb: makeFakeServerAdb(commands),
+      systemTraceOptions: { store: new SystemTraceStore({ baseTmpDir: dist }) },
       emulatorHost: noEmulatorHost(),
       dashboardDir: dist,
       reportsDir,
@@ -182,12 +185,39 @@ describe('Lionscope server automatic session recording', () => {
       expect(meta.device.cores).toBe(8);
     });
 
+    const store = server.systemTrace.store;
+    for (const [id, serial] of [
+      ['trace-match', 'emulator-5554'],
+      ['trace-other', 'emulator-5556'],
+    ] as const) {
+      const filePath = await store.traceFilePath(id);
+      writeFileSync(filePath, Buffer.from([10, 0]));
+      await store.add({
+        id,
+        serial,
+        filePath,
+        packageName: PKG,
+        pid: null,
+        startedAt: Date.now(),
+        stoppedAt: Date.now(),
+        apiLevel: 35,
+        apiSupport: evaluatePerfettoApiSupport(35),
+        durationCapMs: 5000,
+        sizeBytes: 2,
+        deviceCleanup: 'deleted',
+        parseStatus: 'trace_processor_unconfirmed',
+        parsed: null,
+      });
+    }
     ws.send({ type: 'stopSession' });
     await ws.next('session', (m) => m.session.status === 'idle');
     await server.sessionRecorder.flush();
 
     const meta = readValidatedMeta(path.join(reportsDir, `${activeId}.meta.json`));
     expect(meta.status).toBe('complete');
+    expect(meta.linkedTraceIds).toEqual(['trace-match']);
+    expect((await server.sessionStore.exportSession(activeId)).rawJson).not.toContain('linkedTraceIds');
+    expect(parseRecordedSessionHeader({ ...meta, linkedTraceIds: ['../invalid'] }).ok).toBe(false);
     expect(meta.endedAt).not.toBeNull();
     expect(meta.app).toMatchObject({
       packageName: PKG,

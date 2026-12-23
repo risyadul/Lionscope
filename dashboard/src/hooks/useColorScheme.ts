@@ -2,25 +2,24 @@ import { useSyncExternalStore } from 'react';
 
 export type ColorScheme = 'light' | 'dark';
 
-const QUERY = '(prefers-color-scheme: dark)';
-
-function media(): MediaQueryList | null {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia(QUERY)
-    : null;
-}
-
 function subscribe(onChange: () => void): () => void {
-  const mql = media();
-  mql?.addEventListener('change', onChange);
-  return () => mql?.removeEventListener('change', onChange);
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme', 'data-system-dark'],
+  });
+  return () => {
+    observer.disconnect();
+  };
 }
 
 function getSnapshot(): ColorScheme {
-  return media()?.matches ? 'dark' : 'light';
+  const explicit = document.documentElement.dataset.theme;
+  if (explicit === 'light' || explicit === 'dark') return explicit;
+  return document.documentElement.hasAttribute('data-system-dark') ? 'dark' : 'light';
 }
 
-/** The OS color scheme; charts re-read their canvas colors when it flips. */
+/** The effective dashboard color scheme; charts re-read their canvas colors when it flips. */
 export function useColorScheme(): ColorScheme {
   return useSyncExternalStore(subscribe, getSnapshot, () => 'light');
 }

@@ -279,7 +279,7 @@ describe('Perfetto capture lifecycle with fake adb and fixture trace', () => {
 
     const filePath = record.filePath;
     await service.close();
-    await expect(stat(filePath)).rejects.toThrow();
+    expect((await stat(filePath)).size).toBeGreaterThan(0);
   });
 
   it('uses fixed lionscope.pftrace and shrinks with minimal ~0.1 s trace on API 29 (when rm is not permitted)', async () => {

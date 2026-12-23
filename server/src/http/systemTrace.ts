@@ -1,9 +1,14 @@
-import { createReadStream } from 'node:fs';
+import { sendJson, readJsonBody } from './captureJson.ts';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { isAllowedOrigin } from './httpGuards.ts';
+import { TRACE_ID } from '../perfetto/systemTraceStore.ts';
+import { traceOptions } from '../perfetto/androidTrace.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { isValidPackageName, isValidSerial } from '@lionscope/protocol';
 import type { Permissions } from '@lionscope/protocol';
-import { isAgentHost, isJsonContentType, STORAGE_READ_HEADER } from '../agent/http.ts';
+import { isAgentHost, STORAGE_READ_HEADER } from '../agent/http.ts';
 import { SETTINGS_HEADER } from './permissions.ts';
 import { PerfettoError } from '../perfetto/errors.ts';
 import type { PerfettoErrorCode } from '../perfetto/errors.ts';
@@ -13,15 +18,17 @@ import { activeCaptureView, storedCaptureView, traceProcessorView } from '../per
 import type { SessionManager } from '../session/sessionManager.ts';
 
 export const SYSTEM_TRACE_PATH = '/api/system-trace';
+export const SYSTEM_TRACE_PREPARE_PATH = '/api/system-trace/prepare';
 export const SYSTEM_TRACE_START_PATH = '/api/system-trace/start';
 export const SYSTEM_TRACE_STOP_PATH = '/api/system-trace/stop';
 export const SYSTEM_TRACE_DOWNLOAD_PATH = '/api/system-trace/trace-processor/download';
 export const EXPORT_NOTICE_HEADER = 'X-Lionscope-Export-Notice';
 const SYSTEM_TRACE_EXPORT_PATTERN = /^\/api\/system-trace\/([A-Za-z0-9_-]{1,128})\/export\.pftrace$/;
 
-const MAX_BODY_BYTES = 4096;
+const pinBodySchema = z.object({ id: z.string().regex(TRACE_ID), kept: z.boolean() }).strict();
 
 const ERROR_STATUS: Readonly<Record<PerfettoErrorCode, number>> = {
+  android_cli_unavailable: 503,
   traced_disabled: 422,
   unsupported_api: 422,
   capture_in_progress: 409,
@@ -37,12 +44,14 @@ const startBodySchema = z
   .object({
     serial: z.string().refine(isValidSerial, 'invalid adb serial').optional(),
     packageName: z.string().refine(isValidPackageName, 'invalid Android package name').optional(),
+    ...traceOptions.shape,
     durationMs: z.number().int().min(MIN_CAPTURE_DURATION_MS).max(MAX_CAPTURE_DURATION_MS).optional(),
   })
   .strict();
 
 const stopBodySchema = z
   .object({
+    keepSession: z.boolean().optional(),
     serial: z.string().refine(isValidSerial, 'invalid adb serial').optional(),
   })
   .strict();
@@ -53,47 +62,10 @@ const downloadBodySchema = z
   })
   .strict();
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body);
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Content-Length', Buffer.byteLength(payload));
-  res.end(payload);
-}
-
-async function readJsonBody(
-  req: IncomingMessage,
-): Promise<{ ok: true; value: unknown } | { ok: false; status: number; error: string }> {
-  if (!isJsonContentType(req.headers['content-type'])) {
-    return { ok: false, status: 415, error: 'Content-Type must be application/json' };
-  }
-  const chunks: Buffer[] = [];
-  let size = 0;
-  req.setTimeout(3000, () => req.destroy());
-  try {
-    for await (const raw of req) {
-      const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        return { ok: false, status: 413, error: `Request body exceeds ${MAX_BODY_BYTES} bytes` };
-      }
-      chunks.push(chunk);
-    }
-  } finally {
-    req.setTimeout(0);
-  }
-  if (size === 0) return { ok: true, value: {} };
-  try {
-    return { ok: true, value: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
-  } catch {
-    return { ok: false, status: 400, error: 'Invalid JSON' };
-  }
-}
-
 export function handlesSystemTracePath(pathname: string): boolean {
   return (
     pathname === SYSTEM_TRACE_PATH ||
+    pathname === SYSTEM_TRACE_PREPARE_PATH ||
     pathname === SYSTEM_TRACE_START_PATH ||
     pathname === SYSTEM_TRACE_STOP_PATH ||
     pathname === SYSTEM_TRACE_DOWNLOAD_PATH ||
@@ -117,7 +89,9 @@ export async function handleSystemTrace(
   if (
     !isAgentHost(req.headers.host, options.port) ||
     crossSite ||
-    (req.headers.origin !== undefined && !options.allowedOrigins.has(req.headers.origin))
+    (req.headers.origin !== undefined &&
+      (!isAllowedOrigin(req.headers.origin, options.allowedOrigins) ||
+        !options.allowedOrigins.has(req.headers.origin)))
   ) {
     sendJson(res, 403, { ok: false, error: 'Forbidden' });
     return;
@@ -161,8 +135,9 @@ export async function handleSystemTrace(
         return;
       }
 
+      const handle = await open(prepared.filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       await new Promise<void>((resolve) => {
-        const stream = createReadStream(prepared.filePath);
+        const stream = handle.createReadStream();
         const finish = () => resolve();
         res.once('close', () => {
           if (!stream.destroyed) stream.destroy();
@@ -192,8 +167,27 @@ export async function handleSystemTrace(
       return;
     }
     if (pathname === SYSTEM_TRACE_PATH) {
+      if (req.method === 'PATCH') {
+        if (req.headers[SETTINGS_HEADER] !== '1') {
+          sendJson(res, 403, { ok: false, error: 'Missing settings header.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        if (!body.ok) {
+          sendJson(res, body.status, { ok: false, error: body.error });
+          return;
+        }
+        const parsed = pinBodySchema.safeParse(body.value);
+        if (!parsed.success) {
+          sendJson(res, 400, { ok: false, error: 'Expected trace id and kept boolean.' });
+          return;
+        }
+        options.systemTrace.store.setKept(parsed.data.id, parsed.data.kept);
+        sendJson(res, 200, { ok: true, ...parsed.data });
+        return;
+      }
       if (req.method !== 'GET') {
-        res.setHeader('Allow', 'GET');
+        res.setHeader('Allow', 'GET, PATCH');
         sendJson(res, 405, { ok: false, error: 'Use GET' });
         return;
       }
@@ -203,6 +197,8 @@ export async function handleSystemTrace(
       }
       sendJson(res, 200, {
         ok: true,
+        capabilities: await options.systemTrace.android.capabilities(),
+        preparedSessions: options.systemTrace.preparedSessions(),
         activeCaptures: options.systemTrace.activeCaptures().map(activeCaptureView),
         captures: options.systemTrace.listCaptures().map(storedCaptureView),
         traceProcessor: traceProcessorView(traceProcessor),
@@ -246,7 +242,11 @@ export async function handleSystemTrace(
       return;
     }
 
-    if (pathname === SYSTEM_TRACE_START_PATH) {
+    const abort = new AbortController();
+    res.once('close', () => {
+      if (!res.writableEnded) abort.abort();
+    });
+    if (pathname === SYSTEM_TRACE_START_PATH || pathname === SYSTEM_TRACE_PREPARE_PATH) {
       const parsed = startBodySchema.safeParse(body.value);
       if (!parsed.success) {
         sendJson(res, 400, { ok: false, error: parsed.error.issues.map((i) => i.message).join('; ') });
@@ -263,12 +263,20 @@ export async function handleSystemTrace(
         return;
       }
       const pid = session.serial === serial && session.packageName === packageName ? session.pid : null;
-      const active = await options.systemTrace.startCapture({
+      const { durationMs, serial: _serial, packageName: _pkg, ...extra } = parsed.data;
+      const input = {
+        ...extra,
         serial,
         packageName,
         pid,
-        ...(parsed.data.durationMs !== undefined ? { durationMs: parsed.data.durationMs } : {}),
-      });
+        ...(durationMs !== undefined ? { durationMs } : {}),
+      };
+      if (pathname === SYSTEM_TRACE_PREPARE_PATH) {
+        const prepared = await options.systemTrace.prepareCapture(input, { signal: abort.signal });
+        sendJson(res, 200, { ok: true, prepared });
+        return;
+      }
+      const active = await options.systemTrace.startCapture(input, { signal: abort.signal });
       sendJson(res, 200, { ok: true, capture: activeCaptureView(active) });
       return;
     }
@@ -289,7 +297,14 @@ export async function handleSystemTrace(
         });
         return;
       }
-      const record = await options.systemTrace.stopCapture(serial);
+      const record = await options.systemTrace.stopOrCancel(serial, {
+        signal: abort.signal,
+        keepSession: parsed.data.keepSession,
+      });
+      if (!record) {
+        sendJson(res, 200, { ok: true, cancelled: true, serial });
+        return;
+      }
       const traceProcessor = await options.systemTrace.traceProcessorStatus();
       sendJson(res, 200, {
         ok: true,
