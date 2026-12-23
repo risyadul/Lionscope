@@ -1,0 +1,31 @@
+{
+  "results": [
+    {
+      "optimization": {
+        "libraryAnalysisResult": {
+          "dex": {
+            "d8CompileResult": {
+              "dexSizeBytes": "8292"
+            },
+            "r8CompileResult": {
+              "configuration": {},
+              "classes": {
+                "itemCount": 12
+              },
+              "fields": {
+                "itemCount": 7
+              },
+              "methods": {
+                "itemCount": 57
+              }
+            },
+            "validateConsumerKeepRulesResult": {}
+          },
+          "r8Version": "9.5.17-dev",
+          "version": "kg=2_r8=9.5.17-dev"
+        }
+      },
+      "artifactPath": "artifact.aar"
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 import { AnnotatedScreenshots } from './agent/annotatedScreenshots.ts';
 import { handleAppSetup, handlesAppSetup } from './http/appSetup.ts';
+import { ArtifactAnalyzerService } from './analyze/artifactAnalyzerService.ts';
+import { handleAnalyze } from './http/analyze.ts';
 import { AndroidCliService } from './androidCli/capabilities.ts';
 import { browserAndroidCli, handleStatus, STATUS_PATH, REFRESH_PATH } from './http/status.ts';
 import { createServer } from 'node:http';
@@ -463,7 +465,9 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       },
     },
   );
+  const analyzer = new ArtifactAnalyzerService(androidCli);
   const agent: AgentBaseContext = {
+    analyzer,
     androidCli,
     permissions: () => permissions.value,
     sessions: manager,
@@ -511,6 +515,10 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
     } catch {
       sendPlain(res, 400, 'Bad request\n');
+      return;
+    }
+    if (pathname === '/api/analyze' || pathname === '/api/analyze/upload') {
+      await handleAnalyze(req, res, pathname, { port: address?.port ?? 0, allowedOrigins, analyzer });
       return;
     }
     if (handlesAppSetup(pathname)) {

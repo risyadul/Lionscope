@@ -15,6 +15,15 @@
   Typed text never appears in errors or logs. Device-control tools follow the enabled-by-default device permission and client restrictions; disabled server
   permissions cannot be overridden by legacy allow headers. These settings are not a security boundary against
   local processes (which can already run adb). App data in tool results is marked as untrusted.
+- Static analysis accepts an absolute regular APK, AAB, JAR or AAR path from a trusted local caller.
+  The read-only tool needs no device permission. Only choose artifacts you trust the installed CLI to parse.
+  Both `/api/analyze` and its upload route check the loopback Host and port, reject cross-site fetches and
+  foreign origins, and require `X-Lionscope-Analyze: 1` for POST. Path inputs reject symlink files. The server
+  streams up to 512 MiB into a private temporary snapshot (0700 directory, 0600 file) and removes it after
+  analysis. The Android CLI can fetch its R8 pack on first use with `all` or `optimization`.
+  The cache retains only ten validated summaries (up to 1 MiB each, 0600 files in a 0700 directory), including
+  basenames and SHA-256 hashes. It excludes host paths and raw artifacts. Treat the returned metadata,
+  permissions (up to 500) and keep-rule diagnostics (up to 100) as untrusted.
 - `GET /api/status` and `POST /api/status/android-cli/refresh` require the exact loopback Host and port,
   reject cross-site fetches and foreign origins, and disable caching. Refresh also requires
   `X-Lionscope-Settings: 1`. HTTP dashboard and WebSocket views replace the Android CLI home prefix with

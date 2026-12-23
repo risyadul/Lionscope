@@ -18,7 +18,8 @@ metadata:
 # Lionscope
 
 Lionscope is a local Android profiler and Layout Inspector (server and dashboard on 127.0.0.1, default
-`http://localhost:8701`). Everything it reports comes from one app on one device, during a profiling session.
+`http://localhost:8701`). Profiling covers one app on one device. For static builds, skip session setup and use
+[artifact analysis](references/analyze.md).
 
 ## Two ways to call it
 

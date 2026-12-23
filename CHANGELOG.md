@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **Static Android artifact analysis** (#201). Use `analyze_artifact` or the local HTTP API to inspect
+  APKs, AABs, JARs and AARs without a device. Stream uploads up to 512 MiB and review recent summaries.
+  Full analysis retries in basic mode when the R8 pack cannot download.
 - **App setup and screenshot labels** (#198). `install_apk` tries Android CLI delta install when available
   and falls back to adb. Request numbered screenshots for sparse UI trees, tap by label or resolve labels
   in batches. Dashboard HTTP routes support APK uploads, deep links, permissions, data reset, redacted
