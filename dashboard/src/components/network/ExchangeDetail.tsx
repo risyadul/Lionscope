@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type {
   HttpBody,
@@ -321,7 +322,8 @@ export function ExchangeDetail({ exchange, detail, rule, now, onClose, onMockThi
   })();
 
   return (
-    <article className="net-detail" aria-label="Selected request">
+    <article className="net-detail tabular-nums" aria-label="Selected request">
+      <h3>Exchange detail</h3>
       <header className="net-detail-head">
         <p className="net-detail-title">
           <span className="net-method mono">{exchange.method}</span>
@@ -346,7 +348,7 @@ export function ExchangeDetail({ exchange, detail, rule, now, onClose, onMockThi
             disabled={copyBlocker !== null}
             describedBy={copyBlocker === null ? undefined : `${id}-curl-note`}
           />
-          <button
+          <Button
             type="button"
             className="btn net-mock-this"
             onClick={onMockThis}
@@ -354,7 +356,7 @@ export function ExchangeDetail({ exchange, detail, rule, now, onClose, onMockThi
             title={mockBlocker ?? 'Answer this URL with this response from now on'}
           >
             Mock this response
-          </button>
+          </Button>
           <button
             type="button"
             className="btn btn--icon net-detail-close"

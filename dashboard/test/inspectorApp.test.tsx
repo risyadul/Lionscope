@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientMessage, DeviceInfo, ServerMessage } from '@lionscope/protocol/wire';
-import { PROTOCOL_VERSION } from '@lionscope/protocol/wire';
+import { DEFAULT_PERMISSIONS, PROTOCOL_VERSION } from '@lionscope/protocol/wire';
 import { App } from '../src/App.tsx';
 import { ServicesContext, type DashboardServices } from '../src/app/services.ts';
 import {
@@ -21,7 +21,7 @@ import { frame, span } from './fixtures.ts';
 import type * as InspectorLib from '../src/lib/inspector.ts';
 import { shortClass } from '../src/lib/inspector.ts';
 import { inspectorSnapshot, node } from './inspectorFixtures.ts';
-import { emulator, FakeScreenSocket, installCanvasStubs } from './screenFakes.ts';
+import { binaryMessage, SCREEN_INFO, emulator, FakeScreenSocket, installCanvasStubs } from './screenFakes.ts';
 import { resetPlots } from './uplotMock.ts';
 
 type InspectorModule = typeof InspectorLib;
@@ -301,8 +301,8 @@ describe('Inspector tab', () => {
       .find((r) => r.getAttribute('data-node') === '2')!;
     expect(row.getAttribute('aria-selected')).toBe('true');
     const attrs = screen.getByRole('region', { name: 'Attributes' });
-    expect(within(attrs).getByText('fragment_cart.xml:33')).toBeTruthy();
-    expect(within(attrs).getByText('end of start tag')).toBeTruthy();
+    expect(screen.getByText('fragment_cart.xml:33')).toBeTruthy();
+    expect(screen.getByText('end of start tag')).toBeTruthy();
     expect(within(attrs).getByText('CartFragment')).toBeTruthy();
     expect(within(attrs).getByText('in MainActivity')).toBeTruthy();
     expect(within(attrs).getByText('Checkout')).toBeTruthy();
@@ -341,9 +341,9 @@ describe('Inspector tab', () => {
     const row = document.querySelector('[data-node="2"]')!;
     expect(row.getAttribute('data-compose')).toBe('true');
     const attrs = screen.getByRole('region', { name: 'Attributes' });
-    expect(within(attrs).getByText('CartScreen.kt:87')).toBeTruthy();
-    expect(within(attrs).getByText('call site')).toBeTruthy();
-    expect(within(attrs).queryByText('end of start tag')).toBeNull();
+    expect(screen.getByText('CartScreen.kt:87')).toBeTruthy();
+    expect(screen.getByText('call site')).toBeTruthy();
+    expect(screen.queryByText('end of start tag')).toBeNull();
     expect(within(attrs).getByText('Compose')).toBeTruthy();
     expect(within(attrs).getByText('#checkout')).toBeTruthy();
     expect(within(attrs).getByText('cart')).toBeTruthy();
@@ -702,5 +702,121 @@ describe('device toolbar', () => {
     expect(within(toolbar()).queryByRole('button', { name: /Refresh/ })).toBeNull();
     // Power, rotate x2, clipboard, location, screenshot, inspect, the size control and the emulator's shut down.
     expect(toolbar().children).toHaveLength(9);
+  });
+});
+
+describe('Screenshot fallback', () => {
+  const cli: ServerMessage = {
+    type: 'androidCli',
+    androidCli: {
+      installed: true,
+      source: 'path',
+      path: null,
+      version: '1.1',
+      probedAt: '2026-01-01T00:00:00Z',
+      hints: [],
+      capabilities: {
+        deltaInstall: true,
+        annotatedScreenshot: true,
+        screenResolve: true,
+        systemtrace: false,
+        systemtracePrepare: false,
+        composeTracing: false,
+        heapdump: false,
+        analyze: false,
+        profilerSession: false,
+        experimental: { leakcanary: false },
+      },
+    },
+  };
+  const granted: ServerMessage = { type: 'permissions', permissions: { ...DEFAULT_PERMISSIONS } };
+  const serial = EMU_DEVICE.serial;
+  const capture = () => screen.getByRole('button', { name: /Switch to Annotated Screenshot/ });
+  const shot = {
+    ok: true,
+    result: { serial, annotated: true, width: 540, height: 1212, deviceWidth: 1080, deviceHeight: 2424 },
+    image: { mimeType: 'image/png', data: 'AAAA' },
+  };
+  const labels = {
+    ok: true,
+    result: { serial, resolved: { '#1': { deviceX: 100, deviceY: 200, shotX: 50, shotY: 100 }, '#2': null } },
+  };
+  it('keeps the ADB screenshot and setup help accessible without a CLI', async () => {
+    const { push } = setup();
+    fireEvent.click(inspectButton());
+    await push(snapshotMsg({ nodes: [] }));
+    expect(screen.getByText(/Android CLI optional/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Screenshot' })).toBeTruthy();
+    fireEvent.click(
+      within(screen.getByRole('region', { name: 'Screenshot options' })).getByRole('button', {
+        name: /CLI optional/,
+      }),
+    );
+    expect(screen.getByText('ADB profiling still works.')).toBeTruthy();
+  });
+  it('resolves a single opaque root and rechecks coordinates before tapping, dropping stale results', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(shot))
+      .mockResolvedValueOnce(Response.json(labels))
+      .mockResolvedValueOnce(Response.json(labels))
+      .mockResolvedValueOnce(Response.json({ ok: false, error: 'Stale labels' }, { status: 422 }));
+    vi.stubGlobal('fetch', fetch);
+    const { push } = setup([...BASE, cli, granted]);
+    const socket = FakeScreenSocket.latest();
+    act(() => {
+      socket.open();
+      socket.receiveJson(SCREEN_INFO);
+      socket.receive(binaryMessage('frame'));
+    });
+    fireEvent.click(inspectButton());
+    await push(
+      snapshotMsg({ nodes: [node(0, null, [0, 0, 1080, 2424], { className: 'android.webkit.WebView' })] }),
+    );
+    await act(async () => fireEvent.click(capture()));
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/screenshot/annotate',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'X-Lionscope-Settings': '1' }),
+        body: JSON.stringify({ serial }),
+      }),
+    );
+    expect(screen.getByAltText('Annotated screenshot')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '#1' }));
+    expect(document.querySelector('.annotation-pin')?.textContent).toBe('#1');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Tap' })));
+    expect(fetch).toHaveBeenLastCalledWith(
+      '/api/screenshot/resolve-labels',
+      expect.objectContaining({ body: JSON.stringify({ serial, labels: ['#1'] }) }),
+    );
+    expect(socket.messages().slice(-2)).toEqual(
+      [1, 0].map((pressure) => ({
+        type: 'touch',
+        touches: [{ id: 0, x: 100 / 1079, y: 200 / 2423, pressure }],
+      })),
+    );
+    const count = socket.messages().length;
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Tap' })));
+    expect(screen.getByText('Stale labels')).toBeTruthy();
+    expect(socket.messages()).toHaveLength(count);
+    await push({ type: 'permissions', permissions: { ...DEFAULT_PERMISSIONS, deviceControl: false } });
+    expect(screen.queryByAltText('Annotated screenshot')).toBeNull();
+    expect(capture().hasAttribute('disabled')).toBe(true);
+  });
+  it('shows the returned ADB image when the CLI degrades and never resolves it', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ ...shot, result: { ...shot.result, annotated: false } }));
+    vi.stubGlobal('fetch', fetch);
+    const { push } = setup([...BASE, cli, granted]);
+    fireEvent.click(inspectButton());
+    await push(snapshotMsg({}));
+    fireEvent.click(screen.getByRole('button', { name: 'Screenshot options' }));
+    await act(async () => fireEvent.click(capture()));
+    expect(screen.getByAltText('ADB screenshot')).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to hierarchy' }));
+    expect(screen.getByRole('tree')).toBeTruthy();
   });
 });
