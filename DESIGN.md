@@ -189,7 +189,11 @@ with labels and values. Unattributed time uses diagonal hatching.
 Reports uses self-hosted `Inter Variable` (`--font-ui`, with `font-variant-numeric: tabular-nums`) for UI and prose,
 and `IBM Plex Mono` (`--font-code`) for screen keys and function/method names. Type steps are `12 px` (`0.75rem`,
 labels, meta, axes, waterfall), `13 px` (`0.8125rem`, default body, controls, tables), `15 px` (`0.9375rem`, section
-headings, brand), `22 px` (`1.375rem`, page/screen headings and detail figures), and responsive metric values up to `34 px`. Use tabular numerals. Panel corners are 8–10 px.
+headings, brand), `22 px` (`1.375rem`, page/screen headings and detail figures), and responsive metric values up to `34 px`. Use tabular numerals. Use 12 px panel corners and 12 px gutters to separate independent tasks. On desktop, place
+the visit timeline beside the ranking and give each evidence group its own card. Stack these panels below
+1024 px. Keep the session detail sticky beside its table from 1280 px. Use separate cards for each delta,
+with thin Before and thick After bars scaled to the larger reading within each decided metric. Omit the
+pair when the metric has no verdict. Overview sparklines show up to 24 recent timed observations.
 
 | Element                                                  | Desktop mouse                            | Narrow (`< 640 px`) or coarse pointer                                              | Purpose                                                 |
 | -------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- |

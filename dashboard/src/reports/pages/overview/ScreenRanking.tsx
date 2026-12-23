@@ -100,7 +100,7 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
   const thresholdLabels = buildRankingThresholdLabels(scaleMs, trackWidthPx);
 
   return (
-    <section aria-labelledby="ranking-heading" className="min-w-0 p-4">
+    <section aria-labelledby="ranking-heading" className="report-panel p-4">
       <h2 id="ranking-heading" className="inline text-base font-semibold text-ink-strong">
         Screen ranking
       </h2>
@@ -157,7 +157,7 @@ export function ScreenRanking({ screens, buildScreenHref, onOpenScreen }: Screen
                       event.preventDefault();
                       onOpenScreen(screen.screenKey);
                     }}
-                    className="grid min-h-[44px] w-full grid-cols-[104px_minmax(0,1fr)_62px] items-center gap-3 rounded-[4px] px-2 text-left no-underline hover:bg-raised sm:grid-cols-[112px_minmax(0,1fr)_62px]"
+                    className="grid min-h-[52px] border-t border-divider w-full grid-cols-[104px_minmax(0,1fr)_62px] items-center gap-3 rounded-[4px] px-2 text-left no-underline hover:bg-raised sm:grid-cols-[112px_minmax(0,1fr)_62px]"
                   >
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium text-ink-strong">

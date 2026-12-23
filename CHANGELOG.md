@@ -424,6 +424,10 @@ recorded about it`, and isolated `Delete this session…` confirmation dialog; s
 
 ### Changed
 
+- **Reports** (#208). Overview now pairs the visit timeline with screen rankings and separates measured
+  and suspected bottlenecks. Screens and Sessions give the selection its own panel. Compare shows
+  paired readings beside each eligible change and keeps changed steps next to the screen table.
+
 - Reports R20 (#191) replaces the Console sidebar with horizontal navigation, visual timing summaries,
   screen wait bars and a shareable visit waterfall. Sessions shows storage and slow-visit meters.
   Compare pairs screen timings with signed deltas and changed-step evidence. Existing recordings still load.

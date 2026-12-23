@@ -11,6 +11,7 @@ import { VerdictLabel } from '../../console/index.ts';
 import type { ReportsSessionListItem } from '../../lib/api.ts';
 import {
   buildAppStartSummary,
+  comparisonLaunchType,
   buildLateFramesSummary,
   buildSameSetupSummary,
   findNearestMissingVisits,
@@ -27,6 +28,21 @@ export interface CompareAnswerProps {
 
 function pluralize(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** Scale within one metric only. Exact readings remain in the adjacent help. */
+function MetricBars({ before, after }: { before: number | null; after: number | null }) {
+  if (before === null || after === null) return null;
+  const scale = Math.max(before, after);
+  if (!scale) return null;
+  return (
+    <svg className="metric-bars" aria-hidden="true" width="92" height="32">
+      <rect width="100%" height="4" y="4" rx="2" fill="var(--track)" />
+      <rect width="100%" height="10" y="18" rx="3" fill="var(--track)" />
+      <rect width={(before / scale) * 100 + '%'} height="4" y="4" rx="2" fill="var(--data-line)" />
+      <rect width={(after / scale) * 100 + '%'} height="10" y="18" rx="3" fill="currentColor" />
+    </svg>
+  );
 }
 
 function ChangeFigure({
@@ -58,11 +74,12 @@ function ChangeFigure({
   const visitNoun = hasUntimed ? 'timed visits' : 'visits';
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <span className={`figure-hero ${mainRow.verdict === 'slower' ? 'text-slow' : 'text-ink-strong'}`}>
+    <>
+      <strong className={`figure-hero ${mainRow.verdict === 'slower' ? 'text-slow' : 'text-ink-strong'}`}>
         {formatDelta(mainRow.deltaMedianMs, { estimated: mainRow.isEstimated })}
-      </span>
-      <div className="inline-flex items-center gap-1 text-sm">
+      </strong>
+      <MetricBars before={mainRow.before.medianTimeToReadyMs} after={mainRow.after.medianTimeToReadyMs} />
+      <span className="inline-flex w-full items-center gap-1 text-sm">
         <VerdictLabel verdict={mainRow.verdict} label={mainRow.verdictLabel} isLoud />
         <Help label="Visit counts and versions">
           <p>
@@ -73,8 +90,8 @@ function ChangeFigure({
             {visitNoun}
           </p>
         </Help>
-      </div>
-    </div>
+      </span>
+    </>
   );
 }
 
@@ -161,7 +178,13 @@ function Explanation({ comparison, before, after, onOpenScreen }: CompareAnswerP
   return details.length > 0 ? <p>{details.join(' ')}</p> : null;
 }
 
-function MetricRow({ summary }: { summary: CompareMetricSummary }) {
+function MetricRow({
+  summary,
+  readings,
+}: {
+  summary: CompareMetricSummary;
+  readings: { before: number | null; after: number | null };
+}) {
   return (
     <section>
       <div>
@@ -171,8 +194,19 @@ function MetricRow({ summary }: { summary: CompareMetricSummary }) {
           <p>{summary.note}</p>
         </Help>
       </div>
-      {summary.delta && <strong>{summary.delta}</strong>}
-      <VerdictLabel verdict={summary.verdict} label={summary.verdictLabel} />
+      {summary.delta && (
+        <>
+          <strong className={summary.verdict === 'slower' ? 'text-slow-text' : 'text-ink-strong'}>
+            {summary.delta}
+          </strong>
+          <MetricBars {...readings} />
+        </>
+      )}
+      <VerdictLabel
+        verdict={summary.verdict}
+        label={summary.verdictLabel}
+        className="w-full whitespace-normal"
+      />
     </section>
   );
 }
@@ -192,7 +226,7 @@ export function CompareAnswer({ comparison, before, after, onOpenScreen }: Compa
     <div className="metrics compare-metrics">
       <section aria-labelledby="answer-heading" className="min-w-0">
         <div>
-          <h1 className="text-lg font-semibold text-ink-strong" aria-label={headline} id="answer-heading">
+          <h1 className="min-w-0 font-semibold text-ink-strong" aria-label={headline} id="answer-heading">
             <ScreenName label={title ?? headline} />
           </h1>
           <Help label="Comparison explanation">
@@ -203,8 +237,11 @@ export function CompareAnswer({ comparison, before, after, onOpenScreen }: Compa
         </div>
         <ChangeFigure comparison={comparison} before={before} after={after} />
       </section>
-      <MetricRow summary={buildAppStartSummary(comparison)} />
-      <MetricRow summary={buildLateFramesSummary(comparison)} />
+      <MetricRow
+        summary={buildAppStartSummary(comparison)}
+        readings={comparison.startupDeltas[comparisonLaunchType(comparison)]}
+      />
+      <MetricRow summary={buildLateFramesSummary(comparison)} readings={comparison.lateFramePercentDelta} />
     </div>
   );
 }

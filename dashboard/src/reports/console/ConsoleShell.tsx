@@ -155,6 +155,33 @@ export function ConsoleShell({
       ? `Color theme: System (currently ${resolvedTheme}). Switch to ${REPORTS_THEME_LABELS[nextTheme]}`
       : `Color theme: ${REPORTS_THEME_LABELS[themeMode]}. Switch to ${REPORTS_THEME_LABELS[nextTheme]}`;
 
+  const tools = (
+    <div className="nav-tools">
+      <Help label="Reading the report">
+        <dl className="space-y-3 text-xs">
+          {(menu === 'compare' ? VERDICT_LEGEND : STATUS_LEGEND).map(({ key, mark, rule }) => (
+            <div key={key}>
+              <dt>{mark}</dt>
+              <dd className="pl-[18px] leading-4 text-ink-muted">{rule}</dd>
+            </div>
+          ))}
+        </dl>
+      </Help>
+      {showRecorderOff && <RecorderOffNotice recorder={recorder} align="start" />}
+      {!embedded && (
+        <button
+          type="button"
+          onClick={onCycleTheme}
+          aria-label={themeAria}
+          title={themeAria}
+          className="touch-target flex min-h-8 items-center gap-2 rounded-[4px] px-2 text-xs text-ink-muted hover:bg-raised hover:text-ink-strong max-lg:px-2.5 lg:text-sm"
+        >
+          <ThemeIcon mode={themeMode} />
+          <span className="max-sm:sr-only">{REPORTS_THEME_LABELS[themeMode]}</span>
+        </button>
+      )}
+    </div>
+  );
   return (
     <div className="flex min-h-dvh flex-1 flex-col bg-canvas text-ink">
       <a
@@ -164,68 +191,41 @@ export function ConsoleShell({
         Skip to report
       </a>
 
-      <aside className="reports-nav">
-        {!embedded && (
-          <>
-            <div className="flex items-center gap-2 font-semibold text-ink-strong">
-              <BrandMark />
-              <span className="truncate">Lionscope</span>
-            </div>
+      {!embedded && (
+        <aside className="reports-nav">
+          <div className="flex items-center gap-2 font-semibold text-ink-strong">
+            <BrandMark />
+            <span className="truncate">Lionscope</span>
+          </div>
 
-            <nav aria-label="Reports menu" className="flex items-stretch">
-              {REPORTS_MENUS.map((id) => {
-                const isCurrent = menu === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-current={isCurrent ? 'page' : undefined}
-                    onClick={() => onSelectMenu(id)}
-                    className="touch-target"
-                  >
-                    <MenuIcon menu={id} />
-                    <span>{REPORTS_MENU_LABELS[id]}</span>
-                  </button>
-                );
-              })}
+          <nav aria-label="Reports menu" className="flex items-stretch">
+            {REPORTS_MENUS.map((id) => {
+              const isCurrent = menu === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-current={isCurrent ? 'page' : undefined}
+                  onClick={() => onSelectMenu(id)}
+                  className="touch-target"
+                >
+                  <MenuIcon menu={id} />
+                  <span>{REPORTS_MENU_LABELS[id]}</span>
+                </button>
+              );
+            })}
 
-              <a href="/" className="touch-target">
-                <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
-                <span>Live Profiler</span>
-              </a>
-            </nav>
-          </>
-        )}
-
-        <div className="nav-tools">
-          <Help label="Reading the report">
-            <dl className="space-y-3 text-xs">
-              {(menu === 'compare' ? VERDICT_LEGEND : STATUS_LEGEND).map(({ key, mark, rule }) => (
-                <div key={key}>
-                  <dt>{mark}</dt>
-                  <dd className="pl-[18px] leading-4 text-ink-muted">{rule}</dd>
-                </div>
-              ))}
-            </dl>
-          </Help>
-          {showRecorderOff && <RecorderOffNotice recorder={recorder} align="start" />}
-          {!embedded && (
-            <button
-              type="button"
-              onClick={onCycleTheme}
-              aria-label={themeAria}
-              title={themeAria}
-              className="touch-target flex min-h-8 items-center gap-2 rounded-[4px] px-2 text-xs text-ink-muted hover:bg-raised hover:text-ink-strong max-lg:px-2.5 lg:text-sm"
-            >
-              <ThemeIcon mode={themeMode} />
-              <span className="max-sm:sr-only">{REPORTS_THEME_LABELS[themeMode]}</span>
-            </button>
-          )}
-        </div>
-      </aside>
+            <a href="/" className="touch-target">
+              <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
+              <span>Live Profiler</span>
+            </a>
+          </nav>
+          {tools}
+        </aside>
+      )}
 
       <div className="report-wrap flex min-w-0 flex-1 flex-col">
-        {header && (
+        {(header || embedded) && (
           <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-2 sm:px-5 lg:min-h-16 lg:pt-3">
             {menu === 'overview' && (
               <h1 className="text-2xl font-semibold text-ink-strong">{REPORTS_MENU_LABELS[menu]}</h1>
@@ -233,7 +233,9 @@ export function ConsoleShell({
             {menu === 'compare' && (
               <span className="text-2xl font-semibold text-ink-strong">{REPORTS_MENU_LABELS[menu]}</span>
             )}
+            {embedded && (menu === 'compare' || menu === 'overview') && tools}
             {header}
+            {embedded && menu !== 'compare' && menu !== 'overview' && tools}
           </header>
         )}
         <main

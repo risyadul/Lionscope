@@ -213,7 +213,7 @@ export function SessionDetailPanel({
     <section
       id="session-panel"
       aria-labelledby="session-heading"
-      className="rounded-[8px] bg-panel p-4 text-sm xl:sticky xl:top-3"
+      className="report-panel p-4 text-sm xl:sticky xl:top-3"
     >
       {isRenaming ? (
         <RenameForm

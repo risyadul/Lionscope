@@ -103,7 +103,7 @@ export function SessionPicker(props: SessionPickerProps) {
         size="sm"
         aria-label={label}
         disabled={triggerDisabled}
-        className={`min-w-0 text-sm data-[size=sm]:h-8 max-sm:data-[size=sm]:h-11 ${className}`}
+        className={`min-w-0 data-[size=sm]:rounded-full text-sm data-[size=sm]:h-8 max-sm:data-[size=sm]:h-11 ${className}`}
       >
         <SelectValue>
           <span className="truncate font-medium text-ink-strong">

@@ -33,7 +33,7 @@ function CompareHeader({
 }: CompareHeaderProps) {
   const canSwap = Boolean(beforeItem && afterItem && beforeItem.id !== afterItem.id);
   return (
-    <div className="grid w-full items-center gap-x-3 gap-y-2 max-sm:grid-cols-[48px_minmax(0,1fr)_44px] sm:grid-cols-[auto_minmax(0,1fr)_auto_auto_minmax(0,1fr)] xl:w-auto xl:grid-cols-[auto_300px_auto_auto_300px]">
+    <div className="report-panel grid w-full items-center gap-x-3 p-3 sm:p-4 gap-y-2 max-sm:grid-cols-[48px_minmax(0,1fr)_44px] sm:grid-cols-[auto_minmax(0,1fr)_auto_auto_minmax(0,1fr)]">
       <span className="text-sm text-ink-muted">Before</span>
       <SessionPicker
         label="Before session"
@@ -47,15 +47,16 @@ function CompareHeader({
       />
       <Button
         type="button"
-        variant="ghost"
+        variant="outline"
         size="icon"
         disabled={!canSwap}
         onClick={onSwap}
         aria-label="Swap before and after"
         title="Swap before and after"
-        className="max-sm:row-span-2 max-sm:h-full max-sm:w-11"
+        className="rounded-full gap-2 sm:w-auto sm:px-4 max-sm:row-span-2 max-sm:h-full max-sm:w-11"
       >
         <ArrowLeftRight className="size-4 max-sm:rotate-90" aria-hidden="true" />
+        <span className="max-sm:hidden">Swap</span>
       </Button>
       <span className="text-sm text-ink-muted">After</span>
       <SessionPicker

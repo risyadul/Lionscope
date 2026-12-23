@@ -17,7 +17,7 @@ export function NotComparable({ comparison, after, sessions, onPickBefore }: Not
   const alternative = defaultBeforeFor(after, sessions);
 
   return (
-    <section aria-labelledby="answer-heading" className="max-w-3xl">
+    <section aria-labelledby="answer-heading" className="report-panel p-3 sm:p-5">
       <h1
         aria-label="These two cannot be compared"
         id="answer-heading"
@@ -27,7 +27,7 @@ export function NotComparable({ comparison, after, sessions, onPickBefore }: Not
       </h1>
       <p className="mt-1.5 max-w-[68ch] text-sm">Different recording setups.</p>
 
-      <div className="mt-4 rounded-[8px] bg-panel px-3 pt-3 pb-2 sm:px-4">
+      <div className="mt-4 border-y border-divider py-3">
         <h2 className="text-base font-semibold text-ink-strong">What is different</h2>
         <div className="mt-1.5 overflow-x-auto" role="region" aria-label="What is different">
           <table className="w-full table-fixed border-collapse text-sm sm:table-auto">

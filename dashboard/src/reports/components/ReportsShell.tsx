@@ -185,7 +185,7 @@ export function ReportsShell({
         )}
 
         {missingSessionId !== null && (
-          <div className="rounded-[8px] bg-panel p-4 text-sm ring-1 ring-divider">
+          <div className="report-panel p-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-baseline gap-2">
                 <h2 className="text-base font-semibold text-ink-strong">Session not found</h2>

@@ -87,7 +87,7 @@ export function SessionsTable({ sessions, selected, onSelect, detail }: Sessions
   const sorting = { sort, onSort: setSort };
 
   return (
-    <div className="min-w-0 overflow-x-auto" role="region" aria-label="Recorded sessions" tabIndex={0}>
+    <div className="report-panel overflow-x-auto" role="region" aria-label="Recorded sessions" tabIndex={0}>
       <table className="w-full border-collapse text-sm">
         <thead className="bg-raised text-xs">
           <tr>
