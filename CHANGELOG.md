@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **Live Performance** (#203). Follow six live metrics beside a docked device mirror. Record Perfetto
+  traces with optional Compose events, compare heap dump sizes and inspect redacted JVM and native crashes.
+
 - **Obsidian Signal dashboard** (#202). Switch between Live, Reports and the APK Analyzer preview without
   interrupting a recording. The shared command bar includes Android CLI setup, a preview of APK installation,
   Permissions and a System, Light or Dark theme. Use the full-width navigation drawer on phones.

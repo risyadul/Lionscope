@@ -1,3 +1,5 @@
+import type { HttpExchange } from '@lionscope/protocol/wire';
+import type { StatsInput } from '../../lib/stats.ts';
 import type { ReactNode } from 'react';
 import { EMPTY, formatFixed, formatInteger, formatMb } from '../../lib/format.ts';
 import { JANK_FLAG_PERCENT, type LiveStats } from '../../lib/stats.ts';
@@ -15,9 +17,10 @@ type ReadoutProps = {
   /** A second sub-line under `detail`. */
   subDetail?: ReactNode;
   flag?: ReactNode;
+  values: number[];
 };
 
-function Readout({ label, value, unit, note, hint, detail, subDetail, flag }: ReadoutProps) {
+function Readout({ label, value, unit, note, hint, detail, subDetail, flag, values }: ReadoutProps) {
   const isEmpty = value === EMPTY && note === undefined;
   return (
     <div className="readout" data-empty={isEmpty || undefined} title={hint}>
@@ -31,6 +34,7 @@ function Readout({ label, value, unit, note, hint, detail, subDetail, flag }: Re
         ) : (
           <span className="readout-note">{note}</span>
         )}
+        <Sparkline values={values} />
         {flag}
         {detail && <span className="readout-detail mono">{detail}</span>}
         {subDetail && <span className="readout-detail mono">{subDetail}</span>}
@@ -51,11 +55,44 @@ function WarningFlag({ children }: { children: ReactNode }) {
   );
 }
 
+function Sparkline({ values }: { values: number[] }) {
+  if (values.length < 2) return null;
+  const low = Math.min(...values);
+  const range = Math.max(...values) - low;
+  const points = values
+    .map((v, i) => [(100 * i) / (values.length - 1), range ? 22 - (20 * (v - low)) / range : 12].join(','))
+    .join(' ');
+  return (
+    <svg className="spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden>
+      <polygon points={'0,24 ' + points + ' 100,24'} fill="currentColor" opacity=".12" />
+      <polyline
+        points={points}
+        stroke="currentColor"
+        strokeWidth="1.6"
+        vectorEffect="non-scaling-stroke"
+        fill="none"
+      />
+    </svg>
+  );
+}
+
 type Props = {
+  series?: StatsInput & { http: readonly HttpExchange[] };
+  network?: boolean;
+  now?: number;
   stats: LiveStats;
 };
 
-export function StatStrip({ stats }: Props) {
+export function StatStrip({ stats, series, network, now = 0 }: Props) {
+  const cpu = series?.cpu.slice(-30) ?? [];
+  const frames = series?.frames.slice(-30) ?? [];
+  const requests = Array<number>(30).fill(0);
+  if (network)
+    for (const exchange of series?.http ?? []) {
+      const index = 29 - Math.floor((now - exchange.ts) / 1000);
+      if (index >= 0 && index < 30) requests[index] = (requests[index] ?? 0) + 1;
+    }
+
   const jankFlag =
     stats.jankPercent !== null && stats.jankPercent >= JANK_FLAG_PERCENT ? (
       <WarningFlag>janky</WarningFlag>
@@ -70,6 +107,7 @@ export function StatStrip({ stats }: Props) {
       <dl className="readouts" aria-label="Live readouts">
         <Readout
           label="CPU"
+          values={cpu.map((x) => x.percent)}
           value={formatFixed(stats.cpuPercent, 1)}
           unit="%"
           detail={
@@ -78,9 +116,10 @@ export function StatStrip({ stats }: Props) {
               : `${formatFixed(stats.cpuSingleCorePercent, 0)}% 1-core`
           }
         />
-        <Readout label="Threads" value={formatInteger(stats.threads)} />
+
         <Readout
-          label="Total PSS"
+          label="Memory (PSS)"
+          values={series?.memory.slice(-30).map((x) => x.totalPssKb) ?? []}
           value={formatMb(stats.pssMb)}
           unit="MB"
           detail={
@@ -93,16 +132,28 @@ export function StatStrip({ stats }: Props) {
         />
         <Readout
           label="FPS"
+          values={frames.map((x) => x.fps)}
+          flag={overBudget}
+          detail={stats.p90Ms !== null ? 'p90 ' + formatFixed(stats.p90Ms, 1) + ' ms' : null}
+          subDetail={
+            stats.p90Ms !== null ? (
+              <>
+                <span>{'budget ' + formatFixed(stats.frameIntervalMs, 1) + ' ms'}</span>
+                {stats.isFrameIntervalAssumed && <span className="block">assumed — no vsync data yet</span>}
+              </>
+            ) : null
+          }
           value={formatFixed(stats.fps, 0)}
           note={stats.fps === 0 ? stats.noFramesLabel : undefined}
           hint={stats.fps === 0 ? stats.noFramesHint : undefined}
         />
         <Readout
-          label="Jank · 30 s"
+          label="Late frames"
+          values={frames.filter((x) => x.frameCount > 0).map((x) => (100 * x.jankCount) / x.frameCount)}
           value={formatFixed(stats.jankPercent, 1)}
           unit="%"
           flag={jankFlag}
-          hint={stats.hasNoUiFrames ? stats.noFramesHint : undefined}
+          hint={stats.hasNoUiFrames ? stats.noFramesHint : 'Jank · 30 s'}
           detail={
             stats.renderedFrames > 0
               ? `${formatInteger(stats.jankFrames)} / ${formatInteger(stats.renderedFrames)} frames`
@@ -110,16 +161,15 @@ export function StatStrip({ stats }: Props) {
                 ? stats.noFramesLabel
                 : 'no frames'
           }
-          subDetail={stats.renderedFrames > 0 ? `slow ${formatInteger(stats.slowFrames)}` : null}
+          subDetail={stats.renderedFrames > 0 ? 'slow ' + formatInteger(stats.slowFrames) : null}
         />
         <Readout
-          label="p90 frame · 30 s"
-          value={formatFixed(stats.p90Ms, 1)}
-          unit="ms"
-          flag={overBudget}
-          detail={`budget ${formatFixed(stats.frameIntervalMs, 1)} ms`}
-          subDetail={stats.isFrameIntervalAssumed ? 'assumed — no vsync data yet' : null}
+          label="Network"
+          values={network ? requests : []}
+          value={network ? formatInteger(requests.reduce((a, b) => a + b, 0)) : EMPTY}
+          detail={network ? 'HTTP · 30 s' : 'Needs HTTP SDK'}
         />
+        <Readout label="Threads" values={cpu.map((x) => x.threads)} value={formatInteger(stats.threads)} />
       </dl>
     </div>
   );

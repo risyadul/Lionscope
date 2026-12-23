@@ -254,8 +254,8 @@ describe('Stalls tab', () => {
 describe('Screens table', () => {
   it('gains a Stalls column with the blocked time under the count', () => {
     setup(withStalls(Date.now()));
-    fireEvent.click(screen.getByRole('tab', { name: /Screens/ }));
-    const panel = screen.getByRole('tabpanel', { name: /Screens/ });
+    fireEvent.click(screen.getByRole('tab', { name: /Visits/ }));
+    const panel = screen.getByRole('tabpanel', { name: /Visits/ });
     expect(within(panel).getByRole('button', { name: 'Stalls' })).toBeTruthy();
     const cell = panel.querySelector('td[data-col="stallCount"]') as HTMLElement;
     expect(cell.textContent).toBe('2, 750 ms blocked');
@@ -266,9 +266,9 @@ describe('Screens table', () => {
 
   it('has no Stalls column for a v1 link', () => {
     setup(running(V1, Date.now(), [{ type: 'breakdown', sample: breakdown(Date.now() - 5000, 'homepage') }]));
-    fireEvent.click(screen.getByRole('tab', { name: /Screens/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Visits/ }));
     expect(
-      screen.getByRole('tabpanel', { name: /Screens/ }).querySelector('td[data-col="stallCount"]'),
+      screen.getByRole('tabpanel', { name: /Visits/ }).querySelector('td[data-col="stallCount"]'),
     ).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { PanelHelp } from '../performance/PanelHelp.tsx';
 import { useState, type ReactNode } from 'react';
 import type { SavedStateInstance, SavedStateSample, TransactionFailure } from '@lionscope/protocol/wire';
 import { LARGE_SAVED_STATE_BYTES, MAX_SAVED_STATE_DEPTH } from '@lionscope/protocol/wire';
@@ -410,11 +411,13 @@ export function SavedStatePanel({
   return (
     <section className="state" aria-label="Saved state">
       <div className="state-head">
-        <p className="state-muted">
-          Each row is one Activity and the size of its last saved state, measured when the save completes: the
-          app goes to the background, or another Activity opens on top. Open a row for its saves and the keys
-          inside. TransactionTooLarge failures are read from logcat.
-        </p>
+        <PanelHelp title="Saved state">
+          <p className="state-muted">
+            Each row is one Activity and the size of its last saved state, measured when the save completes:
+            the app goes to the background, or another Activity opens on top. Open a row for its saves and the
+            keys inside. TransactionTooLarge failures are read from logcat.
+          </p>
+        </PanelHelp>
         {tracking !== null && (
           <button
             type="button"

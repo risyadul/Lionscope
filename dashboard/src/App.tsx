@@ -102,7 +102,12 @@ import {
   timelineState,
   type PausedView,
 } from './lib/viewState.ts';
+import { CaptureTools } from './components/performance/CaptureTools.tsx';
+import { Crashes } from './components/performance/Crashes.tsx';
+import { Heap } from './components/performance/Heap.tsx';
+import { crashSchema, heapSchema, useResource } from './components/performance/api.ts';
 import './styles/app.css';
+import './components/performance/performance.css';
 
 const DEFAULT_WINDOW_MS = 5 * 60_000;
 
@@ -466,6 +471,28 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
   const systemTraceCapture = useSystemTraceCapture({ onCaptured: handlePerfettoCaptured });
   const deviceApiLevel = sdk?.apiLevel ?? null;
   const canCaptureTrace = isActive && isOpen;
+  const performanceVisible = live && viewMode === 'profile';
+  const target =
+    canCaptureTrace && state.session.serial && state.session.packageName
+      ? { serial: state.session.serial, packageName: state.session.packageName }
+      : null;
+  const heap = useResource(
+    performanceVisible && (sideTab === 'heap' || (target && deviceApiLevel === null))
+      ? '/api/heap-dumps'
+      : null,
+    heapSchema,
+    sessionKey,
+  );
+  const crashes = useResource(
+    performanceVisible && (sideTab === 'crashes' || state.session.startedAt !== null)
+      ? sideTab === 'crashes'
+        ? '/api/crashes'
+        : '/api/crashes?count'
+      : null,
+    crashSchema,
+    sessionKey,
+    isLive ? 4000 : 0,
+  );
   const inspectHttpFromVisit = useCallback(
     (http: VisitHttpSummary) => {
       const fromTimeline = isVisitTimelineOpen;
@@ -862,8 +889,32 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                 hidden={!live}
                 data-device={deviceColumn.mode}
                 data-view={viewMode}
+                data-analysis={viewMode === 'profile' && !showWideTimeline ? sideTab : undefined}
                 data-focus={showWideTimeline ? 'timeline' : undefined}
               >
+                {performanceVisible && !showWideTimeline && (
+                  <>
+                    <CaptureTools
+                      key={sessionKey}
+                      target={target}
+                      api={deviceApiLevel ?? heap.data?.readiness.apiLevel ?? null}
+                      cli={state.androidCli?.capabilities}
+                      control={systemTraceCapture}
+                      onHeap={() => {
+                        setSideTab('heap');
+                        heap.refresh();
+                      }}
+                    />
+                    {sideTab !== 'heap' && (
+                      <StatStrip
+                        stats={stats}
+                        series={state}
+                        now={now}
+                        network={isNetworkCapable(sdk) || state.http.length > 0}
+                      />
+                    )}
+                  </>
+                )}
                 <DeviceColumn
                   mode={deviceColumn.mode}
                   isOpen={deviceColumn.isOpen}
@@ -887,13 +938,14 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                 </DeviceColumn>
                 {/* The Inspector and Device views hide the charts: effects torn down (no plots), renders frozen (no
               work per clock tick), state kept (logcat filters, Clear, the CPU mode are there when you come back). */}
-                <Activity mode={live && viewMode === 'profile' ? 'visible' : 'hidden'}>
+                <Activity
+                  mode={performanceVisible && (sideTab !== 'heap' || showWideTimeline) ? 'visible' : 'hidden'}
+                >
                   <div className="instrument">
                     {/* Keep live charts and LogcatDrawer mounted while Option A Wide Span Timeline is open
                       so drawer height, search/level filters, and chart controls survive the round trip. */}
                     <Activity mode={showWideTimeline ? 'hidden' : 'visible'}>
                       <Frozen isFrozen={!live || viewMode !== 'profile' || showWideTimeline}>
-                        <StatStrip stats={stats} />
                         {/* What the timeline and the logcat drawer share: the drawer's height is bounded by this box. */}
                         <div ref={chartsRef} className="instrument-charts">
                           <Suspense fallback={<p>Loading timeline…</p>}>
@@ -1027,6 +1079,17 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                         ) : null
                       }
                       onTabChange={setSideTab}
+                      crashCount={crashes.data?.count}
+                      crashes={
+                        performanceVisible && sideTab === 'crashes' ? (
+                          <Crashes data={crashes.data} error={crashes.error} />
+                        ) : null
+                      }
+                      heap={
+                        performanceVisible && sideTab === 'heap' ? (
+                          <Heap data={heap.data} error={heap.error} refresh={heap.refresh} />
+                        ) : null
+                      }
                       screenCount={visitsState.hasV16Data ? visitsState.total : screenRows.length}
                       stallCount={stallTabCount}
                       layoutCount={layoutTabCount}
