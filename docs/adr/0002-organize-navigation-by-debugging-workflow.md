@@ -13,6 +13,9 @@ timeline must still lead to that request's details.
 Amended 2026-12-11 ([ADR 0006](0006-reports-performance-dashboard.md)): Reports is a separate page at
 `/reports`, not a workspace in the Profiler view switch.
 
+Amended 2026-12-23 by [ADR 0007](0007-unify-obsidian-signal-shell-and-android-cli.md). Reports keeps
+`/reports` and joins Live and Artifacts in one shell. Switching modes preserves the live session and its links.
+
 ## Navigation and context
 
 A labeled left sidebar replaces the current Profiler/Inspector/Device mode switch; at narrow widths it becomes

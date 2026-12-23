@@ -12,7 +12,10 @@ workspace in the Profiler view switch), builds on the per-screen visits, spans, 
 settings of [ADR 0004](0004-enable-permissions-by-default-with-live-settings.md) (Storage read and Network
 bodies).
 
-The [visual Reports v2 amendment](#amendment-2026-12-21--visual-reports-v2) defines the current presentation.
+Amended 2026-12-23 by [ADR 0007](0007-unify-obsidian-signal-shell-and-android-cli.md). The shared Obsidian
+Signal shell replaces the separate Vite entry and Neutral palette. The
+[visual Reports v2 amendment](#amendment-2026-12-21--visual-reports-v2) still governs the evidence,
+analysis and low-text presentation.
 
 Amended 2026-12-17 (epic #177, issues #168–#176): before Reports ships, the UI and parts of the analysis move to the
 Console redesign; see
