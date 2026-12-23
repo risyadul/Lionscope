@@ -12,7 +12,7 @@ import { HOST, loadConfig, parseCliArgs, permissionOverrides, SERVER_VERSION } f
 import { requestPermissions } from './permissionsCommand.ts';
 import type { CliArgs, LionscopeConfig } from '../config.ts';
 import { DAEMON_HEADER, DAEMON_PATH } from '../http/daemonControl.ts';
-import { probeServer } from './agentClient.ts';
+import { callRemoteTool, probeServer } from './agentClient.ts';
 import { exitOnShutdown, startLionscope } from './serve.ts';
 
 const START_TIMEOUT_MS = 20_000;
@@ -35,6 +35,7 @@ const stateSchema = z.object({
     allowStorageWrite: z.boolean(),
     recordSessions: z.boolean().optional(),
     adb: z.string().optional(),
+    androidCli: z.string().optional(),
     devicePort: z.number().int(),
   }),
 });
@@ -105,6 +106,7 @@ async function checkRequestedOptions(state: DaemonState, args: CliArgs): Promise
   if (args.dev && !state.options.dev)
     throw new Error('The running instance has different startup mode. Stop it before changing dev mode.');
   if (
+    (args.androidCli !== undefined && args.androidCli !== state.options.androidCli) ||
     (args.adb !== undefined && args.adb !== state.options.adb) ||
     (args.devicePort !== undefined && Number(args.devicePort) !== state.options.devicePort)
   ) {
@@ -154,6 +156,7 @@ export async function startBackground(
       if (
         args.devicePort !== undefined ||
         args.adb !== undefined ||
+        args.androidCli !== undefined ||
         args.dev ||
         args.disableSessionRecording ||
         args.allowSessionRecording
@@ -281,6 +284,7 @@ export async function runDaemonChild(argv: readonly string[]): Promise<void> {
       allowStorageWrite: server.permissions.value.storageWrite,
       recordSessions: server.recorderSettings.value.enabled,
       adb: config.adb,
+      androidCli: config.androidCli,
       devicePort: config.devicePort,
     },
   };
@@ -302,6 +306,25 @@ export async function runDaemonChild(argv: readonly string[]): Promise<void> {
   } finally {
     await rm(temporary, { force: true });
   }
+}
+
+async function printAndroidCli(port: number) {
+  const result = await callRemoteTool(port, 'status', {}, { timeoutMs: 2000 });
+  const parsed = z
+    .object({
+      androidCli: z.object({
+        installed: z.boolean(),
+        version: z
+          .string()
+          .regex(/^[\w.+-]{1,64}$/)
+          .nullable(),
+      }),
+    })
+    .safeParse(result.ok ? result.result : null);
+  const cli = parsed.data?.androidCli;
+  process.stdout.write(
+    `Android CLI: ${!cli ? 'unknown' : cli.installed ? (cli.version ?? 'installed') : 'not installed (optional)'}\n`,
+  );
 }
 
 export async function runLifecycle(command: 'stop' | 'status' | 'logs', argv: string[]): Promise<void> {
@@ -396,6 +419,7 @@ export async function runLifecycle(command: 'stop' | 'status' | 'logs', argv: st
             ? `Lionscope running at http://localhost:${config.port} (started elsewhere).\n`
             : `${probe.detail}\n`,
         );
+        if (probe.kind === 'lionscope') await printAndroidCli(config.port);
       } else {
         if (state) await forget(state);
         process.stdout.write(`Lionscope is stopped on port ${config.port}.\n`);
@@ -414,6 +438,7 @@ export async function runLifecycle(command: 'stop' | 'status' | 'logs', argv: st
           }
         : state.options;
       printRunning(state);
+      await printAndroidCli(config.port);
       const recordingLine =
         current.recordSessions !== undefined
           ? `Session recording: ${current.recordSessions ? 'on' : 'off'}\n`

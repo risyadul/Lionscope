@@ -1,4 +1,5 @@
 /** `status` and `list_apps`: what is connected, what is being profiled, and what can be. */
+import { missingAndroidCli } from '../androidCli/capabilities.ts';
 import { z } from 'zod';
 import { isValidSerial } from '@lionscope/protocol';
 import type { DeviceInfo, EmulatorInfo, SessionState } from '@lionscope/protocol';
@@ -105,6 +106,7 @@ export function statusData(ctx: AgentContext) {
     session: sessionView(session),
     sdk: sdkView(session),
     network: networkView(ctx, session),
+    androidCli: ctx.androidCli?.getStatus() ?? missingAndroidCli(),
     markers: markersView(ctx.sessions.getMarkers()),
     ...(ctx.sessionRecorder ? { reports: ctx.sessionRecorder.status() } : {}),
   };
@@ -114,7 +116,7 @@ export const statusTool = defineTool({
   name: 'status',
   title: 'Lionscope status',
   description:
-    'Start here. Returns the Lionscope server version and dashboard URL; connected adb devices (serial, model, state, kind emulator/physical, canMirror, dontKeepActivities = turned on by set_dont_keep_activities and not yet off); Android Virtual Devices (AVD name, state off/booting/running/shutting_down, serial, managed = booted by this server); the profiling session (status idle/waiting_for_process/running/error, serial, packageName, pid, startedAt); the in-app SDK link (connected, version, apiLevel, protocol, options, network: active / unverified = the link key could not be handed to the app over adb / needs_sdk = SDK older than 0.9.0); HTTP capture (network: capture on while the SDK link is at protocol 7 and active, exchanges kept, mock rules total/enabled/applied); markers of the session (set with mark: total, and the newest 20, oldest first); and whether device-control tools and network bodies are enabled. Use the serials it lists for list_apps and start_session. ' +
+    'Start here. Reports optional Android CLI capabilities and setup hints. Returns the Lionscope server version and dashboard URL; connected adb devices (serial, model, state, kind emulator/physical, canMirror, dontKeepActivities = turned on by set_dont_keep_activities and not yet off); Android Virtual Devices (AVD name, state off/booting/running/shutting_down, serial, managed = booted by this server); the profiling session (status idle/waiting_for_process/running/error, serial, packageName, pid, startedAt); the in-app SDK link (connected, version, apiLevel, protocol, options, network: active / unverified = the link key could not be handed to the app over adb / needs_sdk = SDK older than 0.9.0); HTTP capture (network: capture on while the SDK link is at protocol 7 and active, exchanges kept, mock rules total/enabled/applied); markers of the session (set with mark: total, and the newest 20, oldest first); and whether device-control tools and network bodies are enabled. Use the serials it lists for list_apps and start_session. ' +
     UNTRUSTED_DESCRIPTION,
   access: 'read',
   input: z.object({}),

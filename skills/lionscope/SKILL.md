@@ -41,7 +41,9 @@ do not silently re-enable it. Operate only the device the user named.
 ## Start every task the same way
 
 1. `status`: the devices (serials), emulators, the session, the SDK link (version, protocol, options) and
-   whether device control and network bodies are allowed.
+   whether device control and network bodies are allowed. The optional `androidCli` result lists the detected
+   version, capabilities and setup hints. Use `androidCli.capabilities` for command support. Continue with adb
+   when Android CLI is missing. Never install it automatically.
 2. No session, or a session for another app? `list_apps --serial <serial>`, then
    `start_session --serial <serial> --packageName <pkg>`. Starting a session replaces the running one and clears
    its recording: ask first if one is running. A running app is attached as it is; if it is not running, start it.

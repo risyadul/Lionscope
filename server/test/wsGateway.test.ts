@@ -129,6 +129,7 @@ describe('WebSocket gateway back-pressure', () => {
 
   it('always delivers control messages to a slow client; every other type is droppable', async () => {
     expect([...CONTROL_SERVER_MESSAGE_TYPES].sort()).toEqual([
+      'androidCli',
       'apps',
       'devices',
       'emulators',

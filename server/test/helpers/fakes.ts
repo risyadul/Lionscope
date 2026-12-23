@@ -1,3 +1,4 @@
+import type { AndroidCli, AndroidCliExecOptions } from '../../src/androidCli/androidCli.ts';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
@@ -301,5 +302,22 @@ export class FakeDevice {
     }
     if (/^dumpsys meminfo --local \d+$/.test(command)) return this.meminfoReply?.() ?? this.meminfo;
     return '';
+  }
+}
+
+export class FakeAndroidCli implements AndroidCli {
+  readonly execCalls: { args: readonly string[]; options?: AndroidCliExecOptions }[] = [];
+  readonly spawnCalls: { args: readonly string[]; options?: AndroidCliExecOptions }[] = [];
+  constructor(
+    readonly path: string,
+    private readonly respond: (args: readonly string[]) => string | Promise<string>,
+  ) {}
+  async exec(args: readonly string[], options?: AndroidCliExecOptions) {
+    this.execCalls.push({ args, options });
+    return { stdout: await this.respond(args), stderr: '' };
+  }
+  spawn(args: readonly string[], options?: AndroidCliExecOptions) {
+    this.spawnCalls.push({ args, options });
+    return new FakeChild();
   }
 }

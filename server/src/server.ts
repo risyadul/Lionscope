@@ -1,3 +1,5 @@
+import { AndroidCliService } from './androidCli/capabilities.ts';
+import { browserAndroidCli, handleStatus, STATUS_PATH, REFRESH_PATH } from './http/status.ts';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -54,6 +56,7 @@ import { RecordedSessionStore } from './reports/sessionStore.ts';
 import { StoreMutationQueue } from './reports/storeLock.ts';
 
 export interface LionscopeServerOptions {
+  androidCli?: AndroidCliService;
   savePermissions?: (permissions: Readonly<Permissions>) => Promise<void>;
   /** Override where recorded session JSONL/meta files are stored (defaults in CLI via `defaultReportsSessionsDir()`). */
   reportsDir?: string;
@@ -140,6 +143,9 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
   const bufferWindowMs = options.bufferWindowMs ?? BUFFER_WINDOW_MS;
   const serveStatic = createStaticHandler(resolveDashboardDir(options.dashboardDir));
   let gateway: WsGateway | null = null;
+  const androidCli = options.androidCli ?? new AndroidCliService();
+  androidCli.onChange = (value) =>
+    gateway?.broadcast({ type: 'androidCli', androidCli: browserAndroidCli(value) });
   let address: AddressInfo | null = null;
   // Empty until listen() knows the real port (port 0 picks one).
   let allowedOrigins: ReadonlySet<string> = new Set();
@@ -454,6 +460,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     },
   );
   const agent: AgentBaseContext = {
+    androidCli,
     permissions: () => permissions.value,
     sessions: manager,
     emulators,
@@ -499,6 +506,20 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
     } catch {
       sendPlain(res, 400, 'Bad request\n');
+      return;
+    }
+    if (pathname === STATUS_PATH || pathname === REFRESH_PATH) {
+      await handleStatus(req, res, pathname, {
+        port: address?.port ?? 0,
+        allowedOrigins,
+        androidCli,
+        systemTrace,
+        agent: {
+          ...agent,
+          deviceControl: permissions.value.deviceControl,
+          networkBodies: permissions.value.networkBodies,
+        },
+      });
       return;
     }
     if (pathname === PERMISSIONS_PATH) {
@@ -575,6 +596,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
   });
 
   gateway = createWsGateway({
+    androidCli: () => browserAndroidCli(androidCli.getStatus()),
     server,
     manager,
     emulators,

@@ -28,6 +28,7 @@ export interface LionscopeConfig {
   dashboardDir: string | undefined;
   /** `--adb <path>`; otherwise resolveAdbPath looks it up (LIONSCOPE_ADB / ANDROID_HOME / ...). */
   adb: string | undefined;
+  androidCli?: string;
   /** `--dev` flag or LIONSCOPE_DEV=1: also accept WebSocket connections from the Vite dev server. */
   dev: boolean;
   /** `--allow-device-control`: AI agents may take screenshots, tap, type and boot / shut down emulators. */
@@ -98,6 +99,7 @@ Options:
   --port <port>         Dashboard port (LIONSCOPE_PORT, default ${DEFAULT_DASHBOARD_PORT})
   --device-port <port>  In-app SDK gateway port (LIONSCOPE_DEVICE_PORT, default ${DEVICE_LINK_PORT})
   --adb <path>          adb binary (LIONSCOPE_ADB; default: $ANDROID_HOME, the usual SDK location, then PATH)
+  --android-cli <path>  Optional Android CLI binary (LIONSCOPE_ANDROID_CLI, PATH, ~/.local/bin)
   Permissions are enabled by default. Choices are saved for this server port.
   --disable-device-control  Disable agent device control
   --disable-network-bodies  Hide Network bodies from agents (dashboard capture is independent)
@@ -127,6 +129,7 @@ export interface CliArgs {
   port: string | undefined;
   devicePort: string | undefined;
   adb: string | undefined;
+  androidCli?: string;
   allowDeviceControl: boolean;
   allowNetworkBodies: boolean;
   allowStorageRead: boolean;
@@ -158,6 +161,7 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
         port: { type: 'string' },
         'device-port': { type: 'string' },
         adb: { type: 'string' },
+        'android-cli': { type: 'string' },
         'allow-device-control': { type: 'boolean' },
         'allow-network-bodies': { type: 'boolean' },
         'allow-storage-read': { type: 'boolean' },
@@ -202,6 +206,7 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     port: values.port,
     devicePort: values['device-port'],
     adb: nonEmpty(values.adb?.trim()),
+    androidCli: nonEmpty(values['android-cli']?.trim()),
     allowDeviceControl: values['allow-device-control'] === true,
     allowNetworkBodies: values['allow-network-bodies'] === true,
     allowStorageRead: values['allow-storage-read'] === true,
@@ -241,6 +246,7 @@ export function loadConfig(
       parsePort(env.LIONSCOPE_DEVICE_PORT, 'LIONSCOPE_DEVICE_PORT', DEVICE_LINK_PORT),
     dashboardDir: nonEmpty(env.LIONSCOPE_DASHBOARD_DIR),
     adb: args.adb,
+    androidCli: args.androidCli,
     dev: env.LIONSCOPE_DEV === '1' || args.dev,
     allowDeviceControl: permissions.deviceControl,
     allowNetworkBodies: permissions.networkBodies,

@@ -78,7 +78,10 @@ describe('background CLI lifecycle', () => {
       code: 0,
       stdout: expect.stringContaining(`PID ${own.pid}`),
     });
-    expect((await command(['logs'])).stdout).toContain('Lionscope running at');
+    expect((await command(['status'])).stdout).toContain('Android CLI: not installed (optional)');
+    const logs = (await command(['logs'])).stdout;
+    expect(logs).toContain('Lionscope running at');
+    expect(logs.match(/Android CLI not found/g)).toHaveLength(1);
     const response = await fetch(`http://127.0.0.1:${port}/api/agent/status`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Lionscope-Agent': '1' },

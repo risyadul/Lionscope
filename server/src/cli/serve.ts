@@ -1,4 +1,5 @@
 /** Starting and stopping a Lionscope server from the command line (`lionscope` and `lionscope mcp`). */
+import { AndroidCliService } from '../androidCli/capabilities.ts';
 import { createAdb } from '../adb/adb.ts';
 import { resolveAdbPath } from '../adb/resolveAdb.ts';
 import { IS_BUNDLE } from '../config.ts';
@@ -40,6 +41,21 @@ export async function startLionscope(
   if (config.dev && IS_BUNDLE) {
     log.warn('Dev mode widens the WebSocket origin allowlist to the Vite dev server (localhost:5173)');
   }
+  const androidCli = new AndroidCliService({ flag: config.androidCli });
+  void androidCli.probe(AbortSignal.timeout(3000)).then((status) => {
+    if (!status.installed) {
+      log.info(
+        'Android CLI not found (optional: install Android CLI for fast delta install, heap dumps, Compose tracing, and APK/R8 analysis)',
+      );
+      return;
+    }
+    const supported = Object.entries(status.capabilities)
+      .filter(([, enabled]) => enabled === true)
+      .map(([name]) => name);
+    log.info(
+      `Using Android CLI ${status.version ?? 'unknown'} (${supported.join(', ') || 'no verified capabilities'})`,
+    );
+  });
   const adb = createAdb(config.adb ?? resolveAdbPath());
   try {
     const version = await adb.exec(['version'], { timeoutMs: 5000 });
@@ -54,6 +70,7 @@ export async function startLionscope(
     port: config.port,
     devicePort: config.devicePort,
     adb,
+    androidCli,
     dashboardDir: config.dashboardDir,
     dev: config.dev,
     allowDeviceControl: permissions.deviceControl,

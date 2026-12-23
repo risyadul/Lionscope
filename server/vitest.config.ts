@@ -5,6 +5,6 @@ export default defineProject({
     name: 'server',
     environment: 'node',
     include: ['test/**/*.test.ts'],
-    env: { LIONSCOPE_LOG: 'silent' },
+    env: { LIONSCOPE_LOG: 'silent', LIONSCOPE_ANDROID_CLI: '/nonexistent/android' },
   },
 });

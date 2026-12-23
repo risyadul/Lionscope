@@ -6,6 +6,7 @@
 | `--port <port>`               | `LIONSCOPE_PORT`              | `8701`         | Dashboard HTTP + WebSocket port                                            |
 | `--device-port <port>`        | `LIONSCOPE_DEVICE_PORT`       | `8700`         | SDK gateway (TCP, NDJSON); reached via `adb reverse`                       |
 | `--adb <path>`                | `LIONSCOPE_ADB`               | auto           | Path to the `adb` binary                                                   |
+| `--android-cli <path>`        | `LIONSCOPE_ANDROID_CLI`       | auto           | Path to the optional Android CLI executable                                |
 |                               | `LIONSCOPE_FFMPEG`            | auto           | Path to `ffmpeg` for host-side emulator H.264 encoding                     |
 |                               | `LIONSCOPE_TRACE_PROCESSOR`   | auto           | Path to `trace_processor_shell` (skips cache and confirmed download)       |
 | `--disable-device-control`    |                               | enabled        | Disable agent device control; dashboard device controls are independent    |
@@ -27,6 +28,18 @@ under `~/.cache/lionscope/trace_processor/<sha256>/`, and downloads it only afte
 ignores `HTTP_PROXY` / `HTTPS_PROXY`; on proxied or offline hosts, download the binary separately and set
 `LIONSCOPE_TRACE_PROCESSOR` to its path. There is no option to
 listen on anything but `127.0.0.1`.
+
+## Optional Android CLI
+
+Lionscope checks `--android-cli`, `LIONSCOPE_ANDROID_CLI`, `PATH`, then `~/.local/bin/android` (on Windows,
+`android.exe`). A missing or non-executable override stops discovery. Fix the path or remove the override
+and restart the server. Lionscope never installs the [Android CLI](https://developer.android.com/tools/agents/android-cli)
+and starts without waiting for it.
+
+Use `lionscope status` for availability or `lionscope query status` for the full `androidCli` result.
+Capabilities come from command help. The version is for display. Status reads return the latest snapshot
+while Lionscope checks for a changed executable in the background. Missing installations are rechecked
+at most once every ten seconds unless you explicitly refresh.
 
 ## Background lifecycle
 

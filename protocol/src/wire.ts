@@ -2025,7 +2025,35 @@ export type WirelessActionResult =
     }
   | { action: 'tcpip'; ok: false; needsPublicConfirmation?: false; message: string };
 
+export interface AndroidCliCapabilities {
+  deltaInstall: boolean;
+  annotatedScreenshot: boolean;
+  screenResolve: boolean;
+  systemtrace: boolean;
+  systemtracePrepare: boolean;
+  composeTracing: boolean;
+  heapdump: boolean;
+  analyze: boolean;
+  profilerSession: boolean;
+  experimental: { leakcanary: boolean };
+}
+
+export interface AndroidCliStatusView {
+  installed: boolean;
+  source: 'flag' | 'env' | 'env_invalid' | 'path' | 'local_bin' | 'none';
+  path: string | null;
+  version: string | null;
+  probedAt: string;
+  capabilities: AndroidCliCapabilities;
+  hints: {
+    code: 'install_android_cli' | 'upgrade_android_cli' | 'invalid_env_override';
+    message: string;
+    docsUrl: string;
+  }[];
+}
+
 export type ServerMessage =
+  | { type: 'androidCli'; androidCli: AndroidCliStatusView }
   | {
       type: 'hello';
       protocolVersion: number;
@@ -2132,6 +2160,7 @@ export type ServerMessageType = ServerMessage['type'];
 export const CONTROL_SERVER_MESSAGE_TYPES: ReadonlySet<ServerMessageType> = new Set([
   'hello',
   'permissions',
+  'androidCli',
   'devices',
   'emulators',
   'apps',
