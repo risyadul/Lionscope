@@ -2,7 +2,12 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { DEFAULT_PERMISSIONS, PROTOCOL_VERSION, type ServerMessage } from '@lionscope/protocol/wire';
 import { exchange, exchangeDetail, SDK_V9, session, mockRule } from '../test/fixtures.ts';
 import { editableSnapshot } from '../test/inspectorFixtures.ts';
-import { startCspServer, assertCleanCspState, attachCspViolationTracker } from './reportsCspHarness.ts';
+import {
+  assertFocusedContrast,
+  startCspServer,
+  assertCleanCspState,
+  attachCspViolationTracker,
+} from './reportsCspHarness.ts';
 
 async function fixture(page: Page) {
   const serial = 'emulator-5554';
@@ -153,36 +158,7 @@ async function verify(page: Page, info: TestInfo, violations: string[], name: st
   await page.evaluate(() => document.fonts.ready);
   await assertCleanCspState(page, violations, name);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), name).toBe(0);
-  const contrast = await page
-    .locator(selector)
-    .first()
-    .evaluate((node) => {
-      function luminance(rgb: string) {
-        const [r, g, b] = rgb
-          .match(/[\d.]+/g)!
-          .map(Number)
-          .map((channel) => channel / 255)
-          .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-      }
-      const style = getComputedStyle(node);
-      let background = node;
-      while (background.parentElement && getComputedStyle(background).backgroundColor === 'rgba(0, 0, 0, 0)')
-        background = background.parentElement;
-      const panel = luminance(getComputedStyle(background).backgroundColor);
-      const ratio = (value: string) => {
-        const l = luminance(value);
-        return (Math.max(l, panel) + 0.05) / (Math.min(l, panel) + 0.05);
-      };
-      return {
-        text: ratio(style.color),
-        focus: ratio(style.outlineColor),
-        visible: style.outlineStyle !== 'none' && node.matches(':focus-visible'),
-      };
-    });
-  expect(contrast.text, name).toBeGreaterThanOrEqual(4.5);
-  expect(contrast.focus, name).toBeGreaterThanOrEqual(3);
-  expect(contrast.visible, name).toBe(true);
+  await assertFocusedContrast(page, selector, name);
   await page.screenshot({ path: info.outputPath(name + '.png'), fullPage: true, animations: 'disabled' });
 }
 
@@ -201,6 +177,7 @@ test('Inspector and Network production layouts, keyboard focus and CSP', async (
       await expect(tree).toBeVisible();
       await page.getByRole('searchbox', { name: 'Search the hierarchy' }).focus();
       await page.keyboard.press('Tab');
+      if (width < 640) await expect(page.locator('.inspect-search')).toHaveCSS('font-size', '16px');
       await expect(tree.locator(':focus')).toHaveCount(1);
       await verify(page, info, cspViolations, 'inspector-' + width, '.inspect-row:focus');
       await page.getByRole('button', { name: 'Screenshot options' }).press('Enter');
@@ -224,6 +201,10 @@ test('Inspector and Network production layouts, keyboard focus and CSP', async (
       await page.getByRole('button', { name: 'Mock this response' }).press('Enter');
       const dialog = page.getByRole('dialog');
       await expect(dialog.getByLabel('URL')).toBeFocused();
+      if (width < 640) {
+        await expect(page.locator('.net-search input')).toHaveCSS('font-size', '16px');
+        await expect(dialog.getByLabel('URL')).toHaveCSS('font-size', '16px');
+      }
       expect(await dialog.evaluate((element) => element.clientWidth)).toBeLessThanOrEqual(
         Math.min(560, width - 32),
       );

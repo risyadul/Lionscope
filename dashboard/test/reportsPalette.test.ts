@@ -86,6 +86,16 @@ describe('Reports redesigned palette tokens, WCAG AA contrast, and CVD separatio
     expect(failures).toEqual([]);
   });
 
+  it('covers selected Compose tags, redirects and navigation on accent wash', () => {
+    for (const token of ['db', 'data-1', 'accent']) {
+      expect(
+        REPORTS_PALETTE_CONTRAST_RULES.some(
+          ([ink, surfaces, ratio]) => ink === token && surfaces.includes('accent-wash') && ratio >= 4.5,
+        ),
+      ).toBe(true);
+    }
+  });
+
   it('maintains OKLab separation across status, accent, and series pairs for normal and CVD vision', () => {
     const failures: string[] = [];
     const NORMAL_MIN = 10;

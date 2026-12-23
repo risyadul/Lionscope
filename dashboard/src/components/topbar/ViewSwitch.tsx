@@ -81,22 +81,31 @@ export function ViewSwitch({
   const [group, setGroup] = useState<Group>(current);
   const [filter, setFilter] = useState('');
   function arrows(event: KeyboardEvent<HTMLDivElement>) {
-    const at = VIEW_MODES.findIndex((m) => m.id === value);
-    const index = (
-      {
-        ArrowDown: at + 1,
-        ArrowRight: at + 1,
-        ArrowUp: at - 1,
-        ArrowLeft: at - 1,
-        Home: 0,
-        End: VIEW_MODES.length - 1,
-      } as Record<string, number>
-    )[event.key];
-    if (index === undefined) return;
+    const radios = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>('[role="radio"]'));
+    const at = radios.findIndex((radio) => radio === event.target);
+    if (at < 0) return;
+    if (event.key === ' ') {
+      event.preventDefault();
+      radios[at]?.click();
+      return;
+    }
+    const offsets: Record<string, number> = {
+      ArrowDown: at + 1,
+      ArrowRight: at + 1,
+      ArrowUp: at - 1,
+      ArrowLeft: at - 1,
+      Home: 0,
+      End: radios.length - 1,
+    };
+    const index = offsets[event.key];
+    if (typeof index !== 'number') return;
     event.preventDefault();
-    const next = VIEW_MODES[(index + VIEW_MODES.length) % VIEW_MODES.length]!;
-    onChange(next.id);
-    event.currentTarget.querySelector<HTMLElement>('[data-view="' + next.id + '"]')?.focus();
+    const next = radios[(index + radios.length) % radios.length]!;
+    next.focus();
+    // Activating a view can open a modal mirror. Defer it until Space or Enter in the drawer.
+    if (open) return;
+    const mode = VIEW_MODES.find((m) => m.id === next.dataset.view);
+    if (mode) onChange(mode.id);
   }
   function items(section: Group, mobile = false) {
     const links =

@@ -18,11 +18,10 @@ metadata:
 # Lionscope
 
 Lionscope is a local Android profiler and Layout Inspector (server and dashboard on 127.0.0.1, default
-`http://localhost:8701`). Live profiles one app on one device at a time. The dashboard rail (Workspaces on phones)
-opens Reports at `/reports` without ending the live session. Use the Android CLI badge to check detected
-capabilities. The Install APK and APK Analyzer previews do not install or analyze files yet.
-For static builds, skip session setup and use
-[artifact analysis](references/analyze.md).
+`http://localhost:8701`). Live profiles one app on one device at a time. In the Obsidian Signal
+dashboard, switch between Live, Reports (`/reports`) and Artifacts (`/artifacts/analyze`) without stopping
+the live session. Use Workspaces on phones. Install APK changes the device and requires device control.
+For static builds, skip session setup and use [artifact analysis](references/analyze.md).
 
 ## Two ways to call it
 

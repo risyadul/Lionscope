@@ -50,13 +50,6 @@
   font-weight: 400;
 }
 
-.topbar-version {
-  padding-left: 30px;
-  color: var(--ink-muted);
-  font-size: var(--text-overline);
-  letter-spacing: 0.02em;
-}
-
 /* Controls ------------------------------------------------------------------- */
 
 .topbar-controls {
@@ -663,9 +656,7 @@ button.sdk-pill[data-state='failed'] .sdk-dot {
   font-size: var(--text-meta);
 }
 
-/* Reports link ----------------------------------------------------------------- */
-
-/* A plain link to the separate /reports page, drawn like the Permissions button beside it. */
+/* Live connection status */
 .topbar-link {
   display: inline-flex;
   flex: none;

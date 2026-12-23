@@ -188,7 +188,7 @@ function VisitDetailBody({ data }: { data: ReportsVisitDetailResponse }) {
         <VisitWaterfall visit={data.visit} detail={data.detail} spans={spans} />
       ) : (
         <div className="space-y-3">
-          <div className="rounded-[8px] bg-panel px-3 py-2.5 text-xs ring-1 ring-divider" role="status">
+          <div className="rounded-[12px] bg-panel px-3 py-2.5 text-xs ring-1 ring-divider" role="status">
             <p className="font-medium text-ink-strong">{emptyState.title}</p>
             {emptyState.description && <p className="mt-1 text-ink-muted">{emptyState.description}</p>}
           </div>

@@ -46,7 +46,7 @@ export function LoadingView({ label = 'Loading the recorded session…' }: { lab
         <div className={`${BLOCK} h-24`} />
       </div>
       <div className="grid gap-x-7 gap-y-4 xl:grid-cols-[minmax(0,1fr)_356px]" aria-hidden="true">
-        <div className="h-[400px] rounded-[8px] bg-panel" />
+        <div className="h-[400px] rounded-[12px] bg-panel" />
         <div className="space-y-3 py-4">
           {['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((k) => (
             <div key={k} className={`${BLOCK} h-8`} />
@@ -74,7 +74,7 @@ export function ErrorView({
   action,
 }: ErrorViewProps) {
   return (
-    <div role="alert" className="rounded-[8px] bg-panel p-4 text-sm ring-1 ring-divider">
+    <div role="alert" className="rounded-[12px] bg-panel p-4 text-sm ring-1 ring-divider">
       <div className="flex items-start gap-2.5">
         <CircleAlert className="mt-0.5 size-4 shrink-0 text-slow" aria-hidden="true" />
         <div className="min-w-0 flex-1 space-y-1.5">

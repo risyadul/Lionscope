@@ -2,7 +2,9 @@ import { WebSocketServer } from 'ws';
 import type { ServerResponse } from 'node:http';
 const liveSockets = new WeakMap<Server, WebSocketServer>();
 export function attachLiveFixture(server: Server) {
-  liveSockets.set(server, new WebSocketServer({ server, path: '/ws' }));
+  const sockets = new WebSocketServer({ server, path: '/ws' });
+  liveSockets.set(server, sockets);
+  return sockets;
 }
 export function serveStatus(pathname: string, res: ServerResponse) {
   if (pathname !== '/api/status') return false;

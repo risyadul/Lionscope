@@ -26,6 +26,7 @@ const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
 export const STALE_DASHBOARD_DIST = fileURLToPath(new URL('../dist', import.meta.url));
 
 export interface CspServerHandle {
+  sockets: ReturnType<typeof attachLiveFixture>;
   baseUrl: string;
   distDir: string;
   close: () => Promise<void>;
@@ -85,12 +86,13 @@ export async function startCspServer(
     void staticHandler(req, res, pathname);
   });
 
-  attachLiveFixture(server);
+  const sockets = attachLiveFixture(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   port = (server.address() as AddressInfo).port;
   baseUrl = `http://127.0.0.1:${port}`;
 
   return {
+    sockets,
     baseUrl,
     distDir,
     close: async () => {
@@ -208,3 +210,36 @@ export function makeShellCspSession(
 }
 
 export { CONTENT_SECURITY_POLICY };
+
+export async function assertFocusedContrast(page: Page, selector: string, name: string) {
+  const contrast = await page
+    .locator(selector)
+    .first()
+    .evaluate((node) => {
+      function luminance(rgb: string) {
+        const [r, g, b] = rgb
+          .match(/[\d.]+/g)!
+          .map(Number)
+          .map((channel) => channel / 255)
+          .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      }
+      const style = getComputedStyle(node);
+      let background = node;
+      while (background.parentElement && getComputedStyle(background).backgroundColor === 'rgba(0, 0, 0, 0)')
+        background = background.parentElement;
+      const panel = luminance(getComputedStyle(background).backgroundColor);
+      const ratio = (value: string) => {
+        const l = luminance(value);
+        return (Math.max(l, panel) + 0.05) / (Math.min(l, panel) + 0.05);
+      };
+      return {
+        text: ratio(style.color),
+        focus: ratio(style.outlineColor),
+        visible: style.outlineStyle !== 'none' && node.matches(':focus-visible'),
+      };
+    });
+  expect(contrast.text, name).toBeGreaterThanOrEqual(4.5);
+  expect(contrast.focus, name).toBeGreaterThanOrEqual(3);
+  expect(contrast.visible, name).toBe(true);
+}

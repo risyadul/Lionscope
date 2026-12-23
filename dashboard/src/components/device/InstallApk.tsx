@@ -24,6 +24,9 @@ export function InstallApk({
     setError('');
     setStatus('');
     try {
+      if (!/\.apk$/i.test(file?.name ?? path.trim())) throw new Error('Choose an .apk file.');
+      if (file && (!file.size || file.size > 512 * 1024 * 1024))
+        throw new Error('Choose a nonempty APK up to 512 MiB.');
       const route = 'app-setup/install-apk';
       const result = file
         ? await request(

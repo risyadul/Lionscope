@@ -21,6 +21,8 @@ async function noPageOverflow(page: Page) {
 
 async function ready(page: Page, path = '/') {
   await page.goto(path);
+  // The fixture module loads on demand. Wait for React before checking the optional mirror.
+  await expect(page.locator('#root > *').first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
 }
 

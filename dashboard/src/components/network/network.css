@@ -276,7 +276,7 @@
 
 .net-status[data-class='1xx'],
 .net-status[data-class='3xx'] {
-  color: var(--log-i);
+  color: var(--data-1);
 }
 
 .net-status[data-class='2xx'] {
@@ -1358,5 +1358,12 @@ select.mock-input {
   .net :is(.segmented button, .net-detail-tab, .net-toggle, .net-select, .net-search input),
   .mock-dialog :is(.segmented button, .mock-input) {
     min-height: 44px;
+  }
+}
+
+@media (max-width: 639px) {
+  .net .net-search input,
+  .mock-dialog .mock-input {
+    font-size: 1rem;
   }
 }

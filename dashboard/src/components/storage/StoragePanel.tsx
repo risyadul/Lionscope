@@ -1531,6 +1531,12 @@ function StorageTab({
                 placeholder="Find source"
                 aria-label="Find source"
                 value={sourceSearch}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.stopPropagation();
+                    setSourceSearch('');
+                  }
+                }}
                 onChange={(event) => setSourceSearch(event.target.value)}
               />
             </div>

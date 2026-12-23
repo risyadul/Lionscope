@@ -114,3 +114,31 @@ it('does not read or mutate when device control is disabled', () => {
     expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(true);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['test.zip', 1],
+  ['empty.apk', 0],
+  ['large.apk', 512 * 1024 * 1024 + 1],
+] as const)('rejects %s before sending any bytes', async (name, size) => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  render(<InstallApk serial={target.serial} delta enabled />);
+  const file = new File([], name);
+  Object.defineProperty(file, 'size', { value: size });
+  fireEvent.change(screen.getByLabelText('APK file'), { target: { files: [file] } });
+  fireEvent.click(screen.getByRole('button', { name: 'Install APK' }));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/\.apk|512 MiB/);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('accepts the upload limit and handles a non-JSON response without exposing its body', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response('<html>proxy error</html>', { status: 502 }));
+  vi.stubGlobal('fetch', fetch);
+  render(<InstallApk serial={target.serial} delta enabled />);
+  const file = new File([], 'exact.APK');
+  Object.defineProperty(file, 'size', { value: 512 * 1024 * 1024 });
+  fireEvent.change(screen.getByLabelText('APK file'), { target: { files: [file] } });
+  fireEvent.click(screen.getByRole('button', { name: 'Install APK' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('The device request failed.');
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
