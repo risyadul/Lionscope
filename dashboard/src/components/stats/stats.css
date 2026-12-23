@@ -1,22 +1,22 @@
 .stat-strip {
   container-type: inline-size;
-  border-bottom: 1px solid var(--rule);
+  min-width: 0;
 }
 
 .readouts {
   display: grid;
+  gap: 8px;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   margin: 0;
 }
 
 .readout {
   min-width: 0;
-  padding: 10px var(--space-4) 9px;
-  border-right: 1px solid var(--rule);
-}
-
-.readout:last-child {
-  border-right: 0;
+  padding: 10px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  --series: var(--action);
 }
 
 .readout .overline {
@@ -34,8 +34,8 @@
 }
 
 .readout-value {
-  font-size: var(--text-readout);
-  font-weight: 500;
+  font-size: clamp(1.125rem, 2.4cqw, 1.625rem);
+  font-weight: 600;
   line-height: 1.05;
   letter-spacing: -0.02em;
   /* Live values: equal-width digits keep the number from jittering every second. */
@@ -135,52 +135,36 @@
   background: var(--good);
 }
 
-@media (max-width: 1400px) {
-  .readout {
-    padding-inline: var(--space-3);
-  }
-
-  .readout-value {
-    font-size: 1.375rem;
-  }
-}
-
-@container (max-width: 760px) {
+@container (max-width:760px) {
   .readouts {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-
-  .readout {
-    border-bottom: 1px solid var(--rule);
-  }
-
-  .readout:nth-child(3n) {
-    border-right: 0;
-  }
-
-  .readout:nth-child(n + 4) {
-    border-bottom: 0;
-  }
 }
-
-@container (max-width: 420px) {
+@container (max-width:420px) {
   .readouts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .readout:nth-child(3n) {
-    border-right: 1px solid var(--rule);
-  }
-
-  .readout:nth-child(2n) {
-    border-right: 0;
-  }
-
-  .readout:nth-child(n + 4) {
-    border-bottom: 1px solid var(--rule);
-  }
-
-  .readout:nth-child(n + 5) {
-    border-bottom: 0;
-  }
+}
+.readouts .readout:nth-child(2) {
+  --series: var(--db);
+}
+.readouts .readout:nth-child(3) {
+  --series: var(--inflate);
+}
+.readouts .readout:nth-child(4) {
+  --series: var(--slow);
+}
+.readouts .readout:nth-child(5) {
+  --series: var(--data-line);
+}
+.readouts .readout:nth-child(6) {
+  --series: var(--io-wait);
+}
+.spark {
+  color: var(--series);
+  width: 100%;
+  height: 24px;
+  flex: 1 1 44px;
+  min-width: 0;
+  align-self: center;
 }

@@ -1,3 +1,4 @@
+import { PanelHelp } from '../performance/PanelHelp.tsx';
 import { useState } from 'react';
 import type { FrameStage } from '@lionscope/protocol/wire';
 import { SLOW_INFLATE_MS } from '@lionscope/protocol/wire';
@@ -147,12 +148,14 @@ function EmptyPanel({ empty }: { empty: ScreenPanelEmpty }) {
   return (
     <div className="screens-empty">
       <p className="screens-empty-title">No screen data yet</p>
-      <p>
-        Frames, jank and stage timing per screen come from the in-app Lionscope SDK. Add it for local
-        profiling, rebuild and reinstall the debug app; it connects to this session on launch.
-      </p>
-      <pre className="screens-snippet mono">{SDK_GRADLE_SNIPPET}</pre>
-      <p className="screens-empty-note">{SDK_SETTINGS_NOTE}</p>
+      <PanelHelp title="Connect the SDK">
+        <p>
+          Frames, jank and stage timing per screen come from the in-app Lionscope SDK. Add it for local
+          profiling, rebuild and reinstall the debug app; it connects to this session on launch.
+        </p>
+        <pre className="screens-snippet mono">{SDK_GRADLE_SNIPPET}</pre>
+        <p className="screens-empty-note">{SDK_SETTINGS_NOTE}</p>
+      </PanelHelp>
     </div>
   );
 }

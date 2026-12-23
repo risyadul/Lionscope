@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MAX_SAVED_STATE_INSTANCES } from '@lionscope/protocol/wire';
 import type {
@@ -340,7 +340,7 @@ describe('SavedStatePanel: a stand-in keeps saying "not listed" (WARN-001)', () 
       ],
     };
     panel([report], []);
-    fireEvent.click(screen.getByRole('button', { expanded: false }));
+    fireEvent.click(within(screen.getByRole('list')).getByRole('button', { expanded: false }));
     const note = screen.getAllByText('not listed')[0]!;
     expect(note.classList.contains('state-entry-note')).toBe(true);
     expect(note.classList.contains('state-entry-detail')).toBe(false);

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   SavedStateEntry,
@@ -104,7 +104,7 @@ function openTree(sample: SavedStateSample) {
       tracking={null}
     />,
   );
-  fireEvent.click(screen.getByRole('button', { expanded: false }));
+  fireEvent.click(within(screen.getByRole('list')).getByRole('button', { expanded: false }));
 }
 
 /** The key rows as rendered, top to bottom: path (from the tooltip), kind, indent in px, text. */
@@ -238,7 +238,9 @@ describe('SavedStatePanel', () => {
     );
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.getByText('570 KB')).toBeTruthy();
-    const heads = screen.getAllByRole('button', { expanded: false });
+    const heads = within(document.querySelector<HTMLElement>('.state-reports')!).getAllByRole('button', {
+      expanded: false,
+    });
     expect(heads.map((head) => head.querySelector('.state-report-size')?.textContent)).toEqual([
       '430 KB',
       '88 KB',

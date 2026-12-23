@@ -297,7 +297,7 @@ export function Timeline({
   return (
     <section className="timeline" aria-label="Timeline">
       <div className="timeline-toolbar">
-        <span className="overline">Timeline</span>
+        <span className="overline">Live telemetry</span>
         {toolbar}
       </div>
       {notice}
