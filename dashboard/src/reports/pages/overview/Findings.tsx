@@ -83,7 +83,7 @@ function FindingRow({
 
   return (
     <li
-      className={`grid items-center gap-x-5 gap-y-1.5 border-t py-2.5  ${
+      className={`grid items-center gap-x-5 gap-y-1.5 border-t first:border-t-0 py-3  ${
         dashedDivider ? 'border-dashed border-control-line' : 'border-divider'
       }`}
     >
@@ -124,7 +124,7 @@ function FindingRow({
           <EvidenceLabel level={finding.evidence} />
         </span>
         <span className="text-sm whitespace-nowrap md:text-right">
-          <strong className="font-semibold text-ink-strong">{finding.impact.valueLabel}</strong>
+          <strong className="text-base font-semibold text-ink-strong">{finding.impact.valueLabel}</strong>
           <span className="text-ink-muted"> {finding.impact.unitLabel}</span>
         </span>
         <span className="text-right ml-auto">
@@ -199,8 +199,8 @@ export function Findings({ analysis, startups, buildScreenHref, onOpenScreen }: 
   const legendText = formatFindingsLegend(analysis.findings);
 
   return (
-    <section className="p-4 min-w-0" aria-labelledby="findings-heading">
-      <div className="flex items-center gap-1">
+    <section className="grid min-w-0 gap-3 lg:grid-cols-2" aria-labelledby="findings-heading">
+      <div className="col-span-full flex items-center gap-1">
         <h2 id="findings-heading" className="text-base font-semibold text-ink-strong">
           Bottlenecks
         </h2>
@@ -208,7 +208,10 @@ export function Findings({ analysis, startups, buildScreenHref, onOpenScreen }: 
       </div>
 
       {measured.length > 0 && (
-        <div aria-labelledby="findings-measured-heading">
+        <div
+          aria-labelledby="findings-measured-heading"
+          className="report-panel px-4 py-1 last:col-span-full"
+        >
           <h3 id="findings-measured-heading" className="sr-only" aria-label="Measured" />
           <ol className="mt-1">
             {measured.map((finding) => (
@@ -228,7 +231,10 @@ export function Findings({ analysis, startups, buildScreenHref, onOpenScreen }: 
       )}
 
       {suspected.length > 0 && (
-        <div aria-labelledby="findings-suspected-heading" className={measured.length > 0 ? 'mt-4' : 'mt-2'}>
+        <div
+          aria-labelledby="findings-suspected-heading"
+          className={`report-panel px-4 py-1 ${measured.length ? '' : 'col-span-full'}`}
+        >
           <h3 id="findings-suspected-heading" className="sr-only" aria-label="Suspected — not proven" />
           <ol className="mt-1">
             {suspected.map((finding) => (

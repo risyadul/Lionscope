@@ -274,17 +274,19 @@ function formatCount(value: number): string {
   return value.toLocaleString('en');
 }
 
-/** App start summary for CompareAnswer's right-hand `<dl>`, obeying 3-launch and SDK-vs-adb rules. */
-export function buildAppStartSummary(comparison: SessionComparisonAnalysis): CompareMetricSummary {
+export function comparisonLaunchType(comparison: SessionComparisonAnalysis) {
   const afterType = comparison.after.startups.primary?.launchType;
   const beforeType = comparison.before.startups.primary?.launchType;
-  const launchType: 'cold' | 'warm' | 'hot' =
-    afterType === 'cold' || afterType === 'warm' || afterType === 'hot'
-      ? afterType
-      : beforeType === 'cold' || beforeType === 'warm' || beforeType === 'hot'
-        ? beforeType
-        : 'cold';
+  return afterType === 'cold' || afterType === 'warm' || afterType === 'hot'
+    ? afterType
+    : beforeType === 'cold' || beforeType === 'warm' || beforeType === 'hot'
+      ? beforeType
+      : 'cold';
+}
 
+/** App start summary for CompareAnswer's right-hand `<dl>`, obeying 3-launch and SDK-vs-adb rules. */
+export function buildAppStartSummary(comparison: SessionComparisonAnalysis): CompareMetricSummary {
+  const launchType = comparisonLaunchType(comparison);
   const delta = comparison.startupDeltas[launchType];
   const beforeCount = comparison.before.startups.byType[launchType].measuredTtidCount;
   const afterCount = comparison.after.startups.byType[launchType].measuredTtidCount;

@@ -128,8 +128,8 @@ function ScreensLoadedView({
   const showDetails = Boolean(details && screen && !missingKey);
 
   return (
-    <div>
-      <div hidden={showDetails} className="space-y-4">
+    <div className="grid min-w-0 grid-cols-1 gap-3">
+      <div hidden={showDetails} className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
           <h1 id="r-h-screens" className="text-lg font-semibold text-ink-strong">
             Screens

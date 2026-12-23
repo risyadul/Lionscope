@@ -34,15 +34,9 @@ export function ComparisonResult({
   const hasCauses = comparison.screens.some((row) => row.verdict === 'slower' || row.verdict === 'faster');
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <CompareAnswer comparison={comparison} before={before} after={after} onOpenScreen={onOpenScreen} />
-      <div
-        className={
-          hasCauses
-            ? 'report-panel grid divide-divider xl:divide-x xl:grid-cols-[minmax(0,1fr)_380px]'
-            : 'report-panel'
-        }
-      >
+      <div className={hasCauses ? 'grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(340px,34%)]' : 'min-w-0'}>
         <ChangeTable comparison={comparison} before={before} after={after} onOpenScreen={onOpenScreen} />
         <Causes comparison={comparison} after={after} onOpenScreen={onOpenScreen} />
       </div>

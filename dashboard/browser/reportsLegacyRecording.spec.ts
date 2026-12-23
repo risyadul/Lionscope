@@ -331,6 +331,48 @@ function hasVisibleFocusChange(focused: FocusPaintSnapshot, unfocused: FocusPain
 }
 
 /** Tabs through interactive controls and verifies settled non-transparent focus rings against unfocused paint. */
+async function assertReportCards(page: Page, view: string, width: number) {
+  if (view === 'details') return;
+  const cards = page.locator('#reports-main .report-panel, .metrics > section');
+  const layout = await cards.evaluateAll((elements) =>
+    elements.map((el) => {
+      const style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return {
+        radius: style.borderRadius,
+        border: style.borderTopWidth,
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        position: style.position,
+      };
+    }),
+  );
+  expect(layout.length).toBeGreaterThanOrEqual(2);
+  for (const card of layout) {
+    expect(card.radius).toBe('12px');
+    expect(card.border).toBe('1px');
+  }
+  const metrics = view === 'overview' ? 4 : view === 'compare' ? 3 : 0;
+  await expect(page.locator('.metrics > section')).toHaveCount(metrics);
+  if (metrics && width >= 1024) {
+    for (let i = 1; i < metrics; i++) {
+      expect(layout[i]!.top).toBe(layout[0]!.top);
+      expect(layout[i]!.left - layout[i - 1]!.right).toBeCloseTo(12);
+    }
+  }
+  const master = layout[metrics]!;
+  const detail = layout[metrics + 1]!;
+  const split = view === 'overview' ? width >= 1024 : view !== 'screens' && width >= 1280;
+  if (split) {
+    expect(detail.left - master.right).toBeCloseTo(12);
+    if (view === 'sessions') expect(detail.position).toBe('sticky');
+  } else {
+    expect(detail.top - master.bottom).toBeGreaterThanOrEqual(12);
+  }
+}
+
 async function assertKeyboardFocusPath(page: Page, pageLabel: string) {
   await page.locator('body').evaluate((body) => body.focus());
   let visitedControls = 0;
@@ -611,6 +653,7 @@ test('integrated stack passes 320/390/768/1024/1440 px dark & light sweeps with 
             await expect(page.getByRole('img', { name: /slow of/ })).toHaveCount(3);
           if (target.name === 'overview')
             await expect(page.locator('#reports-main a[href*="menu=compare"]')).toBeVisible();
+          await assertReportCards(page, target.name, viewport.width);
           await page.mouse.move(0, 0);
           await page.evaluate(() => window.scrollTo(0, 0));
           await assertIntegratedContrast(page, `${target.name}-default-${scheme}-${viewport.width}`);
@@ -647,9 +690,7 @@ test('integrated stack passes 320/390/768/1024/1440 px dark & light sweeps with 
           await assertIntegratedContrast(page, `${target.name}-${scheme}-${viewport.width}`);
           expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
 
-          if (viewport.width === 390 || viewport.width === 1440) {
-            await assertKeyboardFocusPath(page, `${target.name}-${scheme}-${viewport.width}`);
-          }
+          await assertKeyboardFocusPath(page, `${target.name}-${scheme}-${viewport.width}`);
         }
       }
     }

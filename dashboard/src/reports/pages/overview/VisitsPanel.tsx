@@ -77,7 +77,7 @@ export function VisitsPanel({ analysis, resolvedTheme, buildScreenHref, onOpenSc
   const hasAnyTimelineData = analysis.visitTimeline.length > 0 || analysis.lateFramesByMinute.length > 0;
 
   return (
-    <section aria-labelledby="visits-heading" className="min-w-0 rounded-[8px] bg-panel px-4 pt-3 pb-2.5">
+    <section aria-labelledby="visits-heading" className="report-panel px-4 pt-3 pb-2.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <h2 id="visits-heading" className="text-base font-semibold text-ink-strong">
@@ -94,7 +94,7 @@ export function VisitsPanel({ analysis, resolvedTheme, buildScreenHref, onOpenSc
         </div>
 
         {hasAnyTimelineData && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {analysis.screens.length > 0 && (
               <Select
                 value={filter.screenKey}
@@ -104,7 +104,7 @@ export function VisitsPanel({ analysis, resolvedTheme, buildScreenHref, onOpenSc
                   }
                 }}
               >
-                <SelectTrigger size="sm" aria-label="Show visits to" className="text-xs">
+                <SelectTrigger size="sm" aria-label="Show visits to" className="max-w-full text-xs">
                   <SelectValue>{pickedScreen?.label ?? 'All screens'}</SelectValue>
                 </SelectTrigger>
                 <SelectContent align="end" alignItemWithTrigger={false} className="w-56">

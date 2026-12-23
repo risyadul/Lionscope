@@ -135,7 +135,7 @@ export function SessionsPage({
     <div className="space-y-3">
       {notice && <Notice notice={notice} onDismiss={clearSessionsNotice} />}
       {usage?.storeFullNotice && <Notice notice={usage.storeFullNotice} />}
-      <div className="report-panel grid items-start divide-divider xl:divide-x xl:grid-cols-[minmax(0,1fr)_372px]">
+      <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_372px]">
         <SessionsTable
           detail={detailState.data}
           sessions={sessions}

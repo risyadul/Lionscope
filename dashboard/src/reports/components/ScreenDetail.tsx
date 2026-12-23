@@ -174,8 +174,10 @@ export function ScreenDetail({
           <BreakdownBar model={average} screenLabel={screen.label} />
         </div>
       )}
-      <details className="mt-3">
-        <summary className="touch-target cursor-pointer text-link text-xs">Evidence &amp; advice</summary>
+      <details className="group mt-3 border-t border-divider pt-2">
+        <summary className="touch-target flex min-h-8 cursor-pointer items-center justify-between text-link text-sm font-medium">
+          Evidence &amp; advice <ChevronRight size={16} aria-hidden className="group-open:rotate-90" />
+        </summary>
         <p className="my-2 font-mono text-xs break-all text-ink-muted">{screen.screenKey}</p>
         <div className="mt-4 grid gap-x-9 gap-y-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
           <div className="min-w-0">

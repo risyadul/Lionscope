@@ -42,7 +42,7 @@ function ChangeBar({ row, scaleMs }: { row: CompareTableRow; scaleMs: number }) 
           y={10}
           height={10}
           rx={2}
-          fill={isDecided ? 'var(--data-1)' : 'var(--data-2)'}
+          fill={isDecided ? 'var(--action)' : 'var(--data-2)'}
         />
       )}
       {row.verdict === 'slower' && before !== null && after !== null && after > before && (
@@ -56,7 +56,7 @@ function ChangeBar({ row, scaleMs }: { row: CompareTableRow; scaleMs: number }) 
           height={8.5}
           rx={2}
           fill="none"
-          stroke="var(--data-1)"
+          stroke="var(--action)"
           strokeWidth={1.5}
           strokeDasharray="3 2"
         />
@@ -106,7 +106,7 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
   const hasFaster = outcome === 'faster' || outcome === 'mixed';
 
   return (
-    <section aria-labelledby="changes-heading" className="min-w-0 rounded-[8px] bg-panel px-2 pt-3 pb-2">
+    <section aria-labelledby="changes-heading" className="report-panel px-2 pt-3 pb-2">
       <div className="flex items-center gap-1 px-2">
         <h2 id="changes-heading" className="text-base font-semibold text-ink-strong">
           Typical visit
@@ -172,7 +172,14 @@ export function ChangeTable({ comparison, before, after, onOpenScreen }: ChangeT
                 const isDecided = row.verdict === 'slower' || row.verdict === 'faster';
                 const targetSessionId = row.verdict === 'before_only' ? before.id : after.id;
                 return (
-                  <tr key={row.screenKey} className="h-14">
+                  <tr
+                    key={row.screenKey}
+                    className={
+                      row.screenKey === comparison.verdict.mainScreenKey
+                        ? 'h-14 bg-wash'
+                        : 'h-14 hover:bg-raised'
+                    }
+                  >
                     <th scope="row" className={`${CELL} text-left font-normal`}>
                       <button
                         type="button"

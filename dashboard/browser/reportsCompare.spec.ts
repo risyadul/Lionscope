@@ -101,6 +101,7 @@ test('Compare renders header pickers, plain answer first, screen table, causes, 
 
   await expect(page.getByRole('heading', { level: 1, name: comparable.verdict.headline })).toBeVisible();
   await expect(page.locator('.figure-hero')).toHaveText('+~0.40 s');
+  await expect(page.locator('.compare-metrics .metric-bars')).toHaveCount(3);
   await assertDisclosureTargets(page);
   await checkHelp(page, 'Comparison explanation', 'Pixel 8 (emulator), API 35, Wi-Fi, debuggable build');
   await checkHelp(page, 'Visit counts and versions', '~0.91 s in 2.3.0, ~1.31 s in 2.4.0');
@@ -253,6 +254,7 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
         await expect(
           page.getByRole('heading', { level: 1, name: 'These two cannot be compared' }),
         ).toBeVisible();
+        await expect(page.locator('.compare-metrics')).toHaveCount(0);
         const diffTable = page.getByRole('region', { name: 'What is different' });
         for (const reason of notComparable.comparability.reasons) {
           await expect(diffTable).toContainText(reason.title);
@@ -307,6 +309,7 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
           ),
         );
         await expect(page.getByRole('heading', { level: 1, name: /Not enough data/ })).toBeVisible();
+        await expect(page.locator('.compare-metrics .metric-bars')).toHaveCount(0);
         await checkHelp(page, 'Comparison explanation', 'A screen needs 3 timed visits in both sessions.');
         await page.getByRole('button', { name: 'App start calculation' }).click();
         await expect(page.getByText('4.76 s before. 1 cold start in each, needs 3.')).toBeVisible();

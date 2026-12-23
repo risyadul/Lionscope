@@ -95,7 +95,7 @@ export function OverviewPage({
   const hasTruncations = analysis.truncations.length > 0 || detail.droppedTrailingLine;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {isRecording && (
         <div
           role="status"
@@ -132,7 +132,7 @@ export function OverviewPage({
         onOpenCompare={onOpenCompare}
       />
 
-      <div className="report-panel">
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.65fr)_minmax(360px,1fr)]">
         <VisitsPanel
           key={analysis.sessionId}
           analysis={analysis}
@@ -140,20 +140,19 @@ export function OverviewPage({
           buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
           onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
         />
-        <div className="grid divide-divider border-t border-divider lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:divide-x">
-          <ScreenRanking
-            screens={analysis.screens}
-            buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
-            onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
-          />
-          <Findings
-            analysis={analysis}
-            startups={detail.session.startups}
-            buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
-            onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
-          />
-        </div>
+
+        <ScreenRanking
+          screens={analysis.screens}
+          buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
+          onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
+        />
       </div>
+      <Findings
+        analysis={analysis}
+        startups={detail.session.startups}
+        buildScreenHref={(screenKey) => buildScreenHref(screenKey)}
+        onOpenScreen={(screenKey) => onOpenScreen(screenKey)}
+      />
     </div>
   );
 }

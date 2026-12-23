@@ -7,7 +7,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../primi
 export function CompareDetails({ comparison }: { comparison: SessionComparisonAnalysis }) {
   const rows = buildTechnicalRows(comparison);
   return (
-    <Collapsible className="border-t border-divider pt-1.5 text-sm">
+    <Collapsible className="report-panel px-4 py-2 text-sm">
       <CollapsibleTrigger
         render={
           <button

@@ -10,13 +10,19 @@ import { EvidenceLabel } from '../../console/index.ts';
 import type { ReportsSessionListItem } from '../../lib/api.ts';
 import { buildCauseGroups } from '../../lib/compareModel.ts';
 
-function CauseRow({ driver }: { driver: ComparisonDriver }) {
+function CauseRow({ driver, peak }: { driver: ComparisonDriver; peak: number }) {
   const estimated = driver.evidence !== 'MEASURED';
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3">
       <dt className="min-w-0 text-ink">{driver.label}</dt>
       <dd className="min-w-[56px] text-right font-semibold whitespace-nowrap text-ink-strong">
         {formatDelta(driver.deltaWaitingMs, { estimated })}
+      </dd>
+      <dd aria-hidden="true" className="col-span-full block h-2 overflow-hidden rounded-full bg-track">
+        <span
+          className={`block h-full rounded-full ${estimated ? 'bar-striped' : 'bg-primary'}`}
+          style={{ width: (Math.abs(driver.deltaWaitingMs) / peak) * 100 + '%' }}
+        />
       </dd>
     </div>
   );
@@ -35,14 +41,18 @@ export interface CausesProps {
 export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
   const groups = buildCauseGroups(comparison);
   if (groups.length === 0) return null;
+  const peak = Math.max(
+    1,
+    ...groups.flatMap((group) => group.causes.map((driver) => Math.abs(driver.deltaWaitingMs))),
+  );
 
   return (
-    <section aria-labelledby="causes-heading" className="min-w-0 p-4">
+    <section aria-labelledby="causes-heading" className="report-panel p-4">
       <h2 id="causes-heading" className="text-base font-semibold text-ink-strong">
         Changed steps
       </h2>
 
-      <ul className="mt-2.5 space-y-5 text-sm">
+      <ul className="mt-3 space-y-5 border-t border-divider pt-4 text-sm">
         {groups.map((group) => {
           const isSuspected = group.evidence === 'SUSPECTED';
           return (
@@ -99,7 +109,7 @@ export function Causes({ comparison, after, onOpenScreen }: CausesProps) {
               {group.causes.length > 0 ? (
                 <dl className="mt-1.5 space-y-1">
                   {group.causes.map((driver) => (
-                    <CauseRow key={driver.category} driver={driver} />
+                    <CauseRow key={driver.category} driver={driver} peak={peak} />
                   ))}
                 </dl>
               ) : (
