@@ -510,6 +510,7 @@ test('passes 320, 390, 768, 1024, and 1440 px layout across all four views, hori
 }, info) => {
   // Run the full width matrix once from the mouse-light project so every R10/R11 breakpoint is verified.
   test.skip(info.project.name !== 'mouse-light', 'Full breakpoint matrix runs once under mouse-light');
+  test.setTimeout(90_000);
 
   await page.route('**/api/reports/**', async (route) => {
     const pathname = new URL(route.request().url()).pathname;

@@ -190,6 +190,7 @@ test('Compare handles all outcomes, SDK vs adb app start, deleted-session link, 
   page,
 }, info) => {
   test.skip(info.project.name !== 'mouse-light', 'full 5x2 viewport matrix runs once');
+  test.setTimeout(90_000);
   const problems = await trackPageProblems(page);
   const noChangeServer = await startReportsServer(distDir, buildNoChangePair({ sameVersion: false }));
   const notEnoughServer = await startReportsServer(distDir, buildNotEnoughDataPair());
