@@ -40,7 +40,11 @@ supporting text grouped; reserve larger gaps for a change in hierarchy.
 
 ## Shared controls and editors
 
-- Use [Select](dashboard/src/components/ui/Select.tsx) for a native select with a dashboard chevron. Keep its
+- Storage uses the owned Base UI Select for keyboard navigation and a viewport-bounded database list.
+  Retain the 10 px chevron inset and truncate long trigger values. The Storage source browser, results
+  and editor use separate cards. Device & E2E docks the mirror on the right and stacks it above App Setup
+  at 1024 px and below to keep device controls reachable.
+- For native fields use [Select](dashboard/src/components/ui/Select.tsx) for a native select with a dashboard chevron. Keep its
   keyboard/menu behavior, 10 px trailing chevron inset and at least 28 px trailing text space. The wrapper and
   select must share a width so the arrow stays attached to the field, including for long selected values.
 - Label editable values visibly and keep the full accessible name. Reuse existing button and focus styles.

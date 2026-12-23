@@ -22,6 +22,7 @@ import './shell.css';
 
 type Props = {
   theme?: ReturnType<typeof useReportsTheme>;
+  deviceControl?: boolean;
   androidCli?: AndroidCliStatusView | null;
   connection: ConnectionStatus;
   serverVersion: string | null;
@@ -68,6 +69,7 @@ type Props = {
 
 export function TopBar({
   theme,
+  deviceControl = false,
   androidCli = null,
   connection,
   serverVersion,
@@ -150,7 +152,12 @@ export function TopBar({
           isDisabled={serial === null || isSessionActive || isOffline}
           disabledReason={appDisabledReason}
         />
-        <InstallPopover delta={!!androidCli?.capabilities.deltaInstall} />
+        <InstallPopover
+          key={serial}
+          serial={serial}
+          enabled={deviceControl && !isOffline}
+          delta={!!androidCli?.capabilities.deltaInstall}
+        />
         <div className="topbar-session">
           <div className="record-capsule">
             <StatusPill session={session} now={now} />

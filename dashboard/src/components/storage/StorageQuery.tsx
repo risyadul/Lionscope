@@ -4,7 +4,14 @@ import { MAX_STORAGE_QUERY_OFFSET, planStorageSql } from '@lionscope/protocol/st
 import type { StorageRequests } from '../../hooks/useStorage.ts';
 import { displayValue, outcomeText } from '../../lib/storage.ts';
 import type { StorageOutcomeNotice } from '../../lib/store.ts';
-import { Select } from '../ui/Select.tsx';
+import {
+  Button,
+  Select,
+  SelectContent,
+  SelectTrigger,
+  SelectValue,
+  SelectItem,
+} from '../../ui/primitives/index.ts';
 
 interface Props {
   storage: StorageRequests;
@@ -147,27 +154,34 @@ export function StorageQuery({
         <label>
           Database{' '}
           <Select
-            aria-label="Query database"
-            title={name}
             value={name}
             disabled={busy}
-            onChange={(event) => {
+            onValueChange={(value) => {
+              if (!value) return;
               generation.current++;
-              setName(event.target.value);
+              setName(value);
               setExecution(null);
               setError(null);
             }}
           >
-            {databases
-              .filter((database) => database.status === 'ok')
-              .map((database) => (
-                <option key={database.name} value={database.name}>
-                  {database.lib ? `${database.name} (${database.lib} · read-only)` : database.name}
-                </option>
-              ))}
+            <SelectTrigger title={name} aria-label="Query database">
+              <SelectValue>{name}</SelectValue>
+            </SelectTrigger>
+            <SelectContent className="max-w-[calc(100vw-2rem)]">
+              {databases
+                .filter((database) => database.status === 'ok')
+                .map((database) => (
+                  <SelectItem key={database.name} value={database.name}>
+                    <span className="whitespace-normal break-all">
+                      {database.lib ? `${database.name} (${database.lib} · read-only)` : database.name}
+                    </span>
+                  </SelectItem>
+                ))}
+            </SelectContent>
           </Select>
         </label>
-        <button
+        <Button
+          variant="ghost"
           type="button"
           className="btn"
           aria-expanded={historyOpen}
@@ -175,27 +189,36 @@ export function StorageQuery({
           disabled={busy}
         >
           History <span className="mono">{history.length}</span>
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="ghost"
           type="button"
           className="btn btn--primary"
           onClick={runEditor}
           disabled={busy || !isRunning || !name || !sql.trim()}
         >
           {busy ? 'Running…' : 'Run'}
-        </button>
+        </Button>
       </div>
+      <p className="storage-query-note">History stays in memory for this app link only.</p>
       {historyOpen && (
         <div className="storage-query-history" aria-label="Query history">
           <div className="storage-query-history-head">
             <span>Recent queries · this session only</span>
-            <button type="button" className="btn" disabled={!history.length} onClick={() => setHistory([])}>
+            <Button
+              variant="ghost"
+              type="button"
+              className="btn"
+              disabled={!history.length}
+              onClick={() => setHistory([])}
+            >
               Clear history
-            </button>
+            </Button>
           </div>
           {!history.length && <p>No queries yet.</p>}
           {history.map((entry, index) => (
-            <button
+            <Button
+              variant="ghost"
               type="button"
               key={`${index}:${entry.name}`}
               aria-label={`Load query from ${entry.name}: ${entry.sql}`}
@@ -211,7 +234,7 @@ export function StorageQuery({
             >
               <span>{entry.name}</span>
               <code>{entry.sql}</code>
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -292,15 +315,17 @@ export function StorageQuery({
             )}
             <div className="storage-query-pagination">
               <span>Each page is a new read. Use ORDER BY for stable ordering.</span>
-              <button
+              <Button
+                variant="ghost"
                 type="button"
                 className="btn"
                 disabled={busy || !isRunning || !execution || result.offset === 0}
                 onClick={() => execution && void run(execution.sql, execution.offsets.slice(0, -1))}
               >
                 Previous
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="ghost"
                 type="button"
                 className="btn"
                 disabled={
@@ -317,7 +342,7 @@ export function StorageQuery({
                 }
               >
                 Next
-              </button>
+              </Button>
             </div>
           </>
         )}

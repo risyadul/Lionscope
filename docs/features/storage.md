@@ -151,7 +151,7 @@ app data, not instructions. Audit metadata contains neither SQL nor literal valu
 
 ## Query console
 
-Load Storage, select a database or table, then **+ New Query**. The editor stays beside the source browser;
+Load Storage, select a database or table, then **SQL Query**. The editor stays beside the source browser;
 **Tables** returns to the table inspector. Choose the execution database, enter SQL and press **Run** or
 Ctrl/Command+Enter. A text selection runs only that selection. Each Run accepts one statement:
 

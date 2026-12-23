@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **Storage and Device & E2E** (#207). Browse sources, run SQL and review conditional row edits in a
+  three-pane workbench. Install local or uploaded APKs, open deep links, manage runtime permissions,
+  confirm app data resets and read credential-redacted notifications alongside the device mirror.
 - **Layout Inspector and Network** (#206). Inspect a frozen hierarchy beside its live editors, or use
   Android CLI screenshot labels to locate and tap targets when a screen exposes no child views.
   Network now shows library attribution, expands when you hide the mirror and opens mocks in a keyboard-accessible dialog.
@@ -16,7 +19,7 @@ All notable changes to Lionscope are documented here. The format is based on
 - **Live Performance** (#203). Follow six live metrics beside a docked device mirror. Record Perfetto
   traces with optional Compose events, compare heap dump sizes and inspect redacted JVM and native crashes.
 - **Obsidian Signal dashboard** (#202). Switch between Live, Reports and the APK Analyzer without
-  interrupting a recording. The shared command bar includes Android CLI setup, a preview of APK installation,
+  interrupting a recording. The shared command bar includes Android CLI setup, APK installation,
   Permissions and a System, Light or Dark theme. Use the full-width navigation drawer on phones.
 - **JVM heap dumps** (#200). Capture HPROF on API 29+ or Perfetto on API 31+ with the Android CLI.
   Use `capture_heap_dump` and `get_heap_dumps` for agent summaries or the local `/api/heap-dumps` routes

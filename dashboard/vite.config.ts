@@ -18,6 +18,8 @@ export default defineConfig({
       // Settings checks the upstream Host/port and the forwarded Vite Origin independently.
       '/api/status': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
       '/api/permissions': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
+      '/api/app-setup': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
+      '/api/notifications': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
       '/api/analyze': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },
       // Performance captures and redacted crash reports also guard the upstream Host and port.
       '/api/system-trace': { target: `http://127.0.0.1:${SERVER_PORT}`, changeOrigin: true },

@@ -55,6 +55,23 @@ function setup(canWrite = true) {
 }
 
 describe('SQL workbench', () => {
+  it('keeps only the last 20 statements in memory without persisting drafts or results', async () => {
+    const writes = vi.spyOn(Storage.prototype, 'setItem');
+    try {
+      const { editor, unmount } = setup();
+      for (let i = 0; i < 21; i++) {
+        fireEvent.change(editor, { target: { value: 'SELECT ' + i } });
+        await act(async () => fireEvent.keyDown(editor, { key: 'Enter', metaKey: true }));
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'History 20' }));
+      expect(screen.getAllByRole('button', { name: /Load query from/ })).toHaveLength(20);
+      expect(screen.queryByRole('button', { name: /SELECT 0$/ })).toBeNull();
+      unmount();
+      expect(writes).not.toHaveBeenCalled();
+    } finally {
+      writes.mockRestore();
+    }
+  });
   it('runs selected SQL with its database and app link; pages the executed statement', async () => {
     const { editor, query } = setup();
     const text = 'SELECT 1;\nSELECT 2';
@@ -125,9 +142,10 @@ describe('SQL workbench', () => {
   it('clears results on database changes and clears history on a new session mount', async () => {
     const { query, props, rerender } = setup();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run' })));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Query database' }), {
-      target: { value: 'other.db' },
-    });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Query database' }));
+    const option = await screen.findByRole('option', { name: 'other.db' });
+    fireEvent.keyDown(option, { key: 'Enter' });
+    fireEvent.click(option);
     expect(screen.queryByRole('cell', { name: 'synthetic' })).toBeNull();
     expect(query).toHaveBeenCalledOnce();
     rerender(<StorageQuery key="new-link" {...props} />);
