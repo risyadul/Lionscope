@@ -19,7 +19,7 @@ import type { LionscopeServer } from '../server.ts';
 import { callRemoteTool, probeServer } from './agentClient.ts';
 import { exitOnShutdown, startLionscope } from './serve.ts';
 
-export const MCP_USAGE = `Usage: lionscope mcp [--port <port>] [--device-port <port>] [--adb <path>] [--allow-device-control]
+export const MCP_USAGE = `Usage: lionscope mcp [--port <port>] [--device-port <port>] [--adb <path>] [--android-cli <path>] [--allow-device-control]
                      [--allow-network-bodies] [--allow-storage-read] [--allow-storage-write]
 
 MCP server on stdin/stdout for AI agents (Claude Code, Cursor, VS Code, Codex, Gemini CLI, ...). Uses the
@@ -30,6 +30,7 @@ Options:
   --port <port>           Dashboard port (LIONSCOPE_PORT, default 8701)
   --device-port <port>    In-app SDK gateway port, when it starts a server (LIONSCOPE_DEVICE_PORT, default 8700)
   --adb <path>            adb binary, when it starts a server (LIONSCOPE_ADB)
+  --android-cli <path>    Optional Android CLI binary, when starting a server (LIONSCOPE_ANDROID_CLI)
   All four client permissions are enabled by default. The attached server's settings are always enforced.
   --disable-device-control  Do not offer device-control tools to this client
   --disable-network-bodies  Hide Network bodies from this client

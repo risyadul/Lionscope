@@ -795,6 +795,8 @@ export function applyServerMessageAt(state: DashboardState, msg: ServerMessage, 
         permissions: msg.permissions ?? null,
       });
     }
+    case 'androidCli':
+      return state; // The legacy dashboard has no Android CLI controls.
     case 'permissions':
       return {
         ...state,

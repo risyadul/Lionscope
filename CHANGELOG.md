@@ -8,6 +8,10 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **Optional Android CLI detection** (#197). Check `lionscope status`, the agent `status` tool or
+  `GET /api/status` for availability. Lionscope probes supported commands with metrics disabled and
+  continues profiling with adb when the CLI is absent.
+
 - **Reports** (ADR 0006, epic `#147`, `#148`–`#157`): a separate performance dashboard at `/reports` for sessions
   Lionscope records automatically, answering which screen was slow, by how much, why, and whether a change fixed it
   (the before/after request in `#41`). See [Reports](docs/features/reports.md).

@@ -29,6 +29,7 @@ export async function runPermissionsCommand(argv: readonly string[]): Promise<vo
     args.foreground ||
     args.dev ||
     args.adb ||
+    args.androidCli ||
     args.devicePort ||
     args.version ||
     args.disableSessionRecording ||

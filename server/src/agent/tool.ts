@@ -5,6 +5,7 @@ import type { Permissions } from '@lionscope/protocol';
  * and adb machinery the dashboard uses.
  */
 import type { z } from 'zod';
+import type { AndroidCliService } from '../androidCli/capabilities.ts';
 import type { Adb } from '../adb/adb.ts';
 import type { EmulatorManager } from '../emulator/emulatorManager.ts';
 import type { MirrorTouchChannel } from '../emulator/screenGateway.ts';
@@ -140,6 +141,7 @@ export interface ActivityInstance {
 }
 
 export interface AgentContext {
+  androidCli?: Pick<AndroidCliService, 'getStatus'>;
   permissions?: () => Readonly<Permissions>;
   sessions: AgentSessions;
   emulators: AgentEmulators;

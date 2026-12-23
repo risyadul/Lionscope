@@ -173,7 +173,7 @@ function extractArgSecrets(args: readonly string[]): string[] {
   return secrets;
 }
 
-function scrubKnownSecrets(text: string, secrets: readonly string[]): string {
+export function scrubKnownSecrets(text: string, secrets: readonly string[]): string {
   let out = text;
   for (const secret of secrets) out = scrubSecret(out, secret);
   return redactLogText(out);

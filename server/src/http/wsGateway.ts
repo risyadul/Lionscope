@@ -11,6 +11,7 @@ import {
   WS_PATH,
 } from '@lionscope/protocol';
 import type {
+  AndroidCliStatusView,
   ClientMessage,
   ServerMessage,
   StorageResponse,
@@ -127,6 +128,7 @@ export type GatewayWireless = Pick<
 >;
 
 export interface WsGatewayOptions {
+  androidCli?: () => AndroidCliStatusView;
   permissions?: () => Readonly<Permissions>;
   server: Server;
   manager: GatewayManager;
@@ -583,6 +585,7 @@ export function createWsGateway(options: WsGatewayOptions): WsGateway {
     if (inspection) send(ws, { type: 'inspection', snapshot: inspection });
     send(ws, { type: 'inspectorSelection', selection: inspector.selection });
     send(ws, { type: 'locations', locations: options.locations?.getLocations() ?? [] });
+    if (options.androidCli) send(ws, { type: 'androidCli', androidCli: options.androidCli() });
     const recorderNotice = options.recorderStatus?.().notice;
     if (recorderNotice) {
       send(ws, { type: 'error', code: recorderNotice.code, message: recorderNotice.message });
