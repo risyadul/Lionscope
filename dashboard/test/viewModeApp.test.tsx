@@ -91,11 +91,13 @@ describe('View switch', () => {
     expect(workspace().dataset.view).toBe('profile');
     expect(isShown('.instrument')).toBe(true);
     expect(sideTabs().map((tab) => tab.textContent)).toEqual([
-      'Screens',
+      'Visits',
       'Stalls',
       'Layouts',
       'Startup',
       'Saved State',
+      'Heap',
+      'Crashes',
     ]);
     expect(window.location.search).toBe('');
   });
@@ -110,17 +112,21 @@ describe('View switch', () => {
       expect(workspace().dataset.view).toBe(id);
       expect(window.location.search).toBe(`?view=${id}`);
       expect(isShown('.instrument')).toBe(false);
-      expect(screen.queryByRole('tab', { name: /Screens|Stalls|Layouts|Startup|Saved State/ })).toBeNull();
+      expect(
+        screen.queryByRole('tab', { name: /Visits|Stalls|Layouts|Startup|Saved State|Heap|Crashes/ }),
+      ).toBeNull();
       expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(false);
     }
     fireEvent.click(option('Profiler'));
     expect(isShown('.instrument')).toBe(true);
     expect(sideTabs().map((tab) => tab.textContent)).toEqual([
-      'Screens',
+      'Visits',
       'Stalls',
       'Layouts',
       'Startup',
       'Saved State',
+      'Heap',
+      'Crashes',
     ]);
   });
 
@@ -190,12 +196,12 @@ describe('View switch', () => {
     expect(window.localStorage.getItem(LAYOUT_KEYS.viewMode)).toBe('inspect');
   });
 
-  it('Device view: the device and the agent panel only', () => {
+  it('Device view: the mirror, setup and agent panel', () => {
     setup();
     fireEvent.click(option('Device'));
     expect(isShown('.instrument')).toBe(false);
     expect(isShown('.side')).toBe(false);
-    expect(screen.getByRole('heading', { name: 'Let an agent operate this device' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'MCP / Agent' })).toBeTruthy();
     expect(screen.getByText(AGENT_DEVICE_COMMAND)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Use with AI agents' }).getAttribute('href')).toBe(
       'https://github.com/risyadul/Lionscope/blob/main/docs/agents.md',
@@ -316,7 +322,7 @@ describe('View switch', () => {
         databases: [{ name: 'shop.db', status: 'ok' }],
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: /New Query/ }));
+    fireEvent.click(screen.getByRole('button', { name: /SQL Query/ }));
     const sql = 'SELECT 42';
     fireEvent.change(screen.getByRole('textbox', { name: /SQL editor/ }), { target: { value: sql } });
     const leave = () => fireEvent.click(screen.getByRole('link', { name: 'APK Analyzer' }));

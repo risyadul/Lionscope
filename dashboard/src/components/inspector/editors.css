@@ -18,7 +18,7 @@
 
 /* Applying: the field stays usable (and focused) but recedes until the next snapshot shows the result. */
 .attr-edit[data-applying] > :is(input, textarea, .segmented),
-.attr-switch-wrap[data-applying] .attr-switch,
+.attr-switch-wrap[data-applying] [role='switch'],
 .attr-box-input[aria-busy='true'] {
   opacity: 0.55;
 }
@@ -30,9 +30,9 @@
 .attr-input {
   width: 11ch;
   min-width: 0;
-  height: 24px;
+  height: 30px;
   padding: 0 6px;
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--control-line);
   border-radius: var(--radius-s);
   background: var(--surface);
   color: var(--ink);
@@ -99,7 +99,7 @@ textarea.attr-input {
   max-width: 160px;
   height: 16px;
   margin: 0;
-  accent-color: var(--ink);
+  accent-color: var(--accent);
 }
 
 .attr-segmented > button {
@@ -169,62 +169,6 @@ textarea.attr-input {
   gap: 6px;
 }
 
-.attr-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 20px;
-  padding: 0 7px 0 3px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--rule-strong);
-  color: var(--ink-2);
-  font-size: var(--text-meta);
-  line-height: 17px;
-  transition: background-color var(--dur-fast) linear;
-}
-
-.attr-switch:hover:not(:disabled) {
-  background: var(--hover-wash);
-}
-
-.attr-switch-track {
-  position: relative;
-  width: 24px;
-  height: 14px;
-  border-radius: var(--radius-pill);
-  /* Off still reads as a control: at least 3:1 against the pane in both themes. */
-  background: var(--ink-muted);
-  transition: background-color var(--dur-fast) linear;
-}
-
-.attr-switch-track::after {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--surface-raised);
-  box-shadow: 0 1px 1px color-mix(in srgb, var(--ink) 25%, transparent);
-  content: '';
-  transition: transform var(--dur-fast) var(--ease-out);
-}
-
-.attr-switch[aria-checked='true'] {
-  color: var(--ink);
-}
-
-.attr-switch[aria-checked='true'] .attr-switch-track {
-  background: var(--ink);
-}
-
-.attr-switch[aria-checked='true'] .attr-switch-track::after {
-  background: var(--ink-inverse);
-  transform: translateX(10px);
-}
-
 /* Edited mark and Revert --------------------------------------------------------- */
 
 .attr-edited-wrap {
@@ -247,7 +191,7 @@ textarea.attr-input {
 .attr-revert {
   height: 20px;
   padding: 0 6px;
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--control-line);
   border-radius: var(--radius-s);
   background: var(--surface);
   color: var(--ink-2);
@@ -300,7 +244,7 @@ textarea.attr-input {
 /* Editable box model: each side's number is a field. */
 .attr-box[data-editable] .attr-box-margin,
 .attr-box[data-editable] .attr-box-padding {
-  padding: 24px 46px;
+  padding: 36px 52px;
 }
 
 .attr-box-side {
@@ -308,11 +252,11 @@ textarea.attr-input {
 }
 
 .attr-box-input {
-  width: 5ch;
-  height: 18px;
+  width: 40px;
+  height: 30px;
   padding: 0 2px;
   /* A faint edge says it is a field before it is hovered or focused. */
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--control-line);
   border-radius: 2px;
   background: color-mix(in srgb, var(--surface-raised) 70%, transparent);
   color: var(--ink);
@@ -357,11 +301,24 @@ textarea.attr-input {
 }
 
 .inspect-revert-all {
-  height: 24px;
+  height: 30px;
   padding: 0 var(--space-2);
   font-size: var(--text-meta);
 }
 
 .inspect-revert-all[aria-busy='true'] {
   cursor: progress;
+}
+
+.attr-box-input[data-slot='input'] {
+  min-height: 30px;
+}
+@media (max-width: 639px), (any-pointer: coarse) {
+  .attr-box[data-editable] :is(.attr-box-padding, .attr-box-margin) {
+    padding: 52px;
+  }
+  .attr-box-input[data-slot='input'] {
+    min-height: 44px;
+    width: 44px;
+  }
 }

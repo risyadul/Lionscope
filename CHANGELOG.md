@@ -12,8 +12,18 @@ All notable changes to Lionscope are documented here. The format is based on
   function timings. Live traces align frame, Compose, GC and main-thread activity with the selected
   time range. Inspect a linked HTTP call or open it in Network directly from a step.
 
-- **Obsidian Signal dashboard** (#202). Switch between Live, Reports and the APK Analyzer preview without
-  interrupting a recording. The shared command bar includes Android CLI setup, a preview of APK installation,
+- **Storage and Device & E2E** (#207). Browse sources, run SQL and review conditional row edits in a
+  three-pane workbench. Install local or uploaded APKs, open deep links, manage runtime permissions,
+  confirm app data resets and read credential-redacted notifications alongside the device mirror.
+- **Layout Inspector and Network** (#206). Inspect a frozen hierarchy beside its live editors, or use
+  Android CLI screenshot labels to locate and tap targets when a screen exposes no child views.
+  Network now shows library attribution, expands when you hide the mirror and opens mocks in a keyboard-accessible dialog.
+- **APK Analyzer** (#205). Open Artifacts to inspect APK, AAB, AAR and JAR files without a device.
+  Compare recent builds, review R8 diagnostics and permission changes, or import Android CLI JSON locally.
+- **Live Performance** (#203). Follow six live metrics beside a docked device mirror. Record Perfetto
+  traces with optional Compose events, compare heap dump sizes and inspect redacted JVM and native crashes.
+- **Obsidian Signal dashboard** (#202). Switch between Live, Reports and the APK Analyzer without
+  interrupting a recording. The shared command bar includes Android CLI setup, APK installation,
   Permissions and a System, Light or Dark theme. Use the full-width navigation drawer on phones.
 - **JVM heap dumps** (#200). Capture HPROF on API 29+ or Perfetto on API 31+ with the Android CLI.
   Use `capture_heap_dump` and `get_heap_dumps` for agent summaries or the local `/api/heap-dumps` routes

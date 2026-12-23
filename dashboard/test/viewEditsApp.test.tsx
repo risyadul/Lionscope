@@ -127,7 +127,7 @@ describe('which nodes get editors', () => {
     ]) {
       expect(within(pane).getByRole('textbox', { name })).toBeTruthy();
     }
-    expect(within(pane).getByRole('radiogroup', { name: 'Visibility' })).toBeTruthy();
+    expect(within(pane).getByRole('combobox', { name: 'Visibility' })).toBeTruthy();
     expect(within(pane).getByRole('radiogroup', { name: 'Layout width' })).toBeTruthy();
     expect(within(pane).getByRole('switch', { name: 'enabled' }).getAttribute('aria-checked')).toBe('true');
     expect(within(pane).getByText('sp')).toBeTruthy();
@@ -250,7 +250,7 @@ describe('committing', () => {
     expect(edits()).toHaveLength(1);
     expect(inspect.getAttribute('aria-pressed')).toBe('true');
     // With nothing to cancel, Esc in a control leaves inspect mode as anywhere else.
-    fireEvent.keyDown(within(attrs()).getByRole('radio', { name: 'visible' }), { key: 'Escape' });
+    fireEvent.keyDown(within(attrs()).getByRole('combobox', { name: 'Visibility' }), { key: 'Escape' });
     expect(inspect.getAttribute('aria-pressed')).toBe('false');
   });
 
@@ -280,7 +280,9 @@ describe('committing', () => {
 
   it('sends the visibility and the enabled state on a click', () => {
     const { edits } = setup();
-    fireEvent.click(within(attrs()).getByRole('radio', { name: 'gone' }));
+    fireEvent.click(within(attrs()).getByRole('combobox', { name: 'Visibility' }));
+    fireEvent.pointerDown(screen.getByRole('option', { name: 'gone' }));
+    fireEvent.click(screen.getByRole('option', { name: 'gone' }));
     fireEvent.click(within(attrs()).getByRole('switch', { name: 'enabled' }));
     expect(edits()).toEqual([setEdit('visibility', 'gone'), setEdit('enabled', false)]);
   });
@@ -461,8 +463,12 @@ describe('review fixes', () => {
     fireEvent.click(toggle);
     fireEvent.click(toggle);
     expect(edits().map((m) => m.type === 'setViewProperty' && m.value)).toEqual([false, true]);
-    fireEvent.click(within(attrs()).getByRole('radio', { name: 'gone' }));
-    fireEvent.click(within(attrs()).getByRole('radio', { name: 'visible' }));
+    fireEvent.click(within(attrs()).getByRole('combobox', { name: 'Visibility' }));
+    fireEvent.pointerDown(screen.getByRole('option', { name: 'gone' }));
+    fireEvent.click(screen.getByRole('option', { name: 'gone' }));
+    fireEvent.click(within(attrs()).getByRole('combobox', { name: 'Visibility' }));
+    fireEvent.pointerDown(screen.getByRole('option', { name: 'visible' }));
+    fireEvent.click(screen.getByRole('option', { name: 'visible' }));
     expect(
       edits()
         .slice(2)

@@ -6,6 +6,20 @@ Emulators, USB devices and wireless physical devices from the dashboard's Device
 
 <!-- /docs:added -->
 
+## Device & E2E
+
+Open **Live → Device & E2E** to use App Setup beside the mirror. Enable **Agent device control** in
+Permissions. Choose a test device before installing an APK from an absolute local path or uploading a
+file (up to 512 MiB). The command bar offers the same installer. **Grant permissions** requests all
+runtime permissions at install time. The result shows the actual method and duration, including a full
+ADB install when Android CLI delta installation is unavailable.
+
+Enter a URI under **Deep Link** to launch it in the selected app. Start a session for that device and
+app to change runtime permissions, inspect credential-redacted notifications or clear app data.
+Use the refresh button in **Active Notifications** to reread notifications and permissions.
+**Clear App Data** stops the app, deletes its local data and resets permissions after confirmation.
+This cannot be undone. The mirror's **Location** control opens the GPS map.
+
 ## Operating the emulator from the dashboard
 
 The device picker lists every AVD, also the ones that are off. **Boot** starts one without a window on the host

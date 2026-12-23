@@ -1,0 +1,222 @@
+.workspace[data-view='device'][data-device] {
+  background: var(--canvas);
+  gap: 12px;
+  padding: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.workspace[data-view='device'][data-device] .device-col {
+  order: 1;
+  background: var(--panel);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+}
+.device-workspace {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 12px;
+  overflow: auto;
+  color: var(--ink);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.device-workspace h1 {
+  font-size: var(--text-title);
+  font-weight: 600;
+  margin: 0;
+}
+.device-workspace h2 {
+  font-size: var(--text-body);
+  font-weight: 600;
+  margin: 0 auto 0 0;
+}
+.device-card {
+  background: var(--panel);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  padding: 16px;
+}
+.device-card header,
+.device-card footer,
+.agent-panel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.device-card header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--divider);
+  margin-bottom: 12px;
+}
+.device-card footer {
+  justify-content: space-between;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+.device-card p,
+.apk-install small,
+.notifications header span {
+  color: var(--ink-muted);
+  margin: 0;
+  font-size: var(--text-small);
+}
+.device-card [role='alert'],
+.apk-install [role='alert'] {
+  color: var(--slow-text);
+  overflow-wrap: anywhere;
+}
+.device-card [role='status'],
+.apk-install [role='status'] {
+  color: var(--ok-text);
+  overflow-wrap: anywhere;
+}
+.setup-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+.setup-actions {
+  border-left: 1px solid var(--divider);
+  padding-left: 20px;
+}
+.setup-actions .overline {
+  display: block;
+  margin: 0 0 8px;
+  color: var(--ink-muted);
+}
+.setup-actions h3.overline {
+  margin-top: 16px;
+}
+.permission-list {
+  max-height: 160px;
+  overflow: auto;
+}
+.permission-list label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 4px;
+  font: var(--text-small) var(--font-code);
+}
+.device-card code {
+  font-family: var(--font-code);
+  font-size: var(--text-small);
+}
+.notifications {
+  flex: 1 0 auto;
+}
+.notifications table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+}
+.notifications :is(td, th) {
+  padding: 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--divider);
+}
+.notifications th {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+.notifications th:last-child {
+  width: 25%;
+}
+.agent-panel code {
+  flex: 1 1 320px;
+  background: var(--canvas);
+  padding: 10px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+}
+.agent-panel p {
+  width: 100%;
+}
+.agent-panel a {
+  text-decoration: underline;
+  color: var(--accent);
+}
+.device-workspace :focus-visible,
+.apk-install :focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+@container (width < 680px) {
+  .setup-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setup-actions {
+    padding: 16px 0 0;
+    border-left: none;
+    border-top: 1px solid var(--divider);
+  }
+  .device-card {
+    padding: 12px;
+  }
+  .notifications :is(td, th) {
+    padding: 6px 3px;
+  }
+}
+@media (max-width: 1024px) {
+  .workspace[data-view='device'][data-device] {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px;
+  }
+  .workspace[data-view='device'][data-device] .device-col {
+    order: 0;
+    min-height: 420px;
+    max-height: 78dvh;
+    width: auto;
+  }
+  .device-workspace {
+    overflow: visible;
+  }
+}
+.apk-install input[type='file']::file-selector-button {
+  padding: 6px 12px;
+  background: var(--canvas);
+  color: var(--ink);
+  border: 1px solid var(--control-line);
+  border-radius: 999px;
+  margin-right: 8px;
+  cursor: pointer;
+}
+.apk-install button:not([role='switch']),
+.setup-card button:not([role='switch']) {
+  border-radius: 999px;
+}
+.apk-install strong {
+  color: var(--accent);
+}
+.device-card footer button {
+  border: 1px solid var(--slow-text);
+  color: var(--slow-text);
+  background: var(--panel);
+}
+@media (max-width: 640px), (any-pointer: coarse) {
+  .apk-install input[type='file']::file-selector-button {
+    min-height: 44px;
+  }
+}
+
+/* A running AVD adds a shutdown action to the mirror toolbar. */
+.workspace:is([data-view='device'], [data-view='storage']) .device-toolbar {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+@media (max-width: 640px), (any-pointer: coarse) {
+  .workspace[data-view='device'] .device-toolbar .device-tool,
+  .workspace[data-view='device'] .device-nav .device-tool,
+  .workspace[data-view='device'] .device-size > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .workspace[data-view='device'] .device-col {
+    min-height: min(660px, 85dvh);
+  }
+}

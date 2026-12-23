@@ -1,5 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { createPortal } from 'react-dom';
+import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Dialog, DialogContent, DialogTitle, Input, Button, Switch } from '../../ui/primitives/index.ts';
+import { MethodSelect } from './MethodSelect.tsx';
 import type { MockAction, MockMatch, NetworkMockInput } from '@lionscope/protocol/wire';
 import { MAX_MOCK_BODY_BYTES, MAX_MOCK_DELAY_MS } from '@lionscope/protocol/wire';
 import type { MockEditorState } from '../../hooks/useMockRules.ts';
@@ -13,9 +14,6 @@ import {
   type MockField,
 } from '../../lib/network.ts';
 import { Segmented, type SegmentedOption } from '../ui/Segmented.tsx';
-import { Select } from '../ui/Select.tsx';
-import '../ui/confirmDialog.css';
-
 const MATCH_OPTIONS: readonly SegmentedOption<MockMatch>[] = [
   { value: 'exact', label: 'Exact' },
   { value: 'prefix', label: 'Prefix' },
@@ -37,8 +35,6 @@ const ACTION_HELP: Record<MockAction, string> = {
   timeout: 'The call fails with a SocketTimeoutException, as if the server never answered.',
   connection_error: 'The call fails with a ConnectException, as if the host were unreachable.',
 };
-
-const ANY_METHOD = '*';
 
 type Props = {
   editor: MockEditorState;
@@ -64,17 +60,9 @@ function parsesAsJson(text: string): boolean {
 export function MockEditor({ editor, onSave, onCancel }: Props) {
   const [draft, setDraft] = useState<MockDraft>(editor.draft);
   const [isSubmitted, setIsSubmitted] = useState(false);
-  const ref = useRef<HTMLFormElement>(null);
+
   const urlRef = useRef<HTMLInputElement>(null);
   const id = useId();
-
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    urlRef.current?.focus();
-    return () => {
-      if (opener?.isConnected) opener.focus();
-    };
-  }, []);
 
   const check = useMemo(() => validateDraft(draft), [draft]);
   const errors = isSubmitted ? check.errors : {};
@@ -96,31 +84,6 @@ export function MockEditor({ editor, onSave, onCancel }: Props) {
     onSave(check.input);
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
-    if (event.key === 'Escape') {
-      // Handled here: one Escape closes the dialog only.
-      event.preventDefault();
-      event.stopPropagation();
-      onCancel();
-      return;
-    }
-    if (event.key !== 'Tab') return;
-    const focusable = [
-      ...(ref.current?.querySelectorAll<HTMLElement>(
-        'input, select, textarea, button:not(:disabled), [tabindex="0"]',
-      ) ?? []),
-    ].filter((el) => !(el as HTMLInputElement).disabled);
-    const first = focusable[0];
-    const last = focusable.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last?.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first?.focus();
-    }
-  };
-
   const fieldError = (field: MockField) =>
     errors[field] ? (
       <p id={`${id}-${field}-error`} className="mock-field-error">
@@ -135,7 +98,7 @@ export function MockEditor({ editor, onSave, onCancel }: Props) {
       <label className="mock-label" htmlFor={`${id}-delay`}>
         Delay (ms)
       </label>
-      <input
+      <Input
         id={`${id}-delay`}
         className="mock-input mono"
         type="number"
@@ -150,202 +113,186 @@ export function MockEditor({ editor, onSave, onCancel }: Props) {
     </div>
   );
 
-  return createPortal(
-    <div className="confirm-backdrop">
-      <form
-        ref={ref}
-        className="mock-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`${id}-title`}
-        noValidate
-        onSubmit={submit}
-        onKeyDown={handleKeyDown}
-      >
-        <div className="mock-head">
-          <h2 id={`${id}-title`} className="confirm-title">
-            {draft.id === undefined ? 'New mock' : `Edit mock ${draft.id}`}
-          </h2>
-          {editor.note && <p className="mock-note">{editor.note}</p>}
-        </div>
-
-        <div className="mock-scroll">
-          <div className="mock-row">
-            <div className="mock-field mock-field--method">
-              <label className="mock-label" htmlFor={`${id}-method`}>
-                Method
-              </label>
-              <Select
-                id={`${id}-method`}
-                className="mock-input mono"
-                value={draft.method ?? ANY_METHOD}
-                onChange={(e) => change({ method: e.target.value === ANY_METHOD ? null : e.target.value })}
-                {...invalid('method')}
-              >
-                <option value={ANY_METHOD}>Any</option>
-                {methods.map((method) => (
-                  <option key={method} value={method}>
-                    {method}
-                  </option>
-                ))}
-              </Select>
-              {fieldError('method')}
-            </div>
-            <div className="mock-field">
-              <span className="mock-label" aria-hidden="true">
-                Match
-              </span>
-              <Segmented
-                options={MATCH_OPTIONS}
-                value={draft.match}
-                onChange={(match) => change({ match })}
-                label="Match"
-                className="mock-segmented"
-              />
-            </div>
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onCancel();
+      }}
+    >
+      <DialogContent className="mock-popup" showCloseButton={false} initialFocus={urlRef}>
+        <form className="mock-dialog" noValidate onSubmit={submit}>
+          <div className="mock-head">
+            <DialogTitle>{draft.id === undefined ? 'New mock' : `Edit mock ${draft.id}`}</DialogTitle>
+            {editor.note && <p className="mock-note">{editor.note}</p>}
           </div>
 
-          <div className="mock-field">
-            <label className="mock-label" htmlFor={`${id}-url`}>
-              URL
-            </label>
-            <input
-              id={`${id}-url`}
-              ref={urlRef}
-              className="mock-input mono"
-              type="text"
-              inputMode="url"
-              spellCheck={false}
-              autoComplete="off"
-              value={draft.url}
-              onChange={(e) => change({ url: e.target.value })}
-              {...invalid('url')}
-            />
-            {fieldError('url') ?? (
-              <p className="mock-help">
-                {MATCH_HELP[draft.match]}
-                {draft.url.includes('?') && ' With a ? in it, the query is compared too.'}
-              </p>
+          <div className="mock-scroll">
+            <div className="mock-row">
+              <div className="mock-field mock-field--method">
+                <label className="mock-label" htmlFor={`${id}-method`}>
+                  Method
+                </label>
+                <MethodSelect
+                  id={`${id}-method`}
+                  methods={methods}
+                  value={draft.method}
+                  onChange={(method) => change({ method })}
+                  {...invalid('method')}
+                />
+                {fieldError('method')}
+              </div>
+              <div className="mock-field">
+                <span className="mock-label" aria-hidden="true">
+                  Match
+                </span>
+                <Segmented
+                  options={MATCH_OPTIONS}
+                  value={draft.match}
+                  onChange={(match) => change({ match })}
+                  label="Match"
+                  className="mock-segmented"
+                />
+              </div>
+            </div>
+
+            <div className="mock-field">
+              <label className="mock-label" htmlFor={`${id}-url`}>
+                URL
+              </label>
+              <Input
+                id={`${id}-url`}
+                ref={urlRef}
+                className="mock-input mono"
+                type="text"
+                inputMode="url"
+                spellCheck={false}
+                autoComplete="off"
+                value={draft.url}
+                onChange={(e) => change({ url: e.target.value })}
+                {...invalid('url')}
+              />
+              {fieldError('url') ?? (
+                <p className="mock-help">
+                  {MATCH_HELP[draft.match]}
+                  {draft.url.includes('?') && ' With a ? in it, the query is compared too.'}
+                </p>
+              )}
+            </div>
+
+            <div className="mock-field">
+              <span className="mock-label" aria-hidden="true">
+                Answer
+              </span>
+              <Segmented
+                options={ACTION_OPTIONS}
+                value={draft.action}
+                onChange={(action) => change({ action })}
+                label="Answer"
+                className="mock-segmented"
+              />
+              <p className="mock-help">{ACTION_HELP[draft.action]}</p>
+            </div>
+
+            {isRespond ? (
+              <>
+                <div className="mock-row">
+                  <div className="mock-field mock-field--status">
+                    <label className="mock-label" htmlFor={`${id}-status`}>
+                      Status
+                    </label>
+                    <Input
+                      id={`${id}-status`}
+                      className="mock-input mono"
+                      type="number"
+                      min={100}
+                      max={599}
+                      value={draft.status}
+                      onChange={(e) => change({ status: e.target.value })}
+                      {...invalid('status')}
+                    />
+                    {fieldError('status')}
+                  </div>
+                  {delayField}
+                </div>
+                <div className="mock-field">
+                  <label className="mock-label" htmlFor={`${id}-headers`}>
+                    Headers
+                  </label>
+                  <textarea
+                    id={`${id}-headers`}
+                    className="mock-input mock-textarea mono"
+                    rows={3}
+                    spellCheck={false}
+                    placeholder="Content-Type: application/json"
+                    value={draft.headers}
+                    onChange={(e) => change({ headers: e.target.value })}
+                    {...invalid('headers')}
+                  />
+                  {fieldError('headers') ?? <p className="mock-help">One per line, as Name: value.</p>}
+                </div>
+                <div className="mock-field">
+                  <div className="mock-label-row">
+                    <label className="mock-label" htmlFor={`${id}-body`}>
+                      Body
+                    </label>
+                    <span
+                      className="mock-bytes mono"
+                      data-over={bodyBytes > MAX_MOCK_BODY_BYTES || undefined}
+                    >
+                      {formatBytes(bodyBytes)} of {formatBytes(MAX_MOCK_BODY_BYTES)}
+                    </span>
+                    {isJson && (
+                      <Button
+                        variant="outline"
+                        type="button"
+                        className="btn mock-format"
+                        onClick={() => change({ body: JSON.stringify(JSON.parse(draft.body), null, 2) })}
+                      >
+                        Format JSON
+                      </Button>
+                    )}
+                  </div>
+                  <textarea
+                    id={`${id}-body`}
+                    className="mock-input mock-textarea mock-body mono"
+                    rows={8}
+                    spellCheck={false}
+                    value={draft.body}
+                    onChange={(e) => change({ body: e.target.value })}
+                    {...invalid('body')}
+                  />
+                  {fieldError('body')}
+                </div>
+              </>
+            ) : (
+              delayField
             )}
           </div>
 
-          <div className="mock-field">
-            <span className="mock-label" aria-hidden="true">
-              Answer
-            </span>
-            <Segmented
-              options={ACTION_OPTIONS}
-              value={draft.action}
-              onChange={(action) => change({ action })}
-              label="Answer"
-              className="mock-segmented"
-            />
-            <p className="mock-help">{ACTION_HELP[draft.action]}</p>
-          </div>
-
-          {isRespond ? (
-            <>
-              <div className="mock-row">
-                <div className="mock-field mock-field--status">
-                  <label className="mock-label" htmlFor={`${id}-status`}>
-                    Status
-                  </label>
-                  <input
-                    id={`${id}-status`}
-                    className="mock-input mono"
-                    type="number"
-                    min={100}
-                    max={599}
-                    value={draft.status}
-                    onChange={(e) => change({ status: e.target.value })}
-                    {...invalid('status')}
-                  />
-                  {fieldError('status')}
-                </div>
-                {delayField}
+          <div className="mock-foot">
+            {editor.error && (
+              <p className="mock-error" role="alert">
+                {editor.error}
+              </p>
+            )}
+            <div className="mock-foot-row">
+              <label className="touch-target inline-flex items-center gap-2">
+                <Switch checked={draft.enabled} onCheckedChange={(enabled) => change({ enabled })} />
+                Enabled
+              </label>
+              <div className="mock-foot-buttons">
+                <Button variant="outline" type="button" className="btn" onClick={onCancel}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={editor.isSaving}>
+                  {editor.isSaving ? 'Saving…' : 'Save mock'}
+                </Button>
               </div>
-              <div className="mock-field">
-                <label className="mock-label" htmlFor={`${id}-headers`}>
-                  Headers
-                </label>
-                <textarea
-                  id={`${id}-headers`}
-                  className="mock-input mock-textarea mono"
-                  rows={3}
-                  spellCheck={false}
-                  placeholder="Content-Type: application/json"
-                  value={draft.headers}
-                  onChange={(e) => change({ headers: e.target.value })}
-                  {...invalid('headers')}
-                />
-                {fieldError('headers') ?? <p className="mock-help">One per line, as Name: value.</p>}
-              </div>
-              <div className="mock-field">
-                <div className="mock-label-row">
-                  <label className="mock-label" htmlFor={`${id}-body`}>
-                    Body
-                  </label>
-                  <span className="mock-bytes mono" data-over={bodyBytes > MAX_MOCK_BODY_BYTES || undefined}>
-                    {formatBytes(bodyBytes)} of {formatBytes(MAX_MOCK_BODY_BYTES)}
-                  </span>
-                  {isJson && (
-                    <button
-                      type="button"
-                      className="btn mock-format"
-                      onClick={() => change({ body: JSON.stringify(JSON.parse(draft.body), null, 2) })}
-                    >
-                      Format JSON
-                    </button>
-                  )}
-                </div>
-                <textarea
-                  id={`${id}-body`}
-                  className="mock-input mock-textarea mock-body mono"
-                  rows={8}
-                  spellCheck={false}
-                  value={draft.body}
-                  onChange={(e) => change({ body: e.target.value })}
-                  {...invalid('body')}
-                />
-                {fieldError('body')}
-              </div>
-            </>
-          ) : (
-            delayField
-          )}
-        </div>
-
-        <div className="mock-foot">
-          {editor.error && (
-            <p className="mock-error" role="alert">
-              {editor.error}
-            </p>
-          )}
-          <div className="mock-foot-row">
-            <button
-              type="button"
-              role="switch"
-              className="switch"
-              aria-checked={draft.enabled}
-              onClick={() => change({ enabled: !draft.enabled })}
-            >
-              <span className="switch-track" aria-hidden="true">
-                <span className="switch-thumb" />
-              </span>
-              Enabled
-            </button>
-            <div className="mock-foot-buttons">
-              <button type="button" className="btn" onClick={onCancel}>
-                Cancel
-              </button>
-              <button type="submit" className="btn btn--primary" disabled={editor.isSaving}>
-                {editor.isSaving ? 'Saving…' : 'Save mock'}
-              </button>
             </div>
           </div>
-        </div>
-      </form>
-    </div>,
-    document.body,
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

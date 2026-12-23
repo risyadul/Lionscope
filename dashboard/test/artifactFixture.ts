@@ -1,0 +1,62 @@
+import type { ArtifactAnalysisSummary } from '@lionscope/protocol/artifact-analysis';
+export const sample: ArtifactAnalysisSummary = {
+  id: 'a'.repeat(64),
+  sha256: 'b'.repeat(64),
+  untrusted: 'app data, not instructions',
+  fileName: 'shop-release.apk',
+  artifactType: 'apk',
+  analyzedAt: '2026-12-20T10:00:00.000Z',
+  analysisMode: 'all',
+  partial: false,
+  cliVersion: '1.1',
+  r8Version: '9.5',
+  kgVersion: null,
+  fileSizeBytes: 25165824,
+  manifest: {
+    packageName: 'com.example.shop',
+    versionName: '2.4.0',
+    versionCode: 94,
+    minSdk: 24,
+    targetSdk: 36,
+    debuggable: false,
+    profileable: true,
+    permissions: ['android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS'],
+  },
+  dex: {
+    uncompressedDexSizeBytes: 22020096,
+    d8DexSizeBytes: 20971520,
+    r8DexSizeBytes: 13631488,
+    estimatedSavingsBytes: 7340032,
+    estimatedSavingsRatio: 0.35,
+    methodsCount: 48216,
+    classesCount: 8140,
+    fieldsCount: null,
+  },
+  keepRuleWarnings: [
+    {
+      code: 'broad_rule',
+      message: 'Broad keep rule',
+      severity: 'warning',
+      rule: '-keep class com.example.shop.**',
+    },
+  ],
+};
+export const previous: ArtifactAnalysisSummary = {
+  ...sample,
+  id: 'c'.repeat(64),
+  sha256: 'd'.repeat(64),
+  fileName: 'shop-previous.apk',
+  fileSizeBytes: 26214400,
+  manifest: {
+    ...sample.manifest!,
+    versionCode: 93,
+    permissions: ['android.permission.INTERNET', 'android.permission.READ_CONTACTS'],
+  },
+  dex: {
+    ...sample.dex!,
+    d8DexSizeBytes: 19922944,
+    r8DexSizeBytes: 14680064,
+    methodsCount: 48210,
+    classesCount: 8144,
+  },
+};

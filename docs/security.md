@@ -30,6 +30,9 @@
   `~`. The local agent status includes the full executable path. Choose a trusted executable and PATH.
   Lionscope runs only version and help probes, using argument arrays with `--no-metrics` first, a restricted
   environment, time and output limits, and redacted diagnostics. It never invokes a host shell.
+- `GET /api/crashes` serves bounded, redacted Java and native reports for the current or last session.
+  The tab badge uses `?count` to omit report contents. The endpoint requires the server's loopback Host and
+  port, checks supplied origins, rejects cross-site requests and disables caching. Treat stacks as private.
 - The screen visit read endpoints (`GET /api/screens/visits`, `/api/screens/visits/:id/summary`, and
   `/api/screens/visits/:id/timeline`) require an exact loopback Host/port, refuse cross-site fetches
   (`Sec-Fetch-Site: cross-site`) and foreign `Origin` headers, and respond with `Cache-Control: no-store` and

@@ -11,6 +11,7 @@ export type DeviceColumnMode = 'docked' | 'overlay';
 
 type Props = {
   mode: DeviceColumnMode;
+  heading?: string;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   /** Name of the selected device, under the heading. */
@@ -21,7 +22,15 @@ type Props = {
 };
 
 /** The left-hand Device column. Collapsed it is a slim rail; on narrow screens a drawer opened from the top bar. */
-export function DeviceColumn({ mode, isOpen, onOpenChange, subtitle, isPinned = false, children }: Props) {
+export function DeviceColumn({
+  heading = 'Device',
+  mode,
+  isOpen,
+  onOpenChange,
+  subtitle,
+  isPinned = false,
+  children,
+}: Props) {
   const ref = useRef<HTMLElement>(null);
   const isOverlay = mode === 'overlay';
 
@@ -91,7 +100,7 @@ export function DeviceColumn({ mode, isOpen, onOpenChange, subtitle, isPinned = 
         <header className="device-head">
           <div className="device-head-text">
             <h2 id="device-col-title" className="overline">
-              Device
+              {heading}
             </h2>
             {subtitle && <p className="device-head-name">{subtitle}</p>}
           </div>

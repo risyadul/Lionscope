@@ -1,3 +1,5 @@
+import { isAgentHost, isAllowedOrigin } from './http/httpGuards.ts';
+import { sendJson } from './http/captureJson.ts';
 import { HeapDumpService } from './heapDumps/heapDumpService.ts';
 import { handleHeapDumps } from './http/heapDumps.ts';
 import { AnnotatedScreenshots } from './agent/annotatedScreenshots.ts';
@@ -565,6 +567,23 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     if (pathname === PERMISSIONS_PATH) {
       await handlePermissions(req, res, { port: address?.port ?? 0, allowedOrigins, settings: permissions });
       return;
+    }
+    if (pathname === '/api/crashes') {
+      const origin = req.headers.origin;
+      if (
+        !isAgentHost(req.headers.host, address?.port ?? 0) ||
+        req.headers['sec-fetch-site'] === 'cross-site' ||
+        (origin !== undefined && (!isAllowedOrigin(origin, allowedOrigins) || !allowedOrigins.has(origin)))
+      ) {
+        return sendJson(res, 403, { ok: false, error: 'Forbidden' });
+      }
+      if (req.method !== 'GET') {
+        res.setHeader('Allow', 'GET');
+        return sendJson(res, 405, { ok: false, error: 'Use GET' });
+      }
+      const crashes = manager.getCrashes();
+      const countOnly = new URL(req.url ?? '/', 'http://localhost').searchParams.has('count');
+      return sendJson(res, 200, { ok: true, count: crashes.length, ...(!countOnly && { crashes }) });
     }
     if (pathname === '/api/heap-dumps' || pathname.startsWith('/api/heap-dumps/')) {
       await handleHeapDumps(req, res, pathname, {
