@@ -3,7 +3,8 @@ import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Check, Copy, RotateCcw, X, Zap, Terminal } from 'lucide-react';
 import type { AndroidCliStatusView } from '@lionscope/protocol/wire';
 import { ServicesContext } from '../../app/services.ts';
-import { Popover, PopoverContent, PopoverTrigger, PopoverTitle, Switch } from '../../ui/primitives/index.ts';
+import { Popover, PopoverContent, PopoverTrigger, PopoverTitle } from '../../ui/primitives/index.ts';
+import { InstallApk, type InstallProps } from '../device/InstallApk.tsx';
 import { loadCli } from '../../lib/androidCli.ts';
 
 const commands = 'brew tap android/tap\nbrew install android-cli';
@@ -126,7 +127,7 @@ export function CliPopover({ status }: { status: AndroidCliStatusView | null }) 
   );
 }
 
-export function InstallPopover({ delta }: { delta: boolean }) {
+export function InstallPopover({ delta, serial, enabled }: InstallProps) {
   return (
     <Popover>
       <PopoverTrigger className="btn touch-target install-trigger">
@@ -135,20 +136,7 @@ export function InstallPopover({ delta }: { delta: boolean }) {
       </PopoverTrigger>
       <PopoverContent className="command-card">
         <Heading title="Install APK" />
-        <input type="file" accept=".apk" aria-label="APK file" />
-        <label className="command-row">
-          Fast Delta install
-          <Switch disabled={!delta} defaultChecked={delta} key={String(delta)} />
-        </label>
-        <p>{delta ? 'Delta install is supported.' : 'Delta unavailable. Full install uses ADB.'}</p>
-        <label className="command-row">
-          Grant permissions
-          <Switch />
-        </label>
-        <p>Installation requires the App Setup service, unavailable in this build.</p>
-        <button className="btn solid" disabled>
-          Install APK
-        </button>
+        <InstallApk serial={serial} enabled={enabled} delta={delta} />
       </PopoverContent>
     </Popover>
   );

@@ -8,8 +8,12 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **Storage and Device & E2E** (#207). Browse sources, run SQL and review conditional row edits in a
+  three-pane workbench. Install local or uploaded APKs, open deep links, manage runtime permissions,
+  confirm app data resets and read credential-redacted notifications alongside the device mirror.
+
 - **Obsidian Signal dashboard** (#202). Switch between Live, Reports and the APK Analyzer preview without
-  interrupting a recording. The shared command bar includes Android CLI setup, a preview of APK installation,
+  interrupting a recording. The shared command bar includes Android CLI setup, APK installation,
   Permissions and a System, Light or Dark theme. Use the full-width navigation drawer on phones.
 - **JVM heap dumps** (#200). Capture HPROF on API 29+ or Perfetto on API 31+ with the Android CLI.
   Use `capture_heap_dump` and `get_heap_dumps` for agent summaries or the local `/api/heap-dumps` routes

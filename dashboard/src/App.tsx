@@ -14,7 +14,7 @@ import type { HttpExchange, SdkOptions } from '@lionscope/protocol/wire';
 import { DEFAULT_SDK_OPTIONS, isValidSerial, STALL_THRESHOLDS_MS } from '@lionscope/protocol/wire';
 import { exchangesInWindow, summarizeAppStartups } from '@lionscope/protocol/insights';
 import { useDashboardState, useServices } from './app/services.ts';
-import { AgentPanel } from './components/device/AgentPanel.tsx';
+import { DeviceWorkspace } from './components/device/DeviceWorkspace.tsx';
 import { DeviceColumn, DeviceToggle } from './components/device/DeviceColumn.tsx';
 import { DevicePanel } from './components/device/DevicePanel.tsx';
 import { LogcatDrawer } from './components/layout/LogcatDrawer.tsx';
@@ -750,6 +750,7 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
             }
             viewSwitch={null}
             theme={theme}
+            deviceControl={!!state.permissions?.deviceControl}
             androidCli={state.androidCli}
             mocksIndicator={mocksState && <MocksIndicator indicator={mocksState} onOpen={openMocks} />}
             onRefreshDevices={() => send({ type: 'refreshDevices' })}
@@ -974,7 +975,24 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                     )}
                   </div>
                 </Activity>
-                {viewMode === 'device' && <AgentPanel />}
+                {viewMode === 'device' && (
+                  <DeviceWorkspace
+                    key={JSON.stringify([
+                      serial,
+                      packageName,
+                      isOpen,
+                      state.permissions?.deviceControl,
+                      state.session.startedAt,
+                    ])}
+                    serial={serial}
+                    packageName={packageName}
+                    enabled={isOpen && !!state.permissions?.deviceControl}
+                    delta={!!state.androidCli?.capabilities.deltaInstall}
+                    sessionTarget={
+                      serial === state.session.serial && packageName === state.session.packageName
+                    }
+                  />
+                )}
                 {showWideTimeline && (
                   <SpanInspectorPanel
                     visit={selectedVisitItem}

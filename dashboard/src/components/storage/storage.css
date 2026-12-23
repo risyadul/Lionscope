@@ -1,7 +1,4 @@
-/* Storage tab: a drill-down in the side column. Stores (prefs files, databases) > a file's keys or a database's
-   tables > a table's rows; a row opens in a sheet over the bottom of the panel. Each level fills the column, so
-   the data, not the explanations, gets the room. `.btn`, `.sr-only` and `.mono` come from the shared styles. */
-
+/* Live Storage workbench. Grid and editor scroll independently. */
 .storage {
   --storage-control-height: 30px;
   --storage-tab-height: 32px;
@@ -12,7 +9,8 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--surface);
+  background: var(--canvas);
+  font-variant-numeric: tabular-nums;
 }
 
 .storage-table-view,
@@ -33,21 +31,17 @@
   display: flex;
   flex: none;
   gap: var(--space-1);
-  padding: 0 var(--space-2);
+  flex-wrap: wrap;
+  padding: 10px;
   border-bottom: 1px solid var(--rule);
 }
 
 .storage-workbench-tabs .btn {
   min-height: var(--storage-tab-height);
   border: 0;
-  border-radius: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: 999px;
+  padding-inline: 12px;
   background: transparent;
-}
-
-.storage-workbench-tabs .btn[aria-pressed='true'] {
-  border-bottom-color: var(--brand);
-  color: var(--ink);
 }
 
 .storage-query {
@@ -59,14 +53,12 @@
   overflow: auto;
 }
 
-.storage-query button,
-.storage-query select {
+.storage-query button {
   min-height: var(--storage-control-height);
   cursor: pointer;
 }
 
-.storage-query button:disabled,
-.storage-query select:disabled {
+.storage-query button:disabled {
   cursor: not-allowed;
 }
 
@@ -135,21 +127,30 @@
   font-size: var(--text-small);
 }
 
-.storage-query-toolbar select {
+.storage-query-toolbar [data-slot='select-trigger'] {
+  position: relative;
   height: var(--storage-control-height);
   width: 100%;
   min-width: 0;
   max-width: 300px;
-  padding: 0 28px 0 var(--space-2);
-  border: 1px solid var(--rule-strong);
+  padding: 0 34px 0 var(--space-2);
+  border: 1px solid var(--control-line);
   border-radius: var(--radius-m);
   background: var(--surface);
   color: var(--ink);
 }
 
-.storage-query-toolbar .select-wrap {
-  flex: 1 1 auto;
-  max-width: 300px;
+.storage-query-toolbar [data-slot='select-trigger'] > span:last-child {
+  position: absolute;
+  right: 10px;
+  display: flex;
+}
+.storage-query-toolbar [data-slot='select-value'] {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
 }
 
 .storage-query-note {
@@ -396,40 +397,6 @@
 
 .storage-mode[data-mode='edit'] i {
   background: var(--good);
-}
-
-/* Info popover --------------------------------------------------------------------------------------------- */
-
-.storage-pop {
-  position: absolute;
-  top: 44px;
-  right: var(--space-2);
-  z-index: 5;
-  width: min(280px, calc(100% - var(--space-4)));
-  padding: var(--space-3);
-  border: 1px solid var(--rule-strong);
-  border-radius: var(--radius-m);
-  background: var(--surface-raised);
-  box-shadow:
-    0 8px 24px rgb(0 0 0 / 14%),
-    0 1px 3px rgb(0 0 0 / 8%);
-  color: var(--ink-2);
-  font-size: var(--text-meta);
-  line-height: 1.5;
-  animation: storage-pop var(--dur) var(--ease-out);
-}
-
-.storage-pop p {
-  margin: 0;
-}
-
-.storage-pop p + p {
-  margin-top: var(--space-2);
-}
-
-.storage-pop b {
-  color: var(--ink);
-  font-weight: 600;
 }
 
 /* Filter ---------------------------------------------------------------------------------------------------- */
@@ -1253,7 +1220,7 @@
   min-width: 0;
 }
 .storage-browser {
-  flex: 0 0 220px;
+  flex: 0 0 clamp(190px, 21%, 280px);
   overflow: auto;
   border-right: 1px solid var(--rule);
 }
@@ -1314,9 +1281,9 @@
 }
 
 .storage-source-state--lib {
-  flex: 0 1 auto;
+  flex: none;
   min-width: 0;
-  max-width: 84px;
+  max-width: 124px;
   height: 18px;
   padding: 0 5px;
   overflow: hidden;
@@ -1352,9 +1319,9 @@
 }
 .storage-workspace > .storage-sheet {
   position: static;
-  flex: 0 0 340px;
+  flex: 0 0 clamp(260px, 27%, 360px);
   max-height: none;
-  width: 340px;
+  width: clamp(260px, 27%, 360px);
   border-top: 0;
   border-left: 1px solid var(--rule);
   box-shadow: none;
@@ -1391,7 +1358,7 @@
     font-size: 16px;
   }
 }
-@media (max-width: 1200px) {
+@media (width < 1200px) {
   .storage-browser {
     flex-basis: 190px;
   }
@@ -1426,4 +1393,206 @@
   padding: var(--space-2) var(--space-3);
   overflow: auto;
   border-top: 1px solid var(--rule);
+}
+
+.storage-workspace {
+  gap: 12px;
+  padding: 12px;
+}
+.storage-workspace > :is(.storage-browser, .storage-content, .storage-sheet, .storage-placeholder) {
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+}
+.storage-content {
+  overflow: hidden;
+}
+.storage-source-head {
+  display: grid;
+  gap: 12px;
+  padding: 16px 12px;
+}
+.storage-source-head input,
+.storage-editor input,
+.storage-query-editor {
+  background: var(--canvas);
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+}
+.storage-browser h3,
+.storage-grid th,
+.storage-query-grid th {
+  font-size: var(--text-overline);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  background: var(--panel);
+}
+.storage-browser h3 {
+  padding: 12px;
+}
+.storage-browser .storage-row,
+.storage-group .storage-row {
+  justify-content: flex-start;
+  height: auto;
+  white-space: normal;
+}
+.storage-browser .storage-row {
+  height: var(--storage-control-height);
+}
+.storage-browser [aria-current='page'],
+.storage-grid tbody tr[aria-selected='true'],
+.storage-workbench-tabs .btn[aria-pressed='true'],
+.storage-cas {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+.storage-query {
+  padding: 8px;
+  gap: 4px;
+}
+.storage-query-editor {
+  padding: 12px;
+}
+.storage-grid th,
+.storage-grid td {
+  padding-inline: 10px;
+}
+.storage-placeholder {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  flex: 0 0 clamp(260px, 27%, 360px);
+  padding: 16px;
+}
+.storage-placeholder p,
+.storage-cas p {
+  font-size: var(--text-small);
+  margin: 8px 0 0;
+}
+.storage-placeholder p {
+  color: var(--ink-muted);
+}
+.storage-cas {
+  padding: 12px;
+  margin: 8px 12px;
+  border-radius: 8px;
+  font-size: var(--text-small);
+}
+.storage-sheet-head {
+  height: 52px;
+}
+.storage-sheet-foot .btn {
+  flex: 1;
+  border-radius: 999px;
+}
+.storage-sheet-foot .btn--primary {
+  order: 1;
+}
+.storage .btn--primary {
+  background: var(--action);
+  color: var(--accent-ink);
+}
+.storage :is(button, input, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.storage .storage-icon-btn {
+  padding: 0;
+}
+.storage :is(.storage-crumb, .storage-row, .storage-icon-btn) {
+  box-shadow: none;
+}
+.storage-workspace > .storage-sheet {
+  overflow: hidden;
+}
+@media (width < 1200px) {
+  .storage-placeholder {
+    display: none;
+  }
+  .storage-workspace > .storage-sheet {
+    inset: auto 8px 8px;
+    box-shadow: 0 -8px 40px rgb(0 0 0 / 18%);
+    border-color: var(--control-line);
+  }
+}
+@media (max-width: 640px) {
+  .storage-workspace {
+    padding: 6px;
+    gap: 6px;
+  }
+  .storage-workbench-tabs {
+    padding: 4px;
+  }
+  .storage-workbench-tabs .btn {
+    padding-inline: 7px;
+  }
+  .storage-source-head {
+    padding: 8px;
+    display: flex;
+    align-items: center;
+  }
+}
+.storage-sheet .storage-field,
+.storage-pinned .storage-field {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 10px 16px;
+}
+.storage-sheet .storage-field-label,
+.storage-pinned .storage-field-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  color: var(--ink);
+  font-weight: 500;
+}
+.storage-field-body > .storage-value {
+  flex: 1;
+  border: 1px solid var(--divider);
+  background: var(--canvas);
+  padding: 8px;
+  border-radius: 8px;
+}
+.storage-source-state--lib svg {
+  width: 12px;
+}
+.storage-crumb[aria-current='page'] {
+  opacity: 1;
+}
+.storage-toolbar strong {
+  max-width: 38%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.storage-search {
+  min-width: 0;
+}
+.storage-search input {
+  height: var(--storage-control-height);
+  border-color: var(--control-line);
+}
+.storage-crumb {
+  display: block;
+  min-width: 0;
+  flex-shrink: 1;
+}
+.storage-crumb-item {
+  overflow: hidden;
+}
+.storage-crumb-item:last-child {
+  flex: 0 1 auto;
+}
+.storage-crumb-sep {
+  color: var(--ink-muted);
+}
+@media (max-width: 640px) {
+  .storage-crumb-item:last-child .storage-crumb-sep,
+  .storage-crumb-item:not(:last-child) {
+    display: none;
+  }
+  .storage-search input {
+    font-size: 16px;
+  }
 }

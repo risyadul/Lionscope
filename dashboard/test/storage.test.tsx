@@ -350,6 +350,25 @@ const OK = (opId: string, more: Partial<StorageWriteOutcome> = {}): StorageRespo
 });
 
 describe('Storage tab', () => {
+  it('keeps the original row identity when a page filter hides the draft and audit opens', async () => {
+    const h = setup('read_write');
+    await openItem(h);
+    const filter = screen.getByRole('searchbox', { name: 'Filter rows on this page' });
+    fireEvent.change(filter, { target: { value: 'milk' } });
+    fireEvent.click(rowOf('Milk'));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit v' }));
+    fireEvent.change(screen.getByLabelText('New value of v'), { target: { value: 'Cream' } });
+    fireEvent.change(filter, { target: { value: 'bread' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Write audit' }));
+    await h.answer({ ok: true, kind: 'audit', entries: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Tables' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(h.writes().at(-1)?.write).toMatchObject({
+      target: TARGET,
+      edits: [{ column: 'v', expected: str('Milk'), value: str('Cream') }],
+    });
+  });
+
   it('groups source tables under their database and preserves full names and read-only descriptions', async () => {
     const h = setup('read_write');
     const preference = 'analytics_a_long_synthetic_preference_name';
@@ -382,7 +401,9 @@ describe('Storage tab', () => {
     fireEvent.click(rowOf('Bread'));
     fireEvent.click(screen.getByRole('button', { name: 'Edit v' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'New value of v' }), { target: { value: 'draft' } });
-    fireEvent.click(screen.getByRole('button', { name: '+ New Query' }));
+    fireEvent.click(screen.getByRole('button', { name: 'SQL Query' }));
+    expect(screen.getByText('Pinned from Tables · Read-only')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull();
     const editor = screen.getByRole('textbox', { name: /SQL editor/ });
     expect((editor as HTMLTextAreaElement).value).toBe('SELECT * FROM "item";');
     fireEvent.change(editor, { target: { value: "UPDATE item SET v='SQL' WHERE id=1" } });
@@ -853,7 +874,7 @@ describe('Storage tab', () => {
     expect(view.getAttribute('title')).toMatch(/read-only: a view/);
     // A filter shows matching tables of both groups.
     fireEvent.click(screen.getByRole('button', { name: /Hide/ }));
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'names' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: /Filter/ }), { target: { value: 'names' } });
     expect(screen.queryByRole('button', { name: 'item' })).toBeNull();
     expect(screen.getByRole('button', { name: /^item_names/ })).toBeTruthy();
   });
@@ -1131,7 +1152,7 @@ describe('Storage tab', () => {
     await h.answer(prefsOf('p', entries));
     editKey('count');
     fireEvent.change(screen.getByRole('textbox', { name: 'New value of count' }), { target: { value: '4' } });
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'not present' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: /Filter/ }), { target: { value: 'not present' } });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await h.answer(prefsOf('p', entries));
     expect((screen.getByRole('textbox', { name: 'New value of count' }) as HTMLInputElement).value).toBe('4');
@@ -1240,7 +1261,18 @@ describe('Storage tab', () => {
     expect(screen.queryByRole('button', { name: 'Revert row edit' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.getByRole('status').textContent).toMatch(/^item · 1 · row edit: /);
-    expect(screen.getByRole('button', { name: 'Revert row edit' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Revert row edit' }));
+    expect(h.writes().at(-1)?.write).toMatchObject({
+      op: 'updateRow',
+      undoOf: 'w1',
+      target: TARGET,
+      pk,
+      edits: [
+        { column: 'id', expected: pk[0], value: { t: 'integer', v: '1' } },
+        { column: 'v', expected: str('Rye'), value: str('Bread') },
+      ],
+    });
+    expect(screen.queryByRole('button', { name: 'Revert row edit' })).toBeNull();
   });
 
   it('uses transaction readback and removes saved marks when a later read sees another value', async () => {
@@ -1326,7 +1358,7 @@ describe('Storage tab', () => {
     expect(libButton.getAttribute('title')).toBe(
       'androidx.work.workdb · androidx.work:work-runtime (read-only)',
     );
-    expect(libButton.textContent).toContain('work-runtime');
+    expect(libButton.textContent).toContain('lib · Read-only');
 
     // Opening the library database shows the library banner and expands read-only tables immediately.
     fireEvent.click(libButton);
@@ -1352,7 +1384,7 @@ describe('Storage tab', () => {
     expect(editButtons()).toHaveLength(0);
 
     // Query console shows the library read-only note for the selected library database.
-    fireEvent.click(screen.getByRole('button', { name: '+ New Query' }));
+    fireEvent.click(screen.getByRole('button', { name: 'SQL Query' }));
     expect(screen.getByTestId('storage-query-library-note').textContent).toContain(
       'androidx.work:work-runtime',
     );
