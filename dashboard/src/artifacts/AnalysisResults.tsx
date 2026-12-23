@@ -153,7 +153,7 @@ function Diagnostics({ report }: { report: Report }) {
       <p className="mt-1 text-xs text-ink-muted">R8 version · {report.r8Version ?? unavailable}</p>
       {warnings.length === 0 && (
         <p className="mt-3">
-          {report.partial || report.analysisMode === 'basic' || (!report.dex && !report.r8Version)
+          {report.partial || report.analysisMode === 'basic' || report.dex?.r8DexSizeBytes == null
             ? unavailable
             : 'No keep-rule warnings'}
         </p>

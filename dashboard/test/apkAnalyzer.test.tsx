@@ -1,3 +1,4 @@
+import { parseArtifactAnalysisList, parseArtifactSummary } from '@lionscope/protocol/artifact-analysis';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import ApkAnalyzerPage from '../src/artifacts/ApkAnalyzerPage.tsx';
@@ -107,10 +108,51 @@ it('imports CLI JSON and summaries locally without a CLI, rejects malformed repo
   });
   await screen.findByText('<script>example');
   screen.getByText('2 KiB');
+  expect(screen.queryByText('No keep-rule warnings')).toBeNull();
   expect(screen.queryByText(/private/)).toBeNull();
   expect(screen.getAllByText('Not available yet').length).toBeGreaterThan(0);
   choose(sample);
   await screen.findByText('35.0%');
   screen.getByText('Broad keep rule');
   expect(request).toHaveBeenCalledOnce();
+});
+
+it('validates bounded summary fields and drops unknown properties', () => {
+  expect(
+    parseArtifactSummary({
+      ...sample,
+      artifactPath: '/private/build',
+      manifest: { ...sample.manifest, extra: true },
+    }),
+  ).toEqual(sample);
+  for (const patch of [
+    { fileName: 'private/build.apk' },
+    { fileName: 'bad\u202e.apk' },
+    { sha256: 'bad' },
+    { analysisMode: 'other' },
+    { fileSizeBytes: 0 },
+    { analyzedAt: '2026-02-30T00:00:00Z' },
+    { untrusted: undefined },
+    { dex: { ...sample.dex, methodsCount: Number.MAX_SAFE_INTEGER + 1 } },
+    { dex: { ...sample.dex, estimatedSavingsRatio: 1.1 } },
+    { manifest: { ...sample.manifest, permissions: Array(501).fill('INTERNET') } },
+    { keepRuleWarnings: Array(101).fill(sample.keepRuleWarnings[0]) },
+    { keepRuleWarnings: [{ ...sample.keepRuleWarnings[0], rule: '/private/path' }] },
+  ])
+    expect(() => parseArtifactSummary({ ...sample, ...patch })).toThrow();
+  expect(() =>
+    parseArtifactAnalysisList({
+      androidCli: { capabilities: { analyze: true } },
+      analyses: Array(11).fill(sample),
+    }),
+  ).toThrow();
+});
+it('only reports a clean R8 result with measured R8 bytes', async () => {
+  await setup(true, [
+    { ...sample, keepRuleWarnings: [], dex: { ...sample.dex, r8DexSizeBytes: null } },
+    { ...previous, keepRuleWarnings: [] },
+  ]);
+  expect(screen.queryByText('No keep-rule warnings')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Recent'), { target: { value: previous.id } });
+  screen.getByText('No keep-rule warnings');
 });

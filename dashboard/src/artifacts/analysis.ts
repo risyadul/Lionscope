@@ -1,8 +1,8 @@
 import {
-  analysisListSchema,
+  parseArtifactAnalysisList,
   cleanLabel,
   parseAnalysisValue,
-  summarySchema,
+  parseArtifactSummary,
   type ArtifactAnalysisSummary,
 } from '@lionscope/protocol/artifact-analysis';
 
@@ -22,7 +22,7 @@ export type Report = Pick<
 export async function recent(signal: AbortSignal) {
   const response = await fetch(endpoint, { signal });
   if (!response.ok) throw new Error();
-  return analysisListSchema.parse(await response.json());
+  return parseArtifactAnalysisList(await response.json());
 }
 
 export class MissingCli extends Error {}
@@ -36,9 +36,11 @@ function result(status: number, data: unknown) {
         : null;
     throw new Error(message || 'Could not analyze this file. Check the file and try again.');
   }
-  const parsed = summarySchema.safeParse(data);
-  if (!parsed.success) throw new Error('Invalid analysis response.');
-  return parsed.data;
+  try {
+    return parseArtifactSummary(data);
+  } catch {
+    throw new Error('Invalid analysis response.');
+  }
 }
 
 export async function analyze(
@@ -84,26 +86,19 @@ export async function analyze(
   });
 }
 
-const measurements = summarySchema.pick({
-  dex: true,
-  manifest: true,
-  keepRuleWarnings: true,
-  r8Version: true,
-  kgVersion: true,
-});
 export async function importAnalysis(file: File): Promise<Report> {
   if (file.size > 32 * 1024 * 1024) throw new Error('Choose an analysis JSON file up to 32 MiB.');
   try {
     const data: unknown = JSON.parse(await file.text());
-    const summary = summarySchema.safeParse(data);
-    const report = summary.success
-      ? summary.data
-      : {
-          ...measurements.parse(parseAnalysisValue(data)),
-          fileName: cleanLabel(file.name) ?? 'Imported JSON',
-          fileSizeBytes: null,
-          partial: false,
-        };
+    const report =
+      data && typeof data === 'object' && 'results' in data
+        ? {
+            ...parseAnalysisValue(data),
+            fileName: cleanLabel(file.name) ?? 'Imported JSON',
+            fileSizeBytes: null,
+            partial: false,
+          }
+        : parseArtifactSummary(data);
     return { ...report, id: crypto.randomUUID(), imported: true };
   } catch {
     throw new Error('Invalid analysis JSON. Choose a Lionscope summary or a single Android CLI analysis.');

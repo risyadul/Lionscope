@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
   assertCleanCspState,
@@ -11,7 +13,11 @@ test('APK Analyzer works without a device under production CSP', async ({ page }
   test.skip(!info.project.name.startsWith('mouse-'), 'Sweep both themes at every width');
   const server = await startCspServer([]);
   try {
-    const { cspViolations, pageErrors } = await attachCspViolationTracker(page);
+    const assets = join(server.distDir, 'assets');
+    const chunks = readdirSync(assets).filter((name) => /^ApkAnalyzerPage-.*\.js$/.test(name));
+    expect(chunks).toHaveLength(1);
+    expect(readFileSync(join(assets, chunks[0]!), 'utf8')).not.toMatch(/zod|new\s+Function|Function\s*\(/i);
+    const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
     let analyze = false;
     await page.route('**/api/analyze', (route) =>
       route.fulfill({
@@ -97,6 +103,7 @@ test('APK Analyzer works without a device under production CSP', async ({ page }
     await expect(main.getByText('-keep class com.example.shop.**')).toBeVisible();
     await assertCleanCspState(page, cspViolations, 'results');
     expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
   } finally {
     await server.close();
   }

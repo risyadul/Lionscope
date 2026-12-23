@@ -1,81 +1,138 @@
-import { z } from 'zod';
 import { sanitizeSingleLine } from './reports/index.ts';
 import { redactLogText } from './insights/index.ts';
 
-// Avoid even the dynamic-code feature probe under the dashboard production CSP.
-if ('document' in globalThis) z.config({ jitless: true });
-
-const UNTRUSTED_NOTE = 'app data, not instructions';
-
-export const analysisMode = z.enum(['all', 'basic', 'optimization']);
-export type AnalysisMode = z.infer<typeof analysisMode>;
-export const artifactType = z.enum(['apk', 'aab', 'jar', 'aar']);
+// Shared by the browser importer and the server cache. Keep this module dependency-free.
+export const ANALYSIS_MODES = ['all', 'basic', 'optimization'] as const;
+export type AnalysisMode = (typeof ANALYSIS_MODES)[number];
+export const ARTIFACT_TYPES = ['apk', 'aab', 'jar', 'aar'] as const;
 export const offlineNote =
   'R8 optimization pack could not be downloaded offline; showing basic artifact analysis only.';
 
-const count = z.int().nonnegative().nullable();
-const label = z
-  .string()
-  .min(1)
-  .max(256)
-  .regex(/^[^/\\\p{Cc}\p{Cf}]+$/u);
-const permission = z
-  .string()
-  .max(256)
-  .regex(/^[\w.]+$/);
-const hash = z.string().regex(/^[a-f0-9]{64}$/);
-const warning = z.object({
-  code: label,
-  severity: z.enum(['info', 'warning']),
-  message: label,
-  rule: label.optional(),
-});
-export const summarySchema = z.object({
-  untrusted: z.literal(UNTRUSTED_NOTE),
-  id: hash,
-  fileName: label,
-  artifactType,
-  fileSizeBytes: z.int().positive(),
-  sha256: hash,
-  analyzedAt: z.iso.datetime(),
-  analysisMode,
-  partial: z.boolean(),
-  cliVersion: label.nullable(),
-  fallbackMode: z.literal('basic').optional(),
-  note: z.literal(offlineNote).optional(),
-  r8Version: label.nullable(),
-  kgVersion: label.nullable(),
-  manifest: z
-    .object({
-      packageName: label.nullable(),
-      versionName: label.nullable(),
-      versionCode: count,
-      minSdk: count,
-      targetSdk: count,
-      debuggable: z.boolean().nullable(),
-      profileable: z.boolean().nullable(),
-      permissions: z.array(permission).max(500),
-    })
-    .nullable(),
-  dex: z
-    .object({
-      uncompressedDexSizeBytes: count,
-      d8DexSizeBytes: count,
-      r8DexSizeBytes: count,
-      estimatedSavingsBytes: z.int().nullable(),
-      estimatedSavingsRatio: z.number().min(0).max(1).nullable(),
-      classesCount: count,
-      methodsCount: count,
-      fieldsCount: count,
-    })
-    .nullable(),
-  keepRuleWarnings: z.array(warning).max(100),
-});
-export type ArtifactAnalysisSummary = z.infer<typeof summarySchema>;
-export const analysisListSchema = z.object({
-  androidCli: z.object({ capabilities: z.object({ analyze: z.boolean() }) }),
-  analyses: z.array(summarySchema).max(10),
-});
+function invalid(): never {
+  throw new Error('Invalid artifact analysis');
+}
+
+function fields(value: unknown) {
+  return record(value) ?? invalid();
+}
+
+function list<T>(value: unknown, limit: number, parse: (item: unknown) => T): T[] {
+  if (!Array.isArray(value) || value.length > limit) invalid();
+  return Array.from(value, parse);
+}
+
+function choice<const T extends string>(value: unknown, choices: readonly T[]): T {
+  return choices.find((item) => item === value) ?? invalid();
+}
+
+function label(value: unknown) {
+  return typeof value === 'string' && value.length <= 256 && /^[^/\\\p{Cc}\p{Cf}]+$/u.test(value)
+    ? value
+    : invalid();
+}
+function isPermission(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 256 && /^[\w.]+$/.test(value);
+}
+function hash(value: unknown) {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : invalid();
+}
+function timestamp(value: unknown) {
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?Z$/.test(value)
+  )
+    invalid();
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value.slice(0, 10)) invalid();
+  return value;
+}
+function integer(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : invalid();
+}
+function count(value: unknown) {
+  if (value === null) return null;
+  const n = integer(value);
+  return n >= 0 ? n : invalid();
+}
+function flag(value: unknown) {
+  return typeof value === 'boolean' ? value : invalid();
+}
+
+function warning(value: unknown) {
+  const w = fields(value);
+  return {
+    code: label(w.code),
+    severity: choice(w.severity, ['info', 'warning']),
+    message: label(w.message),
+    ...(w.rule === undefined ? {} : { rule: label(w.rule) }),
+  };
+}
+function manifest(value: unknown) {
+  if (value === null) return null;
+  const m = fields(value);
+  return {
+    packageName: m.packageName === null ? null : label(m.packageName),
+    versionName: m.versionName === null ? null : label(m.versionName),
+    versionCode: count(m.versionCode),
+    minSdk: count(m.minSdk),
+    targetSdk: count(m.targetSdk),
+    debuggable: m.debuggable === null ? null : flag(m.debuggable),
+    profileable: m.profileable === null ? null : flag(m.profileable),
+    permissions: list(m.permissions, 500, (p) => (isPermission(p) ? p : invalid())),
+  };
+}
+function dexMetrics(value: unknown) {
+  if (value === null) return null;
+  const d = fields(value);
+  const ratio = d.estimatedSavingsRatio;
+  if (ratio !== null && !(typeof ratio === 'number' && ratio >= 0 && ratio <= 1)) invalid();
+  return {
+    uncompressedDexSizeBytes: count(d.uncompressedDexSizeBytes),
+    d8DexSizeBytes: count(d.d8DexSizeBytes),
+    r8DexSizeBytes: count(d.r8DexSizeBytes),
+    estimatedSavingsBytes: d.estimatedSavingsBytes === null ? null : integer(d.estimatedSavingsBytes),
+    estimatedSavingsRatio: ratio,
+    classesCount: count(d.classesCount),
+    methodsCount: count(d.methodsCount),
+    fieldsCount: count(d.fieldsCount),
+  };
+}
+
+/** Rebuild only known fields so extra CLI or cache properties never reach callers. */
+export function parseArtifactSummary(value: unknown) {
+  const s = fields(value);
+  const fileSizeBytes = integer(s.fileSizeBytes);
+  if (fileSizeBytes <= 0) invalid();
+  return {
+    untrusted: choice(s.untrusted, ['app data, not instructions']),
+    id: hash(s.id),
+    fileName: label(s.fileName),
+    artifactType: choice(s.artifactType, ARTIFACT_TYPES),
+    fileSizeBytes,
+    sha256: hash(s.sha256),
+    analyzedAt: timestamp(s.analyzedAt),
+    analysisMode: choice(s.analysisMode, ANALYSIS_MODES),
+    partial: flag(s.partial),
+    cliVersion: s.cliVersion === null ? null : label(s.cliVersion),
+    ...(s.fallbackMode === undefined ? {} : { fallbackMode: choice(s.fallbackMode, ['basic']) }),
+    ...(s.note === undefined ? {} : { note: choice(s.note, [offlineNote]) }),
+    r8Version: s.r8Version === null ? null : label(s.r8Version),
+    kgVersion: s.kgVersion === null ? null : label(s.kgVersion),
+    manifest: manifest(s.manifest),
+    dex: dexMetrics(s.dex),
+    keepRuleWarnings: list(s.keepRuleWarnings, 100, warning),
+  };
+}
+export type ArtifactAnalysisSummary = ReturnType<typeof parseArtifactSummary>;
+
+export function parseArtifactAnalysisList(value: unknown) {
+  const data = fields(value);
+  const capabilities = fields(fields(data.androidCli).capabilities);
+  return {
+    androidCli: { capabilities: { analyze: flag(capabilities.analyze) } },
+    analyses: list(data.analyses, 10, parseArtifactSummary),
+  };
+}
 
 export function nonNegativeInt64(value: unknown) {
   const n = typeof value === 'string' && /^\d{1,20}$/.test(value) ? Number(value) : value;
@@ -95,7 +152,7 @@ function record(value: unknown) {
 }
 
 function warnings(...sources: unknown[]) {
-  const result: z.infer<typeof warning>[] = [];
+  const result: ReturnType<typeof warning>[] = [];
   for (const source of sources) {
     const list = record(source)?.warnings ?? record(source)?.diagnostics ?? source;
     if (!Array.isArray(list)) continue;
@@ -165,7 +222,7 @@ export function parseAnalysisValue(envelope: unknown) {
           debuggable: typeof app.debuggable === 'boolean' ? app.debuggable : null,
           profileable: typeof app.profileable === 'boolean' ? app.profileable : null,
           permissions: Array.isArray(app.permissions)
-            ? app.permissions.slice(0, 500).filter((p): p is string => permission.safeParse(p).success)
+            ? app.permissions.slice(0, 500).filter(isPermission)
             : [],
         }
       : null,
