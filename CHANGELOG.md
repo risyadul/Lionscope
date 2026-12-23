@@ -8,6 +8,11 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **App setup and screenshot labels** (#198). `install_apk` tries Android CLI delta install when available
+  and falls back to adb. Request numbered screenshots for sparse UI trees, tap by label or resolve labels
+  in batches. Dashboard HTTP routes support APK uploads, deep links, permissions, data reset, redacted
+  notifications and screenshot labels.
+
 - **Optional Android CLI detection** (#197). Check `lionscope status`, the agent `status` tool or
   `GET /api/status` for availability. Lionscope probes supported commands with metrics disabled and
   continues profiling with adb when the CLI is absent.

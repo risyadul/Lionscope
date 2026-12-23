@@ -611,6 +611,9 @@ describe('install_apk', () => {
         result: {
           serial: 'emulator-5554',
           apkPath,
+          method: 'adb',
+          durationMs: expect.any(Number),
+          hint: expect.any(String),
           sizeBytes: apkBytes.length,
           replaced: true,
           grantedPermissions: false,

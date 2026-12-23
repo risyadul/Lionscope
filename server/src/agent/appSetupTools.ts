@@ -3,11 +3,9 @@
  * - `open_deep_link`: launch a validated VIEW intent URI
  * - `list_app_permissions` / `set_app_permissions`: read and grant/revoke runtime permissions
  * - `clear_app_data`: `pm clear` restricted to the session's target device and third-party package
- * - `install_apk`: `adb install -r [-g]` from a validated, symlink-rejected, descriptor-copied host `.apk` snapshot
+ * - `install_apk`: Android CLI delta or `adb install -r [-g]` from a validated, symlink-rejected, descriptor-copied host `.apk` snapshot
  */
-import { constants } from 'node:fs';
-import { lstat, mkdtemp, open, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { stageArtifactSnapshot, MAX_ARTIFACT_BYTES } from './stageArtifact.ts';
 import path from 'node:path';
 import { z } from 'zod';
 import { redactLogText, redactUrl } from '@lionscope/protocol/insights';
@@ -30,7 +28,7 @@ const MAX_PERMISSION_CHARS = 200;
 const MAX_PERMISSIONS_PER_CALL = 50;
 const MAX_APK_PATH_CHARS = 4096;
 /** Maximum host APK snapshot size staged to tmpdir (512 MiB). */
-export const MAX_APK_SNAPSHOT_BYTES = 512 * 1024 * 1024;
+export const MAX_APK_SNAPSHOT_BYTES = MAX_ARTIFACT_BYTES;
 
 /** RFC 3986 scheme followed by `:`, with no control characters or whitespace. */
 const URI_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
@@ -591,113 +589,72 @@ export function isValidApkPathFormat(apkPath: string): boolean {
   return apkPath.toLowerCase().endsWith('.apk');
 }
 
-export interface StagedApkSnapshot {
-  snapshotDir: string;
-  snapshotPath: string;
-  sizeBytes: number;
-}
-
-/**
- * Validates `apkPath` (rejecting symlinks and non-regular files), enforces `maxBytes` before and during copying,
- * honors `signal` cancellation, and stages a private mode-0600 snapshot from the single open file descriptor.
- */
-export async function stageApkSnapshot(
+export function stageApkSnapshot(
   apkPath: string,
   options: { maxBytes?: number; signal?: AbortSignal | undefined } = {},
-): Promise<StagedApkSnapshot> {
-  const maxBytes = options.maxBytes ?? MAX_APK_SNAPSHOT_BYTES;
-  const checkCancelled = () => {
-    if (options.signal?.aborted) throw new ToolError('APK install cancelled');
+) {
+  return stageArtifactSnapshot(apkPath, { ...options, allowedExtensions: ['apk'] });
+}
+
+async function installSnapshot(
+  ctx: AgentContext,
+  serial: string,
+  snapshotPath: string,
+  grant: boolean,
+  strategy: 'auto' | 'delta' | 'adb',
+) {
+  const check = () => {
+    if (ctx.signal?.aborted) throw new ToolError('APK install cancelled');
   };
-  checkCancelled();
-
-  let linkStat;
-  try {
-    linkStat = await lstat(apkPath);
-  } catch {
-    throw new ToolError(`APK file does not exist or cannot be read: ${apkPath}`);
-  }
-  if (linkStat.isSymbolicLink()) {
-    throw new ToolError(`APK path must not be a symbolic link: ${apkPath}`);
-  }
-  if (!linkStat.isFile()) {
-    throw new ToolError(`APK path must be a regular file, not a directory or special file: ${apkPath}`);
-  }
-
-  const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-  let sourceHandle;
-  try {
-    sourceHandle = await open(apkPath, openFlags);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (code === 'ELOOP' || code === 'EMLINK') {
-      throw new ToolError(`APK path must not be a symbolic link: ${apkPath}`);
-    }
-    throw new ToolError(`APK file does not exist or cannot be read: ${apkPath}`);
-  }
-
-  let snapshotDir: string | null = null;
-  let staged = false;
-  try {
-    checkCancelled();
-    const fdStat = await sourceHandle.stat();
-    if (!fdStat.isFile()) {
-      throw new ToolError(`APK path must be a regular file, not a directory or special file: ${apkPath}`);
-    }
-    if (fdStat.size > maxBytes) {
-      throw new ToolError(
-        `APK file exceeds the ${maxBytes}-byte staging limit (${fdStat.size} bytes): ${apkPath}`,
-      );
-    }
-
-    snapshotDir = await mkdtemp(path.join(tmpdir(), 'lionscope-apk-'));
-    const snapshotPath = path.join(snapshotDir, 'install.apk');
-    let copiedBytes = 0;
-    const dstHandle = await open(
-      snapshotPath,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
-      0o600,
-    );
-    try {
-      const buffer = Buffer.allocUnsafe(64 * 1024);
-      for (;;) {
-        checkCancelled();
-        const { bytesRead } = await sourceHandle.read(buffer, 0, buffer.length, null);
-        if (bytesRead === 0) break;
-        if (copiedBytes + bytesRead > maxBytes) {
-          throw new ToolError(
-            `APK file grew past the ${maxBytes}-byte staging limit while copying: ${apkPath}`,
-          );
-        }
-        let offset = 0;
-        while (offset < bytesRead) {
-          const { bytesWritten } = await dstHandle.write(buffer, offset, bytesRead - offset);
-          offset += bytesWritten;
-        }
-        copiedBytes += bytesRead;
+  check();
+  let fallbackReason: string | undefined;
+  let hint: string | undefined;
+  if (strategy !== 'adb') {
+    const cli = ctx.androidCli;
+    if (cli?.getStatus().capabilities.deltaInstall) {
+      try {
+        const { stdout, stderr } = await cli.exec(
+          [
+            'install',
+            '--device',
+            serial,
+            '--use-delta-install',
+            ...(grant ? ['--install-options=-g'] : []),
+            '--apks',
+            snapshotPath,
+          ],
+          { timeoutMs: 60000, signal: ctx.signal },
+        );
+        check();
+        if (!/Failure\s*\[|INSTALL_FAILED_/i.test(stdout + '\n' + stderr))
+          return { method: 'android-cli-delta' };
+        fallbackReason = 'Android CLI reported an installation failure';
+      } catch {
+        check();
+        fallbackReason = 'Android CLI delta install failed';
       }
-    } finally {
-      await dstHandle.close();
-    }
-    staged = true;
-    return { snapshotDir, snapshotPath, sizeBytes: copiedBytes };
-  } finally {
-    await sourceHandle.close().catch((error: unknown) => {
-      log.warn(`Closing APK source descriptor failed for ${apkPath}: ${errorMessage(error)}`);
-    });
-    if (!staged && snapshotDir) {
-      await rm(snapshotDir, { recursive: true, force: true }).catch((error: unknown) => {
-        log.warn(`Removing incomplete APK snapshot ${snapshotDir} failed: ${errorMessage(error)}`);
-      });
+      if (strategy === 'delta') throw new ToolError(fallbackReason);
+      log.warn(fallbackReason + '; retrying with adb');
+    } else {
+      hint = 'Install or update Android CLI for delta install.';
+      if (strategy === 'delta') throw new ToolError('Delta install unavailable. ' + hint);
     }
   }
+  check();
+  const args = ['-s', serial, 'install', '-r', ...(grant ? ['-g'] : []), snapshotPath];
+  const output = await ctx.adb.exec(args, { timeoutMs: INSTALL_TIMEOUT_MS, signal: ctx.signal });
+  if (!/\bSuccess\b/i.test(output) || /Failure\s*\[|INSTALL_FAILED_/i.test(output)) {
+    const detail = /INSTALL_FAILED_[A-Z0-9_]+/.exec(output)?.[0] ?? 'adb install did not report Success';
+    throw new ToolError('APK installation failed: ' + detail);
+  }
+  return { method: 'adb', ...(hint ? { hint } : {}), ...(fallbackReason ? { fallbackReason } : {}) };
 }
 
 export const installApkTool = defineTool({
   name: 'install_apk',
   title: 'Install an APK',
   description:
-    'Installs an APK from the host onto the device (`adb install -r [-g]`) for build → install → launch → verify loops. apkPath must be an absolute path to an existing regular `.apk` file on the host (symlinks, relative paths, directories, and other extensions are rejected). The file is opened once without following symlinks, copied into a bounded private temporary snapshot (up to 512 MiB) that is passed to adb, and deleted immediately afterwards. Arguments are passed as an array to adb without host shell interpolation. grantPermissions: true passes `-g` to grant all runtime permissions (API 23+). Device control.',
+    'Installs an APK from the host onto the device (strategy auto tries Android CLI delta then adb install -r [-g]; delta or adb forces one engine) for build → install → launch → verify loops. apkPath must be an absolute path to an existing regular `.apk` file on the host (symlinks, relative paths, directories, and other extensions are rejected). The file is opened once without following symlinks, copied into a bounded private temporary snapshot (up to 512 MiB) that is passed to the installer, and deleted immediately afterwards. Arguments are passed as an array to adb without host shell interpolation. grantPermissions: true passes `-g` to grant all runtime permissions (API 23+). Device control.',
   access: 'device',
   input: z.object({
     apkPath: z
@@ -714,52 +671,34 @@ export const installApkTool = defineTool({
       .default(false)
       .describe('Pass -g to grant all runtime permissions on install (API 23+).'),
     serial: optionalSerial,
+    strategy: z.enum(['auto', 'delta', 'adb']).default('auto'),
   }),
   annotations: INPUT,
-  async run({ apkPath, grantPermissions, serial: requestedSerial }, ctx) {
+  async run({ apkPath, grantPermissions, serial: requestedSerial, strategy }, ctx) {
     if (ctx.signal?.aborted) throw new ToolError('APK install cancelled');
     const serial = targetSerial(ctx, requestedSerial);
-    const { snapshotDir, snapshotPath, sizeBytes } = await stageApkSnapshot(apkPath, {
-      signal: ctx.signal,
-    });
-    let cleaned = false;
-    const cleanupSnapshot = async (): Promise<string | undefined> => {
-      if (cleaned) return undefined;
-      cleaned = true;
-      try {
-        await rm(snapshotDir, { recursive: true, force: true });
-        return undefined;
-      } catch (error) {
-        const warning = `Temporary APK snapshot ${snapshotDir} could not be removed: ${errorMessage(error)}`;
-        log.warn(warning);
-        return warning;
-      }
-    };
+    const started = performance.now();
+    const snapshot = ctx.uploadedApk ?? (await stageApkSnapshot(apkPath, { signal: ctx.signal }));
+    let warning: string | undefined;
+    let outcome;
     try {
-      if (ctx.signal?.aborted) throw new ToolError('APK install cancelled');
-      const args = ['-s', serial, 'install', '-r', ...(grantPermissions ? ['-g'] : []), snapshotPath];
-      const output = await ctx.adb.exec(args, { timeoutMs: INSTALL_TIMEOUT_MS, signal: ctx.signal });
-      if (!/\bSuccess\b/i.test(output)) {
-        const detail =
-          /Failure\s*\[[^\]]+\][^\r\n]*/.exec(output)?.[0] ??
-          (output.trim().slice(0, 200) || 'adb install did not report Success');
-        throw new ToolError(`Installing ${path.basename(apkPath)} on ${serial} failed: ${detail}`);
-      }
-      const cleanupWarning = await cleanupSnapshot();
-      return {
-        data: {
-          serial,
-          apkPath,
-          sizeBytes,
-          replaced: true,
-          grantedPermissions: grantPermissions,
-          installed: true,
-          ...(cleanupWarning ? { warning: cleanupWarning } : {}),
-        },
-      };
+      outcome = await installSnapshot(ctx, serial, snapshot.snapshotPath, grantPermissions, strategy);
     } finally {
-      await cleanupSnapshot();
       invalidateUi(ctx, serial);
+      if (!ctx.uploadedApk) warning = await snapshot.cleanup();
     }
+    return {
+      data: {
+        serial,
+        ...(!ctx.uploadedApk ? { apkPath } : {}),
+        sizeBytes: snapshot.sizeBytes,
+        replaced: true,
+        grantedPermissions: grantPermissions,
+        installed: true,
+        ...outcome,
+        durationMs: Math.round(performance.now() - started),
+        ...(warning ? { warning } : {}),
+      },
+    };
   },
 });

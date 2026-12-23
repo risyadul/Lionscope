@@ -38,6 +38,10 @@ enabled; saved server choices and client disable flags can restrict them. Check 
 permission is disabled, explain the block and let the user enable it through dashboard Permissions or the CLI;
 do not silently re-enable it. Operate only the device the user named.
 
+For sparse UI trees, try `screenshot --annotate` and use `tap --label "#3"` only when the image has labels.
+If annotation is unavailable, use screenshot coordinates. `install_apk` automatically tries delta install
+when supported. Check the returned method and fallback details.
+
 ## Start every task the same way
 
 1. `status`: the devices (serials), emulators, the session, the SDK link (version, protocol, options) and

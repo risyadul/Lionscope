@@ -23,7 +23,7 @@ import {
 } from './png.ts';
 import { packageInput } from './sessionTools.ts';
 import { serialInput } from './statusTools.ts';
-import { defineTool, ToolError } from './tool.ts';
+import { defineTool, READ_ONLY, ToolError } from './tool.ts';
 import type { AgentContext, ToolAnnotations } from './tool.ts';
 import { invalidateUi } from './uiDump.ts';
 
@@ -169,6 +169,8 @@ export async function toDevicePoints(
 
 /** `adb shell input …`; the screen may change, so the cached UI dump goes stale. */
 export async function input(ctx: AgentContext, serial: string, command: string): Promise<string> {
+  // Consume labels before dispatch so two simultaneous taps cannot both use them.
+  ctx.annotatedScreenshots.invalidate(serial);
   try {
     return await adbShell(ctx.adb, serial, `input ${command}`, { timeoutMs: INPUT_TIMEOUT_MS });
   } finally {
@@ -176,27 +178,52 @@ export async function input(ctx: AgentContext, serial: string, command: string):
   }
 }
 
+async function plainScreenshot(ctx: AgentContext, serial: string) {
+  const full = await screencap(ctx, serial);
+  const decoded = decodeScreenshot(full);
+  return { ...scalePng(full, SCREENSHOT_SHORT_EDGE, decoded ?? undefined), device: pngSize(full), decoded };
+}
+
 export const screenshotTool = defineTool({
   name: 'screenshot',
   title: 'Screenshot',
-  description: `A PNG of the device screen as shown now, scaled to at most ${SCREENSHOT_SHORT_EDGE} px on its short edge, plus its size. tap and swipe take coordinates in this image's pixels (they are mapped to the device). Also numbers of the full-size capture, to tell across runs whether something rendered without looking: meanLuminance (0 black to 1 white), nonBlackRatio (share of pixels with a channel above ${BLACK_LEVEL}/255, so video black counts as black but dark blue does not), dominantRatio (share of the most common colour) and blank (dominantRatio ≥ ${BLANK_DOMINANT_RATIO}: one colour, black or not, with at most about 2% else, such as status bar icons, a spinner or a small clock; a sparse white page can count too, so check nonBlackRatio for black). Secure windows (FLAG_SECURE, DRM-protected video) are captured black even while they show something. Device control: only available when enabled.`,
+  description: `Set annotate to request numbered labels for tap. If annotated is false use coordinates. A PNG of the device screen as shown now, scaled to at most ${SCREENSHOT_SHORT_EDGE} px on its short edge, plus its size. tap and swipe take coordinates in this image's pixels (they are mapped to the device). Also numbers of the full-size capture, to tell across runs whether something rendered without looking: meanLuminance (0 black to 1 white), nonBlackRatio (share of pixels with a channel above ${BLACK_LEVEL}/255, so video black counts as black but dark blue does not), dominantRatio (share of the most common colour) and blank (dominantRatio ≥ ${BLANK_DOMINANT_RATIO}: one colour, black or not, with at most about 2% else, such as status bar icons, a spinner or a small clock; a sparse white page can count too, so check nonBlackRatio for black). Secure windows (FLAG_SECURE, DRM-protected video) are captured black even while they show something. Device control: only available when enabled.`,
   access: 'device',
-  input: z.object({ serial: optionalSerial }),
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  async run({ serial: requested }, ctx) {
+  input: z.object({
+    serial: optionalSerial,
+    annotate: z.boolean().default(false),
+    annotateFeatures: z.enum(['FH', 'GREEDY']).optional(),
+    annotateThreshold: z.number().min(1).max(100).optional(),
+  }),
+  annotations: READ_ONLY,
+  async run({ serial: requested, annotate, ...tuning }, ctx) {
     const serial = targetSerial(ctx, requested);
     const baselineToken = ctx.diffBaselines.token(serial);
-    const full = await screencap(ctx, serial);
-    const device = pngSize(full);
-    const decoded = decodeScreenshot(full);
-    // A capture that failed to decode is decoded (and fails) in scalePng as before, when it has to be scaled.
-    const { png, size } = scalePng(full, SCREENSHOT_SHORT_EDGE, decoded ?? undefined);
+    ctx.annotatedScreenshots.invalidate(serial);
+    const status = annotate ? ctx.androidCli?.getStatus() : undefined;
+    const available = status?.capabilities.annotatedScreenshot;
+    const capture = available ? await ctx.annotatedScreenshots.capture(ctx, baselineToken, tuning) : null;
+    ctx.signal?.throwIfAborted();
+    const { png, size, device, decoded } = capture ?? (await plainScreenshot(ctx, serial));
+    const degradation =
+      annotate && !capture
+        ? {
+            code: available
+              ? 'cli_execution_failed'
+              : status?.installed
+                ? 'capability_missing'
+                : 'android_cli_unavailable',
+            capability: 'annotatedScreenshot',
+            fallback: 'adb-screencap',
+            hint: 'Use tap with x and y on this image. Check Android CLI for annotation support.',
+          }
+        : undefined;
     const tokenCurrent = ctx.diffBaselines.isCurrent(baselineToken);
     if (tokenCurrent) {
       ctx.screenshots.set(serial, { shot: size, device, token: baselineToken });
     }
     const retained =
-      decoded && tokenCurrent
+      !annotate && decoded && tokenCurrent
         ? ctx.diffBaselines.setScreenshot(
             serial,
             { at: ctx.now(), image: decoded, shotSize: size },
@@ -210,6 +237,7 @@ export const screenshotTool = defineTool({
     return {
       data: {
         serial,
+        ...(annotate ? { annotated: !!capture, ...(degradation ? { degradation } : {}) } : {}),
         width: size.width,
         height: size.height,
         deviceWidth: device.width,
@@ -244,11 +272,13 @@ export async function withReadBack(
   insets: Insets | null,
   settleMs: number,
   command: string,
+  beforeInput?: () => Promise<void>,
 ) {
   const before = readBack ? decodeScreenshot(await screencap(ctx, serial)) : null;
   if (readBack && !before) {
     throw new ToolError(`Could not read a screenshot of ${serial} to compare with: nothing was sent`);
   }
+  if (beforeInput) await beforeInput();
   await input(ctx, serial, command);
   if (!before) return {};
   await sleep(settleMs);
@@ -273,27 +303,114 @@ export async function withReadBack(
   };
 }
 
+const labelInput = z.string().regex(/^#?[1-9]\d{0,3}$/);
+const normalizeLabel = (label: string) => (label.startsWith('#') ? label : '#' + label);
+interface LabelPoint {
+  deviceX: number;
+  deviceY: number;
+  shotX: number;
+  shotY: number;
+}
+
+async function resolveLabels(ctx: AgentContext, serial: string, labels: string[]) {
+  const entry = ctx.annotatedScreenshots.get(serial);
+  const cli = ctx.androidCli;
+  if (!entry || !cli?.getStatus().capabilities.screenResolve)
+    throw new ToolError('Take a new annotated screenshot with Android CLI screen resolve support');
+  const { rawPath, token, device, shot } = entry;
+  function check() {
+    ctx.signal?.throwIfAborted();
+    if (ctx.annotatedScreenshots.get(serial) !== entry || !ctx.diffBaselines.isCurrent(token))
+      throw new ToolError('Stale labels: take a new annotated screenshot');
+  }
+  async function checkDisplay() {
+    check();
+    const current = await currentDisplay(ctx, serial, undefined);
+    check();
+    if (!sameSize(device, current)) {
+      ctx.annotatedScreenshots.invalidate(serial);
+      throw new ToolError('Display changed: take a new annotated screenshot');
+    }
+  }
+  await checkDisplay();
+  const { stdout } = await cli
+    .exec(['screen', 'resolve', '--screenshot', rawPath, '--string', labels.join('|')], {
+      timeoutMs: 5000,
+      signal: ctx.signal,
+    })
+    .catch(() => {
+      throw new ToolError('Android CLI label resolution failed');
+    });
+  check();
+  const parts = stdout.trim().split('|');
+  if (parts.length !== labels.length) throw new ToolError('Unexpected label resolution response');
+  const resolved: Record<string, LabelPoint | null> = {};
+  for (const [i, label] of labels.entries()) {
+    const match = /^(\d+)(?:\s*,\s*|\s+)(\d+)$/.exec(parts[i]!.trim());
+    const x = Number(match?.[1]),
+      y = Number(match?.[2]);
+    resolved[label] =
+      match && x < device.width && y < device.height
+        ? {
+            deviceX: x,
+            deviceY: y,
+            shotX: Math.min(shot.width - 1, Math.round((x * shot.width) / device.width)),
+            shotY: Math.min(shot.height - 1, Math.round((y * shot.height) / device.height)),
+          }
+        : null;
+  }
+  return { resolved, checkDisplay };
+}
+export const resolveScreenshotLabelsTool = defineTool({
+  name: 'resolve_screenshot_labels',
+  title: 'Resolve screenshot labels',
+  access: 'device',
+  annotations: READ_ONLY,
+  description:
+    'Resolve up to 50 labels from the last annotated screenshot to device and screenshot coordinates. Unknown or out-of-bounds labels return null.',
+  input: z.object({ serial: optionalSerial, labels: z.array(labelInput).min(1).max(50) }),
+  async run({ serial: requested, labels }, ctx) {
+    const serial = targetSerial(ctx, requested);
+    const { resolved, checkDisplay } = await resolveLabels(ctx, serial, labels.map(normalizeLabel));
+    await checkDisplay();
+    return { data: { serial, resolved } };
+  },
+});
+
 export const tapTool = defineTool({
   name: 'tap',
   title: 'Tap',
-  description: `Taps the screen at (x, y) in the pixels of the last screenshot (or of width × height when given). A point on the soft keyboard gets a warning (the tap goes to the keyboard, not the app). readBack compares screenshots from before and ${READBACK_SETTLE_MS} ms after, leaving out the status and navigation bars: screenChanged, whether a 16×16 px area or more differs, and changedShare, how much of the screen (0-1; a list scrolled by half a screen gives about 0.1, a new screen about 0.4). It sees what the UI tree can't (canvas, maps, games, video), but content that changes on its own (an animation, a video, a blinking caret, a scroll bar fading) sets it too: false is the reliable signal that the tap changed nothing. A screen drawn more slowly than that may not show the result yet. Device control.`,
+  description: `Pass either label (e.g. #3 from a fresh annotated screenshot) or x and y. Taps the screen at (x, y) in the pixels of the last screenshot (or of width × height when given). A point on the soft keyboard gets a warning (the tap goes to the keyboard, not the app). readBack compares screenshots from before and ${READBACK_SETTLE_MS} ms after, leaving out the status and navigation bars: screenChanged, whether a 16×16 px area or more differs, and changedShare, how much of the screen (0-1; a list scrolled by half a screen gives about 0.1, a new screen about 0.4). It sees what the UI tree can't (canvas, maps, games, video), but content that changes on its own (an animation, a video, a blinking caret, a scroll bar fading) sets it too: false is the reliable signal that the tap changed nothing. A screen drawn more slowly than that may not show the result yet. Device control.`,
   access: 'device',
-  input: z.object({
-    x: z.number().min(0),
-    y: z.number().min(0),
-    ...coordinateSpace,
-    readBack: readBackInput,
-    serial: optionalSerial,
-  }),
+  input: z
+    .object({
+      x: z.number().min(0).optional(),
+      y: z.number().min(0).optional(),
+      label: labelInput.optional(),
+      ...coordinateSpace,
+      readBack: readBackInput,
+      serial: optionalSerial,
+    })
+    .refine(
+      ({ label, x, y, width, height }) =>
+        label === undefined
+          ? x !== undefined && y !== undefined
+          : x === undefined && y === undefined && width === undefined && height === undefined,
+      'Pass either label or x and y',
+    ),
   annotations: INPUT,
-  async run({ x, y, width, height, readBack, serial: requested }, ctx) {
+  async run({ x, y, label, width, height, readBack, serial: requested }, ctx) {
     const serial = targetSerial(ctx, requested);
-    const [points, insets] = await Promise.all([
-      toDevicePoints(ctx, serial, { width, height }, [{ x, y }]),
+    const [target, insets] = await Promise.all([
+      label
+        ? resolveLabels(ctx, serial, [normalizeLabel(label)])
+        : toDevicePoints(ctx, serial, { width, height }, [{ x: x!, y: y! }]),
       screenInsets(ctx, serial),
     ]);
-    const [point] = points;
-    if (!point) throw new ToolError('no point');
+    const normalized = label ? normalizeLabel(label) : '';
+    const match = Array.isArray(target) ? null : target.resolved[normalized];
+    const point = Array.isArray(target) ? target[0] : match ? { x: match.deviceX, y: match.deviceY } : null;
+    if (!point) throw new ToolError('Unknown or out-of-bounds screenshot label');
     const command = `tap ${point.x} ${point.y}`;
     const effect: { note?: string } = await withReadBack(
       ctx,
@@ -302,12 +419,14 @@ export const tapTool = defineTool({
       insets,
       READBACK_SETTLE_MS,
       command,
+      Array.isArray(target) ? undefined : target.checkDisplay,
     );
     const note = joinNotes(effect.note, insets === null ? KEYBOARD_UNCHECKED : null);
     return {
       data: {
         serial,
         tapped: point,
+        ...(match ? { label: normalized, shotPoint: { x: match.shotX, y: match.shotY } } : {}),
         ...(inside(insets?.ime ?? null, point)
           ? { warning: 'The point is on the soft keyboard: the tap went to the keyboard, not the app' }
           : {}),

@@ -139,6 +139,12 @@ export class AndroidCliService {
     private readonly options: DiscoveryOptions & { createCli?: (file: string) => AndroidCli } = {},
   ) {}
 
+  async exec(...args: Parameters<AndroidCli['exec']>) {
+    const { path, installed } = this.current;
+    if (!installed || !path) throw new Error('Android CLI unavailable');
+    return (this.options.createCli ?? createAndroidCli)(path).exec(...args);
+  }
+
   getStatus(): AndroidCliStatusView {
     void this.probe();
     return this.current;
