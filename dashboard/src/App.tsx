@@ -1,3 +1,4 @@
+import { Button } from './ui/primitives/index.ts';
 import {
   lazy,
   Suspense,
@@ -28,7 +29,7 @@ import { StartupPanel } from './components/startup/StartupPanel.tsx';
 import { StoragePanel } from './components/storage/StoragePanel.tsx';
 import { storageSessionKey } from './lib/storage.ts';
 import { SidePanel, type SideTab } from './components/side/SidePanel.tsx';
-import { InspectorContext } from './components/inspector/InspectorContext.tsx';
+import { InspectorProvider } from './components/inspector/InspectorContext.tsx';
 import { LocationContext } from './components/location/LocationContext.tsx';
 import { useDeviceLocations } from './hooks/useDeviceLocations.ts';
 import { InspectorPanel } from './components/inspector/InspectorPanel.tsx';
@@ -102,7 +103,12 @@ import {
   timelineState,
   type PausedView,
 } from './lib/viewState.ts';
+import { CaptureTools } from './components/performance/CaptureTools.tsx';
+import { Crashes } from './components/performance/Crashes.tsx';
+import { Heap } from './components/performance/Heap.tsx';
+import { crashSchema, heapSchema, useResource } from './components/performance/api.ts';
 import './styles/app.css';
+import './components/performance/performance.css';
 
 const DEFAULT_WINDOW_MS = 5 * 60_000;
 
@@ -137,6 +143,7 @@ const VisitTimelineCanvas = lazy(() =>
     default: module.VisitTimelineCanvas,
   })),
 );
+const ApkAnalyzerPage = lazy(() => import('./artifacts/ApkAnalyzerPage.tsx'));
 const Reports = lazy(() =>
   import('./reports/ReportsApp.tsx').then((module) => ({ default: module.EmbeddedReports })),
 );
@@ -466,6 +473,28 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
   const systemTraceCapture = useSystemTraceCapture({ onCaptured: handlePerfettoCaptured });
   const deviceApiLevel = sdk?.apiLevel ?? null;
   const canCaptureTrace = isActive && isOpen;
+  const performanceVisible = live && viewMode === 'profile';
+  const target =
+    canCaptureTrace && state.session.serial && state.session.packageName
+      ? { serial: state.session.serial, packageName: state.session.packageName }
+      : null;
+  const heap = useResource(
+    performanceVisible && (sideTab === 'heap' || (target && deviceApiLevel === null))
+      ? '/api/heap-dumps'
+      : null,
+    heapSchema,
+    sessionKey,
+  );
+  const crashes = useResource(
+    performanceVisible && (sideTab === 'crashes' || state.session.startedAt !== null)
+      ? sideTab === 'crashes'
+        ? '/api/crashes'
+        : '/api/crashes?count'
+      : null,
+    crashSchema,
+    sessionKey,
+    isLive ? 4000 : 0,
+  );
   const inspectHttpFromVisit = useCallback(
     (http: VisitHttpSummary) => {
       const fromTimeline = isVisitTimelineOpen;
@@ -718,8 +747,12 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
       </div>
     ) : null;
 
+  const annotationScope =
+    live && viewMode === 'inspect' && inspector.isActive && isOpen && state.permissions?.deviceControl
+      ? JSON.stringify([inspectorSerial, inspector.snapshot?.id, packageName])
+      : null;
   return (
-    <InspectorContext.Provider value={inspectorValue}>
+    <InspectorProvider value={inspectorValue} scope={annotationScope}>
       <LocationContext.Provider value={locations}>
         <div className="app">
           <TopBar
@@ -853,8 +886,9 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
             )}
             {artifacts && (
               <main className="artifact-route">
-                <h1>APK Analyzer</h1>
-                <p>APK analysis will be available in a future update.</p>
+                <Suspense fallback={<p>Loading APK Analyzer…</p>}>
+                  <ApkAnalyzerPage cli={state.androidCli} />
+                </Suspense>
               </main>
             )}
             {visitedLive && (
@@ -863,10 +897,41 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                 hidden={!live}
                 data-device={deviceColumn.mode}
                 data-view={viewMode}
+                data-analysis={viewMode === 'profile' && !showWideTimeline ? sideTab : undefined}
                 data-focus={showWideTimeline ? 'timeline' : undefined}
               >
+                {performanceVisible && !showWideTimeline && (
+                  <>
+                    <CaptureTools
+                      key={sessionKey}
+                      target={target}
+                      api={deviceApiLevel ?? heap.data?.readiness.apiLevel ?? null}
+                      cli={state.androidCli?.capabilities}
+                      control={systemTraceCapture}
+                      onHeap={() => {
+                        setSideTab('heap');
+                        heap.refresh();
+                      }}
+                    />
+                    {sideTab !== 'heap' && (
+                      <StatStrip
+                        stats={stats}
+                        series={state}
+                        now={now}
+                        network={isNetworkCapable(sdk) || state.http.length > 0}
+                      />
+                    )}
+                  </>
+                )}
                 <DeviceColumn
                   mode={deviceColumn.mode}
+                  heading={
+                    viewMode === 'inspect' && isInspecting
+                      ? 'Frozen mirror'
+                      : viewMode === 'network'
+                        ? 'Device mirror'
+                        : 'Device'
+                  }
                   isOpen={deviceColumn.isOpen}
                   onOpenChange={deviceColumn.setOpen}
                   subtitle={emulator !== null ? emulatorLabel(emulator) : serial}
@@ -888,13 +953,14 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                 </DeviceColumn>
                 {/* The Inspector and Device views hide the charts: effects torn down (no plots), renders frozen (no
               work per clock tick), state kept (logcat filters, Clear, the CPU mode are there when you come back). */}
-                <Activity mode={live && viewMode === 'profile' ? 'visible' : 'hidden'}>
+                <Activity
+                  mode={performanceVisible && (sideTab !== 'heap' || showWideTimeline) ? 'visible' : 'hidden'}
+                >
                   <div className="instrument">
                     {/* Keep live charts and LogcatDrawer mounted while Option A Wide Span Timeline is open
                       so drawer height, search/level filters, and chart controls survive the round trip. */}
                     <Activity mode={showWideTimeline ? 'hidden' : 'visible'}>
                       <Frozen isFrozen={!live || viewMode !== 'profile' || showWideTimeline}>
-                        <StatStrip stats={stats} />
                         {/* What the timeline and the logcat drawer share: the drawer's height is bounded by this box. */}
                         <div ref={chartsRef} className="instrument-charts">
                           <Suspense fallback={<p>Loading timeline…</p>}>
@@ -1027,7 +1093,20 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                                 : undefined
                       }
                       contextAction={
-                        viewMode === 'profile' && sideTab === 'network' ? (
+                        viewMode === 'network' ? (
+                          <Button
+                            variant="outline"
+                            className="ml-auto"
+                            aria-expanded={deviceColumn.isOpen}
+                            onClick={() => deviceColumn.setOpen(!deviceColumn.isOpen)}
+                          >
+                            {deviceColumn.isOpen ? 'Hide mirror' : 'Show mirror'}
+                          </Button>
+                        ) : viewMode === 'inspect' && isInspecting ? (
+                          <Button className="ml-auto" onClick={exitInspect}>
+                            Resume live
+                          </Button>
+                        ) : viewMode === 'profile' && sideTab === 'network' ? (
                           <>
                             <button type="button" className="btn" onClick={() => changeView('network')}>
                               Open in Network
@@ -1045,6 +1124,17 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                         ) : null
                       }
                       onTabChange={setSideTab}
+                      crashCount={crashes.data?.count}
+                      crashes={
+                        performanceVisible && sideTab === 'crashes' ? (
+                          <Crashes data={crashes.data} error={crashes.error} />
+                        ) : null
+                      }
+                      heap={
+                        performanceVisible && sideTab === 'heap' ? (
+                          <Heap data={heap.data} error={heap.error} refresh={heap.refresh} />
+                        ) : null
+                      }
                       screenCount={visitsState.hasV16Data ? visitsState.total : screenRows.length}
                       stallCount={stallTabCount}
                       layoutCount={layoutTabCount}
@@ -1098,7 +1188,13 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                           onSelect={setSelectedStall}
                         />
                       }
-                      inspector={<InspectorPanel />}
+                      inspector={
+                        <InspectorPanel
+                          cli={state.androidCli}
+                          annotationScope={annotationScope}
+                          serial={inspectorSerial}
+                        />
+                      }
                       storage={
                         <StoragePanel
                           key={`storage-${state.permissions?.storageRead ?? false}`}
@@ -1207,6 +1303,6 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
           )}
         </div>
       </LocationContext.Provider>
-    </InspectorContext.Provider>
+    </InspectorProvider>
   );
 }

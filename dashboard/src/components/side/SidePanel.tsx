@@ -1,23 +1,35 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { formatInteger } from '../../lib/format.ts';
+import { Button } from '../../ui/primitives/index.ts';
 import './side.css';
 
 export type SideTab =
-  'screens' | 'stalls' | 'layouts' | 'startup' | 'network' | 'state' | 'storage' | 'inspector';
+  | 'heap'
+  | 'crashes'
+  | 'screens'
+  | 'stalls'
+  | 'layouts'
+  | 'startup'
+  | 'network'
+  | 'state'
+  | 'storage'
+  | 'inspector';
 
 const TABS: readonly { id: SideTab; label: string }[] = [
-  { id: 'screens', label: 'Screens' },
+  { id: 'screens', label: 'Visits' },
   { id: 'stalls', label: 'Stalls' },
   { id: 'layouts', label: 'Layouts' },
   { id: 'startup', label: 'Startup' },
   { id: 'network', label: 'Network' },
   { id: 'state', label: 'Saved State' },
+  { id: 'heap', label: 'Heap' },
+  { id: 'crashes', label: 'Crashes' },
   { id: 'storage', label: 'Storage' },
   { id: 'inspector', label: 'Layout Inspector' },
 ];
 
 const PROFILER_TABS = TABS.filter((tab) =>
-  ['screens', 'stalls', 'layouts', 'startup', 'state'].includes(tab.id),
+  ['screens', 'stalls', 'layouts', 'startup', 'state', 'heap', 'crashes'].includes(tab.id),
 );
 
 type Props = {
@@ -25,6 +37,9 @@ type Props = {
   onTabChange: (tab: SideTab) => void;
   /** Rows in the screens table, shown on its tab. */
   screenCount: number;
+  heap?: ReactNode;
+  crashes?: ReactNode;
+  crashCount?: number;
   /** Stalls in the visible window, shown on its tab. */
   stallCount: number;
   /** Layouts in the visible window, shown on its tab. */
@@ -56,6 +71,9 @@ export function SidePanel({
   tab,
   onTabChange,
   screenCount,
+  heap,
+  crashes,
+  crashCount = 0,
   stallCount,
   layoutCount,
   startupCount = 0,
@@ -75,6 +93,8 @@ export function SidePanel({
 }: Props) {
   const counts: Record<SideTab, number> = {
     screens: screenCount,
+    heap: 0,
+    crashes: crashCount,
     stalls: stallCount,
     layouts: layoutCount,
     startup: startupCount,
@@ -85,6 +105,8 @@ export function SidePanel({
   };
   const panels: Record<SideTab, ReactNode> = {
     screens,
+    heap,
+    crashes,
     stalls,
     layouts,
     startup,
@@ -151,7 +173,9 @@ export function SidePanel({
     <aside className="side" aria-label="Performance analysis">
       <div ref={strip} className="side-tabs" role="tablist" aria-label="Side panel" onKeyDown={handleKeyDown}>
         {PROFILER_TABS.map((t) => (
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             key={t.id}
             id={`side-tab-${t.id}`}
             type="button"
@@ -168,7 +192,7 @@ export function SidePanel({
                 {formatInteger(counts[t.id])}
               </span>
             )}
-          </button>
+          </Button>
         ))}
       </div>
       {TABS.map((t) => (

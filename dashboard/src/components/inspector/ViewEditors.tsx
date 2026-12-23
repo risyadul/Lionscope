@@ -1,4 +1,13 @@
 import {
+  Input,
+  Switch,
+  Button,
+  Select,
+  SelectTrigger,
+  SelectContent,
+  SelectItem,
+} from '../../ui/primitives/index.ts';
+import {
   useEffect,
   useId,
   useLayoutEffect,
@@ -159,7 +168,7 @@ function DraftInput({
       {multiline ? (
         <textarea {...common} rows={3} title="Ctrl+Enter or leave the field to apply; Esc cancels" />
       ) : (
-        <input {...common} type="text" inputMode={inputMode} autoComplete="off" />
+        <Input {...common} type="text" inputMode={inputMode} autoComplete="off" />
       )}
     </>
   );
@@ -170,7 +179,7 @@ function errorOf(status: EditStatus): string | null {
 }
 
 /** The field a revert button belongs to: focus goes there, as the button itself goes away once reverted. */
-const FIELDS = 'input, textarea, [role="radio"][tabindex="0"], [role="switch"]';
+const FIELDS = '[role="combobox"], input, textarea, [role="radio"][tabindex="0"], [role="switch"]';
 
 /** Moves focus from a button that is about to disappear to the first of `selector` around it (or in `scope`). */
 export function keepFocusNear(event: MouseEvent<HTMLElement>, scope: string, selector = FIELDS): void {
@@ -191,7 +200,9 @@ export function EditedMark({ edits, node, name }: { edits: ViewEdits; node: Insp
       <span className="attr-edited" title="Changed live from the Inspector: lasts until reverted">
         edited
       </span>
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
         type="button"
         className="attr-revert"
         aria-label={`Revert ${words}`}
@@ -203,7 +214,7 @@ export function EditedMark({ edits, node, name }: { edits: ViewEdits; node: Insp
         }}
       >
         Revert
-      </button>
+      </Button>
     </span>
   );
 }
@@ -424,18 +435,25 @@ export function VisibilityRow({ edits, node, resetKey }: EditorProps) {
   return (
     <EditRow name="Visibility" status={status} edited={editedMark(edits, node, 'visibility')}>
       {(describedBy) => (
-        <Segmented
-          className="attr-segmented"
-          options={VISIBILITY}
+        <Select
+          items={VISIBILITY}
           value={value}
-          label="Visibility"
           disabled={!edits.canEdit}
-          describedBy={describedBy}
-          ignoreRepeat
-          onChange={(next) => {
-            if (edits.edit(node.id, 'visibility', next) === 'sent') setChosen(next);
+          onValueChange={(next) => {
+            if (next && edits.edit(node.id, 'visibility', next) === 'sent') setChosen(next);
           }}
-        />
+        >
+          <SelectTrigger className="w-full" aria-label="Visibility" aria-describedby={describedBy}>
+            {value}
+          </SelectTrigger>
+          <SelectContent>
+            {VISIBILITY.map((option) => (
+              <SelectItem key={option.value} value={option.value} title={option.title}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
     </EditRow>
   );
@@ -554,21 +572,19 @@ export function EnabledSwitch({
   const isOn = status.kind === 'applying' && chosen !== null ? chosen : node.enabled === true;
   return (
     <span className="attr-switch-wrap" data-applying={status.kind === 'applying' || undefined}>
-      <button
-        type="button"
-        role="switch"
-        className="attr-switch"
-        aria-checked={isOn}
-        aria-busy={status.kind === 'applying' || undefined}
-        aria-describedby={describedBy}
-        disabled={!edits.canEdit}
-        onClick={() => {
-          if (edits.edit(node.id, 'enabled', !isOn) === 'sent') setChosen(!isOn);
-        }}
-      >
-        <span className="attr-switch-track" aria-hidden="true" />
+      <label className="touch-target inline-flex items-center gap-2">
+        <Switch
+          checked={isOn}
+          aria-label="enabled"
+          aria-busy={status.kind === 'applying' || undefined}
+          aria-describedby={describedBy}
+          disabled={!edits.canEdit}
+          onCheckedChange={(next) => {
+            if (edits.edit(node.id, 'enabled', next) === 'sent') setChosen(next);
+          }}
+        />
         enabled
-      </button>
+      </label>
       {editedMark(edits, node, 'enabled')}
     </span>
   );

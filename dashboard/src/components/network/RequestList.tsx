@@ -42,6 +42,7 @@ function rowLabel(exchange: HttpExchange): string {
   return [
     `${exchange.method} ${host}${path}`,
     state,
+    exchange.lib ?? null,
     exchange.durationMs === null ? null : formatBlockMs(exchange.durationMs),
     exchange.responseSize === null ? null : formatBytes(exchange.responseSize),
     exchange.mockId === null ? null : 'mocked',
@@ -95,6 +96,9 @@ const Row = memo(function Row({
           )}
         </span>
         <span className="net-host">{host}</span>
+      </span>
+      <span className="net-library" title={exchange.lib ?? 'No library reported'}>
+        {exchange.lib ?? '—'}
       </span>
       <span className="net-status mono" data-class={statusClassOf(exchange)}>
         {statusText(exchange)}
@@ -185,6 +189,15 @@ export function RequestList({ rows, selectedId, onSelect, isFollowing, onFollowC
 
   return (
     <div className="net-list-host">
+      <div className="net-columns-head" aria-hidden="true">
+        <span>Verb</span>
+        <span>Path</span>
+        <span className="net-host">Host</span>
+        <span className="net-library">Library</span>
+        <span>Status</span>
+        <span>Time</span>
+        <span className="net-size">Size</span>
+      </div>
       <div
         ref={listRef}
         className="net-list"

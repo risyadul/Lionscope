@@ -1,7 +1,7 @@
 # Layout Inspector: pick a view, see where it came from
 
 Press **Inspect** in the device toolbar (an emulator or a physical device, no profiling session needed). The
-screen freezes to a snapshot and the **Inspector** tab opens next to Layouts. Hover to highlight the view under
+screen freezes to a snapshot and **Live → Layout Inspector** opens. Hover to highlight the view under
 the pointer (its `Class#id` and size appear on the box); click to select it. The selection shows its padding and
 margin on the screen and its attributes in the tab: class, id, text, bounds and size, visibility, alpha, layout
 width and height, padding, margin, flags, the owning Fragment and Activity, and the **XML layout and line** it
@@ -10,6 +10,14 @@ was inflated from (`fragment_cart.xml:33`). On Compose screens the nodes are **c
 collapses, follows the selection, takes the arrow keys (↑↓ move, → opens, ← closes) and searches class, id, text,
 source file and destination; hovering a row lights up the view on the screen. `Esc` or the toggle goes back to the live screen. While Inspect is on the snapshot refreshes about 0.7 s
 after the app changes its top screen (never continuously), and the refresh button takes a new one.
+
+Choose **Screenshot options** while frozen, or use the inline offer when the hierarchy has no child views.
+With Android CLI annotation and device control enabled, **Switch to Annotated Screenshot (--annotate)**
+takes a fresh image. The CLI provides numbered centers within the image and device bounds. The dashboard
+looks up the first 50 numbers when screen resolution is available. Enter any other visible number under
+**Resolve**. **Copy coords** copies device pixels. **Tap** checks the label again before sending a touch
+through the connected mirror. Capture again after a screen change. **Back to hierarchy** restores the
+original snapshot. Without the CLI, the standard **Screenshot** toolbar action remains available.
 
 <img width="880" alt="The Inspector view on the sample's Detail screen: the frozen screen with the price tag selected and labelled MaterialTextView#price_tag, the view tree, and its attributes: the ancestor path, source activity_detail.xml:28 (end of start tag), owner DetailActivity, bounds and size, and the live editors for its text, visibility, alpha, width and height, translation, elevation, background and text color" src="../images/dashboard-inspector.png">
 

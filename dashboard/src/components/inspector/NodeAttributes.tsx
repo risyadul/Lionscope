@@ -139,7 +139,8 @@ function readOnlyReason(
 }
 
 /** Where a view's or a composable's source line points, and why one may be missing. */
-function SourceRow({ node, why }: { node: InspectorNode; why: string | undefined }) {
+export function SourceRow({ node, snapshot }: { node: InspectorNode; snapshot: InspectorSnapshot }) {
+  const why = snapshot.source === 'sdk' ? undefined : 'Not available from uiautomator';
   const source = sourceLabel(node);
   const composable = isComposable(node);
   if (source === null) {
@@ -256,33 +257,6 @@ export function NodeAttributes({ node, snapshot, index, onSelect, origin, edits 
       )}
 
       <dl className="attr-grid">
-        <Row name="Source">
-          <SourceRow node={node} why={why} />
-        </Row>
-        {note !== null && (
-          <Row name="Compose">
-            <span className="attr-text">{note}</span>
-          </Row>
-        )}
-        <Row name="Owner">
-          {destination !== null || node.fragment !== null || node.activity !== null ? (
-            <span className="attr-owner">
-              {destination !== null && (
-                <span className="attr-owner-destination mono" title="Navigation destination">
-                  {destination}
-                </span>
-              )}
-              {node.fragment !== null && <span title={node.fragment}>{shortClass(node.fragment)}</span>}
-              {node.activity !== null && (
-                <span className="attr-owner-activity" title={node.activity}>
-                  in {shortClass(node.activity)}
-                </span>
-              )}
-            </span>
-          ) : (
-            <Unset why={why} />
-          )}
-        </Row>
         {can('text') ? (
           <TypedRow {...editor} property="text" name="Text" />
         ) : node.view?.password === true ? (
@@ -302,6 +276,37 @@ export function NodeAttributes({ node, snapshot, index, onSelect, origin, edits 
             <span className="attr-text">{node.contentDescription}</span>
           </Row>
         )}
+        {can('visibility') ? <VisibilityRow {...editor} /> : <Row name="Visibility">{node.visibility}</Row>}
+        {!composable && (
+          <>
+            {can('alpha') ? (
+              <AlphaRow {...editor} />
+            ) : (
+              <Row name="Alpha">
+                {node.alpha === null ? <Unset why={why} /> : <span className="mono">{node.alpha}</span>}
+              </Row>
+            )}
+          </>
+        )}
+        {can('backgroundColor') && (
+          <ColorRow {...editor} property="backgroundColor" name="Background" screen={colors} />
+        )}
+      </dl>
+      {!composable && <h3 className="box-heading">Box model · px</h3>}
+      {can('paddingLeft') ? (
+        <EditableBoxModel {...editor} canEditMargin={can('marginLeft')} />
+      ) : composable ? (
+        <p className="attr-note">
+          Bounds are the content box of what it lays out (inside its padding modifiers).
+        </p>
+      ) : isSdk &&
+        (node.padding !== null || node.margin !== null) &&
+        !(isZeroRect(node.padding) && isZeroRect(node.margin)) ? (
+        <BoxModel node={node} />
+      ) : (
+        isSdk && <p className="attr-note">No padding or margin.</p>
+      )}
+      <dl className="attr-grid">
         <Row name="Bounds">
           <span className="mono">{rect(node.bounds)}</span>
         </Row>
@@ -321,16 +326,8 @@ export function NodeAttributes({ node, snapshot, index, onSelect, origin, edits 
             </Row>
           )
         )}
-        {can('visibility') ? <VisibilityRow {...editor} /> : <Row name="Visibility">{node.visibility}</Row>}
         {!composable && (
           <>
-            {can('alpha') ? (
-              <AlphaRow {...editor} />
-            ) : (
-              <Row name="Alpha">
-                {node.alpha === null ? <Unset why={why} /> : <span className="mono">{node.alpha}</span>}
-              </Row>
-            )}
             {can('layoutWidth') && can('layoutHeight') ? (
               <>
                 <LayoutSizeRow {...editor} property="layoutWidth" />
@@ -356,11 +353,32 @@ export function NodeAttributes({ node, snapshot, index, onSelect, origin, edits 
           <TypedRow {...editor} property="translationY" name="Translation Y" unit="px" />
         )}
         {can('elevation') && <TypedRow {...editor} property="elevation" name="Elevation" unit="px" />}
-        {can('backgroundColor') && (
-          <ColorRow {...editor} property="backgroundColor" name="Background" screen={colors} />
-        )}
         {can('textSize') && <TypedRow {...editor} property="textSize" name="Text size" unit="sp" />}
         {can('textColor') && <ColorRow {...editor} property="textColor" name="Text color" screen={colors} />}
+        {note !== null && (
+          <Row name="Compose">
+            <span className="attr-text">{note}</span>
+          </Row>
+        )}
+        <Row name="Owner">
+          {destination !== null || node.fragment !== null || node.activity !== null ? (
+            <span className="attr-owner">
+              {destination !== null && (
+                <span className="attr-owner-destination mono" title="Navigation destination">
+                  {destination}
+                </span>
+              )}
+              {node.fragment !== null && <span title={node.fragment}>{shortClass(node.fragment)}</span>}
+              {node.activity !== null && (
+                <span className="attr-owner-activity" title={node.activity}>
+                  in {shortClass(node.activity)}
+                </span>
+              )}
+            </span>
+          ) : (
+            <Unset why={why} />
+          )}
+        </Row>
         <Row name="Flags">
           <span className="attr-flags">
             {can('enabled') && (
@@ -386,20 +404,6 @@ export function NodeAttributes({ node, snapshot, index, onSelect, origin, edits 
           )}
         </Row>
       </dl>
-
-      {can('paddingLeft') ? (
-        <EditableBoxModel {...editor} canEditMargin={can('marginLeft')} />
-      ) : composable ? (
-        <p className="attr-note">
-          Bounds are the content box of what it lays out (inside its padding modifiers).
-        </p>
-      ) : isSdk &&
-        (node.padding !== null || node.margin !== null) &&
-        !(isZeroRect(node.padding) && isZeroRect(node.margin)) ? (
-        <BoxModel node={node} />
-      ) : (
-        isSdk && <p className="attr-note">No padding or margin.</p>
-      )}
     </div>
   );
 }

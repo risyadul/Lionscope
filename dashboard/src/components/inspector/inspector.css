@@ -812,3 +812,236 @@
   transform: translateX(-50%);
   white-space: nowrap;
 }
+
+.inspector {
+  background: var(--canvas);
+  gap: 12px;
+  overflow: auto;
+}
+.inspector .inspect-head {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 0;
+  border: 0;
+}
+.inspect-head > .inspect-badges {
+  flex: 1 1 auto;
+}
+.inspect-head :is(.inspect-hint, .inspect-failure) {
+  flex-basis: 100%;
+}
+.inspect-body[hidden] {
+  display: none;
+}
+.inspect-body {
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.hierarchy-card,
+.inspector .inspect-attrs,
+.annotation-panel {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+}
+.hierarchy-card {
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 12px;
+}
+.hierarchy-card .inspect-search {
+  height: 34px;
+  flex: none;
+  border-color: var(--control-line);
+  background: var(--canvas);
+}
+.inspect-row {
+  min-height: 32px;
+  border-radius: 6px;
+}
+.hierarchy-card .inspect-row[aria-selected='true'] {
+  background: var(--accent-wash);
+  box-shadow: none;
+  color: var(--accent);
+}
+.properties-title {
+  margin: 0 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--divider);
+  font-size: var(--text-body);
+}
+.inspector .attr-source code,
+.inspector .attrs-id {
+  color: var(--accent);
+}
+.inspector .attr-box-margin {
+  background: var(--raised);
+  border: 1px solid var(--divider);
+  box-shadow: none;
+}
+.inspector .attr-box-padding {
+  background: var(--accent-wash);
+  border: 1px dashed var(--accent);
+  box-shadow: none;
+}
+.inspector .attr-box-content {
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.annotation-panel {
+  flex: 1 1 100%;
+  padding: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow: auto;
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.annotation-panel [role='status']:empty {
+  display: none;
+}
+.annotation-panel [data-slot='button'] {
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+  max-width: 100%;
+}
+.annotation-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.annotation-table :is(th, td) {
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--divider);
+}
+.annotation-table th {
+  color: var(--ink-muted);
+  font-size: var(--text-meta);
+}
+.annotation-table tr[data-selected='true'] {
+  background: var(--accent-wash);
+}
+.annotated-frame {
+  cursor: default;
+}
+.annotation-pin {
+  position: absolute;
+  translate: -50% -50%;
+  padding: 4px;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+@container inspector (min-width:680px) {
+  .inspect-body {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+@container inspector (max-width:679px) {
+  .inspect-body {
+    grid-template-rows: minmax(240px, 34vh) minmax(360px, 60vh);
+  }
+  .annotation-table {
+    min-width: 440px;
+  }
+}
+@media (max-width: 1024px) {
+  .inspect-body {
+    min-height: 72dvh;
+  }
+  .inspector {
+    overflow: visible;
+  }
+  .inspect-tree {
+    max-height: 48dvh;
+  }
+  .inspect-attrs {
+    max-height: 70dvh;
+  }
+}
+@media (max-width: 639px), (any-pointer: coarse) {
+  .inspector
+    :is(
+      .inspect-row,
+      .attrs-crumb,
+      .attr-segmented button,
+      .attr-input,
+      .attr-revert,
+      .annotation-panel button
+    ) {
+    min-height: 44px;
+  }
+}
+.hierarchy-source {
+  margin-top: auto;
+  padding: 12px 4px;
+  border-top: 1px solid var(--divider);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.hierarchy-source h3,
+.box-heading {
+  margin: 0 0 8px;
+  color: var(--ink-muted);
+  font-size: var(--text-meta);
+  font-weight: 600;
+}
+.box-heading {
+  margin: 0;
+  border-top: 1px solid var(--divider);
+  padding-top: 12px;
+}
+.hierarchy-card .inspect-id {
+  color: var(--data-1);
+}
+.hierarchy-card .inspect-row[data-dim] {
+  opacity: 1;
+  color: var(--ink-muted);
+}
+.coord-caption {
+  display: none;
+}
+@container inspector (max-width:520px) {
+  .annotation-table {
+    min-width: 0;
+  }
+  .annotation-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .annotation-table :is(tbody, tr) {
+    display: grid;
+  }
+  .annotation-table tr {
+    grid-template-columns: auto 1fr;
+    border-bottom: 1px solid var(--divider);
+    padding-block: 6px;
+  }
+  .annotation-table td {
+    border: 0;
+    padding: 4px;
+  }
+  .annotation-table td:first-child {
+    grid-row: span 2;
+  }
+  .annotation-table td:last-child {
+    grid-column: 1/-1;
+  }
+  .coord-caption {
+    display: inline;
+    color: var(--ink-muted);
+  }
+}
