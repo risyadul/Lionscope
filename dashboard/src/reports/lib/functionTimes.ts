@@ -175,12 +175,21 @@ function appendSpanRows(
 export function buildFunctionTimes(
   detail: DetailForFunctionTimes,
   spans: readonly PreparedDetailSpan[],
+  source: 'live' | 'recording' = 'recording',
 ): FunctionTimesSummary {
-  const stats = detail.methodStats;
-  if (stats !== null && stats.rows.length > 0) {
-    return buildFromMethodStats(detail, stats, spans);
-  }
-  return buildFromSpans(detail, spans);
+  const partialLive = source === 'live' && detail.spansTruncated;
+  const input = partialLive ? { ...detail, spansTruncated: false } : detail;
+  const stats = input.methodStats;
+  const result =
+    stats && stats.rows.length > 0 ? buildFromMethodStats(input, stats, spans) : buildFromSpans(input, spans);
+  if (!partialLive) return result;
+  return {
+    ...result,
+    notes: [
+      ...result.notes,
+      'Only loaded steps are shown. More steps may be available or may have been dropped by the SDK.',
+    ],
+  };
 }
 
 function buildFromMethodStats(

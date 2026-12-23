@@ -167,6 +167,17 @@ export interface TimelineGcWait {
 }
 
 export interface VisitTimelinePerfetto {
+  composeSlices?: readonly {
+    monoNs: string | null;
+    durNs: string;
+    startOffsetMs: number;
+    name: string;
+    untrusted: string;
+    recomposition: boolean;
+    skipped: boolean | null;
+    recompositionCount: number | null;
+  }[];
+  composeSlicesTruncated?: boolean;
   captureId: string;
   apiLevel: number;
   jankSource: PerfettoJankSource;
@@ -391,16 +402,6 @@ export function shortLibraryName(lib: string | undefined | null): string {
   return parts[parts.length - 1] || lib;
 }
 
-export function isHttpError(http: VisitHttpSummary | undefined): boolean {
-  if (!http) return false;
-  return Boolean(http.error) || (http.status !== null && http.status >= 400);
-}
-
-export function spanHueVar(span: Pick<TimelineSpanItem, 'kind' | 'http'>): string {
-  if (span.kind === 'api' && isHttpError(span.http)) return 'var(--span-api-err)';
-  return SPAN_KIND_META[span.kind].hueVar;
-}
-
 export function formatMsCompact(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return 'n/a';
   if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
@@ -458,158 +459,5 @@ export function httpSummaryToExchange(http: VisitHttpSummary, fallbackTs: number
     screen: http.screen ?? null,
     ...(http.lib !== undefined ? { lib: http.lib } : {}),
     ...(http.startup ? { startup: true as const } : {}),
-  };
-}
-
-export interface PlacedSpan {
-  span: TimelineSpanItem;
-  startMs: number;
-  durMs: number;
-  depth: number;
-  row: number;
-}
-
-export interface ThreadSwimlane {
-  thread: 'main' | number;
-  label: string;
-  subtitle: string;
-  isMain: boolean;
-  isApproxOnly: boolean;
-  rowCount: number;
-  placed: PlacedSpan[];
-}
-
-export interface TimelineLayout {
-  axisDurationMs: number;
-  visitDurationMs: number;
-  ticksMs: number[];
-  swimlanes: ThreadSwimlane[];
-  orderedRows: PlacedSpan[];
-}
-
-function computeDepths(spans: readonly TimelineSpanItem[]): Map<number, number> {
-  const byId = new Map<number, TimelineSpanItem>();
-  for (const s of spans) byId.set(s.id, s);
-  const memo = new Map<number, number>();
-  const depthOf = (id: number, visiting: Set<number>): number => {
-    const cached = memo.get(id);
-    if (cached !== undefined) return cached;
-    const span = byId.get(id);
-    if (!span || span.parent === null || span.parent === id || visiting.has(id)) {
-      memo.set(id, 0);
-      return 0;
-    }
-    const parent = byId.get(span.parent);
-    if (!parent || parent.thread !== span.thread) {
-      memo.set(id, 0);
-      return 0;
-    }
-    visiting.add(id);
-    const d = Math.min(8, depthOf(parent.id, visiting) + 1);
-    visiting.delete(id);
-    memo.set(id, d);
-    return d;
-  };
-  for (const s of spans) depthOf(s.id, new Set());
-  return memo;
-}
-
-/**
- * Computes multi-thread Gantt swimlanes and an indented span table order from paged timeline spans.
- * Main thread is pinned first; overlapping spans within a thread never collide on the same row.
- */
-export function buildTimelineLayout(
-  spans: readonly TimelineSpanItem[],
-  visitDurationMs: number | null,
-): TimelineLayout {
-  const baseVisitDur = Math.max(1, visitDurationMs ?? 0);
-  let maxEndMs = baseVisitDur;
-  for (const s of spans) {
-    const start = Math.max(0, s.startOffsetMs ?? 0);
-    const dur = Math.max(0, s.durationMs ?? 0);
-    if (start + dur > maxEndMs) maxEndMs = start + dur;
-  }
-  // Keep a small right margin when carried-over spans extend beyond exit.
-  const axisDurationMs = maxEndMs > baseVisitDur ? Math.ceil(maxEndMs * 1.03) : Math.max(10, baseVisitDur);
-
-  // Pick 5–6 readable ticks without colliding with the right-hand Exit label.
-  const rawStep = axisDurationMs / 6;
-  const niceSteps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 300, 500, 1000, 2000, 5000, 10000];
-  const step = niceSteps.find((c) => c >= rawStep) ?? Math.ceil(rawStep / 1000) * 1000;
-  const ticksMs: number[] = [];
-  for (let t = 0; t < axisDurationMs * 0.88; t += step) {
-    ticksMs.push(t);
-  }
-  if (ticksMs.length === 0) ticksMs.push(0);
-
-  const depths = computeDepths(spans);
-  const byThread = new Map<'main' | number, TimelineSpanItem[]>();
-  for (const s of spans) {
-    const list = byThread.get(s.thread);
-    if (list) list.push(s);
-    else byThread.set(s.thread, [s]);
-  }
-
-  const orderedThreads = [...byThread.keys()].sort((a, b) => {
-    if (a === 'main') return -1;
-    if (b === 'main') return 1;
-    return a - b;
-  });
-
-  const swimlanes: ThreadSwimlane[] = [];
-  const orderedRows: PlacedSpan[] = [];
-
-  for (const thread of orderedThreads) {
-    const laneSpans = byThread.get(thread) ?? [];
-    const rowEnds: number[] = [];
-    const placed: PlacedSpan[] = [];
-
-    for (const span of laneSpans) {
-      const startMs = Math.max(0, span.startOffsetMs ?? 0);
-      const durMs = Math.max(0, span.durationMs ?? 0);
-      const endMs = startMs + durMs;
-      const depth = depths.get(span.id) ?? 0;
-
-      // Start looking at the span's nesting depth so children stack directly beneath parents.
-      let row = depth;
-      while (row < rowEnds.length && rowEnds[row]! > startMs + 0.01) {
-        row += 1;
-      }
-      while (rowEnds.length <= row) rowEnds.push(-1);
-      rowEnds[row] = Math.max(endMs, startMs + axisDurationMs * 0.018);
-
-      const item: PlacedSpan = { span, startMs, durMs, depth, row };
-      placed.push(item);
-      orderedRows.push(item);
-    }
-
-    const isMain = thread === 'main';
-    const isApproxOnly = !isMain && laneSpans.every((s) => !s.ownWork);
-    const hasCausal = laneSpans.some((s) => s.attribution === 'causal');
-    const primaryLib = laneSpans.find((s) => s.lib !== 'app')?.lib;
-    const libHint = primaryLib ? shortLibraryName(primaryLib) : null;
-    const subtitle = isMain
-      ? 'UI thread · own work'
-      : isApproxOnly
-        ? `${libHint ? `${libHint} · ` : ''}during visit (approx)`
-        : `${libHint ? `${libHint} · ` : ''}${hasCausal ? 'causal' : 'background'}`;
-
-    swimlanes.push({
-      thread,
-      label: isMain ? 'main' : `tid ${thread}`,
-      subtitle,
-      isMain,
-      isApproxOnly,
-      rowCount: Math.max(1, rowEnds.length),
-      placed,
-    });
-  }
-
-  return {
-    axisDurationMs,
-    visitDurationMs: baseVisitDur,
-    ticksMs,
-    swimlanes,
-    orderedRows,
   };
 }

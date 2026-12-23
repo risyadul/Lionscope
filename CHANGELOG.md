@@ -8,6 +8,10 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **Shared visit waterfall** (#204). Live and Reports now share step search, critical path, zoom and
+  function timings. Live traces align frame, Compose, GC and main-thread activity with the selected
+  time range. Inspect a linked HTTP call or open it in Network directly from a step.
+
 - **Obsidian Signal dashboard** (#202). Switch between Live, Reports and the APK Analyzer preview without
   interrupting a recording. The shared command bar includes Android CLI setup, a preview of APK installation,
   Permissions and a System, Light or Dark theme. Use the full-width navigation drawer on phones.

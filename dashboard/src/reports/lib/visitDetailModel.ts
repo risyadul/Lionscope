@@ -174,7 +174,7 @@ function finiteOrZero(value: number): number {
 /** Resolves interned label/library strings and waiting-path classification for one recorded detail visit. */
 export function prepareDetailSpans(
   visit: Pick<RecordedVisitRecord, 'timeToReadyMs' | 'timeToReadyConfidence'>,
-  detail: RecordedDetailRecord,
+  detail: Pick<RecordedDetailRecord, 'spans' | 'labels' | 'libraries'>,
 ): PreparedDetailSpan[] {
   const seen = new Set<number>();
   const prepared: PreparedDetailSpan[] = [];

@@ -1,3 +1,5 @@
+import type { VisitTimelinePerfetto } from '../../lib/screenVisits.ts';
+import type { LiveActions } from './StepFacts.tsx';
 import {
   formatMsPlain,
   type RecordedDetailRecord,
@@ -5,13 +7,13 @@ import {
 } from '@lionscope/protocol/reports';
 import { Check, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { buildFunctionTimes, type FunctionTime } from '../lib/functionTimes.ts';
+import { buildFunctionTimes, type FunctionTime } from '../../reports/lib/functionTimes.ts';
 import {
   formatThread,
   pluralize,
   type PreparedDetailSpan,
   type SpanThread,
-} from '../lib/visitDetailModel.ts';
+} from '../../reports/lib/visitDetailModel.ts';
 import {
   allBranchKeys,
   buildWaterfallRows,
@@ -22,8 +24,15 @@ import {
   slowBranchKeys,
   type TimeSpan,
   type WaterfallOrder,
-} from '../lib/waterfallModel.ts';
-import { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../primitives/index.ts';
+} from '../../reports/lib/waterfallModel.ts';
+import {
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../reports/primitives/index.ts';
 import { FunctionTimesTable } from './FunctionTimesTable.tsx';
 import { WaterfallTree } from './WaterfallTree.tsx';
 
@@ -40,16 +49,27 @@ const LEGEND = [
 ] as const;
 
 interface VisitWaterfallProps {
-  visit: Pick<RecordedVisitRecord, 'timeToReadyMs' | 'timeToReadyConfidence'>;
+  visit: Pick<RecordedVisitRecord, 'timeToReadyMs' | 'timeToReadyConfidence' | 'durationMs'>;
+  perfetto?: VisitTimelinePerfetto;
+  live?: LiveActions;
+  focusId?: number | null;
   detail: Pick<RecordedDetailRecord, 'labels' | 'libraries' | 'spansTruncated' | 'methodStats'>;
   spans: readonly PreparedDetailSpan[];
 }
 
 /** Multi-thread virtualised waterfall with filters, zoom, a step inspector, and Time per function. */
-export function VisitWaterfall({ visit, detail, spans }: VisitWaterfallProps) {
+export function VisitWaterfall({
+  visit,
+  detail,
+  spans,
+  perfetto,
+  live,
+  focusId = null,
+}: VisitWaterfallProps) {
   const tree = useMemo(() => buildWaterfallTree(spans, visit), [spans, visit]);
   const threads = useMemo(() => listThreads(spans), [spans]);
-  const fnSummary = useMemo(() => buildFunctionTimes(detail, spans), [detail, spans]);
+  const source = live ? 'live' : 'recording';
+  const fnSummary = useMemo(() => buildFunctionTimes(detail, spans, source), [detail, spans, source]);
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => slowBranchKeys(tree));
   const [isAllOpen, setIsAllOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -60,12 +80,22 @@ export function VisitWaterfall({ visit, detail, spans }: VisitWaterfallProps) {
   const [isFunctionsOpen, setIsFunctionsOpen] = useState(false);
   const [picked, setPicked] = useState<FunctionTime | null>(null);
 
+  const range = useMemo(
+    () => zoom ?? { startMs: 0, endMs: visit.durationMs > 0 ? visit.durationMs : Math.max(1, tree.endMs) },
+    [zoom, visit.durationMs, tree.endMs],
+  );
   const isSearching = query.trim().length > 0;
   const hasBranches = useMemo(() => allBranchKeys(tree).size > 0, [tree]);
   const matches = useMemo(
     () => matchSteps(tree, { query, thread, isWaitingOnly }),
     [isWaitingOnly, query, thread, tree],
   );
+  // Reveal an appended page or HTTP return once, so ancestors can still be collapsed.
+  const [revealed, setRevealed] = useState<number | null>(null);
+  if (focusId !== null && focusId !== revealed && tree.nodeById.has(focusId)) {
+    setRevealed(focusId);
+    setExpandedKeys(new Set([...expandedKeys, ...keysAround(tree, [focusId])]));
+  }
   const rows = useMemo(
     () => buildWaterfallRows(tree, { expandedKeys, matches, isSearching, order }),
     [expandedKeys, isSearching, matches, order, tree],
@@ -219,11 +249,14 @@ export function VisitWaterfall({ visit, detail, spans }: VisitWaterfallProps) {
         </p>
       )}
 
-      {rows.length > 0 ? (
+      {rows.length > 0 || (spans.length === 0 && perfetto) ? (
         <WaterfallTree
           tree={tree}
+          live={live}
+          focusId={focusId}
+          perfetto={perfetto}
           rows={rows}
-          range={zoom ?? { startMs: tree.startMs, endMs: tree.endMs }}
+          range={range}
           canToggle={!isSearching}
           label={`Steps of this visit, ${ORDER_LABELS[order].toLowerCase()}`}
           onToggle={toggle}
@@ -231,18 +264,19 @@ export function VisitWaterfall({ visit, detail, spans }: VisitWaterfallProps) {
           highlightedIds={highlightedIds}
           isCompact={isFunctionsOpen}
         />
-      ) : (
+      ) : spans.length > 0 ? (
         <p className="border-y border-divider py-4 text-sm text-ink">
           No step matches.{' '}
           <button type="button" onClick={clearFilters} className="link touch-target">
             Show all steps
           </button>
         </p>
-      )}
+      ) : null}
 
       <FunctionTimesTable
         isOpen={isFunctionsOpen}
         onOpenChange={setIsFunctionsOpen}
+        canMark={spans.length > 0}
         summary={fnSummary}
         pickedKey={picked?.key ?? null}
         onPick={pickFunction}

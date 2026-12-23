@@ -1,6 +1,6 @@
 /**
  * Pure formatting, classification, and layout helpers for Perfetto overlays inside
- * Visit Summary and Option A Wide Span Timeline (#90, ADR 0005).
+ * Visit Summary and the visit waterfall (#90, ADR 0005).
  */
 import type { FindingConfidence, PerfettoThreadState } from '@lionscope/protocol/insights';
 import {
@@ -25,6 +25,7 @@ const TRUNCATED_SECTION_LABELS: Readonly<Record<string, string>> = {
   thread_states: 'thread states',
   frame_timeline: 'FrameTimeline',
   cpu_frames: 'CPU frames',
+  compose_slices: 'Compose slices',
   gc: 'GC',
   gc_waits: 'GC waits',
 };
@@ -187,21 +188,6 @@ export function shortGcKind(kind: string): string {
   if (lower.includes('alloc')) return 'Alloc GC';
   if (trimmed.length <= 12) return trimmed;
   return `${trimmed.slice(0, 11)}…`;
-}
-
-/** Clamps an overlay bar's left and width percentages onto `[0, 100]` of the shared timeline ruler. */
-export function computeOverlayBarPosition(
-  startOffsetMs: number,
-  durationMs: number,
-  axisDurationMs: number,
-  minWidthPct = 1.5,
-): { leftPct: number; widthPct: number } {
-  const safeAxis = Math.max(1, axisDurationMs);
-  const rawLeft = (Math.max(0, startOffsetMs) / safeAxis) * 100;
-  const leftPct = Math.min(100 - minWidthPct, Math.max(0, rawLeft));
-  const rawWidth = (Math.max(0, durationMs) / safeAxis) * 100;
-  const widthPct = Math.min(100 - leftPct, Math.max(minWidthPct, rawWidth));
-  return { leftPct, widthPct };
 }
 
 /** Aggregates IO wait timeline segments by kernel `blockedFunction` and returns the top offender. */

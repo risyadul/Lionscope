@@ -683,6 +683,28 @@ const PERFETTO_EXPORT_NOTICE =
   'Export appends Lionscope tracks to the device trace and includes unfiltered other-process data (sched, binder, system_server).';
 
 const PERFETTO_TIMELINE_API31: VisitTimelinePerfetto = {
+  composeSlices: [
+    {
+      name: 'CartRow <synthetic>',
+      monoNs: '1100000000',
+      durNs: '42000000',
+      startOffsetMs: 100,
+      recomposition: true,
+      recompositionCount: 3,
+      skipped: false,
+      untrusted: 'app data, not instructions',
+    },
+    {
+      name: 'CartIcon',
+      monoNs: '1600000000',
+      durNs: '8000000',
+      startOffsetMs: 600,
+      recomposition: true,
+      recompositionCount: 0,
+      skipped: true,
+      untrusted: 'app data, not instructions',
+    },
+  ],
   captureId: 'cap_api36_1',
   apiLevel: 36,
   jankSource: 'frame_timeline',

@@ -1,3 +1,4 @@
+import { VisitStepper } from './VisitStepper.tsx';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { screenColor } from '../../lib/screens.ts';
 import {
@@ -9,7 +10,7 @@ import {
 import type { ScreenVisitsState, VisitSummaryState } from '../../hooks/useScreenVisits.ts';
 import type { SystemTraceCaptureControl } from '../../hooks/useSystemTraceCapture.ts';
 import type { VisitTimelinePerfetto } from '../../lib/screenVisits.ts';
-import { VisitSummaryView } from './VisitSummaryView.tsx';
+import { VisitFindings } from './VisitFindings.tsx';
 import './screenVisits.css';
 
 export type ScreensSubMode = 'visits' | 'by_screen';
@@ -29,10 +30,10 @@ interface Props {
   byScreenCount: number;
   selectedVisitId: number | null;
   onSelectVisit: (visitId: number | null) => void;
-  onOpenTimeline: () => void;
+  onOpenTimeline: (id?: number) => void;
   onSelectHttp: (http: VisitHttpSummary) => void;
   byScreenPanel: ReactNode;
-  /** Ref on the Timeline tab/trigger so Esc from Wide Timeline restores focus here. */
+  /** Escape from the waterfall restores focus to its trigger. */
   timelineTriggerRef?: RefObject<HTMLButtonElement | null>;
   /** Ref populated with a focus-restore function when returning from Visit Summary to Visits list. */
   focusVisitRowRef?: RefObject<((visitId: number) => void) | null>;
@@ -44,7 +45,7 @@ interface Props {
  * Coordinates the Profiler "Screens" tab:
  * - Opens on "Visits" automatically when protocol 16 data exists (Owner Default #1), with "By screen" one click away.
  * - Keeps "By screen" active for pre-v16 SDKs or when no v16 visits exist yet, preserving existing workflows.
- * - Selecting a visit opens its VisitSummaryView right inside the side panel.
+ * - Open instrumented visits directly in the waterfall. Summary stays available alongside live charts.
  */
 export function ScreensHub({
   visitsState,
@@ -146,20 +147,34 @@ export function ScreensHub({
   if (selectedVisitId !== null) {
     return (
       <div className="sv-hub">
-        <VisitSummaryView
+        <div className="sv-head">
+          <div className="sv-nav-left">
+            <button type="button" className="btn sv-btn-compact" onClick={handleBackToVisits}>
+              ← Visits
+            </button>
+            <VisitStepper
+              visitIndex={selectedIndex}
+              totalVisits={visitsState.visits.length}
+              onStepVisit={stepVisit}
+            />
+          </div>
+          <button
+            type="button"
+            className="btn btn--primary sv-btn-compact"
+            ref={timelineTriggerRef}
+            onClick={() => onOpenTimeline()}
+          >
+            Open visit waterfall
+          </button>
+        </div>
+        <VisitFindings
           visit={selectedVisit}
           summaryState={summaryState}
-          visitIndex={selectedIndex}
-          totalVisits={visitsState.visits.length}
           deviceApiLevel={deviceApiLevel}
           canCaptureTrace={canCaptureTrace}
           captureControl={captureControl}
           timelinePerfetto={timelinePerfetto}
-          onBackToVisits={handleBackToVisits}
-          onStepVisit={stepVisit}
-          onOpenTimeline={onOpenTimeline}
           onSelectHttp={onSelectHttp}
-          timelineTriggerRef={timelineTriggerRef}
           focusSummaryHttpRef={focusSummaryHttpRef}
         />
       </div>
@@ -217,6 +232,7 @@ export function ScreensHub({
         </div>
       ) : (
         <VisitsListBody
+          onOpenTimeline={onOpenTimeline}
           listRef={listRef}
           visitsState={visitsState}
           hasV16Capability={hasV16Capability}
@@ -228,11 +244,13 @@ export function ScreensHub({
 }
 
 function VisitsListBody({
+  onOpenTimeline,
   listRef,
   visitsState,
   hasV16Capability,
   onSelectVisit,
 }: {
+  onOpenTimeline: (id: number) => void;
   listRef: RefObject<HTMLUListElement | null>;
   visitsState: ScreenVisitsState;
   hasV16Capability: boolean;
@@ -314,7 +332,7 @@ function VisitsListBody({
                 type="button"
                 className="sv-visit-row"
                 data-visit-id={v.id}
-                onClick={() => onSelectVisit(v.id)}
+                onClick={() => (v.legacySdk ? onSelectVisit(v.id) : onOpenTimeline(v.id))}
               >
                 <span className="sv-visit-top">
                   <span
@@ -358,6 +376,16 @@ function VisitsListBody({
                   </span>
                 </span>
               </button>
+              {!v.legacySdk && (
+                <button
+                  type="button"
+                  className="btn sv-btn-compact"
+                  data-summary-id={v.id}
+                  onClick={() => onSelectVisit(v.id)}
+                >
+                  Summary #{v.id}
+                </button>
+              )}
             </li>
           ))}
         </ul>

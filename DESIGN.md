@@ -88,13 +88,14 @@ because navigation, the emulator and a row editor are visible together.
 - Live, Reports and Artifacts share one Vite entry and a persistent session. Use real links, pushState
   and Back/Forward. Keep the live mirror, drafts and filters mounted when changing modes.
 - Profiler's **Screens** tab opens on **Visits** when protocol 16 visit data exists (with **By screen** one click
-  away) and keeps the Visit Summary inside the side panel alongside live charts. Drilling into **Open Span
-  Timeline** activates a reversible focus view (`data-focus="timeline"`) across Profiler's centre column so
-  multi-thread Gantt swimlanes and a synchronized span table have horizontal width beside the Span/Summary
-  inspector; `← Live charts` or `Escape` restores the live charts and focus without stopping the session. Below
-  `1024 px` the timeline and inspector stack vertically; touch and narrow viewports use `44 px` targets.
-- When an overlapping Perfetto capture exists, compact system-trace strips render directly above the `main`
-  swimlane on the same ruler (FrameTimeline app/SF jank on API 31+, segmented CPU frames with a FrameMetrics note
+  away). Selecting a protocol 16 visit opens the same virtualized waterfall as Reports > Screens so the
+  two paths share step classification, keyboard navigation and zoom. Summary remains available beside
+  the charts. The focus view (`data-focus="timeline"`) gives the waterfall and its 268 px inspector the
+  centre and side columns. Below 1024 px the inspector stacks beneath the tree. **Back to Live charts**
+  or Escape restores the charts and focus without stopping the session.
+- When an overlapping Perfetto capture exists, compact system-trace strips render above the waterfall
+  on its zoomable ruler (API 31+ FrameTimeline app/SF jank and Compose recomposition when available,
+  segmented CPU frames with a FrameMetrics note
   on API 29–30, ART GC pills with a non-red pause tick, and a Main thread state ribbon), with roving-tabindex
   keyboard access (`ArrowLeft`/`ArrowRight`/`Home`/`End`), per-strip `partial` badges when a section hits its
   query limit, and an inline live detail bar. Both the Visit Summary Perfetto card and the timeline header
@@ -288,8 +289,7 @@ For changes to the components below, keep the matching browser checks meaningful
 - **Permissions:** top-bar fit, four switches, live dependency updates, failure without optimistic state,
   keyboard opening/closing and focus restoration. Cover the full app header at each existing viewport.
 - **Screen Summary & Timeline:** Visits default on v16 data with By screen toggle, Visit Summary with notices,
-  Wide Span Timeline with thread swimlanes, dashed background spans, keyset paging (`Load next 100`), Span
-  Inspector with HTTP detail and Open in Network actions, Escape unwind, empty state without overflow, and
+  Shared visit waterfall with hatched parallel steps, keyset paging (`Load next 100`), step inspector with HTTP detail and Open in Network actions, Escape unwind, empty state without overflow, and
   Perfetto overlays across API 31+ (FrameTimeline, GC, Main state with non-red IO wait), API 29–30 (CPU frames
   and FrameMetrics note), no-trace optional card, API 28 SDK-only card (capture/export hidden), approximate/
   truncated styling, and Export `.pftrace`.

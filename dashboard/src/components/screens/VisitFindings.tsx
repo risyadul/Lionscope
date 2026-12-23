@@ -23,20 +23,12 @@ import {
 interface Props {
   visit: ScreenVisitListItem | null;
   summaryState: VisitSummaryState;
-  visitIndex: number;
-  totalVisits: number;
   deviceApiLevel?: number | null;
   canCaptureTrace?: boolean;
   captureControl?: SystemTraceCaptureControl;
   timelinePerfetto?: VisitTimelinePerfetto | null;
   onExportPerfetto?: (url: string, captureId: string) => void;
-  onBackToVisits?: () => void;
-  onStepVisit?: (delta: -1 | 1) => void;
-  onOpenTimeline?: () => void;
   onSelectHttp: (http: VisitHttpSummary) => void;
-  /** True when rendered inside the Span Inspector's secondary "Visit summary" tab. */
-  embeddedInInspector?: boolean;
-  timelineTriggerRef?: RefObject<HTMLButtonElement | null>;
   focusSummaryHttpRef?: RefObject<((httpId: number) => void) | null>;
 }
 
@@ -66,155 +58,84 @@ function readyMethodLabel(method: ScreenVisitSummaryResponse['timeToReady']['met
  * distinct approximate styling, Perfetto slow-frame phases, main-thread scheduler states, ART GC,
  * top libraries by main-thread self time, network by library, database, and unlinked background work.
  */
-export function VisitSummaryView({
+export function VisitFindings({
   visit,
   summaryState,
-  visitIndex,
-  totalVisits,
   deviceApiLevel = null,
   canCaptureTrace = false,
   captureControl,
   timelinePerfetto = null,
   onExportPerfetto,
-  onBackToVisits,
-  onStepVisit,
-  onOpenTimeline,
   onSelectHttp,
-  embeddedInInspector = false,
-  timelineTriggerRef,
   focusSummaryHttpRef,
 }: Props) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const { status, data, error, reload } = summaryState;
 
   useEffect(() => {
-    if (!focusSummaryHttpRef || embeddedInInspector) return;
+    if (!focusSummaryHttpRef) return;
     focusSummaryHttpRef.current = (httpId: number) => {
       bodyRef.current?.querySelector<HTMLButtonElement>(`button[data-visit-http-id="${httpId}"]`)?.focus();
     };
     return () => {
       focusSummaryHttpRef.current = null;
     };
-  }, [focusSummaryHttpRef, embeddedInInspector]);
+  }, [focusSummaryHttpRef]);
   const screenName = data?.visit.screenName ?? visit?.screen.name ?? 'Screen visit';
   const className = data?.visit.screen?.className ?? visit?.screen.className ?? null;
   const visitId = data?.visit.id ?? visit?.id ?? null;
   const isLegacy = data?.visit.legacySdk ?? visit?.legacySdk ?? false;
   const isOngoing = data?.visit.ongoing ?? visit?.ongoing ?? false;
-  const spanCount = visit?.spanCount ?? null;
-
-  const headerNav = !embeddedInInspector && (
-    <div className="sv-head">
-      <div className="sv-nav-left">
-        {onBackToVisits && (
-          <button type="button" className="btn sv-btn-compact" onClick={onBackToVisits}>
-            ← Visits
-          </button>
-        )}
-        {onStepVisit && totalVisits > 1 && visitIndex >= 0 && (
-          <div className="sv-stepper" aria-label="Step between visits">
-            <button
-              type="button"
-              className="btn sv-btn-icon"
-              aria-label="Newer visit"
-              disabled={visitIndex <= 0}
-              onClick={() => onStepVisit(-1)}
-            >
-              ‹
-            </button>
-            <span className="sv-step-pos mono">
-              {visitIndex + 1} / {totalVisits}
-            </span>
-            <button
-              type="button"
-              className="btn sv-btn-icon"
-              aria-label="Older visit"
-              disabled={visitIndex < 0 || visitIndex >= totalVisits - 1}
-              onClick={() => onStepVisit(1)}
-            >
-              ›
-            </button>
-          </div>
-        )}
-      </div>
-
-      {onOpenTimeline && (
-        <div className="segmented" role="group" aria-label="Visit detail view">
-          <button type="button" aria-pressed="true">
-            Summary
-          </button>
-          <button type="button" aria-pressed="false" onClick={onOpenTimeline} ref={timelineTriggerRef}>
-            Timeline
-          </button>
-        </div>
-      )}
-    </div>
-  );
-
   if (status === 'loading' && data === null) {
     return (
-      <>
-        {headerNav}
-        <div className="sv-body">
-          <div className="sv-loading" role="status" aria-live="polite">
-            <div className="sv-loading-row">
-              <span className="sv-spinner" aria-hidden="true" />
-              <span>
-                Loading {visitId !== null ? `Visit #${visitId}` : 'visit'} summary ({screenName})…
-              </span>
-            </div>
-            <div className="sv-skel" style={{ width: '70%' }} />
-            <div className="sv-skel" style={{ width: '92%' }} />
-            <div className="sv-kpi-grid">
-              <div className="sv-skel sv-skel--card" />
-              <div className="sv-skel sv-skel--card" />
-              <div className="sv-skel sv-skel--card" />
-              <div className="sv-skel sv-skel--card" />
-            </div>
-            <div className="sv-skel" style={{ width: '48%' }} />
-            <div className="sv-skel" style={{ width: '100%', height: '24px' }} />
-            <div className="sv-skel" style={{ width: '88%', height: '24px' }} />
+      <div className="sv-body">
+        <div className="sv-loading" role="status" aria-live="polite">
+          <div className="sv-loading-row">
+            <span className="sv-spinner" aria-hidden="true" />
+            <span>
+              Loading {visitId !== null ? `Visit #${visitId}` : 'visit'} summary ({screenName})…
+            </span>
           </div>
+          <div className="sv-skel" style={{ width: '70%' }} />
+          <div className="sv-skel" style={{ width: '92%' }} />
+          <div className="sv-kpi-grid">
+            <div className="sv-skel sv-skel--card" />
+            <div className="sv-skel sv-skel--card" />
+            <div className="sv-skel sv-skel--card" />
+            <div className="sv-skel sv-skel--card" />
+          </div>
+          <div className="sv-skel" style={{ width: '48%' }} />
+          <div className="sv-skel" style={{ width: '100%', height: '24px' }} />
+          <div className="sv-skel" style={{ width: '88%', height: '24px' }} />
         </div>
-      </>
+      </div>
     );
   }
 
   if (status === 'error' && data === null) {
     return (
-      <>
-        {headerNav}
-        <div className="sv-body">
-          <div className="sv-state-panel" data-tone="critical" role="alert">
-            <p className="sv-state-title">Could not load visit summary</p>
-            <p>{error ?? 'The server did not return a summary for this visit.'}</p>
-            <div className="sv-state-actions">
-              <button type="button" className="btn sv-btn-compact" onClick={reload}>
-                Retry
-              </button>
-              {onBackToVisits && (
-                <button type="button" className="btn sv-btn-compact" onClick={onBackToVisits}>
-                  Back to visits
-                </button>
-              )}
-            </div>
+      <div className="sv-body">
+        <div className="sv-state-panel" data-tone="critical" role="alert">
+          <p className="sv-state-title">Could not load visit summary</p>
+          <p>{error ?? 'The server did not return a summary for this visit.'}</p>
+          <div className="sv-state-actions">
+            <button type="button" className="btn sv-btn-compact" onClick={reload}>
+              Retry
+            </button>
           </div>
         </div>
-      </>
+      </div>
     );
   }
 
   if (data === null) {
     return (
-      <>
-        {headerNav}
-        <div className="sv-body">
-          <div className="sv-state-panel">
-            <p className="sv-state-title">No visit selected</p>
-            <p>Choose a screen visit to inspect its summary and span timeline.</p>
-          </div>
+      <div className="sv-body">
+        <div className="sv-state-panel">
+          <p className="sv-state-title">No visit selected</p>
+          <p>Choose a screen visit to inspect its summary and waterfall.</p>
         </div>
-      </>
+      </div>
     );
   }
 
@@ -281,7 +202,6 @@ export function VisitSummaryView({
 
   return (
     <>
-      {headerNav}
       <div className="sv-body" ref={bodyRef}>
         <div className="sv-summary">
           {error !== null && (
@@ -627,21 +547,6 @@ export function VisitSummaryView({
           )}
         </div>
       </div>
-
-      {!embeddedInInspector && onOpenTimeline && (
-        <div className="sv-footer">
-          <span className="mono sv-head-meta">
-            {isLegacy
-              ? 'Legacy SDK (v15) · no v16 spans'
-              : spanCount !== null
-                ? `${spanCount} ${spanCount === 1 ? 'span' : 'spans'}`
-                : 'Protocol 16 spans'}
-          </span>
-          <button type="button" className="btn btn--primary sv-btn-compact" onClick={onOpenTimeline}>
-            Open Span Timeline
-          </button>
-        </div>
-      )}
     </>
   );
 }

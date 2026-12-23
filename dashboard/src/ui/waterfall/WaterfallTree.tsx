@@ -1,12 +1,14 @@
+import type { VisitTimelinePerfetto } from '../../lib/screenVisits.ts';
+import { PerfettoTimelineStrips } from './PerfettoTimelineStrips.tsx';
 import { formatMsPlain, formatAxisTimePlain } from '@lionscope/protocol/reports';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   stepKey,
   type TimeSpan,
   type WaterfallRow,
   type WaterfallTree as Tree,
-} from '../lib/waterfallModel.ts';
-import { StepFacts } from './StepFacts.tsx';
+} from '../../reports/lib/waterfallModel.ts';
+import { StepFacts, type LiveActions } from './StepFacts.tsx';
 import { NARROW_COLUMNS, WIDE_COLUMNS, WaterfallRowView } from './WaterfallRowView.tsx';
 
 const NARROW_PX = 640;
@@ -39,6 +41,9 @@ function ticksFor(range: TimeSpan, step: number): number[] {
 
 interface WaterfallTreeProps {
   tree: Tree;
+  live?: LiveActions;
+  focusId: number | null;
+  perfetto?: VisitTimelinePerfetto;
   rows: readonly WaterfallRow[];
   range: TimeSpan;
   canToggle: boolean;
@@ -57,6 +62,7 @@ interface WaterfallTreeProps {
  */
 export function WaterfallTree(props: WaterfallTreeProps) {
   const { tree, rows, range, canToggle, label, onToggle, onZoom, highlightedIds, isCompact } = props;
+  const { live, focusId, perfetto } = props;
   const baseId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -71,6 +77,14 @@ export function WaterfallTree(props: WaterfallTreeProps) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [openKey, setOpenKey] = useState<string | null>(null);
 
+  const [lastTarget, setLastTarget] = useState<number | null>(null);
+  if (focusId !== null && lastTarget !== focusId && rows.some((row) => row.key === stepKey(focusId))) {
+    setLastTarget(focusId);
+    setActiveKey(stepKey(focusId));
+  }
+  useLayoutEffect(() => {
+    if (lastTarget !== null) treeRef.current?.focus();
+  }, [lastTarget]);
   const isNarrow = viewport.width < NARROW_PX;
   const widePx = isCoarse ? ROW_PX.touch : ROW_PX.wide;
   const rowPx = isNarrow ? ROW_PX.narrow : widePx;
@@ -187,6 +201,7 @@ export function WaterfallTree(props: WaterfallTreeProps) {
         break;
       case 'Escape':
         if (openKey === null) return;
+        event.stopPropagation();
         setOpenKey(null);
         break;
       default:
@@ -195,7 +210,7 @@ export function WaterfallTree(props: WaterfallTreeProps) {
     event.preventDefault();
   };
 
-  const axisPx = Math.max(80, isNarrow ? viewport.width - 100 : (viewport.width - 16) * 0.55 - 172);
+  const axisPx = Math.max(80, isNarrow ? viewport.width - 100 : (viewport.width - 16) * 0.66 - 172);
   const spanMs = Math.max(1, range.endMs - range.startMs);
   const pctOf = (ms: number) => ((ms - range.startMs) / spanMs) * 100;
   const readyPct =
@@ -204,7 +219,8 @@ export function WaterfallTree(props: WaterfallTreeProps) {
       : null;
   const readyLeftSide = readyPct !== null && (readyPct / 100) * axisPx >= READY_LABEL_PX;
   const tickStepMs = tickStepFor(range, axisPx);
-  const ticks = ticksFor(range, tickStepMs).map((ms) => ({ ms, pct: pctOf(ms) }));
+  const ticksMs = useMemo(() => ticksFor(range, tickStepMs), [range, tickStepMs]);
+  const ticks = ticksMs.map((ms) => ({ ms, pct: pctOf(ms) }));
   const hasRoomForLabel = ({ pct }: { pct: number }): boolean => {
     const labelWidthPct = (TICK_LABEL_PX / axisPx) * 100;
     const readyWidthPct = (READY_LABEL_PX / axisPx) * 100;
@@ -218,127 +234,147 @@ export function WaterfallTree(props: WaterfallTreeProps) {
     return pct + labelWidthPct <= 100;
   };
   const columns = isNarrow ? NARROW_COLUMNS : WIDE_COLUMNS;
+  // Scrolling the virtual tree must not rebuild the trace's scheduler and frame markers.
+  const strips = useMemo(
+    () =>
+      perfetto && (
+        <PerfettoTimelineStrips
+          key={`${perfetto.captureId}:${range.startMs}:${range.endMs}`}
+          perfetto={perfetto}
+          range={range}
+          ticksMs={ticksMs}
+          readyPct={readyPct}
+          columns={columns}
+          narrow={isNarrow}
+          width={viewport.width}
+        />
+      ),
+    [perfetto, range, ticksMs, readyPct, columns, isNarrow, viewport.width],
+  );
   const axisColumn = isNarrow ? 'col-start-2' : 'col-start-4';
 
   return (
     <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_268px]">
-      <div
-        ref={scrollRef}
-        data-row-height={rowPx}
-        style={{ scrollPaddingTop: HEADER_PX }}
-        onScroll={(event) => {
-          const { scrollTop } = event.currentTarget;
-          setViewport((prev) => ({ ...prev, scrollTop }));
-        }}
-        className={`waterfall-scroll relative overflow-x-hidden overflow-y-auto border-y border-divider ${isCompact ? 'waterfall-compact' : ''}`}
-      >
+      <div className="min-w-0">
+        {strips}
         <div
-          aria-hidden="true"
-          style={{ height: HEADER_PX }}
-          className={`sticky top-0 z-20 grid items-center border-b border-divider bg-panel px-2 text-xs text-ink-muted ${columns}`}
+          ref={scrollRef}
+          data-row-height={rowPx}
+          style={{ scrollPaddingTop: HEADER_PX }}
+          onScroll={(event) => {
+            const { scrollTop } = event.currentTarget;
+            setViewport((prev) => ({ ...prev, scrollTop }));
+          }}
+          className={`waterfall-scroll relative overflow-x-hidden overflow-y-auto border-y border-divider ${isCompact ? 'waterfall-compact' : ''}`}
         >
-          {!isNarrow && (
-            <>
-              <span className="pl-11">Step</span>
-              <span className="text-right">Duration</span>
-              <span className="pl-4">Thread</span>
-            </>
-          )}
-          <span className={`relative h-full ${axisColumn}`}>
-            {ticks.filter(hasRoomForLabel).map((t) => (
-              <span
-                key={t.ms}
-                style={{ left: `${t.pct}%` }}
-                className="absolute top-1.5 pl-1 whitespace-nowrap"
-              >
-                {formatAxisTimePlain(t.ms, tickStepMs)}
-              </span>
-            ))}
-            {readyPct !== null && (
-              <span
-                style={
-                  readyLeftSide
-                    ? { right: `${100 - readyPct}%`, width: READY_LABEL_PX }
-                    : { left: `${readyPct}%`, width: READY_LABEL_PX }
-                }
-                className={`absolute top-1.5 font-medium text-ink-strong ${readyLeftSide ? 'pr-1.5 text-right' : 'pl-1.5 text-left'}`}
-              >
-                Ready
-              </span>
-            )}
-          </span>
-        </div>
-
-        <div style={{ height: contentPx }} className="relative">
-          {!isNarrow && (
-            <div aria-hidden="true" className={`pointer-events-none absolute inset-0 grid px-2 ${columns}`}>
-              <span className={`relative h-full ${axisColumn}`}>
-                {ticks.map((t) => (
-                  <span
-                    key={t.ms}
-                    style={{ left: `${t.pct}%` }}
-                    className="absolute inset-y-0 w-px bg-[var(--grid)]"
-                  />
-                ))}
-              </span>
-            </div>
-          )}
-
           <div
-            ref={treeRef}
-            role="tree"
-            tabIndex={0}
-            aria-label={label}
-            aria-activedescendant={active ? `${baseId}-${active.key}` : undefined}
-            onPointerDown={() => {
-              if (document.activeElement !== treeRef.current) {
-                pointerFocusRef.current = true;
-              }
-            }}
-            onFocus={() => {
-              const fromPointer = pointerFocusRef.current;
-              pointerFocusRef.current = false;
-              if (!fromPointer) {
-                if (active) setActiveKey(active.key);
-                reveal(topOf(activeIndex), rowPx);
-              }
-            }}
-            onKeyDown={handleKeyDown}
-            className="group/tree absolute inset-0 outline-none"
+            aria-hidden="true"
+            style={{ height: HEADER_PX }}
+            className={`sticky top-0 z-20 grid items-center border-b border-divider bg-panel px-2 text-xs text-ink-muted ${columns}`}
           >
-            {rendered.map(({ row, top }) => (
-              <WaterfallRowView
-                key={row.key}
-                id={`${baseId}-${row.key}`}
-                row={row}
-                top={top}
-                height={rowPx}
-                range={range}
-                readyPct={isNarrow ? readyPct : null}
-                isNarrow={isNarrow}
-                isActive={row === active}
-                isHighlighted={row.type === 'step' && highlightedIds.has(row.node.span.id)}
-                factsId={row === openRow ? factsId : null}
-                canToggle={canToggle}
-                onActivate={() => activate(row)}
-                onToggle={() => {
-                  setActiveKey(row.key);
-                  onToggle(row.key);
-                }}
-              />
-            ))}
+            {!isNarrow && (
+              <>
+                <span className="pl-11">Step</span>
+                <span className="text-right">Duration</span>
+                <span className="pl-4">Thread</span>
+              </>
+            )}
+            <span className={`relative h-full ${axisColumn}`}>
+              {ticks.filter(hasRoomForLabel).map((t) => (
+                <span
+                  key={t.ms}
+                  style={{ left: `${t.pct}%` }}
+                  className="absolute top-1.5 pl-1 whitespace-nowrap"
+                >
+                  {formatAxisTimePlain(t.ms, tickStepMs)}
+                </span>
+              ))}
+              {readyPct !== null && (
+                <span
+                  style={
+                    readyLeftSide
+                      ? { right: `${100 - readyPct}%`, width: READY_LABEL_PX }
+                      : { left: `${readyPct}%`, width: READY_LABEL_PX }
+                  }
+                  className={`absolute top-1.5 font-medium text-ink-strong ${readyLeftSide ? 'pr-1.5 text-right' : 'pl-1.5 text-left'}`}
+                >
+                  Ready
+                </span>
+              )}
+            </span>
           </div>
 
-          {!isNarrow && readyPct !== null && (
-            <div aria-hidden="true" className={`pointer-events-none absolute inset-0 grid px-2 ${columns}`}>
-              <span className={`relative h-full ${axisColumn}`}>
-                <span
-                  style={{ left: `${readyPct}%` }}
-                  className="absolute inset-y-0 w-px bg-[var(--ink-muted)]"
+          <div style={{ height: contentPx }} className="relative">
+            {!isNarrow && (
+              <div aria-hidden="true" className={`pointer-events-none absolute inset-0 grid px-2 ${columns}`}>
+                <span className={`relative h-full ${axisColumn}`}>
+                  {ticks.map((t) => (
+                    <span
+                      key={t.ms}
+                      style={{ left: `${t.pct}%` }}
+                      className="absolute inset-y-0 w-px bg-[var(--grid)]"
+                    />
+                  ))}
+                </span>
+              </div>
+            )}
+
+            <div
+              ref={treeRef}
+              role="tree"
+              tabIndex={0}
+              aria-label={label}
+              aria-activedescendant={active ? `${baseId}-${active.key}` : undefined}
+              onPointerDown={() => {
+                if (document.activeElement !== treeRef.current) {
+                  pointerFocusRef.current = true;
+                }
+              }}
+              onFocus={() => {
+                const fromPointer = pointerFocusRef.current;
+                pointerFocusRef.current = false;
+                if (!fromPointer) {
+                  if (active) setActiveKey(active.key);
+                  reveal(topOf(activeIndex), rowPx);
+                }
+              }}
+              onKeyDown={handleKeyDown}
+              className="group/tree absolute inset-0 outline-none"
+            >
+              {rendered.map(({ row, top }) => (
+                <WaterfallRowView
+                  key={row.key}
+                  id={`${baseId}-${row.key}`}
+                  row={row}
+                  top={top}
+                  height={rowPx}
+                  range={range}
+                  readyPct={isNarrow ? readyPct : null}
+                  isNarrow={isNarrow}
+                  isActive={row === active}
+                  isHighlighted={row.type === 'step' && highlightedIds.has(row.node.span.id)}
+                  factsId={row === openRow ? factsId : null}
+                  canToggle={canToggle}
+                  onActivate={() => activate(row)}
+                  onToggle={() => {
+                    setActiveKey(row.key);
+                    onToggle(row.key);
+                  }}
                 />
-              </span>
+              ))}
             </div>
-          )}
+
+            {!isNarrow && readyPct !== null && (
+              <div aria-hidden="true" className={`pointer-events-none absolute inset-0 grid px-2 ${columns}`}>
+                <span className={`relative h-full ${axisColumn}`}>
+                  <span
+                    style={{ left: `${readyPct}%` }}
+                    className="absolute inset-y-0 w-px bg-[var(--ink-muted)]"
+                  />
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
       <div className="min-w-0 border-divider lg:border-l lg:pl-3">
@@ -383,6 +419,15 @@ export function WaterfallTree(props: WaterfallTreeProps) {
           >
             <StepFacts
               node={openNode}
+              live={live}
+              onParent={() => {
+                if (openParent === null) return;
+                const index = rows.findIndex((row) => row.key === stepKey(openParent));
+                if (index < 0) return;
+                moveTo(index);
+                setOpenKey(stepKey(openParent));
+                treeRef.current?.focus();
+              }}
               parentName={openParent === null ? null : (tree.nodeById.get(openParent)?.span.name ?? null)}
               onZoom={() => {
                 const marginMs = Math.max(openNode.span.durationMs * 0.05, 0.5);

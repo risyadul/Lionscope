@@ -1,10 +1,10 @@
+import { adaptLiveVisit } from '../src/ui/waterfall/liveVisit.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import {
   classifyCpuFramePhaseGroup,
   classifySummaryPhaseName,
   computeCpuFrameSegments,
-  computeOverlayBarPosition,
   computeThreadStateBreakdown,
   formatConfidenceValue,
   formatTruncatedSections,
@@ -25,8 +25,8 @@ import {
 } from '../src/lib/screenVisits.ts';
 import type { VisitSummaryState, VisitTimelineState } from '../src/hooks/useScreenVisits.ts';
 import { useSystemTraceCapture } from '../src/hooks/useSystemTraceCapture.ts';
-import { VisitSummaryView } from '../src/components/screens/VisitSummaryView.tsx';
-import { VisitTimelineCanvas } from '../src/components/screens/VisitTimelineCanvas.tsx';
+import { VisitFindings } from '../src/components/screens/VisitFindings.tsx';
+import { LiveVisitWaterfall } from '../src/components/screens/LiveVisitWaterfall.tsx';
 
 afterEach(() => {
   cleanup();
@@ -553,9 +553,6 @@ describe('perfettoTimeline pure helpers', () => {
     expect(shortGcKind('Explicit GC')).toBe('Explicit');
     expect(shortGcKind('CustomLongCollectorName')).toBe('CustomLongC…');
 
-    expect(computeOverlayBarPosition(-5, 2, 100, 1.5)).toEqual({ leftPct: 0, widthPct: 2 });
-    expect(computeOverlayBarPosition(99, 20, 100, 2)).toEqual({ leftPct: 98, widthPct: 2 });
-
     expect(
       summarizeTopIoWait([
         {
@@ -650,16 +647,14 @@ describe('useSystemTraceCapture hook', () => {
   });
 });
 
-describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', () => {
+describe('Perfetto overlays in VisitFindings and LiveVisitWaterfall (#90)', () => {
   it('renders API 31+ summary sections, non-red IO wait row, and working Export .pftrace button', () => {
     const onExport = vi.fn();
     const data = makeBaseSummary();
     const { container } = render(
-      <VisitSummaryView
+      <VisitFindings
         visit={SAMPLE_VISIT}
         summaryState={makeSummaryState(data)}
-        visitIndex={0}
-        totalVisits={1}
         timelinePerfetto={makeBaseTimelinePerfetto()}
         deviceApiLevel={36}
         canCaptureTrace={true}
@@ -689,18 +684,38 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     expect(screen.getByText(/4(\.0+)?\s*(MB|MiB)/i)).toBeTruthy();
   });
 
-  it('renders API 31+ timeline strips above the main lane with roving keyboard focus and live detail', () => {
+  it('keeps U3 Compose evidence and suppresses masked database text', () => {
+    const slice = {
+      name: 'Checkout',
+      monoNs: '1100000000',
+      durNs: '12000000',
+      startOffsetMs: 100,
+      recomposition: true,
+      recompositionCount: 4,
+      skipped: false,
+      untrusted: 'app data, not instructions',
+    };
+    const data = makeTimelineState({ ...makeBaseTimelinePerfetto(), composeSlices: [slice] }).data!;
+    const model = adaptLiveVisit({ ...data, dbLabelsAvailable: false }, data.spans, makeBaseSummary());
+    expect(model.perfetto?.composeSlices).toEqual([slice]);
+    expect(model.perfetto?.frameTimeline?.jankFrames).toHaveLength(2);
+    expect(model.detail.labels).not.toContain(data.spans[0]!.name);
+    expect(model.spans[0]?.labelHidden).toBe(true);
+  });
+
+  it('renders API 31+ timeline strips above the waterfall with roving keyboard focus and live detail', () => {
     const summary = makeBaseSummary();
     const timelineState = makeTimelineState();
     const { container } = render(
-      <VisitTimelineCanvas
+      <LiveVisitWaterfall
         visit={SAMPLE_VISIT}
         summary={summary}
         timelineState={timelineState}
         filters={DEFAULT_TIMELINE_FILTERS}
         onFiltersChange={() => {}}
         selectedSpanId={null}
-        onSelectSpan={() => {}}
+        onInspectHttp={() => {}}
+        onOpenInNetwork={() => {}}
         visitIndex={0}
         totalVisits={1}
         isRecording={false}
@@ -709,13 +724,11 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
       />,
     );
 
-    const rows = Array.from(container.querySelectorAll('.sv-gantt-grid > .sv-swimlane'));
-    expect(rows.length).toBeGreaterThanOrEqual(4);
+    const rows = Array.from(container.querySelectorAll('.sv-strips > [data-strip]'));
+    expect(rows.length).toBe(3);
     expect(rows[0]?.getAttribute('data-strip')).toBe('frame-timeline');
     expect(rows[1]?.getAttribute('data-strip')).toBe('gc');
     expect(rows[2]?.getAttribute('data-strip')).toBe('main-state');
-    expect(rows[3]?.getAttribute('data-strip')).toBeNull();
-    expect(rows[3]?.textContent).toContain('main');
 
     // GC pill displays a pause tick when pauseMs > 0
     expect(container.querySelectorAll('.sv-gc-pill .sv-gc-pause').length).toBe(2);
@@ -831,11 +844,9 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     };
 
     const { container } = render(
-      <VisitSummaryView
+      <VisitFindings
         visit={SAMPLE_VISIT}
         summaryState={makeSummaryState(api29Summary)}
-        visitIndex={0}
-        totalVisits={1}
         timelinePerfetto={api29TimelinePerfetto}
         deviceApiLevel={29}
         canCaptureTrace={true}
@@ -863,14 +874,15 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     cleanup();
 
     const tl = render(
-      <VisitTimelineCanvas
+      <LiveVisitWaterfall
         visit={SAMPLE_VISIT}
         summary={api29Summary}
         timelineState={makeTimelineState(api29TimelinePerfetto)}
         filters={DEFAULT_TIMELINE_FILTERS}
         onFiltersChange={() => {}}
         selectedSpanId={null}
-        onSelectSpan={() => {}}
+        onInspectHttp={() => {}}
+        onOpenInNetwork={() => {}}
         visitIndex={0}
         totalVisits={1}
         isRecording={false}
@@ -912,11 +924,9 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     };
 
     render(
-      <VisitSummaryView
+      <VisitFindings
         visit={SAMPLE_VISIT}
         summaryState={makeSummaryState(noTraceSummary)}
-        visitIndex={0}
-        totalVisits={1}
         deviceApiLevel={36}
         canCaptureTrace={true}
         captureControl={{
@@ -941,14 +951,15 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     cleanup();
 
     const tl = render(
-      <VisitTimelineCanvas
+      <LiveVisitWaterfall
         visit={SAMPLE_VISIT}
         summary={noTraceSummary}
         timelineState={makeTimelineState(null)}
         filters={DEFAULT_TIMELINE_FILTERS}
         onFiltersChange={() => {}}
         selectedSpanId={null}
-        onSelectSpan={() => {}}
+        onInspectHttp={() => {}}
+        onOpenInNetwork={() => {}}
         visitIndex={0}
         totalVisits={1}
         isRecording={false}
@@ -981,11 +992,9 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     };
 
     render(
-      <VisitSummaryView
+      <VisitFindings
         visit={SAMPLE_VISIT}
         summaryState={makeSummaryState(api28Summary)}
-        visitIndex={0}
-        totalVisits={1}
         deviceApiLevel={28}
         canCaptureTrace={true}
         captureControl={{
@@ -1011,14 +1020,15 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     const summary = makeBaseSummary();
     const timelineState = makeTimelineState();
     const { container } = render(
-      <VisitTimelineCanvas
+      <LiveVisitWaterfall
         visit={SAMPLE_VISIT}
         summary={summary}
         timelineState={timelineState}
         filters={DEFAULT_TIMELINE_FILTERS}
         onFiltersChange={() => {}}
         selectedSpanId={null}
-        onSelectSpan={() => {}}
+        onInspectHttp={() => {}}
+        onOpenInNetwork={() => {}}
         visitIndex={0}
         totalVisits={1}
         isRecording={false}
@@ -1051,11 +1061,9 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
 
     const data = makeBaseSummary();
     render(
-      <VisitSummaryView
+      <VisitFindings
         visit={SAMPLE_VISIT}
         summaryState={makeSummaryState(data)}
-        visitIndex={0}
-        totalVisits={1}
         deviceApiLevel={36}
         canCaptureTrace={true}
         onSelectHttp={() => {}}
@@ -1102,14 +1110,15 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     vi.stubGlobal('fetch', fetchMock);
 
     render(
-      <VisitTimelineCanvas
+      <LiveVisitWaterfall
         visit={SAMPLE_VISIT}
         summary={makeBaseSummary()}
         timelineState={makeTimelineState()}
         filters={DEFAULT_TIMELINE_FILTERS}
         onFiltersChange={() => {}}
         selectedSpanId={null}
-        onSelectSpan={() => {}}
+        onInspectHttp={() => {}}
+        onOpenInNetwork={() => {}}
         visitIndex={0}
         totalVisits={1}
         isRecording={false}
@@ -1133,11 +1142,9 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     };
 
     render(
-      <VisitSummaryView
+      <VisitFindings
         visit={SAMPLE_VISIT}
         summaryState={makeSummaryState(summary)}
-        visitIndex={0}
-        totalVisits={1}
         deviceApiLevel={29}
         canCaptureTrace={true}
         onSelectHttp={() => {}}
@@ -1179,14 +1186,15 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     };
 
     const { container } = render(
-      <VisitTimelineCanvas
+      <LiveVisitWaterfall
         visit={SAMPLE_VISIT}
         summary={noSdkJankSummary}
         timelineState={makeTimelineState(api29Perfetto)}
         filters={DEFAULT_TIMELINE_FILTERS}
         onFiltersChange={() => {}}
         selectedSpanId={null}
-        onSelectSpan={() => {}}
+        onInspectHttp={() => {}}
+        onOpenInNetwork={() => {}}
         visitIndex={0}
         totalVisits={1}
         isRecording={false}
@@ -1231,14 +1239,15 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     };
 
     const { container } = render(
-      <VisitTimelineCanvas
+      <LiveVisitWaterfall
         visit={SAMPLE_VISIT}
         summary={makeBaseSummary()}
         timelineState={makeTimelineState(bothPopulated)}
         filters={DEFAULT_TIMELINE_FILTERS}
         onFiltersChange={() => {}}
         selectedSpanId={null}
-        onSelectSpan={() => {}}
+        onInspectHttp={() => {}}
+        onOpenInNetwork={() => {}}
         visitIndex={0}
         totalVisits={1}
         isRecording={false}
@@ -1274,11 +1283,9 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     };
 
     render(
-      <VisitSummaryView
+      <VisitFindings
         visit={SAMPLE_VISIT}
         summaryState={makeSummaryState(noTraceSummary)}
-        visitIndex={0}
-        totalVisits={1}
         deviceApiLevel={null}
         canCaptureTrace={true}
         captureControl={{
@@ -1311,14 +1318,15 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     };
 
     const { container } = render(
-      <VisitTimelineCanvas
+      <LiveVisitWaterfall
         visit={SAMPLE_VISIT}
         summary={makeBaseSummary()}
         timelineState={makeTimelineState(partialPerfetto)}
         filters={DEFAULT_TIMELINE_FILTERS}
         onFiltersChange={() => {}}
         selectedSpanId={null}
-        onSelectSpan={() => {}}
+        onInspectHttp={() => {}}
+        onOpenInNetwork={() => {}}
         visitIndex={0}
         totalVisits={1}
         isRecording={false}
@@ -1347,14 +1355,15 @@ describe('Perfetto overlays in VisitSummaryView and VisitTimelineCanvas (#90)', 
     };
 
     const { container } = render(
-      <VisitTimelineCanvas
+      <LiveVisitWaterfall
         visit={SAMPLE_VISIT}
         summary={makeBaseSummary()}
         timelineState={makeTimelineState(ftTruncatedPerfetto)}
         filters={DEFAULT_TIMELINE_FILTERS}
         onFiltersChange={() => {}}
         selectedSpanId={null}
-        onSelectSpan={() => {}}
+        onInspectHttp={() => {}}
+        onOpenInNetwork={() => {}}
         visitIndex={0}
         totalVisits={1}
         isRecording={false}
