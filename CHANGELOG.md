@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **Layout Inspector and Network** (#206). Inspect a frozen hierarchy beside its live editors, or use
+  Android CLI screenshot labels to locate and tap targets when a screen exposes no child views.
+  Network now shows library attribution, expands when you hide the mirror and opens mocks in a keyboard-accessible dialog.
 - **APK Analyzer** (#205). Open Artifacts to inspect APK, AAB, AAR and JAR files without a device.
   Compare recent builds, review R8 diagnostics and permission changes, or import Android CLI JSON locally.
 - **Live Performance** (#203). Follow six live metrics beside a docked device mirror. Record Perfetto

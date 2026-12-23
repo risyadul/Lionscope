@@ -1,3 +1,4 @@
+import { Button } from './ui/primitives/index.ts';
 import {
   lazy,
   Suspense,
@@ -28,7 +29,7 @@ import { StartupPanel } from './components/startup/StartupPanel.tsx';
 import { StoragePanel } from './components/storage/StoragePanel.tsx';
 import { storageSessionKey } from './lib/storage.ts';
 import { SidePanel, type SideTab } from './components/side/SidePanel.tsx';
-import { InspectorContext } from './components/inspector/InspectorContext.tsx';
+import { InspectorProvider } from './components/inspector/InspectorContext.tsx';
 import { LocationContext } from './components/location/LocationContext.tsx';
 import { useDeviceLocations } from './hooks/useDeviceLocations.ts';
 import { InspectorPanel } from './components/inspector/InspectorPanel.tsx';
@@ -746,8 +747,12 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
       </div>
     ) : null;
 
+  const annotationScope =
+    live && viewMode === 'inspect' && inspector.isActive && isOpen && state.permissions?.deviceControl
+      ? JSON.stringify([inspectorSerial, inspector.snapshot?.id, packageName])
+      : null;
   return (
-    <InspectorContext.Provider value={inspectorValue}>
+    <InspectorProvider value={inspectorValue} scope={annotationScope}>
       <LocationContext.Provider value={locations}>
         <div className="app">
           <TopBar
@@ -919,6 +924,13 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                 )}
                 <DeviceColumn
                   mode={deviceColumn.mode}
+                  heading={
+                    viewMode === 'inspect' && isInspecting
+                      ? 'Frozen mirror'
+                      : viewMode === 'network'
+                        ? 'Device mirror'
+                        : 'Device'
+                  }
                   isOpen={deviceColumn.isOpen}
                   onOpenChange={deviceColumn.setOpen}
                   subtitle={emulator !== null ? emulatorLabel(emulator) : serial}
@@ -1063,7 +1075,20 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                                 : undefined
                       }
                       contextAction={
-                        viewMode === 'profile' && sideTab === 'network' ? (
+                        viewMode === 'network' ? (
+                          <Button
+                            variant="outline"
+                            className="ml-auto"
+                            aria-expanded={deviceColumn.isOpen}
+                            onClick={() => deviceColumn.setOpen(!deviceColumn.isOpen)}
+                          >
+                            {deviceColumn.isOpen ? 'Hide mirror' : 'Show mirror'}
+                          </Button>
+                        ) : viewMode === 'inspect' && isInspecting ? (
+                          <Button className="ml-auto" onClick={exitInspect}>
+                            Resume live
+                          </Button>
+                        ) : viewMode === 'profile' && sideTab === 'network' ? (
                           <>
                             <button type="button" className="btn" onClick={() => changeView('network')}>
                               Open in Network
@@ -1145,7 +1170,13 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                           onSelect={setSelectedStall}
                         />
                       }
-                      inspector={<InspectorPanel />}
+                      inspector={
+                        <InspectorPanel
+                          cli={state.androidCli}
+                          annotationScope={annotationScope}
+                          serial={inspectorSerial}
+                        />
+                      }
                       storage={
                         <StoragePanel
                           key={`storage-${state.permissions?.storageRead ?? false}`}
@@ -1254,6 +1285,6 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
           )}
         </div>
       </LocationContext.Provider>
-    </InspectorContext.Provider>
+    </InspectorProvider>
   );
 }

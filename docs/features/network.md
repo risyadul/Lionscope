@@ -7,6 +7,11 @@ path, status, duration and size, with failed, pending and mocked ones marked; fi
 (waiting for the headers, then reading the body). The **Network** lane on the timeline shows each request as a bar from
 start to end, coloured by status; click one to open it in the tab.
 
+In **Live → Network**, choose **Hide mirror** for more room. Wide lists separate Host from Path.
+The Library column shows the reported client coordinate when available. Select a request to inspect
+its exchange, copy cURL or open **Mock this response**. **Escape** closes a method menu first, then
+the mock editor. Empty workspaces keep setup instructions under **Help**.
+
 <img width="363" alt="Network tab: the sample's requests with method, path, host, status and time, a failed one in red, two answered by a mock rule and marked Mocked, and the selected one's overview: URL, status, and the rule that mocked it" src="../images/dashboard-network.png">
 
 **Automatic setup (Gradle plugin, unreleased).** Applying `io.github.risyadul.lionscope` in debug builds injects an
