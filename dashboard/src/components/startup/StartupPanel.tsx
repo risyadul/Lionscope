@@ -1,3 +1,4 @@
+import { PanelHelp } from '../performance/PanelHelp.tsx';
 import { useMemo, useState } from 'react';
 import type {
   AppStartupPhaseKind,
@@ -371,10 +372,12 @@ export function StartupPanel({ runs, stalls, inflates, isSdkCapable }: Props) {
   return (
     <section className="startup" aria-label="App startup">
       <div className="startup-head">
-        <p className="startup-muted">
-          Measures cold, warm, and hot app launches (TTID and TTFD). Stats are kept separate per source (SDK
-          in-app vs ADB system); cold runs with matching PID and process start ticks link at read time.
-        </p>
+        <PanelHelp title="Launch timing">
+          <p className="startup-muted">
+            Measures cold, warm, and hot app launches (TTID and TTFD). Stats are kept separate per source (SDK
+            in-app vs ADB system); cold runs with matching PID and process start ticks link at read time.
+          </p>
+        </PanelHelp>
       </div>
       <div className="startup-body">
         <h3 className="overline startup-section">Cold / Warm / Hot comparison</h3>

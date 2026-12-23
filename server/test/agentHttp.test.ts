@@ -68,6 +68,26 @@ describe('agent HTTP endpoints', () => {
     await server.close();
   });
 
+  it('protects read-only dashboard crashes and omits stacks from badge polls', async () => {
+    const get = (headers: Record<string, string> = {}, path = '/api/crashes') =>
+      post(port, path, headers, '', 'GET');
+    const denied: Record<string, string>[] = [
+      { Host: 'foreign.example' },
+      { Host: 'localhost:' + (port + 1) },
+      { Origin: 'https://foreign.example' },
+      { 'Sec-Fetch-Site': 'cross-site' },
+    ];
+    for (const headers of denied) {
+      expect((await get(headers)).status).toBe(403);
+    }
+    expect((await post(port, '/api/crashes', {})).status).toBe(405);
+    const result = await get({ Origin: 'http://localhost:' + port });
+    expect(result.status).toBe(200);
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(JSON.parse(result.body)).toEqual({ ok: true, count: 0, crashes: [] });
+    expect(JSON.parse((await get({}, '/api/crashes?count')).body)).toEqual({ ok: true, count: 0 });
+  });
+
   it('answers the JSON tool API', async () => {
     const response = await post(port, '/api/agent/status', API);
     expect(response.status).toBe(200);
