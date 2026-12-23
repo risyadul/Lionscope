@@ -123,8 +123,11 @@ export type AgentSystemTrace = Pick<
   | 'getCapture'
   | 'traceProcessorStatus'
   | 'reparsePendingCaptures'
+  | 'prepareCapture'
+  | 'preparedSessions'
+  | 'android'
   | 'startCapture'
-  | 'stopCapture'
+  | 'stopOrCancel'
   | 'captureForDuration'
   | 'abortCaptureOn'
 >;

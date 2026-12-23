@@ -2,6 +2,7 @@ import { PublicError } from '../errors.ts';
 
 /** Typed Perfetto failure codes surfaced by HTTP endpoints and agent tools. */
 export type PerfettoErrorCode =
+  | 'android_cli_unavailable'
   | 'traced_disabled'
   | 'unsupported_api'
   | 'capture_in_progress'

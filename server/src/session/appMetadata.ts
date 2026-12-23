@@ -15,6 +15,7 @@ export interface AppMetadata {
   versionName: string | null;
   versionCode: number | null;
   debuggable: boolean | null;
+  profileable: boolean | null;
 }
 
 export interface SessionStartMetadata extends AppMetadata {
@@ -35,18 +36,19 @@ export interface ProbeAppMetadataOptions {
  */
 export function parsePackageMetadata(output: string, packageName: string): AppMetadata {
   if (packageName.length === 0) {
-    return { versionName: null, versionCode: null, debuggable: null };
+    return { versionName: null, versionCode: null, debuggable: null, profileable: null };
   }
   const lines = output.split('\n');
   const start = lines.findIndex((line) => line.trim().startsWith(`Package [${packageName}]`));
   if (start === -1) {
-    return { versionName: null, versionCode: null, debuggable: null };
+    return { versionName: null, versionCode: null, debuggable: null, profileable: null };
   }
 
   const sectionIndent = lines[start]?.search(/\S/) ?? 0;
   let attributeIndent: number | null = null;
   let versionName: string | null = null;
   let versionCode: number | null = null;
+  let profileable: boolean | null = null;
   let hasFlagsLine = false;
 
   for (const line of lines.slice(start + 1)) {
@@ -81,13 +83,15 @@ export function parsePackageMetadata(output: string, packageName: string): AppMe
       }
     }
 
+    const flags = /^(?:pkgFlags|privateFlags|flags)=\[(.*)\]$/.exec(text);
+    if (flags) profileable = profileable === true || flags[1]!.split(/\s+/).includes('PROFILEABLE_BY_SHELL');
     if (/^(?:pkgFlags|flags)=\[(.*)\]$/.test(text)) {
       hasFlagsLine = true;
     }
   }
 
   const debuggable = hasFlagsLine ? isDebuggablePackage(output, packageName) : null;
-  return { versionName, versionCode, debuggable };
+  return { versionName, versionCode, debuggable, profileable };
 }
 
 function extractNetworkAgentBlocks(output: string): string[] {
@@ -198,7 +202,7 @@ export async function probeAppMetadata(
   options: ProbeAppMetadataOptions = {},
 ): Promise<SessionStartMetadata> {
   if (!isValidSerial(serial) || !isValidPackageName(packageName)) {
-    return { versionName: null, versionCode: null, debuggable: null, networkType: null };
+    return { versionName: null, versionCode: null, debuggable: null, profileable: null, networkType: null };
   }
 
   const execOpts = {
@@ -213,7 +217,7 @@ export async function probeAppMetadata(
         if (!options.signal?.aborted) {
           log.warn(`[${serial} ${packageName}] app metadata probe failed: ${errorMessage(error)}`);
         }
-        return { versionName: null, versionCode: null, debuggable: null };
+        return { versionName: null, versionCode: null, debuggable: null, profileable: null };
       }),
     adbShell(adb, serial, 'dumpsys connectivity', execOpts)
       .then((output) => parseConnectivityNetworkType(output))

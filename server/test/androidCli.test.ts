@@ -1,3 +1,7 @@
+import { fileURLToPath } from 'node:url';
+import { SystemTraceService } from '../src/perfetto/systemTraceService.ts';
+import { SystemTraceStore } from '../src/perfetto/systemTraceStore.ts';
+import { TraceProcessorResolver } from '../src/perfetto/traceProcessorResolver.ts';
 import type * as ChildProcess from 'node:child_process';
 import { appendFileSync, chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -61,6 +65,10 @@ else if (args[0] === 'fail') { console.error('oops private-value'); process.exit
 else if (args[0] === 'echo' || args[0].startsWith('--sdk=')) { console.error('private-value'); console.log(JSON.stringify(args)); }
 else if (args[0]==='install' && args.at(-1).endsWith('artifact.apk')) console.error('Failure [INSTALL_FAILED_TEST] private-value');
 else if (key in responses) console.log(responses[key]);
+else if (key.startsWith('profiler systemtrace start ') && args.includes('--output') && args.includes('--session')) {
+  require('node:fs').copyFileSync(${JSON.stringify(fileURLToPath(new URL('./fixtures/perfetto-synthetic.pftrace', import.meta.url)))}, args[args.indexOf('--output')+1]);
+}
+else if (key.startsWith('profiler systemtrace stop ') && args.includes('--session')) process.exit(0);
 else process.exit(2);
 `,
     { mode: 0o755 },
@@ -366,6 +374,33 @@ it('guards HTTP and refresh, preserves trusted paths and broadcasts only browser
     rmSync(homeDir, { recursive: true, force: true });
   }
 }, 15000);
+
+it('executes a complete CLI recording against a metrics-disabled stand-in executable', async () => {
+  standIn();
+  const adb = new FakeAdb((args) =>
+    args[3] === 'getprop ro.build.version.sdk'
+      ? '31'
+      : args[3] === 'getprop init.svc.traced'
+        ? 'running'
+        : 'Package [com.example.shop]\n  flags=[ DEBUGGABLE ]',
+  );
+  const service = new SystemTraceService({
+    adb,
+    androidCli: new AndroidCliService({ flag: file }),
+    store: new SystemTraceStore({ baseTmpDir: dir }),
+    resolver: new TraceProcessorResolver({ env: {}, cacheDir: dir }),
+  });
+  try {
+    const active = await service.startCapture({
+      serial: 'emulator-5554',
+      packageName: 'com.example.shop',
+      compose: true,
+    });
+    expect(await service.stopCapture(active.serial)).toMatchObject({ engine: 'android-cli', sizeBytes: 220 });
+  } finally {
+    await service.close();
+  }
+});
 
 it('recognizes a zero-exit install failure on stderr from the metrics-disabled stand-in', async () => {
   standIn();

@@ -156,7 +156,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
 
   // Device settings this server changed: restored on session stop, emulator shutdown, and server close.
   const deviceSettings = new DeviceSettings({ adb: options.adb });
-  const systemTrace = new SystemTraceService({ adb: options.adb, ...options.systemTraceOptions });
+  const systemTrace = new SystemTraceService({ androidCli, adb: options.adb, ...options.systemTraceOptions });
   const annotatedScreenshots = new AnnotatedScreenshots();
   const diffBaselines = new DiffBaselines();
   const emulatorHost = options.emulatorHost ?? createEmulatorHost(options.adb.path);
@@ -401,6 +401,16 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       lastSdkMetaKey = null;
       sessionMocksActive = false;
       try {
+        const linkedTraceIds = systemTrace
+          .listCaptures()
+          .filter(
+            (c) =>
+              c.serial === session.serial &&
+              c.packageName === session.packageName &&
+              c.stoppedAt >= session.startedAt,
+          )
+          .map((c) => c.id);
+        if (linkedTraceIds.length) sessionRecorder.updateMetadata({ linkedTraceIds });
         void sessionRecorder.stopRecording().catch((error: unknown) => {
           log.warn(`Session recorder stop failed: ${errorMessage(error)}`);
         });
@@ -668,6 +678,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
         });
       });
       address = bound;
+      systemTrace.android.startSweep(bound.port);
       allowedOrigins = buildAllowedOrigins(bound.port, options.dev ?? false);
       try {
         await deviceGateway.listen();

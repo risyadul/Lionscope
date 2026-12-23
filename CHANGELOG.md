@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- **Persistent Perfetto traces and Compose** (#199). Keep up to 10 traces across restarts and link them
+  to local Reports. On API 31+, Android CLI can prepare a trace before launch and collect Compose evidence
+  for visit summaries and timelines. Basic capture still works over adb on API 29+.
 - **Static Android artifact analysis** (#201). Use `analyze_artifact` or the local HTTP API to inspect
   APKs, AABs, JARs and AARs without a device. Stream uploads up to 512 MiB and review recent summaries.
   Full analysis retries in basic mode when the R8 pack cannot download.
