@@ -143,6 +143,12 @@ export class AndroidCliService {
     return (this.options.createCli ?? createAndroidCli)(file);
   }
 
+  async exec(...args: Parameters<AndroidCli['exec']>) {
+    const { path, installed } = this.current;
+    if (!installed || !path) throw new Error('Android CLI unavailable');
+    return (this.options.createCli ?? createAndroidCli)(path).exec(...args);
+  }
+
   getStatus(): AndroidCliStatusView {
     void this.probe();
     return this.current;

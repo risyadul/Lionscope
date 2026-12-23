@@ -1,0 +1,26 @@
+{
+  "results": [
+    {
+      "optimization": {
+        "apkAnalysisResult": {
+          "agpVersion": "8.9.1",
+          "r8DexMarkerMetadata": {
+            "r8Enabled": false,
+            "d8Enabled": true,
+            "fullModeEnabled": false
+          },
+          "dexHeuristicObfuscationRatio": 0.010365582,
+          "uncompressedDexSizeBytes": "38297164"
+        }
+      },
+      "artifactPath": "artifact.apk",
+      "basic": {
+        "appInfo": {
+          "packageName": "io.github.risyadul.lionscope.sample",
+          "versionName": "0.14.0",
+          "versionCode": "1"
+        }
+      }
+    }
+  ]
+}
