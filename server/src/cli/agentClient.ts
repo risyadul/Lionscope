@@ -11,7 +11,8 @@ import {
 import type { ToolOutcome } from '../agent/registry.ts';
 
 export const PROBE_TIMEOUT_MS = 2000;
-/** Longer than any tool may take (scroll_to: 90 s), so the server's own limits always answer first. */
+/** Artifact analysis can run two 120 s passes plus staging. */
+const ANALYZE_TIMEOUT_MS = 300_000;
 export const CALL_TIMEOUT_MS = 120_000;
 
 export type ProbeResult =
@@ -96,7 +97,14 @@ export async function callRemoteTool(
 ): Promise<ToolOutcome> {
   let response: Response;
   try {
-    response = await post(port, tool, args, options, options.timeoutMs ?? CALL_TIMEOUT_MS, options.signal);
+    response = await post(
+      port,
+      tool,
+      args,
+      options,
+      options.timeoutMs ?? (tool === 'analyze_artifact' ? ANALYZE_TIMEOUT_MS : CALL_TIMEOUT_MS),
+      options.signal,
+    );
   } catch (error) {
     if (isConnectionRefused(error)) {
       return {

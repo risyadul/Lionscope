@@ -7,6 +7,7 @@ import type { Permissions } from '@lionscope/protocol';
  * and adb machinery the dashboard uses.
  */
 import type { z } from 'zod';
+import type { ArtifactAnalyzerService } from '../analyze/artifactAnalyzerService.ts';
 import type { AndroidCliService } from '../androidCli/capabilities.ts';
 import type { Adb } from '../adb/adb.ts';
 import type { EmulatorManager } from '../emulator/emulatorManager.ts';
@@ -143,6 +144,7 @@ export interface ActivityInstance {
 }
 
 export interface AgentContext {
+  analyzer?: ArtifactAnalyzerService;
   androidCli?: Pick<AndroidCliService, 'getStatus' | 'exec'>;
   /** Only supplied internally by the upload route, never from tool arguments. */
   uploadedApk?: StagedArtifact;

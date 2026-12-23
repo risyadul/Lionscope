@@ -1,0 +1,36 @@
+{
+  "results": [
+    {
+      "optimization": {
+        "bundleAnalysisResult": {
+          "agpVersion": "8.9.1",
+          "r8Json": {
+            "version": "8.9.32",
+            "options": {
+              "isRepackageClassesEnabled": false,
+              "isProguardCompatibilityModeEnabled": false
+            },
+            "resourceOptimizationStatus": "R8_RESOURCE_OPTIMIZATION_STATUS_DISABLED",
+            "r8DexChecksumStatus": "EXACT_MATCH"
+          },
+          "r8DexMarkerMetadata": {
+            "r8Enabled": true,
+            "d8Enabled": false,
+            "fullModeEnabled": true
+          },
+          "mappingObfuscationRatio": 0.96087635,
+          "dexHeuristicObfuscationRatio": 0.96087635,
+          "uncompressedDexSizeBytes": "3958952"
+        }
+      },
+      "artifactPath": "artifact.aab",
+      "basic": {
+        "appInfo": {
+          "packageName": "io.github.risyadul.lionscope.sample",
+          "versionName": "0.14.0",
+          "versionCode": "1"
+        }
+      }
+    }
+  ]
+}
