@@ -11,6 +11,8 @@ import {
 import type { ToolOutcome } from '../agent/registry.ts';
 
 export const PROBE_TIMEOUT_MS = 2000;
+/** Artifact analysis can run two 120 s passes plus staging. */
+const ANALYZE_TIMEOUT_MS = 300_000;
 /** Default tool budget. Heap capture gets extra time for the 180 s device timeout, preflight and analysis. */
 export const CALL_TIMEOUT_MS = 120_000;
 
@@ -101,7 +103,12 @@ export async function callRemoteTool(
       tool,
       args,
       options,
-      options.timeoutMs ?? (tool === 'capture_heap_dump' ? 215_000 : CALL_TIMEOUT_MS),
+      options.timeoutMs ??
+        (tool === 'capture_heap_dump'
+          ? 215_000
+          : tool === 'analyze_artifact'
+            ? ANALYZE_TIMEOUT_MS
+            : CALL_TIMEOUT_MS),
       options.signal,
     );
   } catch (error) {

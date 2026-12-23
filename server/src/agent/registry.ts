@@ -1,4 +1,5 @@
 /** Every agent tool, and the one place calls are validated, gated and turned into results or errors. */
+import { analyzeArtifactTool } from './analyzeTools.ts';
 import { z } from 'zod';
 import type { StorageConsent } from '@lionscope/protocol';
 import { PublicError } from '../errors.ts';
@@ -14,6 +15,7 @@ import {
   bootEmulatorTool,
   launchAppTool,
   pressKeyTool,
+  resolveScreenshotLabelsTool,
   screenshotTool,
   shutdownEmulatorTool,
   stopAppTool,
@@ -66,6 +68,7 @@ import type { AgentBaseContext, AgentTool } from './tool.ts';
 
 export const AGENT_TOOLS: readonly AgentTool[] = [
   statusTool,
+  analyzeArtifactTool,
   listAppsTool,
   listAppPermissionsTool,
   summaryTool,
@@ -93,6 +96,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   stopSessionTool,
   sdkOptionsTool,
   markTool,
+  resolveScreenshotLabelsTool,
   screenshotTool,
   uiTreeTool,
   diffUiTreeTool,

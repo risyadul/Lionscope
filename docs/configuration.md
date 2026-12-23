@@ -41,6 +41,21 @@ Capabilities come from command help. The version is for display. Status reads re
 while Lionscope checks for a changed executable in the background. Missing installations are rechecked
 at most once every ten seconds unless you explicitly refresh.
 
+### Artifact analysis
+
+`GET /api/analyze` returns `androidCli.capabilities.analyze` and up to ten recent `analyses`. Both POST
+routes require `X-Lionscope-Analyze: 1` and return the summary directly. Send JSON such as
+`{"artifactPath":"/build/app.apk","analysis":"basic"}` to `POST /api/analyze` (4 KiB maximum), or stream
+`application/octet-stream` to `POST /api/analyze/upload?filename=app.apk&analysis=all`.
+APK, AAB, JAR and AAR files are limited to 512 MiB. A missing analyze capability returns HTTP 503 with
+`android_cli_unavailable` and an installation hint.
+
+Use `basic` to avoid fetching the R8 optimization pack. The default `all` retries in basic mode if the
+download fails offline. Explicit `optimization` reports failure directly. Each CLI invocation allows
+120 seconds and 32 MiB of output. Lionscope caches summaries by content SHA-256, mode and CLI version
+in memory and under `LIONSCOPE_STATE_DIR/artifacts/analyses/` (default `~/.lionscope/artifacts/analyses/`).
+A read-only or unsafe cache directory leaves the in-memory cache available.
+
 ## Background lifecycle
 
 After global installation (`npm install -g lionscope@latest`), run `lionscope` from any directory. It starts in
@@ -58,6 +73,17 @@ lionscope --foreground            # foreground server, Ctrl+C stops it
 
 Use `--port <port>` consistently for an alternate instance. Background commands require a fixed dashboard
 port; `--port 0` is supported with `--foreground` only.
+
+## Persistent system traces
+
+Both capture engines store traces in `${LIONSCOPE_STATE_DIR:-~/.lionscope}/artifacts/traces/`.
+The server keeps up to 10 traces and 512 MiB total, with a 128 MiB limit per trace. It evicts the oldest
+unpinned traces first. To pin or unpin a trace, send `PATCH /api/system-trace` with `X-Lionscope-Settings: 1`
+and a JSON body such as `{"id":"trace-1-123","kept":true}`. If pinned captures leave too little space,
+unpin one before capturing again. A kept trace survives session cleanup independently of `keepSession`,
+which keeps an Android CLI profiler session ready for another recording.
+
+See [System traces](features/system-trace.md) for Android CLI capabilities, Compose and adb fallback.
 
 ## Permissions
 

@@ -139,9 +139,18 @@ export class AndroidCliService {
     private readonly options: DiscoveryOptions & { createCli?: (file: string) => AndroidCli } = {},
   ) {}
 
-  runner(): AndroidCli | null {
+  runner(): AndroidCli | null;
+  runner(file: string): AndroidCli;
+  runner(file?: string): AndroidCli | null {
+    if (file !== undefined) return (this.options.createCli ?? createAndroidCli)(file);
     const { installed, path } = this.current;
-    return installed && path ? (this.options.createCli ?? createAndroidCli)(path) : null;
+    return installed && path ? this.runner(path) : null;
+  }
+
+  async exec(...args: Parameters<AndroidCli['exec']>) {
+    const { path, installed } = this.current;
+    if (!installed || !path) throw new Error('Android CLI unavailable');
+    return (this.options.createCli ?? createAndroidCli)(path).exec(...args);
   }
 
   getStatus(): AndroidCliStatusView {
@@ -184,7 +193,7 @@ export class AndroidCliService {
       return this.current;
     this.current =
       resolved.stamp && resolved.path
-        ? await inspect((this.options.createCli ?? createAndroidCli)(resolved.path), resolved, signal)
+        ? await inspect(this.runner(resolved.path), resolved, signal)
         : snapshot(resolved);
     // An interrupted startup probe must not permanently cache partial capabilities.
     this.stamp = signal?.aborted ? null : resolved.stamp;

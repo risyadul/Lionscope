@@ -1,4 +1,15 @@
-import { rm, stat } from 'node:fs/promises';
+import type { AndroidCliService } from '../androidCli/capabilities.ts';
+import {
+  AndroidTrace,
+  command,
+  creationArgs,
+  terminate,
+  traceOptions,
+  type CliSession,
+  type PreparedTraceSession,
+  type TraceOptions,
+} from './androidTrace.ts';
+import { rm, lstat as stat } from 'node:fs/promises';
 import { isValidPackageName, isValidSerial } from '@lionscope/protocol';
 import type { ClockAnchor } from '@lionscope/protocol';
 import { adbShell } from '../adb/adb.ts';
@@ -42,6 +53,7 @@ export interface ActiveCaptureInfo {
   readonly packageName: string;
   readonly pid: number | null;
   readonly perfettoPid: number;
+  readonly engine: 'adb' | 'android-cli';
   readonly apiLevel: number;
   readonly apiSupport: PerfettoApiSupport;
   readonly startedAt: number;
@@ -51,6 +63,7 @@ export interface ActiveCaptureInfo {
 
 interface StartingSlot {
   readonly kind: 'starting';
+  controller: AbortController;
   readonly serial: string;
   abortRequested: boolean;
   readonly settled: Promise<void>;
@@ -59,6 +72,13 @@ interface StartingSlot {
 
 interface ActiveCaptureState {
   readonly kind: 'active';
+  cli?: {
+    cliStartedAt: number;
+    durationSec: number | undefined;
+    session: CliSession;
+    file: string;
+    controller: AbortController;
+  };
   id: string;
   serial: string;
   packageName: string;
@@ -79,9 +99,14 @@ interface CleaningSlot {
   readonly cleanupPromise: Promise<void>;
 }
 
-type DeviceSlot = StartingSlot | ActiveCaptureState | CleaningSlot;
+interface PreparedSlot {
+  kind: 'prepared';
+  serial: string;
+  session: CliSession;
+}
+type DeviceSlot = PreparedSlot | StartingSlot | ActiveCaptureState | CleaningSlot;
 
-export interface StartCaptureInput {
+export interface StartCaptureInput extends TraceOptions {
   serial: string;
   packageName: string;
   pid?: number | null;
@@ -97,6 +122,7 @@ export interface DevicePerfettoProbe {
 
 export interface SystemTraceServiceOptions {
   adb: Adb;
+  androidCli?: AndroidCliService;
   resolver?: TraceProcessorResolver;
   store?: SystemTraceStore;
   now?: () => number;
@@ -161,6 +187,15 @@ function looksLikeTracedDisconnected(stderr: string): boolean {
  */
 export class SystemTraceService {
   private readonly adb: Adb;
+  readonly android: AndroidTrace;
+
+  preparedSessions(): PreparedTraceSession[] {
+    return [...this.slotsBySerial.values()].flatMap((slot) => {
+      if (slot.kind !== 'prepared') return [];
+      const { serial, sessionId, packageName, keepSession } = slot.session;
+      return [{ serial, sessionId, packageName, keepSession }];
+    });
+  }
   readonly resolver: TraceProcessorResolver;
   readonly store: SystemTraceStore;
   private readonly now: () => number;
@@ -176,6 +211,7 @@ export class SystemTraceService {
 
   constructor(options: SystemTraceServiceOptions) {
     this.adb = options.adb;
+    this.android = new AndroidTrace(options.adb, options.androidCli);
     this.resolver = options.resolver ?? new TraceProcessorResolver();
     this.store = options.store ?? new SystemTraceStore();
     this.now = options.now ?? Date.now;
@@ -230,7 +266,10 @@ export class SystemTraceService {
     if (explicitSerial) return explicitSerial;
     if (sessionSerial && this.activeCapture(sessionSerial)) return sessionSerial;
     const active = this.activeCaptures();
-    return active.length === 1 ? active[0]!.serial : null;
+    if (active.length) return active.length === 1 ? active[0]!.serial : null;
+    const prepared = this.preparedSessions();
+    if (sessionSerial && prepared.some((s) => s.serial === sessionSerial)) return sessionSerial;
+    return prepared.length === 1 ? prepared[0]!.serial : null;
   }
 
   listCaptures(): StoredSystemTrace[] {
@@ -271,7 +310,7 @@ export class SystemTraceService {
     if (!capture) {
       throw new PerfettoError(
         'capture_not_found',
-        `No stored system trace capture with id "${id}". It may have been evicted (max 3 captures / 256 MB).`,
+        `No stored system trace capture with id "${id}". It may have been evicted (max 10 captures / 512 MiB).`,
         { id },
       );
     }
@@ -285,7 +324,7 @@ export class SystemTraceService {
         `Stored trace file for capture "${id}" is no longer available.`,
       );
     }
-    if (!info.isFile() || info.size === 0) {
+    if (info.isSymbolicLink() || !info.isFile() || info.nlink !== 1 || info.size === 0) {
       throw new PerfettoError('capture_failed', `Stored trace file for capture "${id}" is empty or invalid.`);
     }
     if (info.size > this.maxTraceBytes) {
@@ -380,6 +419,23 @@ export class SystemTraceService {
     input: StartCaptureInput,
     options: { signal?: AbortSignal } = {},
   ): Promise<ActiveCaptureInfo> {
+    return this.begin(input, false, options.signal);
+  }
+  async prepareCapture(input: StartCaptureInput, options: { signal?: AbortSignal } = {}) {
+    return this.begin(input, true, options.signal);
+  }
+  private begin(input: StartCaptureInput, prepare: true, signal?: AbortSignal): Promise<PreparedTraceSession>;
+  private begin(input: StartCaptureInput, prepare: false, signal?: AbortSignal): Promise<ActiveCaptureInfo>;
+  private async begin(
+    input: StartCaptureInput,
+    prepare: boolean,
+    signal?: AbortSignal,
+  ): Promise<PreparedTraceSession | ActiveCaptureInfo> {
+    if (
+      !traceOptions.safeParse(input).success ||
+      (input.activity?.includes('/') && !input.activity.startsWith(input.packageName + '/'))
+    )
+      throw new PerfettoError('capture_failed', 'Invalid trace options or activity.');
     if (this.closed) throw new PerfettoError('capture_failed', 'System trace service is shutting down.');
     if (!isValidSerial(input.serial)) throw new PerfettoError('capture_failed', 'Invalid adb serial.');
     if (!isValidPackageName(input.packageName)) {
@@ -388,7 +444,14 @@ export class SystemTraceService {
     const durationMs = validateCaptureDurationMs(input.durationMs);
 
     const existing = this.slotsBySerial.get(input.serial);
-    if (existing) {
+    const prepared =
+      existing?.kind === 'prepared' &&
+      !prepare &&
+      input.engine !== 'adb' &&
+      input.packageName === existing.session.packageName
+        ? existing.session
+        : undefined;
+    if (existing && existing.kind !== 'prepared') {
       const reason =
         existing.kind === 'cleaning'
           ? `Previous system trace cleanup is still finishing on ${input.serial}. Retry once it completes.`
@@ -403,6 +466,7 @@ export class SystemTraceService {
     });
     const reservation: StartingSlot = {
       kind: 'starting',
+      controller: new AbortController(),
       serial: input.serial,
       abortRequested: false,
       settled,
@@ -410,66 +474,110 @@ export class SystemTraceService {
     };
     this.slotsBySerial.set(input.serial, reservation);
 
+    const options = {
+      signal: signal
+        ? AbortSignal.any([signal, reservation.controller.signal])
+        : reservation.controller.signal,
+    };
+    if (existing?.kind === 'prepared' && !prepared) await terminate(existing.session);
+    let session = prepared;
+    let file: string | undefined;
     try {
       const probe = await this.probeDevice(input.serial, options.signal);
       if (this.closed || reservation.abortRequested) {
         throw new PerfettoError('capture_failed', `System trace start aborted on ${input.serial}.`);
       }
+      if (prepared && (probe.apiLevel ?? 0) < 31)
+        throw new PerfettoError('unsupported_api', 'Prepared traces require API 31+.');
       if (!probe.apiSupport.supported || probe.apiLevel === null) {
         throw unsupportedApiError(probe.apiLevel);
       }
+      session ??= (await this.android.select(input, probe.apiLevel, prepare, options.signal)) ?? undefined;
+      if (options.signal.aborted) throw new PerfettoError('capture_failed', 'Trace start aborted.');
       if (!probe.tracedRunning) {
         throw tracedDisabledError(input.serial, probe.tracedState);
       }
 
-      const configBytes = encodeTraceConfig({ packageName: input.packageName, durationMs }, this.protosDir);
-      const { stdout, stderr } = await this.runPerfettoWithStdin(
-        input.serial,
-        `perfetto -c - --background -o ${DEVICE_TRACE_PATH}`,
-        configBytes,
-        PERFETTO_START_TIMEOUT_MS,
-        options.signal,
-      );
-
-      const perfettoPid = parseFirstPositiveInt(stdout);
-      if (perfettoPid === null) {
-        if (looksLikeTracedDisconnected(stderr)) {
-          throw tracedDisabledError(input.serial, 'stopped');
+      const id = `trace-${++this.nextCaptureSeq}-${this.now()}`;
+      let perfettoPid = 0;
+      let cliStartedAt = 0;
+      const durationSec = input.durationMs === undefined ? undefined : Math.round(durationMs / 1000);
+      if (session) {
+        const args = prepared ? [] : creationArgs(input);
+        if (prepare) {
+          if (input.launch) args.push('--launch');
+          await command(session, 'prepare', args, options.signal);
+          if (options.signal.aborted) throw new PerfettoError('capture_failed', 'Trace prepare aborted.');
+          this.slotsBySerial.set(input.serial, { kind: 'prepared', serial: input.serial, session });
+          reservation.resolveSettled();
+          return this.preparedSessions().find((p) => p.serial === input.serial)!;
         }
-        const detail = stderr.trim() || stdout.trim() || 'no PID returned';
-        throw new PerfettoError('capture_failed', `Failed to start perfetto on ${input.serial}: ${detail}`);
-      }
+        session.keepSession = input.keepSession ?? false;
+        file = await this.store.traceFilePath(id);
+        args.unshift('--output', file);
+        if (durationSec !== undefined) {
+          args.push('--duration', String(durationSec));
+          if (session.keepSession) args.push('--keep-session');
+        }
+        if (input.launch) args.push('--launch');
+        cliStartedAt = this.now();
+        await command(session, 'start', args, options.signal);
+        if (options.signal.aborted) throw new PerfettoError('capture_failed', 'Trace start aborted.');
+      } else {
+        const configBytes = encodeTraceConfig({ packageName: input.packageName, durationMs }, this.protosDir);
+        const { stdout, stderr } = await this.runPerfettoWithStdin(
+          input.serial,
+          `perfetto -c - --background -o ${DEVICE_TRACE_PATH}`,
+          configBytes,
+          PERFETTO_START_TIMEOUT_MS,
+          // Wait for the adb PID even on shutdown so the cleanup below can stop it.
+          signal,
+        );
 
-      // If close() or abortCaptureOn() fired while perfetto was starting, immediately clean up that PID!
-      if (this.closed || reservation.abortRequested) {
-        const cleanupPromise = this.forceStopAndCleanup(input.serial, perfettoPid, probe.apiSupport).finally(
-          () => {
+        const resultPid = parseFirstPositiveInt(stdout);
+        if (resultPid === null) {
+          if (looksLikeTracedDisconnected(stderr)) {
+            throw tracedDisabledError(input.serial, 'stopped');
+          }
+          const detail = stderr.trim() || stdout.trim() || 'no PID returned';
+          throw new PerfettoError('capture_failed', `Failed to start perfetto on ${input.serial}: ${detail}`);
+        }
+
+        perfettoPid = resultPid;
+        // If close() or abortCaptureOn() fired while perfetto was starting, immediately clean up that PID!
+        if (this.closed || reservation.abortRequested) {
+          const cleanupPromise = this.forceStopAndCleanup(
+            input.serial,
+            perfettoPid,
+            probe.apiSupport,
+          ).finally(() => {
             if (this.slotsBySerial.get(input.serial)?.kind === 'cleaning') {
               this.slotsBySerial.delete(input.serial);
             }
-          },
-        );
-        this.slotsBySerial.set(input.serial, {
-          kind: 'cleaning',
-          serial: input.serial,
-          cleanupPromise,
-        });
-        reservation.resolveSettled();
-        await cleanupPromise;
-        throw new PerfettoError('capture_failed', `System trace start aborted on ${input.serial}.`);
+          });
+          this.slotsBySerial.set(input.serial, {
+            kind: 'cleaning',
+            serial: input.serial,
+            cleanupPromise,
+          });
+          reservation.resolveSettled();
+          await cleanupPromise;
+          throw new PerfettoError('capture_failed', `System trace start aborted on ${input.serial}.`);
+        }
       }
-
-      const id = `trace-${++this.nextCaptureSeq}-${this.now()}`;
       const state: ActiveCaptureState = {
         kind: 'active',
+        ...(session && file
+          ? { cli: { session, file, controller: reservation.controller, cliStartedAt, durationSec } }
+          : {}),
         id,
         serial: input.serial,
         packageName: input.packageName,
-        pid: input.pid ?? null,
+        pid: input.launch ? null : (input.pid ?? null),
         perfettoPid,
         apiLevel: probe.apiLevel,
         apiSupport: probe.apiSupport,
-        startedAt: this.now(),
+        startedAt: session ? cliStartedAt : this.now(),
         durationCapMs: durationMs,
         state: 'recording',
         stoppingPromise: null,
@@ -489,12 +597,26 @@ export class SystemTraceService {
       reservation.resolveSettled();
       return this.toActiveInfo(state);
     } catch (error) {
+      if (session) await terminate(session);
+      if (file) await rm(file, { force: true }).catch(() => undefined);
       if (this.slotsBySerial.get(input.serial) === reservation) {
         this.slotsBySerial.delete(input.serial);
       }
       reservation.resolveSettled();
+      if (session && !(error instanceof PerfettoError))
+        throw new PerfettoError('capture_failed', 'Unable to start Android CLI trace.');
       throw error;
     }
+  }
+
+  /** A prepared session has no recording to finalize. Cancel it under the cleanup reservation. */
+  async stopOrCancel(
+    serial: string,
+    options: { signal?: AbortSignal; keepSession?: boolean | undefined } = {},
+  ) {
+    if (this.slotsBySerial.get(serial)?.kind !== 'prepared') return this.stopCapture(serial, options);
+    await this.abortCaptureOn(serial);
+    return null;
   }
 
   /**
@@ -502,7 +624,10 @@ export class SystemTraceService {
    * pulls the fixed trace file, cleans up (delete on API 30+, shrink on API 29), stores, and parses
    * if `trace_processor_shell` is already available (never downloads).
    */
-  async stopCapture(serial: string, options: { signal?: AbortSignal } = {}): Promise<StoredSystemTrace> {
+  async stopCapture(
+    serial: string,
+    options: { signal?: AbortSignal; keepSession?: boolean | undefined } = {},
+  ): Promise<StoredSystemTrace> {
     if (!isValidSerial(serial)) throw new PerfettoError('capture_failed', 'Invalid adb serial.');
     const slot = this.slotsBySerial.get(serial);
     if (!slot || slot.kind !== 'active') {
@@ -517,7 +642,10 @@ export class SystemTraceService {
       slot.autoStopTimer = null;
     }
     slot.state = 'stopping';
-    slot.stoppingPromise = this.finalizeCapture(slot, options.signal).finally(() => {
+    const work = slot.cli
+      ? this.finalizeCli(slot, slot.cli, options.keepSession ?? slot.cli.session.keepSession, options.signal)
+      : this.finalizeCapture(slot, options.signal);
+    slot.stoppingPromise = work.finally(() => {
       if (this.slotsBySerial.get(serial) === slot) {
         this.slotsBySerial.delete(serial);
       }
@@ -538,8 +666,13 @@ export class SystemTraceService {
     try {
       await sleep(durationMs, options.signal);
     } catch (error) {
-      await this.abortCaptureOn(active.serial);
+      if (this.activeCapture(active.serial)?.id === active.id) await this.abortCaptureOn(active.serial);
       throw error;
+    }
+    if (this.activeCapture(active.serial)?.id !== active.id) {
+      const stored = this.getCapture(active.id);
+      if (stored) return stored;
+      throw new PerfettoError('no_active_capture', 'Capture ended before the requested duration.');
     }
     return this.stopCapture(active.serial, options);
   }
@@ -555,6 +688,7 @@ export class SystemTraceService {
 
     if (slot.kind === 'starting') {
       slot.abortRequested = true;
+      slot.controller.abort();
       await slot.settled;
       const after = this.slotsBySerial.get(serial);
       if (after && after !== slot) {
@@ -568,16 +702,28 @@ export class SystemTraceService {
       return;
     }
 
-    if (slot.autoStopTimer) {
-      clearTimeout(slot.autoStopTimer);
-      slot.autoStopTimer = null;
+    if (slot.kind === 'prepared') {
+      const cleanupPromise = terminate(slot.session).finally(() => {
+        this.slotsBySerial.delete(serial);
+      });
+      this.slotsBySerial.set(serial, { kind: 'cleaning', serial, cleanupPromise });
+      return cleanupPromise;
     }
+    slot.cli?.controller.abort();
+    if (slot.autoStopTimer) clearTimeout(slot.autoStopTimer);
     if (slot.stoppingPromise) {
       await slot.stoppingPromise.catch(() => undefined);
       return;
     }
 
-    const cleanupPromise = this.forceStopAndCleanup(serial, slot.perfettoPid, slot.apiSupport).finally(() => {
+    const cleanupPromise = (
+      slot.cli
+        ? Promise.all([
+            terminate(slot.cli.session),
+            rm(slot.cli.file, { force: true }).catch(() => undefined),
+          ]).then(() => undefined)
+        : this.forceStopAndCleanup(serial, slot.perfettoPid, slot.apiSupport)
+    ).finally(() => {
       const current = this.slotsBySerial.get(serial);
       if (current?.kind === 'cleaning' && current.cleanupPromise === cleanupPromise) {
         this.slotsBySerial.delete(serial);
@@ -608,6 +754,56 @@ export class SystemTraceService {
     this.closed = true;
     await Promise.all([...this.slotsBySerial.keys()].map((serial) => this.abortCaptureOn(serial)));
     await this.store.close();
+  }
+
+  private async finalizeCli(
+    active: ActiveCaptureState,
+    cli: NonNullable<ActiveCaptureState['cli']>,
+    keep: boolean,
+    caller?: AbortSignal,
+  ) {
+    const { session, file, controller } = cli;
+    const startedKept = session.keepSession;
+    // A failed stop can itself leave a partial pull. Only accept output already present at expiry.
+    const expired = cli.durationSec !== undefined && this.now() - cli.cliStartedAt >= cli.durationSec * 1000;
+    const completedBytes = expired
+      ? await stat(file).then(
+          (info) => (info.isFile() ? info.size : 0),
+          () => 0,
+        )
+      : 0;
+    session.keepSession = keep;
+    const signal = caller ? AbortSignal.any([controller.signal, caller]) : controller.signal;
+    try {
+      try {
+        await command(session, 'stop', keep ? ['--keep-session'] : [], signal);
+      } catch (error) {
+        // A --duration recording may already have auto-stopped and pulled its output.
+        if (
+          (keep && !startedKept) ||
+          signal.aborted ||
+          !completedBytes ||
+          (await stat(file)).size !== completedBytes
+        )
+          throw error;
+        if (!keep) await terminate(session);
+      }
+      const info = await stat(file);
+      if (!info.isFile() || !info.size || signal.aborted)
+        throw new PerfettoError('capture_failed', 'Android CLI produced no valid trace.');
+      if (info.size > this.maxTraceBytes)
+        throw new PerfettoError('trace_too_large', 'Android CLI trace exceeds the size limit.');
+      const record = await this.finish(active, file, info.size, this.now(), 'android-cli', signal);
+      if (keep && !signal.aborted && !this.closed)
+        this.slotsBySerial.set(active.serial, { kind: 'prepared', serial: active.serial, session });
+      else if (keep || signal.aborted) await terminate(session);
+      return record;
+    } catch (error) {
+      await terminate(session);
+      await rm(file, { force: true }).catch(() => undefined);
+      if (error instanceof PerfettoError) throw error;
+      throw new PerfettoError('capture_failed', 'Unable to store Android CLI trace.');
+    }
   }
 
   private async finalizeCapture(
@@ -664,7 +860,10 @@ export class SystemTraceService {
     }
 
     // 4. Pull the trace into SystemTraceStore's private temp dir.
-    const localPath = await this.store.traceFilePath(active.id);
+    const localPath = await this.store.traceFilePath(active.id).catch(async () => {
+      await this.cleanupDeviceTraceFile(serial, active.apiSupport);
+      throw new PerfettoError('capture_failed', 'Unable to stage trace.');
+    });
     let pulledBytes: number;
     try {
       await this.adb.exec(['-s', serial, 'pull', DEVICE_TRACE_PATH, localPath], {
@@ -687,18 +886,28 @@ export class SystemTraceService {
       await rm(localPath, { force: true }).catch(() => undefined);
       await this.cleanupDeviceTraceFile(serial, active.apiSupport);
       if (error instanceof PerfettoError) throw error;
-      throw new PerfettoError(
-        'capture_failed',
-        `Failed to pull Perfetto trace from ${serial}: ${errorMessage(error)}`,
-      );
+      throw new PerfettoError('capture_failed', `Failed to pull Perfetto trace from ${serial}.`);
     }
 
     // 5. Clean up the fixed on-device trace file (delete on API 30+, shrink on API 29).
     const deviceCleanup = await this.cleanupDeviceTraceFile(serial, active.apiSupport);
 
+    return this.finish(active, localPath, pulledBytes, stoppedAt, deviceCleanup, signal);
+  }
+
+  private async finish(
+    active: ActiveCaptureState,
+    localPath: string,
+    pulledBytes: number,
+    stoppedAt: number,
+    deviceCleanup: DeviceCleanupStatus,
+    signal?: AbortSignal,
+  ) {
+    const { serial } = active;
     // 6. Parse if trace_processor_shell is already available (NEVER download silently).
     const record: StoredSystemTrace = {
       id: active.id,
+      engine: active.cli ? 'android-cli' : 'adb',
       serial,
       packageName: active.packageName,
       pid: active.pid,
@@ -741,8 +950,10 @@ export class SystemTraceService {
       record.parseError = errorMessage(error);
     }
 
-    await this.store.add(record);
-    return record;
+    return this.store.add(record).catch((error) => {
+      if (error instanceof PerfettoError) throw error;
+      throw new PerfettoError('capture_failed', 'Unable to persist trace.');
+    });
   }
 
   private async parseSingleCapture(
@@ -980,6 +1191,7 @@ export class SystemTraceService {
   private toActiveInfo(active: ActiveCaptureState): ActiveCaptureInfo {
     return {
       id: active.id,
+      engine: active.cli ? 'android-cli' : 'adb',
       serial: active.serial,
       packageName: active.packageName,
       pid: active.pid,

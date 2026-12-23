@@ -1,5 +1,9 @@
 import { HeapDumpService } from './heapDumps/heapDumpService.ts';
 import { handleHeapDumps } from './http/heapDumps.ts';
+import { AnnotatedScreenshots } from './agent/annotatedScreenshots.ts';
+import { handleAppSetup, handlesAppSetup } from './http/appSetup.ts';
+import { ArtifactAnalyzerService } from './analyze/artifactAnalyzerService.ts';
+import { handleAnalyze } from './http/analyze.ts';
 import { AndroidCliService } from './androidCli/capabilities.ts';
 import { browserAndroidCli, handleStatus, STATUS_PATH, REFRESH_PATH } from './http/status.ts';
 import { createServer } from 'node:http';
@@ -154,7 +158,8 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
 
   // Device settings this server changed: restored on session stop, emulator shutdown, and server close.
   const deviceSettings = new DeviceSettings({ adb: options.adb });
-  const systemTrace = new SystemTraceService({ adb: options.adb, ...options.systemTraceOptions });
+  const systemTrace = new SystemTraceService({ androidCli, adb: options.adb, ...options.systemTraceOptions });
+  const annotatedScreenshots = new AnnotatedScreenshots();
   const diffBaselines = new DiffBaselines();
   const heapDumps = new HeapDumpService(
     options.adb,
@@ -258,6 +263,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
         dontKeepActivities.setDevices(message.devices, () => manager.getSessionState());
         deviceSettings.setDevices(message.devices, () => manager.getSessionState());
         diffBaselines.setDevices(message.devices);
+        annotatedScreenshots.prune(message.devices);
       }
       if (message.type === 'session') {
         dontKeepActivities.sessionChanged(message.session, () => manager.getSessionState());
@@ -407,6 +413,16 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       lastSdkMetaKey = null;
       sessionMocksActive = false;
       try {
+        const linkedTraceIds = systemTrace
+          .listCaptures()
+          .filter(
+            (c) =>
+              c.serial === session.serial &&
+              c.packageName === session.packageName &&
+              c.stoppedAt >= session.startedAt,
+          )
+          .map((c) => c.id);
+        if (linkedTraceIds.length) sessionRecorder.updateMetadata({ linkedTraceIds });
         void sessionRecorder.stopRecording().catch((error: unknown) => {
           log.warn(`Session recorder stop failed: ${errorMessage(error)}`);
         });
@@ -471,7 +487,9 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       },
     },
   );
+  const analyzer = new ArtifactAnalyzerService(androidCli);
   const agent: AgentBaseContext = {
+    analyzer,
     androidCli,
     permissions: () => permissions.value,
     sessions: manager,
@@ -485,6 +503,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     dashboardUrl: () => (address ? `http://localhost:${address.port}` : null),
     sdkGatewayPort: () => deviceGateway.address?.port ?? null,
     now: Date.now,
+    annotatedScreenshots,
     screenshots: new Map(),
     uiDumps: new Map(),
     diffBaselines,
@@ -519,6 +538,14 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
     } catch {
       sendPlain(res, 400, 'Bad request\n');
+      return;
+    }
+    if (pathname === '/api/analyze' || pathname === '/api/analyze/upload') {
+      await handleAnalyze(req, res, pathname, { port: address?.port ?? 0, allowedOrigins, analyzer });
+      return;
+    }
+    if (handlesAppSetup(pathname)) {
+      await handleAppSetup(req, res, pathname, { port: address?.port ?? 0, allowedOrigins, agent });
       return;
     }
     if (pathname === STATUS_PATH || pathname === REFRESH_PATH) {
@@ -674,6 +701,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       });
       address = bound;
       heapDumps.start();
+      systemTrace.android.startSweep(bound.port);
       allowedOrigins = buildAllowedOrigins(bound.port, options.dev ?? false);
       try {
         await deviceGateway.listen();
@@ -709,6 +737,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       return bound;
     },
     async close() {
+      await annotatedScreenshots.close();
       activeProbeAbort?.abort();
       activeProbeAbort = null;
       activeRecordedSession = null;
