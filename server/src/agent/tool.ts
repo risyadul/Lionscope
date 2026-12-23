@@ -1,3 +1,5 @@
+import type { AnnotatedScreenshots } from './annotatedScreenshots.ts';
+import type { StagedArtifact } from './stageArtifact.ts';
 import type { Permissions } from '@lionscope/protocol';
 /**
  * The agent tool layer: one typed definition per tool, served over MCP (HTTP and stdio) and the JSON tool API
@@ -141,7 +143,9 @@ export interface ActivityInstance {
 }
 
 export interface AgentContext {
-  androidCli?: Pick<AndroidCliService, 'getStatus'>;
+  androidCli?: Pick<AndroidCliService, 'getStatus' | 'exec'>;
+  /** Only supplied internally by the upload route, never from tool arguments. */
+  uploadedApk?: StagedArtifact;
   permissions?: () => Readonly<Permissions>;
   sessions: AgentSessions;
   emulators: AgentEmulators;
@@ -166,6 +170,7 @@ export interface AgentContext {
   sdkGatewayPort: () => number | null;
   now: () => number;
   /** Per serial, written by `screenshot` (and `get_ui_tree`, in the same scale). */
+  annotatedScreenshots: AnnotatedScreenshots;
   screenshots: Map<string, ScreenshotSize>;
   /**
    * Per serial, the latest `uiautomator dump` (uiTools.ts; `at` is performance.now()) and the one the last

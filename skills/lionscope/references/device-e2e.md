@@ -19,6 +19,18 @@ again (`scroll_to` doesn't account for the keyboard). `tap` and `swipe` take `--
 `changedShare`), which also sees a map or canvas the UI tree doesn't; `false` is reliable, `true` may be a caret
 or an animation. Pixel `screenChanged` is not `tap_element`'s, which compares UI trees.
 
+For a WebView, canvas or game with a sparse tree, request `screenshot --annotate`. Optional tuning uses
+`screenshot --annotate --annotate-features GREEDY --annotate-threshold 15` (FH or GREEDY, threshold 1–100).
+When `annotated` is true and screenResolve is available, use `tap --label "#3"` or
+`resolve_screenshot_labels` with up to 50 labels. Unknown labels return null in a batch. Use shotX and
+shotY for gestures. Capture again after input, rotation or a session change. If `annotated` is false, the
+returned image is a plain adb screenshot. Use `tap --x 100 --y 200`. Take a plain screenshot to seed
+`diff_screenshot` because annotation requests leave its baseline unchanged.
+
+`install_apk --strategy auto` tries Android CLI delta install and falls back to adb on failure. Check
+`method`, `durationMs` and any `fallbackReason` or `hint`. Use `install_apk --strategy delta` to require
+delta or `install_apk --strategy adb` to skip it. Cancelled installs never retry automatically.
+
 Each device tool call is a round trip of hundreds of ms. To reproduce a race that needs inputs close together
 (two taps 50 ms apart, a tap then BACK before a delayed job runs), use `run_inputs` with a list of steps
 (`tap`, `tap_element`, `key`, `wait`) run in one adb call; from the shell, `run_inputs --steps '<JSON list>'`.

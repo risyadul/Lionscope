@@ -76,6 +76,7 @@ export interface Dump {
 
 /** The latest dump goes stale: anything that may change the screen calls this (the listing stays). */
 export function invalidateUi(ctx: AgentContext, serial?: string): void {
+  ctx.annotatedScreenshots.invalidate(serial);
   for (const [key, cached] of ctx.uiDumps) if (serial === undefined || key === serial) cached.at = -Infinity;
 }
 

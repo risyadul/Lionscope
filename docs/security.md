@@ -28,12 +28,26 @@
   new permission; optional HTTP request/response bodies inside them follow the Network bodies permission (and
   respect `X-Lionscope-Network-Bodies: 0`), and database query labels follow the Storage read permission (and
   respect `X-Lionscope-Storage-Read: 0`).
+- Dashboard setup routes require the exact loopback Host and port, refuse cross-site fetches and foreign
+  Origins, and send no-store, same-origin responses. All POSTs require `X-Lionscope-Settings: 1` and device
+  control. Under `/api/app-setup/`, POST `install-apk`, `deep-link`, `permissions` or `clear-data` with the
+  corresponding agent tool JSON (32 KiB maximum). GET `permissions` reads installed permissions.
+  `GET /api/notifications` requires device control and retains session targeting and credential redaction.
+  APK uploads use `application/octet-stream` with a `filename` ending in .apk and optional `serial`,
+  `grantPermissions` and `strategy` query parameters. A generated filename in a private directory (0700)
+  holds at most 512 MiB (0600). The upload name never selects a host path.
+- `POST /api/screenshot/annotate` and `POST /api/screenshot/resolve-labels` share agent screenshot state.
+  Treat the original PNG as sensitive. Lionscope retains one unscaled annotated capture per device (64 MiB
+  maximum) in a private temporary directory. Replacement, device removal, agent input or shutdown removes
+  it. Resolution checks session and connection generations and display dimensions. Annotation requests
+  never replace screenshot diff baselines, even when capture falls back to adb.
 - Device serials, package names, permission names, deep-link URIs, and host APK paths are checked against strict
   patterns and passed to `adb` as argument arrays, never through a host shell (with POSIX single-quoting for remote
   device shell metacharacters). Failed ADB calls sanitize `-d` intent URIs and redact credentials in stderr before
   logging or returning errors. `install_apk` accepts only an absolute path to an existing regular `.apk` file on the
-  host (rejecting symlinks), opens the descriptor once, stages a private temporary snapshot for `adb install`, and
-  deletes it afterwards. `clear_app_data`, `set_app_permissions`, and `get_notifications` are restricted to the
+  host (rejecting symlinks), opens the descriptor once, copies at most 512 MiB into a private snapshot, and deletes it after
+  installation. Both Android CLI delta install and adb receive only the staged path. Automatic fallback
+  reuses the same file and grant choice. Cancellation and explicit delta requests prevent retry. `clear_app_data`, `set_app_permissions`, and `get_notifications` are restricted to the
   profiling session's target device and package (`clear_app_data` also refuses all system packages;
   `set_app_permissions` validates every permission against declared permissions and Android's runtime/dangerous class
   before applying changes). `get_notifications` requests a package-filtered active dump, redacts credentials with the

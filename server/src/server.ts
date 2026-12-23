@@ -1,3 +1,5 @@
+import { AnnotatedScreenshots } from './agent/annotatedScreenshots.ts';
+import { handleAppSetup, handlesAppSetup } from './http/appSetup.ts';
 import { AndroidCliService } from './androidCli/capabilities.ts';
 import { browserAndroidCli, handleStatus, STATUS_PATH, REFRESH_PATH } from './http/status.ts';
 import { createServer } from 'node:http';
@@ -153,6 +155,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
   // Device settings this server changed: restored on session stop, emulator shutdown, and server close.
   const deviceSettings = new DeviceSettings({ adb: options.adb });
   const systemTrace = new SystemTraceService({ adb: options.adb, ...options.systemTraceOptions });
+  const annotatedScreenshots = new AnnotatedScreenshots();
   const diffBaselines = new DiffBaselines();
   const emulatorHost = options.emulatorHost ?? createEmulatorHost(options.adb.path);
   const emulators = new EmulatorManager({
@@ -250,6 +253,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
         dontKeepActivities.setDevices(message.devices, () => manager.getSessionState());
         deviceSettings.setDevices(message.devices, () => manager.getSessionState());
         diffBaselines.setDevices(message.devices);
+        annotatedScreenshots.prune(message.devices);
       }
       if (message.type === 'session') {
         dontKeepActivities.sessionChanged(message.session, () => manager.getSessionState());
@@ -473,6 +477,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
     dashboardUrl: () => (address ? `http://localhost:${address.port}` : null),
     sdkGatewayPort: () => deviceGateway.address?.port ?? null,
     now: Date.now,
+    annotatedScreenshots,
     screenshots: new Map(),
     uiDumps: new Map(),
     diffBaselines,
@@ -506,6 +511,10 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
     } catch {
       sendPlain(res, 400, 'Bad request\n');
+      return;
+    }
+    if (handlesAppSetup(pathname)) {
+      await handleAppSetup(req, res, pathname, { port: address?.port ?? 0, allowedOrigins, agent });
       return;
     }
     if (pathname === STATUS_PATH || pathname === REFRESH_PATH) {
@@ -686,6 +695,7 @@ export function createLionscopeServer(options: LionscopeServerOptions): Lionscop
       return bound;
     },
     async close() {
+      await annotatedScreenshots.close();
       activeProbeAbort?.abort();
       activeProbeAbort = null;
       activeRecordedSession = null;
