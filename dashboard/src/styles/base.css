@@ -67,6 +67,7 @@ kbd {
 
 /* Overline labels: small caps rhythm used across the panel. */
 .overline {
+  text-decoration: none;
   font-size: var(--text-overline);
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -162,8 +163,8 @@ kbd {
   transition: transform var(--dur) var(--ease-out);
 }
 
-/* Segmented control (window selector, level filter). */
-.segmented {
+/* Legacy multi-select groups have distinct pressed-button semantics. */
+.segmented:not([role='radiogroup']) {
   display: inline-flex;
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius-m);
@@ -171,7 +172,7 @@ kbd {
   background: var(--surface);
 }
 
-.segmented > button {
+.segmented:not([role='radiogroup']) > button {
   min-width: 34px;
   height: 26px;
   padding: 0 var(--space-2);
@@ -187,26 +188,26 @@ kbd {
     color var(--dur-fast) linear;
 }
 
-.segmented > button:first-child {
+.segmented:not([role='radiogroup']) > button:first-child {
   border-left: 0;
 }
 
-.segmented > button:hover:not([aria-checked='true']):not([aria-pressed='true']) {
+.segmented:not([role='radiogroup']) > button:hover:not([aria-checked='true']):not([aria-pressed='true']) {
   background: var(--hover-wash);
   color: var(--ink);
 }
 
-.segmented > button[aria-checked='true'],
-.segmented > button[aria-pressed='true'] {
+.segmented:not([role='radiogroup']) > button[aria-checked='true'],
+.segmented:not([role='radiogroup']) > button[aria-pressed='true'] {
   background: var(--ink);
   color: var(--ink-inverse);
 }
 
-.segmented > button:focus-visible {
+.segmented:not([role='radiogroup']) > button:focus-visible {
   outline-offset: -2px;
 }
 
-.segmented[aria-disabled='true'] {
+.segmented:not([role='radiogroup'])[aria-disabled='true'] {
   opacity: 0.5;
 }
 

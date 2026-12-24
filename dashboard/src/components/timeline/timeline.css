@@ -10,6 +10,7 @@
 }
 
 .timeline-toolbar {
+  flex-shrink: 0;
   position: relative;
   z-index: 3;
   display: flex;

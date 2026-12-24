@@ -5,7 +5,7 @@ import { CaptureTools } from '../src/components/performance/CaptureTools.tsx';
 import { Heap } from '../src/components/performance/Heap.tsx';
 import { Crashes } from '../src/components/performance/Crashes.tsx';
 import { ReportsCspProvider } from '../src/ui/primitives/index.ts';
-import { heapSchema, crashSchema } from '../src/components/performance/api.ts';
+import { heapSchema, crashSchema, detailSchema, traceSchema } from '../src/components/performance/api.ts';
 
 const target = { serial: 'emulator-5554', packageName: 'com.example.shop' };
 const cli = { systemtrace: true, systemtracePrepare: true, heapdump: true, composeTracing: true };
@@ -227,4 +227,63 @@ it('discloses escaped JVM and native stacks and omissions', () => {
   }
   expect(screen.getByText('at example.run')).toBeTruthy();
   expect(screen.getAllByText(/lines omitted/)).toHaveLength(2);
+});
+
+it('rejects unsafe capture paths, invalid counts, malformed stacks and malformed trace targets', () => {
+  const capture = {
+    ...target,
+    id: 'safe',
+    apiLevel: 31,
+    type: 'perfetto',
+    createdAt: 1,
+    sizeBytes: 1024,
+    summary: {
+      type: 'perfetto',
+      totalObjects: 2,
+      reachableObjects: 1,
+      shallowBytes: 64,
+      topClasses: [{ name: 'Example', objects: 1, shallowBytes: 32 }],
+    },
+  };
+  const detail = { ok: true, capture };
+  expect(detailSchema.parse(detail)).toEqual(detail);
+  for (const patch of [
+    { id: '../x' },
+    { createdAt: -1 },
+    { sizeBytes: 1.5 },
+    { apiLevel: Number.MAX_SAFE_INTEGER + 1 },
+    { summary: { ...capture.summary, topClasses: [{}] } },
+  ]) {
+    expect(() => detailSchema.parse({ ok: true, capture: { ...capture, ...patch } })).toThrow(
+      'Unexpected response',
+    );
+  }
+  expect(() =>
+    crashSchema.parse({
+      ok: true,
+      count: 1,
+      crashes: [
+        {
+          ts: 0,
+          pid: 1,
+          tid: 2,
+          kind: 'java',
+          thread: null,
+          message: null,
+          exception: null,
+          process: 'test',
+          stack: [true],
+          droppedLines: 0,
+        },
+      ],
+    }),
+  ).toThrow('Unexpected response');
+  expect(() =>
+    traceSchema.parse({
+      ok: true,
+      traceProcessor: { status: 'ready' },
+      activeCaptures: [{ serial: 1 }],
+      preparedSessions: [],
+    }),
+  ).toThrow('Unexpected response');
 });

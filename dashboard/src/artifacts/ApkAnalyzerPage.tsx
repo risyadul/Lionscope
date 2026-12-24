@@ -1,5 +1,6 @@
+import { PageHeader } from '../ui/primitives/index.ts';
 import { useEffect, useRef, useState } from 'react';
-import { Activity, FileJson, Package, Upload } from 'lucide-react';
+import { Activity, FileJson, Upload } from 'lucide-react';
 import type { AndroidCliStatusView } from '@lionscope/protocol/wire';
 import { CliPopover } from '../components/topbar/Commands.tsx';
 import { Select } from '../components/ui/Select.tsx';
@@ -129,14 +130,7 @@ export default function ApkAnalyzerPage({ cli }: { cli: AndroidCliStatusView | n
 
   return (
     <div className="mx-auto grid max-w-[1400px] min-w-0 grid-cols-1 gap-3 text-sm text-ink tabular-nums [overflow-wrap:anywhere]">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="mr-auto">
-          <h1>APK Analyzer</h1>
-          <p className="flex items-center gap-1.5 text-ink-muted">
-            <Package size={15} aria-hidden />
-            Local files · No device required
-          </p>
-        </div>
+      <PageHeader mode="Artifacts" title="APK Analyzer">
         {current && (
           <History
             label="Recent"
@@ -151,7 +145,7 @@ export default function ApkAnalyzerPage({ cli }: { cli: AndroidCliStatusView | n
         {others.length > 0 && (
           <History label="Baseline" items={others} value={before?.id ?? ''} choose={compare} />
         )}
-      </div>
+      </PageHeader>
       {available && (
         <form
           className="flex flex-col gap-3 rounded-xl border border-divider bg-panel p-4 lg:flex-row lg:items-center"

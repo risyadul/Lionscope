@@ -492,7 +492,13 @@ test('supports keyboard navigation across header controls, menus, and disclosure
   await expect(page.getByRole('combobox', { name: 'Recorded session' })).toHaveCount(0);
 
   const compareNav = page.getByRole('button', { name: 'Compare', exact: true });
-  await tabUntilFocused(page, compareNav, 'backward');
+  // Verify both directions within the navigation, independent of how many session rows are loaded.
+  await page.keyboard.press('Tab');
+  await expect(compareNav).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Live Profiler' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(compareNav).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(compareNav).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/menu=compare/);
@@ -943,6 +949,17 @@ test('Button touch sizes, secondary hover background, AlertDialog scroll, and To
   );
   await page.keyboard.press('Escape');
 
+  const kitCard = page.getByRole('table', { name: 'Trace samples' });
+  await expect(kitCard).toBeVisible();
+  for (const variant of ['segmented', 'underline']) {
+    const tabs = page.getByRole('tablist', { name: variant });
+    await tabs.getByRole('tab', { name: 'All visits' }).press('ArrowRight');
+    await expect(tabs.getByRole('tab', { name: 'Slow visits' })).toHaveAttribute('aria-selected', 'true');
+  }
+  await expect(page.locator('input[type=file]')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Choose or drop APK file' })).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: info.outputPath('primitives.png'), fullPage: true });
   // Tall AlertDialog fits 320x568 and scrolls to its Close button cleanly.
   if (info.project.name === 'mouse-light') {
     await page.setViewportSize({ width: 320, height: 568 });

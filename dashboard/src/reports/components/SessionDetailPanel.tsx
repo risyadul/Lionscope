@@ -270,7 +270,7 @@ export function SessionDetailPanel({
         </div>
       ) : analysis ? (
         <>
-          <details className="peer group mt-3 text-xs text-ink-muted">
+          <details className="group mt-3 text-xs text-ink-muted">
             <summary
               className="touch-target inline-flex items-center gap-1 cursor-pointer"
               aria-label="Session summary"
@@ -279,35 +279,32 @@ export function SessionDetailPanel({
             </summary>
             <p>{analysis.headline}</p>
             <p>{formatSessionStartTime(session.startedAt)}</p>
+            {topScreens.length > 0 && (
+              <ul className="mt-1" aria-label="Slowest screens by median time to ready">
+                {topScreens.map((screen) => (
+                  <li key={screen.screenKey}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenScreen(screen.screenKey)}
+                      className="touch-target -mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-[4px] px-2 py-1 text-left hover:bg-raised"
+                    >
+                      <StatusIcon status={screen.status} />
+                      <span className="min-w-0 truncate text-ink-strong">{screen.label}</span>
+                      <span className="shrink-0 text-xs text-ink-muted">
+                        {CONSOLE_STATUS_LABELS[screen.status]}
+                      </span>
+                      <span className="ml-auto shrink-0 font-semibold text-ink-strong">
+                        {formatReadyTimePlain(
+                          screen.medianTimeToReadyMs,
+                          screen.timeToReadyEvidence !== 'MEASURED',
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </details>
-          {topScreens.length > 0 && (
-            <ul
-              className="mt-1 max-sm:hidden peer-open:block"
-              aria-label="Slowest screens by median time to ready"
-            >
-              {topScreens.map((screen) => (
-                <li key={screen.screenKey}>
-                  <button
-                    type="button"
-                    onClick={() => onOpenScreen(screen.screenKey)}
-                    className="touch-target -mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-[4px] px-2 py-1 text-left hover:bg-raised"
-                  >
-                    <StatusIcon status={screen.status} />
-                    <span className="min-w-0 truncate text-ink-strong">{screen.label}</span>
-                    <span className="shrink-0 text-xs text-ink-muted">
-                      {CONSOLE_STATUS_LABELS[screen.status]}
-                    </span>
-                    <span className="ml-auto shrink-0 font-semibold text-ink-strong">
-                      {formatReadyTimePlain(
-                        screen.medianTimeToReadyMs,
-                        screen.timeToReadyEvidence !== 'MEASURED',
-                      )}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
         </>
       ) : (
         <p role="status" className="mt-4 text-xs text-ink-muted">

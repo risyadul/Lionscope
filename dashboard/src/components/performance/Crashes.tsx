@@ -1,7 +1,6 @@
 import { ShieldCheck } from 'lucide-react';
-import type { z } from 'zod';
-import type { crashSchema } from './api.ts';
-export function Crashes({ data, error }: { data?: z.infer<typeof crashSchema>; error?: string }) {
+import type { CrashList } from './api.ts';
+export function Crashes({ data, error }: { data?: CrashList; error?: string }) {
   if (error) return <p role="alert">{error}</p>;
   if (!data?.crashes) return <p role="status">Loading crashes…</p>;
   return (

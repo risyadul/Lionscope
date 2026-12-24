@@ -4,6 +4,16 @@ import { ReportsApp } from '../../src/reports/ReportsApp.tsx';
 import { EvidenceLabel } from '../../src/reports/console/index.ts';
 import { initReportsTheme, useReportsTheme } from '../../src/reports/lib/theme.ts';
 import {
+  Badge,
+  Card,
+  FileDropzone,
+  StatCard,
+  Table,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Textarea,
   AlertDialog,
   AlertDialogClose,
   AlertDialogContent,
@@ -74,6 +84,49 @@ function ReportsKitFixture() {
               </AlertDialogContent>
             </AlertDialog>
           </div>
+          <Card className="grid gap-3">
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" shape="pill">
+                Record trace
+              </Button>
+              <Button variant="danger" shape="pill">
+                Discard
+              </Button>
+              <Button variant="primary" disabled>
+                Unavailable
+              </Button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Badge>Idle</Badge>
+              <Badge variant="amber">Recording</Badge>
+              <Badge variant="ok">Connected</Badge>
+              <Badge variant="slow">Slow</Badge>
+              <Badge variant="cerulean">IO wait</Badge>
+            </div>
+            <StatCard label="Memory" value="186 MB">
+              <Badge variant="ok">Stable</Badge>
+            </StatCard>
+            {(['segmented', 'underline'] as const).map((variant) => (
+              <Tabs key={variant} defaultValue="all">
+                <TabsList variant={variant} aria-label={variant}>
+                  <TabsTrigger value="all">All visits</TabsTrigger>
+                  <TabsTrigger value="slow">Slow visits</TabsTrigger>
+                </TabsList>
+                <TabsContent value="all">3 visits</TabsContent>
+                <TabsContent value="slow">1 visit</TabsContent>
+              </Tabs>
+            ))}
+            <Table aria-label="Trace samples">
+              <tbody>
+                <tr>
+                  <th scope="row">CPU</th>
+                  <td>24.8%</td>
+                </tr>
+              </tbody>
+            </Table>
+            <Textarea aria-label="Query" placeholder="SQL query" />
+            <FileDropzone label="APK file" accept=".apk" file={null} onFile={() => {}} />
+          </Card>
         </main>
       </TooltipProvider>
     </ReportsCspProvider>

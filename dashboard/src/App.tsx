@@ -197,7 +197,11 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
   if (live && !visitedLive) setVisitedLive(true);
   const deviceColumn = useDeviceColumn(
     viewMode === 'inspect' || viewMode === 'device',
-    viewMode === 'network' || viewMode === 'storage' ? viewMode : null,
+    viewMode === 'network' || viewMode === 'storage'
+      ? viewMode
+      : viewMode === 'profile' && sideTab === 'heap'
+        ? 'heap'
+        : null,
   );
 
   const isOpen = state.connection.status === 'open';
@@ -761,6 +765,7 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
       <LocationContext.Provider value={locations}>
         <div className="app">
           <TopBar
+            artifacts={artifacts}
             permissionsAction={<PermissionsMenu permissions={state.permissions} isOnline={isOpen} />}
             connection={state.connection.status}
             serverVersion={state.server?.serverVersion ?? null}
@@ -780,13 +785,6 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                 onShutdown={emulatorActions.shutdown}
               />
             }
-            deviceToggle={
-              live &&
-              deviceColumn.mode === 'overlay' && (
-                <DeviceToggle isOpen={deviceColumn.isOpen} onOpenChange={deviceColumn.setOpen} />
-              )
-            }
-            viewSwitch={null}
             theme={theme}
             deviceControl={!!state.permissions?.deviceControl}
             androidCli={state.androidCli}
@@ -908,6 +906,11 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                 {performanceVisible && !showWideTimeline && (
                   <>
                     <CaptureTools
+                      mirror={
+                        deviceColumn.mode === 'overlay' || sideTab === 'heap' ? (
+                          <DeviceToggle isOpen={deviceColumn.isOpen} onOpenChange={deviceColumn.setOpen} />
+                        ) : null
+                      }
                       key={sessionKey}
                       target={target}
                       api={deviceApiLevel ?? heap.data?.readiness.apiLevel ?? null}
@@ -928,34 +931,37 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                     )}
                   </>
                 )}
-                <DeviceColumn
-                  mode={deviceColumn.mode}
-                  heading={
-                    viewMode === 'inspect' && isInspecting
-                      ? 'Frozen mirror'
-                      : viewMode === 'network'
-                        ? 'Device mirror'
-                        : 'Device'
-                  }
-                  isOpen={deviceColumn.isOpen}
-                  onOpenChange={deviceColumn.setOpen}
-                  subtitle={emulator !== null ? emulatorLabel(emulator) : serial}
-                  isPinned={deviceColumn.isPinned}
-                >
-                  <DevicePanel
-                    target={selection.target}
-                    device={
-                      serial === null ? null : (state.devices?.find((d) => d.serial === serial) ?? null)
-                    }
-                    hasDeviceList={state.devices !== null}
-                    isOnline={isOpen}
-                    isVisible={deviceColumn.isVisible}
-                    pending={emulatorActions.pending}
-                    isInSession={isInSession}
-                    onBoot={emulatorActions.boot}
-                    onShutdown={emulatorActions.shutdown}
-                  />
-                </DeviceColumn>
+                {!showWideTimeline && (
+                  <DeviceColumn
+                    mode={deviceColumn.mode}
+                    heading={viewMode === 'inspect' && isInspecting ? 'Frozen mirror' : 'Device mirror'}
+                    isOpen={deviceColumn.isOpen}
+                    onOpenChange={deviceColumn.setOpen}
+                    subtitle={[
+                      emulator !== null
+                        ? emulatorLabel(emulator)
+                        : (state.devices?.find((d) => d.serial === serial)?.model ?? serial),
+                      deviceApiLevel ? 'API ' + deviceApiLevel : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    isPinned={deviceColumn.isPinned}
+                  >
+                    <DevicePanel
+                      target={selection.target}
+                      device={
+                        serial === null ? null : (state.devices?.find((d) => d.serial === serial) ?? null)
+                      }
+                      hasDeviceList={state.devices !== null}
+                      isOnline={isOpen}
+                      isVisible={deviceColumn.isVisible}
+                      pending={emulatorActions.pending}
+                      isInSession={isInSession}
+                      onBoot={emulatorActions.boot}
+                      onShutdown={emulatorActions.shutdown}
+                    />
+                  </DeviceColumn>
+                )}
                 {/* The Inspector and Device views hide the charts: effects torn down (no plots), renders frozen (no
               work per clock tick), state kept (logcat filters, Clear, the CPU mode are there when you come back). */}
                 <Activity
@@ -1081,15 +1087,8 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                                 : undefined
                       }
                       contextAction={
-                        viewMode === 'network' ? (
-                          <Button
-                            variant="outline"
-                            className="ml-auto"
-                            aria-expanded={deviceColumn.isOpen}
-                            onClick={() => deviceColumn.setOpen(!deviceColumn.isOpen)}
-                          >
-                            {deviceColumn.isOpen ? 'Hide mirror' : 'Show mirror'}
-                          </Button>
+                        viewMode === 'network' || viewMode === 'storage' ? (
+                          <DeviceToggle isOpen={deviceColumn.isOpen} onOpenChange={deviceColumn.setOpen} />
                         ) : viewMode === 'inspect' && isInspecting ? (
                           <Button className="ml-auto" onClick={exitInspect}>
                             Resume live

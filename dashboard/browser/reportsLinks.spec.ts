@@ -79,6 +79,7 @@ test('keeps the live recording and socket across history, Reports and Artifacts 
   await page.route('**/api/status/android-cli/refresh', (route) =>
     route.fulfill({ status: 503, body: '{}' }),
   );
+  if (page.viewportSize()!.width < 1024) await page.locator('.mobile-session').click();
   await page.getByRole('button', { name: 'CLI optional' }).click();
   await page.getByRole('button', { name: 'Re-check' }).click();
   await expect(page.getByText('Could not check Android CLI. Try again.')).toBeVisible();
@@ -90,12 +91,18 @@ test('keeps the live recording and socket across history, Reports and Artifacts 
     expect(route.request().headers()['x-lionscope-settings']).toBe('1');
     await route.fulfill({
       json: {
-        androidCli: { installed: true, version: '1.1', capabilities: { deltaInstall: true }, hints: [] },
+        androidCli: {
+          installed: true,
+          version: '1.1.16919734',
+          capabilities: { deltaInstall: true },
+          hints: [],
+        },
       },
     });
   });
   await page.getByRole('button', { name: 'Re-check' }).click();
   await expect(page.getByText('Delta install', { exact: true })).toBeVisible();
+  await expect(page.getByText('Version 1.1.16919734')).toBeVisible();
   await assertCleanCspState(page, cspViolations, 'CLI ready');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'CLI v1.1' })).toBeFocused();
@@ -103,7 +110,7 @@ test('keeps the live recording and socket across history, Reports and Artifacts 
   await expect(page.getByText('Delta install is supported.')).toBeVisible();
   await assertCleanCspState(page, cspViolations, 'Install APK');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Permissions', exact: true }).click();
+  await page.locator('.topbar').getByRole('button', { name: 'Permissions', exact: true }).click();
   await expect(page.getByRole('switch')).toHaveCount(4);
   await assertCleanCspState(page, cspViolations, 'Permissions');
   await page.keyboard.press('Escape');
@@ -129,7 +136,7 @@ test('fits the unified rail, command bar and drawer at B00 breakpoints', async (
     // The media query fires asynchronously after a desktop-to-phone resize.
     await expect(page.locator('.workspace')).toHaveAttribute(
       'data-device',
-      width < 1280 ? 'overlay' : 'docked',
+      width <= 1024 ? 'overlay' : 'docked',
     );
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),

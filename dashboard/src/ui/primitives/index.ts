@@ -66,3 +66,7 @@ export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tool
 export { Collapsible, CollapsibleContent, CollapsibleTrigger } from './collapsible.tsx';
 export { Input } from './input.tsx';
 export { Switch } from './switch.tsx';
+export * from './surfaces.tsx';
+export * from './tabs.tsx';
+export { FileDropzone } from './file-dropzone.tsx';
+export { PageHeader } from './page-header.tsx';

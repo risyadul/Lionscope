@@ -140,7 +140,8 @@ describe('emulator H.264 mirroring', () => {
     });
     expect(screen.getByTitle('Frames per second').textContent).toBe('15 fps');
 
-    fireEvent.click(screen.getByRole('radio', { name: '720' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
+    fireEvent.click(screen.getByRole('radio', { name: '720p' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Frame rate cap' }), { target: { value: '60' } });
 
     decoder.decodeQueueSize = 10;

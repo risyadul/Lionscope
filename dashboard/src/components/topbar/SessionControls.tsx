@@ -1,3 +1,5 @@
+import { Button } from '../../ui/primitives/index.ts';
+import { AudioLines } from 'lucide-react';
 import type { SessionState } from '@lionscope/protocol/wire';
 function formatElapsed(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -38,7 +40,7 @@ export function StatusPill({ session, now }: StatusPillProps) {
           data-status="running"
           title={session.pid === null ? 'Recording' : `Recording · PID ${session.pid}`}
         >
-          <span className="status-dot" aria-hidden="true" />
+          <AudioLines className="text-primary" size={19} aria-hidden />
           <span role="status" className="status-label">
             Recording
             {session.pid !== null && <span className="status-meta status-pid mono"> PID {session.pid}</span>}
@@ -87,9 +89,10 @@ export function SessionButton({
 }: SessionButtonProps) {
   if (isActive) {
     return (
-      <button
+      <Button
+        shape="pill"
         type="button"
-        className="btn session-btn session-btn--stop"
+        className="session-btn session-btn--stop"
         onClick={onStop}
         disabled={isPending || isOffline}
         title={isOffline ? 'Offline — waiting for the server' : undefined}
@@ -98,21 +101,22 @@ export function SessionButton({
           <rect x="1.5" y="1.5" width="7" height="7" rx="1.2" fill="currentColor" />
         </svg>
         <span className="session-btn-label">{isPending ? 'Stopping…' : 'Stop'}</span>
-      </button>
+      </Button>
     );
   }
   return (
-    <button
+    <Button
+      shape="pill"
       type="button"
-      className="btn btn--primary session-btn"
+      className="session-btn"
       onClick={onStart}
       disabled={!canStart || isPending}
       title={startHint ?? undefined}
     >
       <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-        <path d="M2.5 1.3v7.4L8.7 5Z" fill="currentColor" />
+        <circle cx="5" cy="5" r="3.25" fill="currentColor" />
       </svg>
-      <span className="session-btn-label">{isPending ? 'Starting…' : 'Start'}</span>
-    </button>
+      <span className="session-btn-label">{isPending ? 'Starting…' : 'Start recording'}</span>
+    </Button>
   );
 }

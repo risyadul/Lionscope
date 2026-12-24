@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
   CONTENT_SECURITY_POLICY,
@@ -43,6 +45,10 @@ test('loads built /reports shell under production CSP with open Select, Popover,
   const { cspViolations, pageErrors, consoleErrors } = await attachCspViolationTracker(page);
 
   expect(cspServer!.distDir).not.toBe(STALE_DASHBOARD_DIST);
+  const assets = join(cspServer!.distDir, 'assets');
+  for (const chunk of readdirSync(assets).filter((name) => name.endsWith('.js'))) {
+    expect(/zod|new\s+Function\b/i.test(readFileSync(join(assets, chunk), 'utf8')), chunk).toBe(false);
+  }
   // Proves `@import 'tailwindcss' source(none)` + `@source '../'` excludes `w-[1337px]` canary in reportsPalette.test.ts.
   expect(readBuiltCssAssets(cspServer!.distDir)).not.toContain('1337px');
 

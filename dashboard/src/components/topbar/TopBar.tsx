@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type {
   AndroidCliStatusView,
   AppInfo,
@@ -13,14 +13,17 @@ import { AppCombobox } from './AppCombobox.tsx';
 import { DevicePicker } from './DevicePicker.tsx';
 import { SdkStatus } from './SdkStatus.tsx';
 import { SessionButton, StatusPill } from './SessionControls.tsx';
-import { Sun, Moon, Contrast } from 'lucide-react';
+import { Sun, Moon, ChevronDown, Package } from 'lucide-react';
 import { Help } from '../../ui/console/Help.tsx';
 import { REPORTS_THEME_LABELS, nextReportsThemeMode, type useReportsTheme } from '../../ui/lib/theme.ts';
 import { CliPopover, InstallPopover } from './Commands.tsx';
+import { Button, PopoverTrigger } from '../../ui/primitives/index.ts';
+import { deviceName, isReady } from '../../lib/devices.ts';
+import { emulatorLabel } from '../../lib/emulators.ts';
 import './topbar.css';
-import './shell.css';
 
 type Props = {
+  artifacts?: boolean;
   theme?: ReturnType<typeof useReportsTheme>;
   deviceControl?: boolean;
   androidCli?: AndroidCliStatusView | null;
@@ -35,10 +38,7 @@ type Props = {
   onAvdChange: (avdName: string) => void;
   /** Boot / Shut down beside the device picker. */
   emulatorActions: ReactNode;
-  /** Opens the device drawer on narrow screens. */
-  deviceToggle: ReactNode;
-  /** Profiler · Inspector · Device, beside the server link. */
-  viewSwitch: ReactNode;
+
   /** "N mocks active", after the SDK pill (every view), while enabled mock rules exist. */
   mocksIndicator?: ReactNode;
   permissionsAction?: ReactNode;
@@ -68,6 +68,7 @@ type Props = {
 };
 
 export function TopBar({
+  artifacts = false,
   theme,
   deviceControl = false,
   androidCli = null,
@@ -80,8 +81,7 @@ export function TopBar({
   onSerialChange,
   onAvdChange,
   emulatorActions,
-  deviceToggle,
-  viewSwitch,
+
   mocksIndicator,
   permissionsAction,
   onRefreshDevices,
@@ -117,73 +117,150 @@ export function TopBar({
           ? 'Boot the emulator first'
           : 'Select a device first'
         : undefined;
+
+  const [expanded, setExpanded] = useState(false);
+  const device = devices?.find((d) => d.serial === serial);
+  const name = emulator ? emulatorLabel(emulator) : device ? deviceName(device) : (serial ?? 'Select device');
+  const brand = (
+    <>
+      <BrandMark />
+      <span
+        className="topbar-link absolute bottom-0 left-5 size-2 rounded-full ring-2 ring-canvas bg-ink-muted data-[state=open]:bg-ok"
+        data-state={connection}
+        role="img"
+        aria-label={isOffline ? 'Offline' : 'Connected'}
+        title={'Server connection: ' + connection}
+      />
+    </>
+  );
   return (
-    <header className="topbar">
-      <div className="topbar-brand" title={serverVersion ? 'Lionscope v' + serverVersion : 'Lionscope'}>
-        <BrandMark />
+    <header
+      className="topbar flex min-w-0 shrink-0 flex-wrap items-center gap-2 bg-canvas py-2 pr-3 pl-14 text-sm tabular-nums lg:flex-nowrap lg:gap-3 lg:px-4 lg:pt-4 xl:gap-5"
+      data-expanded={expanded}
+    >
+      <div
+        className="topbar-brand relative hidden shrink-0 lg:block"
+        title={serverVersion ? 'Lionscope v' + serverVersion : 'Lionscope'}
+      >
+        {brand}
       </div>
-      <div className="topbar-controls">
-        {deviceToggle}
-        <DevicePicker
-          devices={devices}
-          emulators={emulators}
-          value={serial}
-          emulator={emulator}
-          onChange={onSerialChange}
-          onAvdChange={onAvdChange}
-          onRefresh={onRefreshDevices}
-          onOpenWireless={onOpenWireless}
-          onDisconnectWireless={onDisconnectWireless}
-          isDisconnecting={isDisconnectingWireless}
-          onSwitchToWifi={onSwitchToWifi}
-          isSwitchingToWifi={isSwitchingToWifi}
-          pendingPublicTcpip={pendingPublicTcpip}
-          onConfirmPublicTcpip={onConfirmPublicTcpip}
-          onCancelPublicTcpip={onCancelPublicTcpip}
-          isLocked={isSessionActive}
-          isOffline={isOffline}
-          actions={emulatorActions}
-        />
-        <AppCombobox
-          apps={apps}
-          value={packageName}
-          onChange={onPackageChange}
-          onOpen={onRequestApps}
-          isDisabled={serial === null || isSessionActive || isOffline}
-          disabledReason={appDisabledReason}
-        />
-        <InstallPopover
-          key={serial}
-          serial={serial}
-          enabled={deviceControl && !isOffline}
-          delta={!!androidCli?.capabilities.deltaInstall}
-        />
-        <div className="topbar-session">
-          <div className="record-capsule">
-            <StatusPill session={session} now={now} />
-            <SessionButton
-              isActive={isSessionActive}
-              canStart={canStart}
-              startHint={startHint}
-              isPending={isPending}
+      <button
+        type="button"
+        className="mobile-session relative mr-auto flex min-h-11 items-center gap-1 lg:hidden"
+        aria-expanded={expanded}
+        aria-label="Lionscope session controls"
+        onClick={() => setExpanded(!expanded)}
+      >
+        {brand}
+        <ChevronDown size={14} />
+      </button>
+      <div className="session-options order-last flex w-full min-w-0 flex-wrap items-center gap-3 lg:contents">
+        {artifacts ? (
+          <div className="flex items-center gap-3 rounded-full border border-divider bg-raised px-4 py-2">
+            <Package size={16} />
+            Local files<span className="border-l border-divider pl-3 text-ink-muted">No device required</span>
+          </div>
+        ) : (
+          <div className="target-picker flex min-w-0 flex-1 items-center rounded-full border border-divider bg-raised px-3 lg:max-w-[410px]">
+            <DevicePicker
+              trigger={
+                <PopoverTrigger
+                  className="device-trigger flex min-h-9 min-w-0 max-w-[48%] items-center gap-2 pr-2 font-medium"
+                  title={name}
+                  aria-label="Devices and emulators"
+                >
+                  <span
+                    className={
+                      device && isReady(device)
+                        ? 'size-2 shrink-0 rounded-full bg-ok'
+                        : 'size-2 shrink-0 rounded-full bg-ink-muted'
+                    }
+                  />
+                  <span className="truncate">
+                    {name}
+                    {session.sdk?.apiLevel ? ' · API ' + session.sdk.apiLevel : ''}
+                  </span>
+                  <ChevronDown className="shrink-0" size={14} />
+                </PopoverTrigger>
+              }
+              devices={devices}
+              emulators={emulators}
+              value={serial}
+              emulator={emulator}
+              onChange={onSerialChange}
+              onAvdChange={onAvdChange}
+              onRefresh={onRefreshDevices}
+              onOpenWireless={onOpenWireless}
+              onDisconnectWireless={onDisconnectWireless}
+              isDisconnecting={isDisconnectingWireless}
+              onSwitchToWifi={onSwitchToWifi}
+              isSwitchingToWifi={isSwitchingToWifi}
+              pendingPublicTcpip={pendingPublicTcpip}
+              onConfirmPublicTcpip={onConfirmPublicTcpip}
+              onCancelPublicTcpip={onCancelPublicTcpip}
+              isLocked={isSessionActive}
               isOffline={isOffline}
-              onStart={onStart}
-              onStop={onStop}
+              actions={emulatorActions}
+            />
+
+            <AppCombobox
+              apps={apps}
+              value={packageName}
+              onChange={onPackageChange}
+              onOpen={onRequestApps}
+              isDisabled={serial === null || isSessionActive || isOffline}
+              disabledReason={appDisabledReason}
             />
           </div>
-          <SdkStatus sdk={session.sdk} linkError={sdkLinkError} isSessionActive={isSessionActive} />
-          {mocksIndicator}
+        )}
+      </div>
+      {(!artifacts || isSessionActive) && (
+        <div className="record-capsule">
+          <StatusPill session={session} now={now} />
+          <SessionButton
+            isActive={isSessionActive}
+            canStart={canStart}
+            startHint={startHint}
+            isPending={isPending}
+            isOffline={isOffline}
+            onStart={onStart}
+            onStop={onStop}
+          />
+        </div>
+      )}
+      <div className="session-options order-last flex w-full flex-wrap items-center gap-3 lg:order-none lg:ml-auto lg:w-auto lg:flex-nowrap xl:gap-5">
+        {artifacts ? (
+          <span className="text-ink-muted">Offline ready</span>
+        ) : (
+          <>
+            {isSessionActive && session.sdk ? (
+              <SdkStatus sdk={session.sdk} linkError={sdkLinkError} isSessionActive={isSessionActive} />
+            ) : (
+              <span className="text-ink-muted">No SDK</span>
+            )}
+            {mocksIndicator}
+            <InstallPopover
+              key={serial}
+              serial={serial}
+              enabled={deviceControl && !isOffline}
+              delta={!!androidCli?.capabilities.deltaInstall}
+            />
+          </>
+        )}
+
+        <CliPopover status={androidCli} />
+        <div className="flex items-center gap-1 border-l border-divider pl-2">
+          <Help label="Help">
+            Select a device and app, then start recording. Open Reports to review saved sessions without
+            stopping Live.
+          </Help>
+          {permissionsAction}
         </div>
       </div>
-      {viewSwitch}
-      <CliPopover status={androidCli} />
-      {permissionsAction}
-      <Help label="Help">
-        Select a device and app, then start recording. Open Reports to review saved sessions without stopping
-        Live.
-      </Help>
       {theme && (
-        <button
+        <Button
+          size="icon"
+          variant="ghost"
           className="theme-trigger touch-target"
           onClick={theme.cycleTheme}
           aria-label={
@@ -194,24 +271,9 @@ export function TopBar({
           }
           title={REPORTS_THEME_LABELS[theme.mode]}
         >
-          {theme.mode === 'system' ? (
-            <Contrast size={17} />
-          ) : theme.mode === 'dark' ? (
-            <Moon size={17} />
-          ) : (
-            <Sun size={17} />
-          )}
-        </button>
+          {theme.resolved === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+        </Button>
       )}
-      <div
-        aria-label={connection === 'open' ? 'Connected' : 'Offline'}
-        className="topbar-link"
-        data-state={connection}
-        title={`Server connection: ${connection}`}
-      >
-        <span className="link-dot" aria-hidden="true" />
-        <span className="link-label">{connection === 'open' ? 'Connected' : 'Offline'}</span>
-      </div>
     </header>
   );
 }

@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import type { ReactNode } from 'react';
 import type { BootMode, DeviceInfo } from '@lionscope/protocol/wire';
 import { deviceName, deviceStateReason, serialUnavailableReason } from '../../lib/devices.ts';
@@ -148,16 +149,25 @@ export function DevicePanel({
       <Note title={`${label} is off`}>
         <p>Boot it here; Lionscope shuts it down again when the server stops.</p>
         <div className="device-note-actions">
-          <button
+          <Button
+            variant="primary"
+            size="sm"
+            shape="pill"
             type="button"
-            className="btn btn--primary"
+
             onClick={() => onBoot(emulator.avdName, 'quick')}
           >
             Quick boot
-          </button>
-          <button type="button" className="btn" onClick={() => onBoot(emulator.avdName, 'cold')}>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            shape="pill"
+            type="button"
+            onClick={() => onBoot(emulator.avdName, 'cold')}
+          >
             Cold boot
-          </button>
+          </Button>
         </div>
       </Note>
     );
@@ -182,9 +192,9 @@ export function DevicePanel({
         </p>
         <div className="device-note-actions">
           {shutdown((onClick) => (
-            <button type="button" className="btn" onClick={onClick}>
+            <Button variant="secondary" size="sm" shape="pill" type="button" onClick={onClick}>
               Shut down emulator
-            </button>
+            </Button>
           ))}
         </div>
       </Note>

@@ -54,7 +54,7 @@
 .workspace[data-analysis] :is(.timeline-toolbar, .drawer-bar) {
   background: var(--panel);
 }
-.workspace[data-analysis] :is(.segmented, .segmented button, .logcat-search input, .btn) {
+.workspace[data-analysis] .logcat-search input {
   border-radius: 999px;
 }
 .workspace[data-analysis] .level-filter [aria-checked='true'] {
@@ -91,10 +91,7 @@
 .perf-head button {
   border-radius: 999px;
 }
-.perf-head .perf-action {
-  background: var(--action);
-  color: var(--accent-ink);
-}
+
 .perf-popup {
   max-height: min(var(--available-height), calc(100dvh - 24px));
   overflow: auto;

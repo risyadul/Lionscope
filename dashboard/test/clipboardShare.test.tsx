@@ -74,7 +74,11 @@ async function goLive() {
   return socket;
 }
 
-const toggle = () => screen.getByRole('button', { name: 'Share clipboard' });
+const toggle = () => {
+  if (!screen.queryByRole('button', { name: 'Share clipboard' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
+  return screen.getByRole('button', { name: 'Share clipboard' });
+};
 const canvas = () => screen.getByLabelText('Pixel 9a screen');
 const of = (socket: FakeScreenSocket, type: string) =>
   socket.allMessages().filter((m) => (m as { type: string }).type === type);

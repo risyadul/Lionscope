@@ -1,9 +1,35 @@
-import { useEffect, useRef, type ReactNode } from 'react';
-import { CloseIcon, CollapseIcon, ExpandIcon, PhoneIcon } from './icons.tsx';
+import { Button } from '../../ui/primitives/index.ts';
+import { Minus, Maximize2, Minimize2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react';
+import { CloseIcon, ExpandIcon, PhoneIcon } from './icons.tsx';
 import './device.css';
 
+const MirrorHeader = createContext<{
+  host: HTMLDivElement | null;
+  pinned: boolean;
+  pin?: (value: boolean) => void;
+} | null>(null);
+export function MirrorTools({ children }: { children: ReactNode }) {
+  const header = useContext(MirrorHeader);
+  return header?.host ? createPortal(children, header.host) : children;
+}
+export function MirrorPin() {
+  const header = useContext(MirrorHeader);
+  if (!header?.pin) return null;
+  return (
+    <Button
+      variant="outline"
+      shape="pill"
+      aria-pressed={header.pinned}
+      onClick={() => header.pin?.(!header.pinned)}
+    >
+      {header.pinned ? 'Unpin mirror' : 'Pin mirror'}
+    </Button>
+  );
+}
 export const DEVICE_COLUMN_ID = 'device-column';
-/** The top-bar button that opens the overlay drawer; focus returns to it when the drawer closes. */
+/** The page header button that opens the overlay drawer; focus returns to it when the drawer closes. */
 export const DEVICE_TOGGLE_ID = 'device-toggle';
 
 /** `docked`: a column beside the timeline. `overlay`: narrow viewports, a drawer over the page. */
@@ -21,7 +47,7 @@ type Props = {
   children: ReactNode;
 };
 
-/** The left-hand Device column. Collapsed it is a slim rail; on narrow screens a drawer opened from the top bar. */
+/** The right-hand Device column. Collapsed it is a slim rail; on narrow screens a drawer opened from the page header. */
 export function DeviceColumn({
   heading = 'Device',
   mode,
@@ -31,6 +57,9 @@ export function DeviceColumn({
   isPinned = false,
   children,
 }: Props) {
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const [pinned, setPinned] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const ref = useRef<HTMLElement>(null);
   const isOverlay = mode === 'overlay';
 
@@ -57,7 +86,13 @@ export function DeviceColumn({
 
   if (!isOpen) {
     return (
-      <aside id={DEVICE_COLUMN_ID} className="device-col" data-mode={mode} data-collapsed aria-label="Device">
+      <aside
+        id={DEVICE_COLUMN_ID}
+        className="device-col flex"
+        data-mode={mode}
+        data-collapsed
+        aria-label="Device"
+      >
         <button
           type="button"
           className="device-rail"
@@ -81,7 +116,8 @@ export function DeviceColumn({
       <aside
         ref={ref}
         id={DEVICE_COLUMN_ID}
-        className="device-col"
+        className="device-col relative flex min-h-0 min-w-0 flex-col rounded-[12px] border border-divider bg-panel"
+        data-expanded={expanded || undefined}
         data-mode={mode}
         aria-labelledby="device-col-title"
         tabIndex={isOverlay ? -1 : undefined}
@@ -97,28 +133,45 @@ export function DeviceColumn({
             : undefined
         }
       >
-        <header className="device-head">
-          <div className="device-head-text">
-            <h2 id="device-col-title" className="overline">
+        <header className="device-head flex h-16 shrink-0 items-center gap-1 px-3">
+          <div className="device-head-text mr-auto min-w-0">
+            <h2 id="device-col-title" className="m-0 text-base font-semibold">
               {heading}
             </h2>
-            {subtitle && <p className="device-head-name">{subtitle}</p>}
+            {subtitle && (
+              <p className="device-head-name m-0 mt-1 truncate text-xs text-ink-muted">{subtitle}</p>
+            )}
           </div>
-          {!isPinned && (
-            <button
+          <div className="flex shrink-0 items-center gap-1" ref={setHost} />
+          {!isOverlay && (
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={expanded ? 'Restore mirror size' : 'Expand mirror'}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+          )}
+          {!isPinned && (!pinned || isOverlay) && (
+            <Button
+              size="icon"
+              variant="ghost"
               type="button"
-              className="btn btn--icon device-collapse"
+              className="device-collapse"
               aria-expanded={true}
               aria-controls={DEVICE_COLUMN_ID}
               aria-label={isOverlay ? 'Close the device screen' : 'Collapse the device column'}
               title={isOverlay ? 'Close' : 'Collapse'}
               onClick={() => onOpenChange(false)}
             >
-              {isOverlay ? <CloseIcon /> : <CollapseIcon />}
-            </button>
+              {isOverlay ? <CloseIcon /> : <Minus />}
+            </Button>
           )}
         </header>
-        <div className="device-body">{children}</div>
+        <MirrorHeader.Provider value={{ host, pinned, pin: isPinned || isOverlay ? undefined : setPinned }}>
+          <div className="device-body">{children}</div>
+        </MirrorHeader.Provider>
       </aside>
     </>
   );
@@ -129,19 +182,22 @@ type ToggleProps = {
   onOpenChange: (isOpen: boolean) => void;
 };
 
-/** Top-bar button for the overlay drawer (narrow screens). */
+/** Page header button for the overlay drawer (narrow screens). */
 export function DeviceToggle({ isOpen, onOpenChange }: ToggleProps) {
   return (
-    <button
+    <Button
+      shape="pill"
+      variant="secondary"
+      aria-label={isOpen ? 'Hide mirror' : 'Show mirror'}
       id={DEVICE_TOGGLE_ID}
       type="button"
-      className="btn device-toggle"
+      className="device-toggle"
       aria-expanded={isOpen}
       aria-controls={isOpen ? DEVICE_COLUMN_ID : undefined}
       onClick={() => onOpenChange(!isOpen)}
     >
       <PhoneIcon />
-      Screen
-    </button>
+      Mirror
+    </Button>
   );
 }

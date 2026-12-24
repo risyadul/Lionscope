@@ -32,6 +32,15 @@ test('all workspaces retain one live connection under production CSP', async ({ 
   const server = await startCspServer([makeShellCspSession('ses_sweep_01', 'Checkout baseline')]);
   try {
     const { cspViolations, pageErrors } = await attachCspViolationTracker(page);
+    await page.addInitScript(() => {
+      new MutationObserver((records) => {
+        for (const record of records)
+          for (const node of record.addedNodes) {
+            if (node instanceof Element && (node.matches('style') || node.querySelector('style')))
+              throw new Error('Runtime style element added');
+          }
+      }).observe(document, { childList: true, subtree: true });
+    });
     const target = { serial: 'emulator-5554', packageName: 'com.example.inventory' };
     let connections = 0;
     let closes = 0;
@@ -77,15 +86,45 @@ test('all workspaces retain one live connection under production CSP', async ({ 
     const recording = page.locator('.topbar [data-status=running]');
     await expect(recording).toHaveAttribute('title', 'Recording · PID 1234');
     const documentId = await page.evaluate(() => performance.timeOrigin);
-    for (const width of [1440, 1024, 768, 390, 320]) {
+    const first = page.locator('.desktop-rail [data-view=profile]');
+    const tooltip = page.locator('[data-slot=tooltip-content]');
+    await first.hover();
+    await expect(tooltip).toBeVisible();
+    await page.mouse.move(700, 300);
+    await expect(tooltip).toHaveCount(0);
+    await page.locator('.theme-trigger').press('Tab');
+    await expect(first).toBeFocused();
+    await expect(tooltip).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(tooltip).toHaveCount(0);
+    await page.keyboard.press('Tab');
+    await expect(tooltip).toHaveText('Overview');
+    await page.locator('.theme-trigger').focus();
+    await expect(tooltip).toHaveCount(0);
+    for (const label of ['Performance', 'Overview', 'APK Analyzer', 'Performance']) {
+      const trigger = page.locator('.desktop-rail .rail-item').filter({ hasText: label });
+      await trigger.hover();
+      await expect(page.locator('[data-slot=tooltip-content]')).toHaveText(label);
+      await trigger.click();
+      await expect(page.locator('[data-slot=tooltip-content]')).toHaveCount(0);
+    }
+    await page.mouse.move(700, 300);
+    for (const width of [1440, 1100, 1024, 768, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       const mobile = width < 1024;
+      if (!mobile) {
+        const rail = page.locator('.workspace-navigation');
+        await expect(rail).toHaveCSS('width', '56px');
+        expect((await rail.boundingBox())!.x).toBe(0);
+        await expect(rail.locator('.rail-section')).toHaveText(['Live', 'Reports', 'Artifacts']);
+      }
       for (const [group, label, id, content] of routes) {
         const phase = label + ' at ' + width;
         if (mobile) {
           await page.locator('.workspace-menu').press('Enter');
           const drawer = page.locator('.mode-drawer');
           await drawer.getByRole('button', { name: group, exact: true }).click();
+
           if (id === 'profile') {
             await drawer.getByRole('searchbox').fill('or');
             await drawer.locator('[data-view=profile]').press('ArrowUp');
@@ -103,12 +142,6 @@ test('all workspaces retain one live connection under production CSP', async ({ 
         } else if (group === 'Live') {
           const selected = page.locator('.desktop-rail [role=radio][tabindex="0"]');
           await selected.press(id === 'profile' ? 'Home' : 'ArrowDown');
-          if (width < 1280 && (id === 'network' || id === 'storage')) {
-            await page.getByRole('button', { name: 'Close the device screen' }).press('Escape');
-            // The overlay returns focus to the mirror toggle. Tab back into the rail.
-            await page.locator('.topbar .theme-trigger').focus();
-            await focusViaKeyboardTab(page, link);
-          }
         } else {
           await focusViaKeyboardTab(page, link, 8);
         }
@@ -120,6 +153,21 @@ test('all workspaces retain one live connection under production CSP', async ({ 
         if (await mirror.isVisible()) await mirror.click();
         await expect(page.locator(content).first()).toBeVisible();
         await expect(page.locator('.desktop-rail [aria-current=page] .rail-label')).toHaveText(label);
+        await expect(page.locator('[data-slot=tooltip-content]')).toHaveCount(0);
+        if (id === 'storage') {
+          await expect(page.locator('.device-col')).toBeHidden();
+          if (!mobile && width > 1024) await page.locator('.device-toggle').click();
+        }
+        if (width > 1024 && group === 'Live') {
+          const mirrorBox = await page.locator('.device-col').boundingBox();
+          const mainBox = await page
+            .locator(
+              id === 'profile' ? '.instrument' : id === 'device' ? '.device-workspace' : '.workspace > .side',
+            )
+            .boundingBox();
+          expect(mirrorBox!.x, phase).toBeGreaterThanOrEqual(mainBox!.x + mainBox!.width);
+          if (id === 'storage') await page.locator('.device-toggle').click();
+        }
         await expect(recording).toBeVisible();
         await expect(recording).toHaveAttribute('title', 'Recording · PID 1234');
         await expect(page.locator('.topbar .session-btn--stop')).toBeVisible();
@@ -131,7 +179,14 @@ test('all workspaces retain one live connection under production CSP', async ({ 
         await assertCleanCspState(page, cspViolations, phase);
         expect(external, phase).toEqual([]);
         expect(pageErrors, phase).toEqual([]);
+        await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({ path: info.outputPath(id + '-' + width + '.png') });
+        if (width === 390 && id === 'profile') {
+          await page.locator('.workspace-menu').click();
+          await expect(page.locator('.mode-drawer [aria-current=page]')).toHaveText('Performance');
+          await page.screenshot({ path: info.outputPath('drawer-390.png'), animations: 'disabled' });
+          await page.keyboard.press('Escape');
+        }
       }
     }
   } finally {

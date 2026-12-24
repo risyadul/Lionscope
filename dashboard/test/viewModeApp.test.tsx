@@ -102,7 +102,7 @@ describe('View switch', () => {
     expect(window.location.search).toBe('');
   });
 
-  it('opens Network and Storage as dedicated bookmarked workspaces with the mirror initially shown', () => {
+  it('opens Network and Storage as dedicated bookmarked workspaces with their respective mirror defaults', () => {
     setup();
     for (const [label, id] of [
       ['Network', 'network'],
@@ -115,7 +115,7 @@ describe('View switch', () => {
       expect(
         screen.queryByRole('tab', { name: /Visits|Stalls|Layouts|Startup|Saved State|Heap|Crashes/ }),
       ).toBeNull();
-      expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(false);
+      expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(id === 'storage');
     }
     fireEvent.click(option('Profiler'));
     expect(isShown('.instrument')).toBe(true);
@@ -136,23 +136,25 @@ describe('View switch', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Collapse the device column' }));
     expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(true);
     fireEvent.click(option('Storage'));
+    expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Show mirror' }));
     expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Collapse the device column' }));
     fireEvent.click(option('Network'));
     expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Device' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show mirror' }));
     expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(false);
     fireEvent.click(option('Storage'));
     expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(true);
   });
 
-  it.each(['network', 'storage'])('shows the mirror when opening a fresh %s bookmark', (view) => {
+  it.each(['network', 'storage'])('applies the mirror default when opening a fresh %s bookmark', (view) => {
     window.history.replaceState(null, '', `/?view=${view}`);
     setup();
-    expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(false);
+    expect(document.querySelector('.device-col')?.hasAttribute('data-collapsed')).toBe(view === 'storage');
   });
 
-  it('shows the initial Storage drawer on narrow windows and lets the user close and reopen it', () => {
+  it('starts with a closed Storage drawer on narrow windows and lets the user close and reopen it', () => {
     vi.stubGlobal('matchMedia', (query: string): MediaQueryList => ({
       matches: query === DEVICE_OVERLAY_QUERY,
       media: query,
@@ -165,10 +167,12 @@ describe('View switch', () => {
     }));
     window.history.replaceState(null, '', '/?view=storage');
     setup();
+    expect(document.querySelector('.device-col')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show mirror' }));
     expect(document.querySelector('.device-col')?.getAttribute('data-mode')).toBe('overlay');
     fireEvent.click(screen.getByRole('button', { name: 'Close the device screen' }));
     expect(document.querySelector('.device-col')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Screen' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show mirror' }));
     expect(document.querySelector('.device-col')?.getAttribute('data-mode')).toBe('overlay');
   });
 
@@ -267,7 +271,8 @@ describe('View switch', () => {
     expect(location.pathname).toBe('/artifacts/analyze');
     expect(socket.readyState).toBe(1);
     fireEvent.click(screen.getByRole('link', { name: 'Overview' }));
-    await screen.findByText('No recorded sessions yet');
+    // The first navigation loads the Reports chunk on demand, even in the test renderer.
+    await screen.findByText('No recorded sessions yet', {}, { timeout: 4000 });
     expect(location.pathname).toBe('/reports');
     fireEvent.click(option('Profiler'));
     expect(screen.getByRole('button', { name: /1 core/ }).getAttribute('aria-pressed')).toBe('true');

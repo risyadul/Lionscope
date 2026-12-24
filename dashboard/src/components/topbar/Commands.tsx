@@ -3,7 +3,14 @@ import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Check, Copy, RotateCcw, X, Zap, Terminal } from 'lucide-react';
 import type { AndroidCliStatusView } from '@lionscope/protocol/wire';
 import { ServicesContext } from '../../app/services.ts';
-import { Popover, PopoverContent, PopoverTrigger, PopoverTitle } from '../../ui/primitives/index.ts';
+import {
+  Button,
+  buttonVariants,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  PopoverTitle,
+} from '../../ui/primitives/index.ts';
 import { InstallApk, type InstallProps } from '../device/InstallApk.tsx';
 import { loadCli } from '../../lib/androidCli.ts';
 
@@ -64,13 +71,19 @@ export function CliPopover({
   }
   return (
     <Popover>
-      <PopoverTrigger className="btn cli-trigger touch-target" data-ready={!!status?.installed}>
+      <PopoverTrigger
+        className={buttonVariants({ variant: 'ghost', shape: 'pill', className: 'cli-trigger' })}
+        data-ready={!!status?.installed}
+      >
         <Terminal size={17} className="cli-icon" aria-hidden />
         {setupLabel ??
           (status?.installed ? (
             <>
               <span className="ready-dot" />
-              CLI {status.version ? 'v' + status.version.replace(/^v/, '') : 'ready'}
+              CLI{' '}
+              {status.version
+                ? 'v' + status.version.replace(/^v/, '').split('.').slice(0, 2).join('.')
+                : 'ready'}
             </>
           ) : (
             'CLI optional'
@@ -80,6 +93,7 @@ export function CliPopover({
         <Heading title="Android CLI" />
         {status?.installed ? (
           <>
+            {status.version && <strong className="break-all">Version {status.version}</strong>}
             {Object.entries(capabilities).map(([key, label]) => {
               const ready = status.capabilities[key as keyof typeof capabilities];
               return (
@@ -118,14 +132,14 @@ export function CliPopover({
             <p key={h.code}>{h.message}</p>
           ))}
         <div className="command-row">
-          <button className="btn" disabled={busy} onClick={() => void refresh()}>
+          <Button variant="outline" shape="pill" disabled={busy} onClick={() => void refresh()}>
             <RotateCcw size={14} />
             {busy ? 'Checking…' : 'Re-check'}
-          </button>
+          </Button>
           {!status?.installed && (
-            <button className="btn solid" onClick={() => void copy()}>
+            <Button shape="pill" onClick={() => void copy()}>
               {message === 'Commands copied.' ? <Check size={14} /> : <Copy size={14} />}Copy commands
-            </button>
+            </Button>
           )}
         </div>
         {message && <p role="status">{message}</p>}
@@ -137,7 +151,9 @@ export function CliPopover({
 export function InstallPopover({ delta, serial, enabled }: InstallProps) {
   return (
     <Popover>
-      <PopoverTrigger className="btn touch-target install-trigger">
+      <PopoverTrigger
+        className={buttonVariants({ variant: 'secondary', shape: 'pill', className: 'install-trigger' })}
+      >
         <Zap size={15} />
         Install APK{delta ? ' · Delta' : ''}
       </PopoverTrigger>

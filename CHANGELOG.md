@@ -8,6 +8,11 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- The dashboard groups device actions under the device name and keeps Stop available during offline APK
+  analysis. The mirror docks on the right, with settings above the screen and navigation below. Storage,
+  Heap and the visit waterfall start full width. Rail tooltips dismiss on activation and keyboard navigation
+  no longer opens a mirror drawer.
+
 - **Shared visit waterfall** (#204). Live and Reports now share step search, critical path, zoom and
   function timings. Live traces align frame, Compose, GC and main-thread activity with the selected
   time range. Inspect a linked HTTP call or open it in Network directly from a step.

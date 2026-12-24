@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import type { KeyboardEvent } from 'react';
 
 export interface SegmentedOption<T extends string | number> {
@@ -61,7 +62,7 @@ export function Segmented<T extends string | number>({
 
   return (
     <div
-      className={className ? `segmented ${className}` : 'segmented'}
+      className={`segmented inline-flex items-center rounded-full border border-divider bg-canvas p-0.5 aria-disabled:opacity-50 ${className ?? ''}`}
       role="radiogroup"
       aria-label={label}
       aria-disabled={disabled || undefined}
@@ -69,7 +70,11 @@ export function Segmented<T extends string | number>({
       onKeyDown={handleKeyDown}
     >
       {options.map((option, i) => (
-        <button
+        <Button
+          variant="ghost"
+          shape="pill"
+          size="xs"
+          className="min-w-8 text-ink-muted aria-checked:bg-wash aria-checked:text-link focus-visible:-outline-offset-2"
           key={option.value}
           type="button"
           role="radio"
@@ -81,7 +86,7 @@ export function Segmented<T extends string | number>({
           {...option.data}
         >
           {option.label}
-        </button>
+        </Button>
       ))}
     </div>
   );

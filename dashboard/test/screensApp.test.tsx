@@ -180,9 +180,9 @@ describe('SDK status', () => {
     Reflect.deleteProperty(navigator, 'clipboard');
   });
 
-  it('says nothing about the SDK outside a session or for servers without SDK state', () => {
+  it('shows an unboxed No SDK label for servers without SDK state', () => {
     setup(running(undefined, Date.now()));
-    expect(screen.queryByText(/No SDK/)).toBeNull();
+    expect(screen.getByText('No SDK')).toBeTruthy();
     expect(document.querySelector('.sdk-pill')).toBeNull();
   });
 });

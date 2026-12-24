@@ -1,3 +1,4 @@
+import { useState, type ReactElement } from 'react';
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip';
 import { cn } from '../lib/cn.ts';
 
@@ -49,3 +50,24 @@ function TooltipContent({
 }
 
 export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger };
+
+/** A navigational trigger can keep focus after pushState. Only a new hover or focus may reopen it. */
+export function NavigationTooltip({ label, children }: { label: string; children: ReactElement }) {
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
+  return (
+    <Tooltip open={open} onOpenChange={setOpen} disableHoverablePopup>
+      <TooltipTrigger
+        render={children}
+        delay={250}
+        closeDelay={0}
+        onClick={close}
+        onBlur={close}
+        onPointerLeave={close}
+      />
+      <TooltipContent side="right" sideOffset={10} className="pointer-events-none data-closed:hidden">
+        {label}
+      </TooltipContent>
+    </Tooltip>
+  );
+}

@@ -692,16 +692,20 @@ describe('rendering cost', () => {
 describe('device toolbar', () => {
   it('keeps the fps readout under the screen and the toolbar to the tools, in live and inspect mode', async () => {
     const { push } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     const toolbar = () => document.querySelector<HTMLElement>('.device-toolbar')!;
     const fps = () => screen.getByTitle('Frames per second');
     expect(toolbar().contains(fps())).toBe(false);
-    expect(document.querySelector('.device-nav')!.contains(fps())).toBe(true);
+    expect(document.querySelector('.mirror-status')!.contains(fps())).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     fireEvent.click(inspectButton());
     await push(snapshotMsg());
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     expect(toolbar().contains(fps())).toBe(false);
     expect(within(toolbar()).queryByRole('button', { name: /Refresh/ })).toBeNull();
-    // Power, rotate x2, clipboard, location, screenshot, inspect, the size control and the emulator's shut down.
-    expect(toolbar().children).toHaveLength(9);
+    // Rotate left, clipboard, location, screenshot, frame size, fps and shutdown.
+    expect(document.querySelector('.device-nav')!.children).toHaveLength(5);
+    expect(toolbar().children).toHaveLength(7);
   });
 });
 
@@ -746,6 +750,7 @@ describe('Screenshot fallback', () => {
     fireEvent.click(inspectButton());
     await push(snapshotMsg({ nodes: [] }));
     expect(screen.getByText(/Android CLI optional/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     expect(screen.getByRole('button', { name: 'Screenshot' })).toBeTruthy();
     fireEvent.click(
       within(screen.getByRole('region', { name: 'Screenshot options' })).getByRole('button', {

@@ -18,7 +18,7 @@
 
   --font-ui: 'Inter Variable', system-ui, -apple-system, sans-serif;
   --font-code: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-  --radius-control: 4px;
+  --radius-control: 8px;
   --radius-panel: 12px;
 
   --canvas: #f8f7f4;

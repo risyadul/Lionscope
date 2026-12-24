@@ -97,7 +97,11 @@ test('Storage and Device & E2E under production CSP', async ({ page }, info) => 
       for (const width of [1440, 1024, 768, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
         const close = page.getByRole('button', { name: 'Close the device screen' });
-        if (view === 'storage' && width === 1024) await close.click();
+        if (view === 'storage' && width === 1024) {
+          await expect(close).toHaveCount(0);
+          await page.locator('.device-toggle').click();
+          await close.click();
+        }
         if (view === 'storage') {
           const row = page.locator('.storage-grid tbody tr').first();
           await row.focus();
@@ -145,6 +149,7 @@ test('Storage and Device & E2E under production CSP', async ({ page }, info) => 
         } else {
           if (width === 1440) {
             await expect(page.getByRole('button', { name: 'Power', exact: true })).toBeEnabled();
+            await page.getByRole('button', { name: 'Mirror settings' }).click();
             await page.getByRole('button', { name: 'Location', exact: true }).click();
             await expect(page.locator('.loc-map-frame')).toHaveAttribute('data-status', 'ready');
             await assertCleanCspState(page, cspViolations, 'Location');

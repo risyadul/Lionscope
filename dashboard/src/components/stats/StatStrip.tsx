@@ -1,3 +1,4 @@
+import { Card } from '../../ui/primitives/index.ts';
 import type { HttpExchange } from '@lionscope/protocol/wire';
 import type { StatsInput } from '../../lib/stats.ts';
 import type { ReactNode } from 'react';
@@ -23,7 +24,7 @@ type ReadoutProps = {
 function Readout({ label, value, unit, note, hint, detail, subDetail, flag, values }: ReadoutProps) {
   const isEmpty = value === EMPTY && note === undefined;
   return (
-    <div className="readout" data-empty={isEmpty || undefined} title={hint}>
+    <Card className="readout" data-empty={isEmpty || undefined} title={hint}>
       <dt className="overline">{label}</dt>
       <dd className="readout-body">
         {note === undefined ? (
@@ -40,7 +41,7 @@ function Readout({ label, value, unit, note, hint, detail, subDetail, flag, valu
         {subDetail && <span className="readout-detail mono">{subDetail}</span>}
         {hint && <span className="sr-only">{hint}</span>}
       </dd>
-    </div>
+    </Card>
   );
 }
 

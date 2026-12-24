@@ -32,6 +32,9 @@ test('APK Analyzer works without a device under production CSP', async ({ page }
     });
     await page.goto(server.baseUrl + '/artifacts/analyze');
     const main = page.locator('.artifact-route');
+    await expect(page.locator('.topbar')).toContainText('No device required');
+    await expect(page.locator('.topbar')).toContainText('Offline ready');
+    await expect(page.locator('.topbar :is(.record-capsule,.target-picker,.install-trigger)')).toHaveCount(0);
     await main.getByRole('button', { name: 'Set up Android CLI' }).click();
     await assertCleanCspState(page, cspViolations, 'setup');
     await page.getByRole('button', { name: 'Re-check' }).click();

@@ -1,3 +1,4 @@
+import { Button, PageHeader } from '../../ui/primitives/index.ts';
 import { VisitStepper } from './VisitStepper.tsx';
 import { Select } from '../ui/Select.tsx';
 import { VisitWaterfall } from '../../ui/waterfall/VisitWaterfall.tsx';
@@ -157,10 +158,18 @@ export function LiveVisitWaterfall({
   return (
     <section className="sv-canvas" aria-label="Live visit waterfall">
       {/* Context Bar */}
-      <header className="sv-canvas-bar">
-        <button type="button" className="btn sv-btn-compact" ref={backRef} onClick={onCloseTimeline}>
+      <PageHeader className="sv-canvas-bar" title="Visit waterfall">
+        <Button
+          variant="secondary"
+          size="sm"
+          shape="pill"
+          type="button"
+          className="sv-btn-compact"
+          ref={backRef}
+          onClick={onCloseTimeline}
+        >
           ← Back to Live charts <span className="mono sv-head-meta">Esc</span>
-        </button>
+        </Button>
 
         <div className="sv-canvas-title">
           <span className="screen-swatch" data-color={screenColor(screenName)} aria-hidden="true" />
@@ -187,16 +196,19 @@ export function LiveVisitWaterfall({
               {perfetto.approximate && <span className="sv-tag sv-tag--approx">Approx</span>}
               {perfetto.truncated && <span className="sv-tag sv-tag--3p">Truncated</span>}
               {canExportPerfetto && (
-                <button
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  shape="pill"
                   type="button"
-                  className="btn sv-btn-compact sv-export-btn"
+                  className="sv-btn-compact sv-export-btn"
                   aria-describedby={exportNoticeId}
                   aria-busy={exportingPerfetto || undefined}
                   disabled={exportingPerfetto}
                   onClick={handleExportPerfetto}
                 >
                   {exportingPerfetto ? 'Exporting…' : '↓ Export .pftrace'}
-                </button>
+                </Button>
               )}
             </>
           )}
@@ -220,7 +232,7 @@ export function LiveVisitWaterfall({
             )}
           </div>
         )}
-      </header>
+      </PageHeader>
       <details className="sv-query">
         <summary>Live filters {hasActiveFilters ? '(active)' : ''}</summary>
         {/* Filter Bar */}
@@ -350,9 +362,9 @@ export function LiveVisitWaterfall({
       {error && (
         <p role="alert">
           {error}{' '}
-          <button className="btn" onClick={reload}>
+          <Button variant="secondary" size="sm" shape="pill" onClick={reload}>
             Retry
-          </button>
+          </Button>
         </p>
       )}
       {model && (
@@ -378,8 +390,11 @@ export function LiveVisitWaterfall({
                 {spans.length} of {data?.matchedSpans} steps · page {pageCount}
               </span>
               {hasMore && (
-                <button
-                  className="btn sv-btn-compact"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  shape="pill"
+                  className="sv-btn-compact"
                   disabled={loadingMore || isRefetching}
                   onClick={async () => {
                     const id = await loadMore();
@@ -387,7 +402,7 @@ export function LiveVisitWaterfall({
                   }}
                 >
                   {loadingMore ? 'Loading…' : 'Load next 100'}
-                </button>
+                </Button>
               )}
             </div>
           )}

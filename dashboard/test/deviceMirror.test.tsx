@@ -206,6 +206,8 @@ describe('physical device stream', () => {
     fireEvent.pointerUp(phoneScreen(), { pointerId: 1, pointerType: 'touch', clientX: 135, clientY: 300 });
     fireEvent.keyDown(phoneScreen(), { key: 'a' });
     for (const name of ['Back', 'Home', 'Recents', 'Power', 'Rotate left', 'Screenshot']) {
+      if (name === 'Rotate left' || (name === 'Screenshot' && !screen.queryByRole('button', { name })))
+        fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
       fireEvent.click(screen.getByRole('button', { name }));
     }
     expect(socket.messages()).toEqual([
@@ -342,6 +344,7 @@ describe('physical device errors', () => {
       socket.open();
       socket.receiveJson(DEVICE_SCREEN_INFO);
     });
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     const presetSelect = screen.getByLabelText('Stream quality preset') as HTMLSelectElement;
     expect(presetSelect.value).toBe('standard');
     fireEvent.change(presetSelect, { target: { value: 'wifi' } });
@@ -377,6 +380,7 @@ describe('physical device errors', () => {
     });
     await flush();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     const presetSelect = screen.getByLabelText('Stream quality preset') as HTMLSelectElement;
     expect(presetSelect.value).toBe('wifi');
     fireEvent.change(presetSelect, { target: { value: 'low' } });

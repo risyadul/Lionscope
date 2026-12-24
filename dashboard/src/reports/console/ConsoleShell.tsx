@@ -1,3 +1,4 @@
+import { PageHeader } from '../../ui/primitives/index.ts';
 import { Help } from './Help.tsx';
 import type { ReactNode } from 'react';
 import {
@@ -225,19 +226,29 @@ export function ConsoleShell({
       )}
 
       <div className="report-wrap flex min-w-0 flex-1 flex-col">
-        {(header || embedded) && (
-          <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-2 sm:px-5 lg:min-h-16 lg:pt-3">
-            {menu === 'overview' && (
-              <h1 className="text-2xl font-semibold text-ink-strong">{REPORTS_MENU_LABELS[menu]}</h1>
-            )}
-            {menu === 'compare' && (
-              <span className="text-2xl font-semibold text-ink-strong">{REPORTS_MENU_LABELS[menu]}</span>
-            )}
-            {embedded && (menu === 'compare' || menu === 'overview') && tools}
-            {header}
-            {embedded && menu !== 'compare' && menu !== 'overview' && tools}
-          </header>
-        )}
+        {(header || embedded) &&
+          (embedded && menu === 'overview' ? (
+            <PageHeader
+              mode="Reports"
+              title={REPORTS_MENU_LABELS[menu]}
+              className="gap-x-3 px-3 pt-2 sm:px-5 lg:min-h-16 lg:pt-3"
+            >
+              {tools}
+              {header}
+            </PageHeader>
+          ) : (
+            <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-2 sm:px-5 lg:min-h-16 lg:pt-3">
+              {menu === 'overview' && (
+                <h1 className="text-2xl font-semibold text-ink-strong">{REPORTS_MENU_LABELS[menu]}</h1>
+              )}
+              {menu === 'compare' && (
+                <span className="text-2xl font-semibold text-ink-strong">{REPORTS_MENU_LABELS[menu]}</span>
+              )}
+              {embedded && menu === 'compare' && tools}
+              {header}
+              {embedded && menu !== 'compare' && tools}
+            </header>
+          ))}
         <main
           id="reports-main"
           tabIndex={-1}

@@ -18,7 +18,7 @@ Enter a URI under **Deep Link** to launch it in the selected app. Start a sessio
 app to change runtime permissions, inspect credential-redacted notifications or clear app data.
 Use the refresh button in **Active Notifications** to reread notifications and permissions.
 **Clear App Data** stops the app, deletes its local data and resets permissions after confirmation.
-This cannot be undone. The mirror's **Location** control opens the GPS map.
+This cannot be undone. **Mirror settings → Location** opens the GPS map.
 
 ## Operating the emulator from the dashboard
 
@@ -26,16 +26,16 @@ The device picker lists every AVD, also the ones that are off. **Boot** starts o
 GPU (`-no-window -gpu host`), as a **Quick boot** (loads the Quick Boot snapshot and saves it on shutdown) or a
 **Cold boot** (`-no-snapshot-load`). Its screen then shows in the Device column, where you use it like the
 emulator window: click and drag to touch, Alt+drag to pinch (two fingers mirrored around the centre), scroll
-with the wheel, type when the screen has focus (Esc is Back), and use the toolbar for
-Back, Home, Recents, Power, rotation, a full-resolution screenshot and the frame size (360, 540 or 720 px along
-the short edge). Under the screen, next to Back/Home/Recents, the frame rate cap (≤15, ≤30 or ≤60 fps, or
+with the wheel and type when the screen has focus (Esc is Back). Back, Home, Recents, Power and Rotate sit
+below the screen. **Mirror settings** includes a full-resolution screenshot and frame size (360, 540 or 720 px
+along the short edge). The frame rate cap in the same menu (≤15, ≤30 or ≤60 fps, or
 **Other…** for a custom whole number from 5 to 60; 30 by default, remembered per browser) sets how many frames per
 second the emulator streams at most, and applies to the running stream at once. A custom number outside 5–60 is
 clamped into it, and a fraction rounded, with a note saying so; text that is not a number keeps the cap you had.
 Mirroring works with or without a profiling session, and only streams while the column is open and the tab is
 visible.
 
-**Share clipboard** (toolbar, on by default) keeps the clipboards in step: text you copy on your computer is put
+**Share clipboard** (Mirror settings, on by default) keeps the clipboards in step: text you copy on your computer is put
 on Android's clipboard when you click or focus the screen, so Android's own long-press **Paste** has it, and
 text copied inside Android lands on your computer's clipboard ("Copied from the emulator"). Cmd/Ctrl+V on the
 screen pastes straight into the focused field. Any Unicode text up to 32 KB works. Reading your clipboard needs
@@ -44,7 +44,7 @@ so there press Cmd/Ctrl+V on the screen to send your clipboard (the screen shows
 Android works everywhere. Turn the toggle off and nothing is read from or written to either clipboard
 (Cmd/Ctrl+V still pastes, as an explicit action).
 
-**Shut down emulator** (in the Device column and next to the device picker) closes any running emulator, after
+**Shut down emulator** (in Mirror settings and the device picker) closes any running emulator, after
 stopping a profiling session on it. Lionscope asks first when the emulator wasn't booted by Lionscope (for example
 Android Studio) or a session is running. Emulators Lionscope booted are also shut down when the server stops; one
 you started yourself never is.
@@ -102,7 +102,7 @@ on.
 
 ## Wireless physical devices (Wi-Fi ADB)
 
-Click the **Connect wireless device** (Wi-Fi) button beside the device picker to connect to a physical device over
+Click the **Connect wireless device** (Wi-Fi) button in the device picker to connect to a physical device over
 wireless ADB (`adb connect <host>:<port>`). The dialog accepts any valid dotted-decimal IPv4, bracketed IPv6
 (`[fd00::1]:5555`), or hostname with port, and warns before connecting to any public IP (whether entered manually,
 picked from mDNS discovery, or discovered after pairing).

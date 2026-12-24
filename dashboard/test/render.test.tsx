@@ -195,6 +195,7 @@ describe('App session flow', () => {
   it('keeps a chosen device that goes offline and explains why Start is disabled', () => {
     const second: DeviceInfo = { serial: 'R58M123ABC', state: 'device', model: 'SM_S918B' };
     const { push } = setup([hello, { type: 'devices', devices: [EMULATOR, second] }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Devices and emulators' }));
     const select = screen.getByRole('combobox', { name: 'Device' }) as HTMLSelectElement;
     fireEvent.change(select, { target: { value: 'R58M123ABC' } });
     expect(select.value).toBe('R58M123ABC');

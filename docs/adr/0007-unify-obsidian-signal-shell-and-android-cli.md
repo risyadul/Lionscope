@@ -114,8 +114,9 @@ cards with a 12 px radius.
 - **Live > Performance** brings Record trace and Dump heap alongside synchronized uPlot lanes and Logcat. Heap
   and Crashes join Visits, Stalls, Layouts, Startup and Saved State as tabs. Crashes reads the existing
   `crashLog`. The collapsible right-hand phone mirror is available here and in **Layout Inspector**.
-- **Live > Network** and **Live > Storage** start with the mirror shown and remember independent visibility
-  choices for the life of the page. **Live > Device & E2E** makes the mirror primary, alongside Location,
+- **Live > Network** starts with the mirror docked on desktop. **Live > Storage** and Heap initially
+  use the full width for analysis. Each remembers its own desktop visibility choice for the life of the page.
+  This revises the initial Storage default in ADR 0002. Narrow drawers open only by explicit request. **Live > Device & E2E** makes the mirror primary, alongside Location,
   **App Setup** (install, deep links, runtime permissions and confirmed Clear App Data) and redacted **Active
   Notifications**. Android app permissions remain separate from Lionscope's Permissions modal.
 - **Reports** keeps Overview, Screens, Sessions and Compare. **Artifacts > APK Analyzer** works without a

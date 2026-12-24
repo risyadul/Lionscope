@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { SdkStatus as SdkState } from '@lionscope/protocol/wire';
 
@@ -48,16 +49,19 @@ function Popover({ id, title, onClose, children }: PopoverProps) {
         <h3 id={`${id}-title`} className="sdk-pop-title">
           {title}
         </h3>
-        <button
+        <Button
+          variant="ghost"
+          size="icon"
+          shape="pill"
           type="button"
-          className="btn btn--icon sdk-pop-close"
+          className="sdk-pop-close"
           onClick={() => onClose(true)}
           aria-label="Close"
         >
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <path d="m2 2 6 6m0-6-6 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           </svg>
-        </button>
+        </Button>
       </div>
       {children}
     </div>
@@ -85,9 +89,16 @@ function InstallHint() {
       <div className="sdk-snippet">
         <div className="sdk-snippet-bar">
           <span className="overline">Gradle · Groovy</span>
-          <button type="button" className="btn sdk-copy" onClick={copySnippet}>
+          <Button
+            variant="secondary"
+            size="sm"
+            shape="pill"
+            type="button"
+            className="sdk-copy"
+            onClick={copySnippet}
+          >
             {copy === 'copied' ? 'Copied' : 'Copy'}
-          </button>
+          </Button>
         </div>
         <pre className="mono">{SDK_GRADLE_SNIPPET}</pre>
       </div>
