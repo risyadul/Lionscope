@@ -73,6 +73,8 @@ function setup(messages: ServerMessage[]) {
       <App />
     </ServicesContext.Provider>,
   );
+  if (messages.some((message) => message.type === 'emulators'))
+    fireEvent.click(screen.getByRole('button', { name: 'Devices and emulators' }));
   const push = (...msgs: ServerMessage[]) =>
     act(() => {
       for (const msg of msgs) store.dispatch({ kind: 'server', msg });
@@ -82,7 +84,7 @@ function setup(messages: ServerMessage[]) {
 }
 
 const picker = () => screen.getByRole('combobox', { name: 'Device' }) as HTMLSelectElement;
-const deviceColumn = () => screen.getByRole('complementary', { name: 'Device' });
+const deviceColumn = () => screen.getByRole('complementary', { name: 'Device mirror' });
 
 describe('Device picker with AVDs', () => {
   it('lists AVDs that are off next to connected devices and names emulators by their AVD', () => {
@@ -304,15 +306,15 @@ describe('Layout', () => {
       removeEventListener: () => {},
     }));
     setup([hello, devices(PHONE)]);
-    expect(screen.queryByRole('complementary', { name: 'Device' })).toBeNull();
-    const toggle = screen.getByRole('button', { name: 'Screen' });
+    expect(screen.queryByRole('complementary', { name: 'Device mirror' })).toBeNull();
+    const toggle = screen.getByRole('button', { name: 'Show mirror' });
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     // jsdom has no WebCodecs: the phone's screen can't be decoded here.
     expect(within(deviceColumn()).getByText('Can’t show SM S918B')).toBeTruthy();
     expect(document.activeElement).toBe(deviceColumn());
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(screen.queryByRole('complementary', { name: 'Device' })).toBeNull();
+    expect(screen.queryByRole('complementary', { name: 'Device mirror' })).toBeNull();
     expect(document.activeElement).toBe(toggle);
   });
 });

@@ -85,6 +85,7 @@ test('Sessions lists the real store with imported marker, R2 facts, contrast, an
 
   await expect(page.getByRole('heading', { level: 2, name: 'Lantern route check again' })).toBeVisible();
   await assertDisclosureTargets(page);
+  await expect(page.getByRole('list', { name: 'Slowest screens by median time to ready' })).toBeHidden();
   await page.getByLabel('Session summary').click();
   const slowCount = afterAnalysis.screens.reduce((sum, s) => sum + s.slowVisitCount, 0);
   await expect(afterRow.getByRole('img', { name: new RegExp('^' + slowCount + ' slow of ') })).toBeVisible();

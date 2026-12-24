@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Upload, Zap } from 'lucide-react';
-import { Button, Input, Switch } from '../../ui/primitives/index.ts';
+import { Button, FileDropzone, Input, Switch } from '../../ui/primitives/index.ts';
 import { request, failure } from './appSetup.ts';
 
 export type InstallProps = { serial: string | null; delta: boolean; enabled: boolean };
@@ -10,7 +10,6 @@ export function InstallApk({
   enabled,
   onInstalled,
 }: InstallProps & { onInstalled?: () => void }) {
-  const filePicker = useRef<HTMLInputElement>(null);
   const [path, setPath] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [grant, setGrant] = useState(false);
@@ -81,24 +80,19 @@ export function InstallApk({
         disabled={disabled}
         value={path}
         onChange={(e) => {
-          if (file) {
-            setFile(null);
-            if (filePicker.current) filePicker.current.value = '';
-          }
+          setFile(null);
           setPath(e.target.value);
         }}
         autoComplete="off"
         maxLength={4096}
       />
-      <input
-        ref={filePicker}
-        type="file"
-        className="min-w-0 w-full text-xs"
+      <FileDropzone
+        label="APK file"
         accept=".apk"
-        aria-label="APK file"
         disabled={disabled}
-        onChange={(e) => {
-          setFile(e.target.files?.[0] ?? null);
+        file={file}
+        onFile={(next) => {
+          setFile(next);
           setPath('');
         }}
       />

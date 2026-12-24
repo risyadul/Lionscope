@@ -566,8 +566,8 @@ describe('Escape with the device screen', () => {
     setup(withEmulator(Date.now()));
     openStalls();
     fireEvent.click(within(stallsPanel()).getByRole('button', { name: /blocked 450 ms/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Screen' }));
-    const drawer = () => screen.queryByRole('complementary', { name: 'Device' });
+    fireEvent.click(screen.getByRole('button', { name: 'Show mirror' }));
+    const drawer = () => screen.queryByRole('complementary', { name: 'Device mirror' });
     expect(drawer()).not.toBeNull();
     const detail = () => within(stallsPanel()).queryByRole('article', { name: 'Selected event' });
     expect(document.activeElement).toBe(drawer());

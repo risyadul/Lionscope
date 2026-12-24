@@ -236,20 +236,25 @@ test('warning flags stay inside narrow metric panels in a wide or narrow window'
   }
 });
 
-test('Storage and Network mirrors start shown and remember independent choices', async ({ page }) => {
+test('Storage starts hidden and Network docks on desktop. Both mirrors remember independent choices', async ({
+  page,
+}) => {
   await ready(page);
+  await expect(page.locator('.device-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await page.locator('.device-toggle').click();
   await expect(page.locator('.device-col')).toBeVisible();
-  const overlay = await page.evaluate(() => matchMedia('(max-width: 1279px)').matches);
+  const overlay = await page.evaluate(() => matchMedia('(max-width: 1024px)').matches);
   const hide = () =>
     page.getByRole('button', { name: overlay ? 'Close the device screen' : 'Collapse the device column' });
   await hide().click();
   await page.getByRole('button', { name: 'Network', exact: true }).click();
+  if (overlay) await page.locator('.device-toggle').click();
   await expect(page.locator('.device-col')).toBeVisible();
   await hide().click();
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
   if (overlay) {
     await expect(page.locator('.device-col')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Screen', exact: true }).click();
+    await page.getByRole('button', { name: 'Show mirror', exact: true }).click();
     await expect(page.locator('.device-col')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('.device-col')).toHaveCount(0);

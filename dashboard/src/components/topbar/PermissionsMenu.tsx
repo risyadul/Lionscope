@@ -1,6 +1,13 @@
 import { ShieldCheck } from 'lucide-react';
 import { useCallback, useId, useState } from 'react';
-import { Dialog, DialogContent, DialogTitle, DialogTrigger, Switch } from '../../ui/primitives/index.ts';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+  Switch,
+} from '../../ui/primitives/index.ts';
 import type { Permissions } from '@lionscope/protocol/wire';
 import './permissions.css';
 
@@ -41,7 +48,7 @@ export function PermissionsMenu({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
         type="button"
-        className="btn permissions-trigger"
+        className="permissions-trigger touch-target touch-target-icon inline-flex size-8 items-center justify-center gap-2 rounded-lg text-ink hover:bg-raised"
         aria-label="Permissions"
         disabled={!isOnline || permissions === null}
         aria-haspopup="dialog"
@@ -110,9 +117,9 @@ function PermissionDialog({
     >
       <div className="permissions-heading">
         <DialogTitle>Permissions</DialogTitle>
-        <button type="button" className="btn" onClick={onClose} autoFocus>
+        <Button variant="secondary" size="sm" shape="pill" type="button" onClick={onClose} autoFocus>
           Close
-        </button>
+        </Button>
       </div>
       <p className="permissions-note">Changes apply immediately and are saved for this server port.</p>
       <div className="permissions-rows" aria-busy={pending}>

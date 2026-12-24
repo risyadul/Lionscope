@@ -1,20 +1,35 @@
 import { useEffect, useState, useEffectEvent } from 'react';
-import { z } from 'zod';
 
-// Suppress Zod's dynamic compilation probe under the dashboard's strict script-src.
-z.config({ jitless: true });
-const success = z.object({ ok: z.literal(true) });
-export async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit) {
+type Schema<T> = { parse: (body: unknown) => T };
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function invalid(): never {
+  throw new Error('Unexpected response. Refresh to try again.');
+}
+function object(value: unknown) {
+  return isObject(value) ? value : invalid();
+}
+function successBody(value: unknown) {
+  const body = object(value);
+  if (body.ok !== true) invalid();
+  return body;
+}
+const success = {
+  parse(value: unknown) {
+    successBody(value);
+    return { ok: true } as const;
+  },
+};
+export async function request<T>(path: string, schema: Schema<T>, init?: RequestInit) {
   const response = await fetch(path, init);
   const body: unknown = await response.json();
-  const error = z.object({ error: z.string() }).safeParse(body);
-  if (!response.ok || !success.safeParse(body).success)
-    throw new Error(error.success ? error.data.error : 'Request failed. Try again.');
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) throw new Error('Unexpected response. Refresh to try again.');
-  return parsed.data;
+  if (!response.ok || !isObject(body) || body.ok !== true)
+    throw new Error(
+      isObject(body) && typeof body.error === 'string' ? body.error : 'Request failed. Try again.',
+    );
+  return schema.parse(body);
 }
-
 export function mutate(path: string, body: object, method = 'POST') {
   return request(path, success, {
     method,
@@ -28,7 +43,7 @@ export function mutate(path: string, body: object, method = 'POST') {
 
 export function useResource<T>(
   path: string | null,
-  schema: z.ZodType<T>,
+  schema: Schema<T>,
   scope: string,
   interval = 0,
   onData?: (data: T) => void,
@@ -63,65 +78,137 @@ export function useResource<T>(
   return { ...(state?.key === key ? state : {}), refresh: () => setRevision((v) => v + 1) };
 }
 
-const count = z.number().int().nonnegative();
-const summary = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('hprof'),
-    loadClassCount: count,
-    utf8Count: count,
-    heapDumpBytes: count,
-    complete: z.boolean(),
-  }),
-  z.object({
-    type: z.literal('perfetto'),
-    totalObjects: count,
-    reachableObjects: count,
-    shallowBytes: count,
-    topClasses: z.array(z.object({ name: z.string(), objects: count, shallowBytes: count })),
-  }),
-]);
-const target = z.object({ serial: z.string(), packageName: z.string() });
-const heap = target.extend({
-  id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
-  createdAt: count,
-  sizeBytes: count,
-  type: z.enum(['hprof', 'perfetto']),
-  apiLevel: count,
-  summary: summary.nullable(),
-});
-export const detailSchema = success.extend({ capture: heap });
-export const heapSchema = success.extend({
-  captures: z.array(heap),
-  readiness: z.object({ apiLevel: count.nullable(), heapdump: z.boolean() }),
-  usedBytes: count,
-  limits: z.object({ count, totalBytes: count }),
-});
-export type HeapList = z.infer<typeof heapSchema>;
-export const traceSchema = success.extend({
-  activeCaptures: z.array(target),
-  preparedSessions: z.array(target),
-  traceProcessor: z.object({
-    status: z.string(),
-    sizeBytes: count.optional(),
-    version: z.string().optional(),
-  }),
-});
-export const crashSchema = success.extend({
-  count,
-  crashes: z
-    .array(
-      z.object({
-        ts: z.number(),
-        process: z.string(),
-        pid: count,
-        tid: count,
-        kind: z.enum(['java', 'native']),
-        thread: z.string().nullable(),
-        exception: z.string().nullable(),
-        message: z.string().nullable(),
-        stack: z.array(z.string()),
-        droppedLines: count,
-      }),
-    )
-    .optional(),
-});
+// Parse only the fields rendered by Performance. Keep transport validators out of the browser bundle.
+function text(value: unknown) {
+  return typeof value === 'string' ? value : invalid();
+}
+function nullableText(value: unknown) {
+  return value === null ? null : text(value);
+}
+function number(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : invalid();
+}
+function count(value: unknown) {
+  const n = number(value);
+  return Number.isSafeInteger(n) && n >= 0 ? n : invalid();
+}
+function flag(value: unknown) {
+  return typeof value === 'boolean' ? value : invalid();
+}
+function list<T>(value: unknown, decode: (raw: unknown) => T): T[] {
+  return Array.isArray(value) ? value.map(decode) : invalid();
+}
+function target(value: unknown) {
+  const item = object(value);
+  return { serial: text(item.serial), packageName: text(item.packageName) };
+}
+function summary(value: unknown) {
+  if (value === null) return null;
+  const item = object(value);
+  switch (item.type) {
+    case 'hprof':
+      return {
+        type: 'hprof' as const,
+        loadClassCount: count(item.loadClassCount),
+        utf8Count: count(item.utf8Count),
+        heapDumpBytes: count(item.heapDumpBytes),
+        complete: flag(item.complete),
+      };
+    case 'perfetto':
+      return {
+        type: 'perfetto' as const,
+        totalObjects: count(item.totalObjects),
+        reachableObjects: count(item.reachableObjects),
+        shallowBytes: count(item.shallowBytes),
+        topClasses: list(item.topClasses, (entry) => {
+          const row = object(entry);
+          return { name: text(row.name), objects: count(row.objects), shallowBytes: count(row.shallowBytes) };
+        }),
+      };
+    default:
+      return invalid();
+  }
+}
+function heap(value: unknown) {
+  const item = object(value);
+  const id = text(item.id);
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)) invalid();
+  const type = item.type;
+  if (type !== 'hprof' && type !== 'perfetto') invalid();
+  return {
+    ...target(item),
+    id,
+    createdAt: count(item.createdAt),
+    sizeBytes: count(item.sizeBytes),
+    type,
+    apiLevel: count(item.apiLevel),
+    summary: summary(item.summary),
+  } as const;
+}
+export const detailSchema = {
+  parse(value: unknown) {
+    return { ok: true, capture: heap(successBody(value).capture) } as const;
+  },
+};
+export const heapSchema = {
+  parse(value: unknown) {
+    const body = successBody(value);
+    const readiness = object(body.readiness);
+    const limits = object(body.limits);
+    return {
+      ok: true,
+      captures: list(body.captures, heap),
+      readiness: {
+        apiLevel: readiness.apiLevel === null ? null : count(readiness.apiLevel),
+        heapdump: flag(readiness.heapdump),
+      },
+      usedBytes: count(body.usedBytes),
+      limits: { count: count(limits.count), totalBytes: count(limits.totalBytes) },
+    } as const;
+  },
+};
+export type HeapList = ReturnType<typeof heapSchema.parse>;
+export const traceSchema = {
+  parse(value: unknown) {
+    const body = successBody(value);
+    const processor = object(body.traceProcessor);
+    return {
+      ok: true,
+      activeCaptures: list(body.activeCaptures, target),
+      preparedSessions: list(body.preparedSessions, target),
+      traceProcessor: {
+        status: text(processor.status),
+        sizeBytes: processor.sizeBytes === undefined ? undefined : count(processor.sizeBytes),
+        version: processor.version === undefined ? undefined : text(processor.version),
+      },
+    } as const;
+  },
+};
+function crash(value: unknown) {
+  const item = object(value);
+  const kind = item.kind;
+  if (kind !== 'java' && kind !== 'native') invalid();
+  return {
+    ts: number(item.ts),
+    process: text(item.process),
+    pid: count(item.pid),
+    tid: count(item.tid),
+    kind,
+    thread: nullableText(item.thread),
+    exception: nullableText(item.exception),
+    message: nullableText(item.message),
+    stack: list(item.stack, text),
+    droppedLines: count(item.droppedLines),
+  } as const;
+}
+export const crashSchema = {
+  parse(value: unknown) {
+    const body = successBody(value);
+    return {
+      ok: true,
+      count: count(body.count),
+      crashes: body.crashes === undefined ? undefined : list(body.crashes, crash),
+    } as const;
+  },
+};
+export type CrashList = ReturnType<typeof crashSchema.parse>;

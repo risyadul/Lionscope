@@ -1,22 +1,15 @@
-/* Left-hand Device column: the emulator's live screen in a hardware-dark frame on the graph-paper bench
-   the empty states use, so it reads as a device placed on the instrument, not another chart panel. */
-
 .device-col {
   /* Portrait 9:20 at the viewport height; a landscape frame widens the column (see :has below). */
-  --device-col-w: clamp(296px, 24vw, 372px);
+  --device-col-w: clamp(276px, 21vw, 350px);
   --bezel: #101317;
   --bezel-ring: rgba(17, 20, 24, 0.22);
   --bezel-shine: rgba(255, 255, 255, 0.07);
   --glass-ink: #d5d9df;
 
-  display: flex;
   flex-direction: column;
   width: var(--device-col-w);
   min-width: 0;
   min-height: 0;
-  background-color: var(--surface-sunk);
-  background-image: radial-gradient(circle, var(--rule) 1px, transparent 1.2px);
-  background-size: 16px 16px;
 }
 
 .device-col:has(.device-bezel[data-orientation='landscape']) {
@@ -68,44 +61,6 @@
   transform: rotate(180deg);
 }
 
-.device-head {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 44px;
-  padding: 6px var(--space-2) 6px var(--space-4);
-  border-bottom: 1px solid var(--rule);
-  background: var(--surface);
-}
-
-.device-head-text {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.device-head .overline {
-  margin: 0;
-  line-height: 1.2;
-}
-
-.device-head-name {
-  margin: 0;
-  overflow: hidden;
-  font-size: var(--text-small);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.device-collapse {
-  width: 28px;
-  height: 28px;
-  border-color: transparent;
-  background: transparent;
-  color: var(--ink-2);
-}
-
 .device-body {
   display: flex;
   flex: 1 1 auto;
@@ -123,31 +78,6 @@
   min-height: 0;
 }
 
-.device-toolbar {
-  display: flex;
-  flex: none;
-  /* One row at every column width: narrow columns tighten it (container queries below). */
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--rule);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-}
-
-.device-tool {
-  flex: none;
-  width: 28px;
-  height: 28px;
-  border-color: transparent;
-  background: transparent;
-  color: var(--ink-2);
-}
-
-.device-tool:hover:not(:disabled) {
-  color: var(--ink);
-}
-
 /* Location: a dot while Lionscope has moved the device. */
 .device-location {
   position: relative;
@@ -155,12 +85,6 @@
 
 .device-location.is-set {
   color: var(--event);
-}
-
-.device-location[aria-pressed='true'] {
-  border-color: var(--event);
-  background: var(--event-wash);
-  color: var(--ink);
 }
 
 .device-location.is-set::after {
@@ -180,26 +104,6 @@
   color: var(--critical);
 }
 
-.device-size {
-  flex: none;
-  margin-left: var(--space-1);
-}
-
-.device-size > button {
-  min-width: 30px;
-  height: 24px;
-}
-
-.device-fps {
-  position: absolute;
-  top: 50%;
-  right: var(--space-3);
-  color: var(--ink-muted);
-  font-size: var(--text-meta);
-  white-space: nowrap;
-  transform: translateY(-50%);
-}
-
 .device-fps[data-live] {
   color: var(--ink);
 }
@@ -208,17 +112,9 @@
   color: var(--ink-muted);
 }
 
-/* Emulator frame rate cap: the readout's counterpart on the left of the nav row. */
-.device-fps-cap {
-  position: absolute;
-  top: 50%;
-  left: var(--space-2);
-  transform: translateY(-50%);
-}
-
 .device-fps-cap select {
-  height: 24px;
-  padding: 0 18px 0 6px;
+  height: 32px;
+  padding: 0 28px 0 10px;
   border: 1px solid transparent;
   border-radius: var(--radius-m);
   background: transparent;
@@ -237,7 +133,14 @@
 }
 
 .device-fps-cap .select-chevron {
-  right: 5px;
+  right: 10px;
+}
+@media (max-width: 639px), (any-pointer: coarse) {
+  .device-fps-cap select,
+  .device-fps-cap--custom input {
+    min-height: 44px;
+    font-size: 16px;
+  }
 }
 
 /* "Custom…": a number field in the select's place, about as wide. */
@@ -268,63 +171,6 @@
 
 .device-fps-cap--custom input[aria-invalid] {
   border-color: var(--jank);
-}
-
-/* The nav keys take the middle 164 px: at the narrowest columns the cap gives up some padding to stay clear. */
-@container device-screen (max-width: 316px) {
-  .device-fps-cap {
-    left: 2px;
-  }
-
-  .device-fps-cap select {
-    padding: 0 14px 0 3px;
-  }
-
-  .device-fps-cap .select-chevron {
-    right: 2px;
-  }
-}
-
-/* The toolbar is one row of up to 8 tools (power, rotate x2, clipboard, location, screenshot, inspect, shut down) and
-   the frame-size control: about 386 px at full size. Below that the column (296 px at the narrowest, also in the phone
-   drawer) tightens in two steps; the fps readout lives under the screen, so it never competes for this row. */
-@container device-screen (max-width: 360px) {
-  .device-toolbar {
-    gap: 2px;
-    padding-inline: var(--space-2);
-  }
-
-  .device-toolbar .device-tool {
-    width: 26px;
-    height: 26px;
-  }
-
-  .device-size {
-    margin-left: 2px;
-  }
-
-  .device-size > button {
-    min-width: 26px;
-    padding: 0 3px;
-  }
-}
-
-@container device-screen (max-width: 316px) {
-  .device-toolbar .device-tool {
-    width: 22px;
-  }
-
-  .device-size > button {
-    min-width: 22px;
-    padding: 0 2px;
-  }
-}
-
-/* The phone drawer at 320 px. */
-@container device-screen (max-width: 290px) {
-  .device-toolbar {
-    padding-inline: 6px;
-  }
 }
 
 .device-stage {
@@ -457,39 +303,6 @@
 }
 
 /* Android's three-button bar under the screen. */
-.device-nav {
-  position: relative;
-  display: flex;
-  flex: none;
-  justify-content: center;
-  gap: var(--space-4);
-  padding: 2px 0 0;
-}
-
-.device-nav .device-tool {
-  width: 44px;
-  height: 30px;
-  border-radius: var(--radius-pill);
-}
-
-.device-hint {
-  flex: none;
-  margin: 0;
-  padding: var(--space-1) var(--space-3) var(--space-3);
-  color: var(--ink-muted);
-  font-size: var(--text-overline);
-  text-align: center;
-}
-
-.device-hint kbd {
-  padding: 0 3px;
-  border: 1px solid var(--rule-strong);
-  border-radius: var(--radius-s);
-  background: var(--surface);
-  font-size: var(--text-overline);
-}
-
-/* Empty / busy states: an outlined phone with the reason under it. */
 .device-note {
   display: flex;
   flex: 1 1 auto;
@@ -538,7 +351,7 @@
 /* Narrow viewports: a drawer over the page, opened from the top bar. */
 .device-col[data-mode='overlay'] {
   position: fixed;
-  inset: 0 auto 0 0;
+  inset: 0 0 0 auto;
   z-index: 50;
   width: min(var(--device-col-w), calc(100vw - 40px));
   border-right: 1px solid var(--rule-strong);
@@ -561,7 +374,7 @@
 @keyframes drawer-in {
   from {
     opacity: 0;
-    transform: translateX(-12px);
+    transform: translateX(12px);
   }
 }
 
@@ -688,5 +501,41 @@
   from {
     opacity: 0;
     transform: translateY(6px);
+  }
+}
+
+.device-col[data-expanded][data-mode='docked'] {
+  width: min(38vw, 560px);
+}
+.device-nav .device-tool {
+  width: 36px;
+  height: 36px;
+}
+@media (max-width: 1024px) {
+  .device-col[data-expanded][data-mode='docked'] {
+    width: auto;
+    height: 90dvh;
+  }
+}
+@media (max-width: 639px), (any-pointer: coarse) {
+  .device-nav .device-tool {
+    width: 44px;
+    height: 44px;
+  }
+}
+.device-col .device-head h2 {
+  line-height: 1.15;
+}
+.device-head-text {
+  overflow: hidden;
+}
+.device-head-name {
+  white-space: nowrap;
+}
+
+@media (any-pointer: coarse) {
+  .device-head {
+    padding-inline: 6px;
+    gap: 0;
   }
 }

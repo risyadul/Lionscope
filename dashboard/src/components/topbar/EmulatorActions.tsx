@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { BootMode, EmulatorInfo } from '@lionscope/protocol/wire';
 import { emulatorBusy, emulatorLabel, type PendingEmulatorAction } from '../../lib/emulators.ts';
@@ -69,10 +70,13 @@ function BootMenu({ emulator, disabledReason, onBoot }: BootMenuProps) {
 
   return (
     <div ref={rootRef} className="boot-menu">
-      <button
+      <Button
+        variant="primary"
+        size="sm"
+        shape="pill"
         ref={triggerRef}
         type="button"
-        className="btn btn--primary emu-action"
+        className="emu-action"
         aria-haspopup="menu"
         aria-expanded={isOpen}
         aria-controls={isOpen ? menuId : undefined}
@@ -89,7 +93,7 @@ function BootMenu({ emulator, disabledReason, onBoot }: BootMenuProps) {
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           <path d="m2 3.5 3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.5" />
         </svg>
-      </button>
+      </Button>
       {isOpen && (
         <div
           ref={menuRef}
@@ -199,15 +203,18 @@ export function EmulatorActions({ emulator, pending, isOffline, isInSession, onB
       isInSession={isInSession}
       onShutdown={onShutdown}
       renderTrigger={(onClick) => (
-        <button
+        <Button
+          variant="secondary"
+          size="sm"
+          shape="pill"
           type="button"
-          className="btn emu-action"
+          className="emu-action"
           disabled={offlineReason !== null}
           title={offlineReason ?? `Shut down ${emulatorLabel(emulator)} (${origin})`}
           onClick={onClick}
         >
           Shut down
-        </button>
+        </Button>
       )}
     />
   );

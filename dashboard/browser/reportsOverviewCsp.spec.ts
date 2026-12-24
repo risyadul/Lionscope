@@ -118,7 +118,7 @@ test('Overview charts, screen filter, evidence tooltip, steps popover, and table
   await assertCleanCspState(page, cspViolations, 'Overview screen Select OPEN');
   await page.keyboard.press('Escape');
 
-  const measuredBadge = page.locator('[data-slot="tooltip-trigger"]').first();
+  const measuredBadge = page.locator('#reports-main [data-slot="tooltip-trigger"]').first();
   await focusViaKeyboardTab(page, measuredBadge, 80);
   await expect(page.locator('[data-slot="tooltip-content"]')).toBeVisible();
   await assertCleanCspState(page, cspViolations, 'Overview evidence Tooltip OPEN');

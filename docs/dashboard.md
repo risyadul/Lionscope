@@ -1,6 +1,8 @@
 # What the dashboard shows
 
-Device/app selection and session Start/Stop controls stay in the top bar. The Obsidian Signal rail
+In Live and Reports, open the device name to select a device, manage emulators, refresh or connect over Wi-Fi.
+Choose the app beside it and select **Start recording**. On narrow screens, tap the Lionscope brand to access
+session controls. The recording timer and **Stop** stay visible in every mode, including offline APK analysis. The Obsidian Signal rail
 switches between Live, Reports and Artifacts. Below 1024 px, open **Workspaces** and search within a group.
 Live has five views.
 
@@ -15,14 +17,13 @@ Live has five views.
   and main-thread state strips above the waterfall, adds thread-state/GC/slow-phase sections, and enables
   **Export `.pftrace`** from both the summary card and timeline header (with a visible unfiltered-data notice,
   loading state, and error alert); see [System traces](features/system-trace.md). The device mirror is collapsible
-  and becomes a drawer below 1280 px. Clicking a
+  and becomes a drawer at 1024 px and below. Heap starts full width and the waterfall hides the mirror. Clicking a
   request on the timeline or an API span opens contextual request details without leaving Profiler; **Open in
   Network** continues in the dedicated workspace.
 - **Layout Inspector**: the device and view hierarchy/property editor, with room for the tree and attributes.
-- **Network**: Requests and Mocks, with the device mirror initially shown and available to hide.
+- **Network**: Requests and Mocks, with a right-hand mirror on desktop. Use **Mirror** to open or close it.
 - **Storage**: preferences and registered databases, with a source list, grid, row editor and SQL Query console;
-  the device mirror
-  starts shown and can be hidden independently from Network. See [Storage](features/storage.md).
+  choose **Mirror** to show the device alongside the workbench. This choice is independent of Network. See [Storage](features/storage.md).
 - **Device & E2E** shows the mirror, APK installation, deep links, runtime permissions, app data reset
   and redacted notifications.
 

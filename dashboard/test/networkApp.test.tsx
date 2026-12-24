@@ -138,7 +138,8 @@ describe('Network tab: the list', () => {
     const now = Date.now();
     setup(running(SDK_V7, now, http(...traffic(now))));
     openNetwork();
-    expect(document.querySelector('.side-title')?.textContent).toBe('Network4');
+    expect(document.querySelector('#side-title-network')?.textContent).toBe('Network');
+    expect(document.querySelector('.side-tab-count[data-tab=network]')?.textContent).toBe('4');
     expect(rowIds()).toEqual([1, 2, 3, 4]);
     expect(row(2).getAttribute('aria-label')).toBe(
       'POST api.example.com/v1/cart, status 404, 120 ms, 2.0 KB',

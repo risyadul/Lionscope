@@ -187,7 +187,11 @@ test('Inspector and Network production layouts, keyboard focus and CSP', async (
       await verify(page, info, cspViolations, 'annotated-' + width, '.annotation-table button:focus');
       await page.goto(server.baseUrl + '/?view=network');
       const hide = page.getByRole('button', { name: 'Hide mirror' });
-      if (width < 1280) await page.getByRole('button', { name: 'Close the device screen' }).click();
+      if (width <= 1024) {
+        await expect(page.locator('.device-col')).toHaveCount(0);
+        await page.locator('.device-toggle').click();
+        await page.getByRole('button', { name: 'Close the device screen' }).click();
+      }
       const list = page.locator('.net-row[tabindex="0"]');
       await list.press('Home');
       await expect(page.getByRole('button', { name: 'Copy cURL' })).toBeEnabled();

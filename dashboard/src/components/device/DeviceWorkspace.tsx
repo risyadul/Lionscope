@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import {
   Button,
+  PageHeader,
   Input,
   Switch,
   AlertDialog,
@@ -129,7 +130,7 @@ export function DeviceWorkspace({
   }
   return (
     <section className="device-workspace tabular-nums" aria-label="Device & E2E">
-      <h1>Device &amp; E2E</h1>
+      <PageHeader title="Device &amp; E2E" />
       <section className="device-card setup-card">
         <header>
           <h2>App Setup</h2>

@@ -177,15 +177,6 @@
     overflow: visible;
   }
 }
-.apk-install input[type='file']::file-selector-button {
-  padding: 6px 12px;
-  background: var(--canvas);
-  color: var(--ink);
-  border: 1px solid var(--control-line);
-  border-radius: 999px;
-  margin-right: 8px;
-  cursor: pointer;
-}
 .apk-install button:not([role='switch']),
 .setup-card button:not([role='switch']) {
   border-radius: 999px;
@@ -199,23 +190,6 @@
   background: var(--panel);
 }
 @media (max-width: 640px), (any-pointer: coarse) {
-  .apk-install input[type='file']::file-selector-button {
-    min-height: 44px;
-  }
-}
-
-/* A running AVD adds a shutdown action to the mirror toolbar. */
-.workspace:is([data-view='device'], [data-view='storage']) .device-toolbar {
-  flex-wrap: wrap;
-  justify-content: center;
-}
-@media (max-width: 640px), (any-pointer: coarse) {
-  .workspace[data-view='device'] .device-toolbar .device-tool,
-  .workspace[data-view='device'] .device-nav .device-tool,
-  .workspace[data-view='device'] .device-size > button {
-    min-width: 44px;
-    min-height: 44px;
-  }
   .workspace[data-view='device'] .device-col {
     min-height: min(660px, 85dvh);
   }

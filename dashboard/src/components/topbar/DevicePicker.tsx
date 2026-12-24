@@ -1,3 +1,4 @@
+import { Button, Popover, PopoverContent, PopoverTitle } from '../../ui/primitives/index.ts';
 import { useState, type ReactNode } from 'react';
 import {
   isUsbTcpipEligible,
@@ -22,6 +23,7 @@ import type { PendingPublicTcpip } from '../../hooks/useWirelessActions.ts';
 export const DEVICE_PICKER_ID = 'device-picker';
 
 type Props = {
+  trigger?: ReactNode;
   devices: readonly DeviceInfo[] | null;
   /** Every AVD; null from servers that don't list them. */
   emulators: readonly EmulatorInfo[] | null;
@@ -69,6 +71,7 @@ function deviceOptionLabel(device: DeviceInfo, emulators: readonly EmulatorInfo[
 }
 
 export function DevicePicker({
+  trigger,
   devices,
   emulators,
   value,
@@ -169,7 +172,7 @@ export function DevicePicker({
     else onDisconnectWireless(selectedDevice.serial);
   };
 
-  return (
+  const picker = (
     <div className="field">
       <div className="field-head">
         <label className="overline" htmlFor={DEVICE_PICKER_ID}>
@@ -225,9 +228,12 @@ export function DevicePicker({
         </Select>
         {actions}
         {canDisconnect && selectedDevice && (
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
+            shape="pill"
             type="button"
-            className="btn emu-action"
+            className="emu-action"
             onClick={requestDisconnect}
             disabled={isOffline || isDisconnecting}
             title={
@@ -237,12 +243,15 @@ export function DevicePicker({
             }
           >
             {isDisconnecting ? 'Disconnecting…' : 'Disconnect'}
-          </button>
+          </Button>
         )}
         {canSwitchToWifi && selectedDevice && (
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
+            shape="pill"
             type="button"
-            className="btn emu-action"
+            className="emu-action"
             onClick={() => setConfirmWifiHandoffSerial(selectedDevice.serial)}
             disabled={isOffline || isSwitchingToWifi || isLocked}
             title={
@@ -254,12 +263,15 @@ export function DevicePicker({
             }
           >
             {isSwitchingToWifi ? 'Switching…' : 'Use Wi-Fi'}
-          </button>
+          </Button>
         )}
         {onOpenWireless && (
-          <button
+          <Button
+            variant="ghost"
+            size="icon"
+            shape="pill"
             type="button"
-            className="btn btn--icon"
+
             onClick={onOpenWireless}
             disabled={isOffline}
             aria-label="Connect wireless device"
@@ -276,11 +288,14 @@ export function DevicePicker({
               />
               <circle cx="7" cy="11.8" r="0.9" fill="currentColor" />
             </svg>
-          </button>
+          </Button>
         )}
-        <button
+        <Button
+          variant="ghost"
+          size="icon"
+          shape="pill"
           type="button"
-          className="btn btn--icon"
+
           onClick={onRefresh}
           disabled={isOffline}
           aria-label="Refresh devices"
@@ -296,8 +311,28 @@ export function DevicePicker({
               strokeLinejoin="round"
             />
           </svg>
-        </button>
+        </Button>
       </div>
+    </div>
+  );
+  // Keep handoff confirmations mounted even if the user closes the picker while ADB responds.
+  return (
+    <>
+      {trigger ? (
+        <Popover
+          onOpenChange={(open, details) => {
+            if (!open && document.querySelector('[aria-modal=true]')) details.cancel();
+          }}
+        >
+          {trigger}
+          <PopoverContent align="start" className="device-options w-96 rounded-xl bg-panel p-4">
+            <PopoverTitle>Devices and emulators</PopoverTitle>
+            {picker}
+          </PopoverContent>
+        </Popover>
+      ) : (
+        picker
+      )}
       {disconnectTarget && disconnectTargetEligible && onDisconnectWireless && (
         <ConfirmDialog
           title={`Disconnect ${deviceName(disconnectTarget)}?`}
@@ -364,6 +399,6 @@ export function DevicePicker({
           </p>
         </ConfirmDialog>
       )}
-    </div>
+    </>
   );
 }

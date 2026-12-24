@@ -12,7 +12,7 @@ to these contracts need an updated rule and a reason in the same scope as their 
 In Live, arrows move through the visible radio options, Home and End jump to the ends and Space activates the focused option.
 Keep the drawer open during arrow navigation so a filtered list remains usable.
 
-Use 12 px corners for Reports cards, including loading, empty and error states. Below 640 px use
+Use 8 px corners for standard controls and 12 px corners for Reports cards, including loading, empty and error states. Below 640 px use
 at least 1rem for editable Inspector and Network fields to avoid focus zoom. Check selected text on
 `--accent-wash`, including Compose labels and HTTP redirects.
 
@@ -85,9 +85,10 @@ because navigation, the emulator and a row editor are visible together.
 - Preserve Storage's source/grid/editor hierarchy on wide layouts. Below the existing 1200 px breakpoint,
   the editor is a sheet; below 640 px, sources stack above the data. Scroll the source list and field body
   independently without covering the action footer.
-- Network and Storage start with the emulator shown and retain independent hide/show choices for the page.
-  On narrow windows the device is a closable overlay. Preserve the behavior in
-  [ADR 0002](docs/adr/0002-organize-navigation-by-debugging-workflow.md#navigation-and-context).
+- Network starts with the mirror docked on the right. Storage and Heap start full width for analysis.
+  Each remembers its own desktop choice. Visit waterfall always uses the full workbench. At 1024 px and
+  below, open optional mirrors only on request so moving through the rail never transfers focus to a drawer.
+  Keep the mirror in a 12 px card with settings in the header and navigation under the screen.
 - Layout Inspector places the hierarchy and source beside properties and the box model from 680 px of
   panel width. Network splits requests and detail from 810 px. Both dock the mirror on the right and
   stack the data cards when narrower. Use the owned Base UI selects for visibility and HTTP methods so
@@ -96,15 +97,16 @@ because navigation, the emulator and a row editor are visible together.
   Copy cURL reuses the shared copy control, with a visible, accessible reason when unavailable; action targets
   are at least 44 px below 640 px or with a coarse pointer.
 - Keep empty, loading, error, disabled and success states readable at the same panel widths as populated data.
-- Permissions live in one top-bar action, with four labeled switches in a Base UI modal dialog. Keep it within
+- Permissions open from the command bar, rail or drawer, with four labeled switches in a Base UI modal dialog. Keep it within
   the viewport with internal scrolling. Show server-confirmed state, pending/offline/error feedback and the
   Storage read/write dependency; Escape closes and returns focus. Permission changes do not add workspace tabs.
-- Use a 56 px icon rail at 1024 px and above. Below that width, open a full-width navigation
+- Use a flush-left 56 px icon rail at 1024 px and above. Label Live, Reports and Artifacts.
+  Show tooltips after 250 ms of hover or on keyboard focus. Dismiss on leave, blur, Escape or activation. Below that width, open a full-width navigation
   drawer with the recording timer and Stop above the mode selector. Keep device, app, session controls,
   Android CLI, Install APK, Permissions, help and theme in the command bar. Installation requires a selected device and device control.
 - Live, Reports and Artifacts share one Vite entry and a persistent session. Use real links, pushState
   and Back/Forward. Keep the live mirror, drafts and filters mounted when changing modes.
-- Live Performance docks the collapsible mirror on the right at 1280 px and above. Below that width the
+- Live Performance docks the collapsible mirror on the right at 1025 px and above. Below that width the
   mirror opens as a drawer. Six cards track CPU, memory, FPS, late frames, HTTP request count and threads.
   Keep the p90 and budget with FPS so the Network card fits without losing frame warnings. Show capture
   actions above the lanes and keep Logcat resizable. Heap expands across the chart and analysis columns
@@ -164,7 +166,7 @@ Back, Forward and reload.
   and hatching identifies non-blocking work. Keep the selected step beside the virtual tree on desktop and
   below it on phones. Function times start collapsed.
 - **Sessions** shows recording state, capacity, a bookmark for kept sessions, import provenance and slow visits
-  as a fraction of timed visits. Use the selected session panel for mutations and confirm deletion.
+  as a fraction of timed visits. Open Summary for the slowest screens at every width. Use the selected session panel for mutations and confirm deletion.
 - **Compare** places signed changes above paired bars. Only show deltas when analysis permits a verdict.
   Keep same-direction drivers in Changed steps and explain offsets separately.
 
@@ -312,7 +314,7 @@ For changes to the components below, keep the matching browser checks meaningful
   current selection and a read-only explanation.
 - **StatStrip:** warning flags and values contained at narrow panel widths while the viewport stays wide;
   include 240, 320, 430, 680 and 800 px panels.
-- **Device mirror:** initially shown in Storage/Network, independently hideable, with a closable narrow overlay.
+- **Device mirror:** Storage starts hidden, Network starts docked on desktop, and narrow overlays start closed.
 - **Permissions:** top-bar fit, four switches, live dependency updates, failure without optimistic state,
   keyboard opening/closing and focus restoration. Cover the full app header at each existing viewport.
 - **Screen Summary & Timeline:** Visits default on v16 data with By screen toggle, Visit Summary with notices,
@@ -321,7 +323,7 @@ For changes to the components below, keep the matching browser checks meaningful
   and FrameMetrics note), no-trace optional card, API 28 SDK-only card (capture/export hidden), approximate/
   truncated styling, and Export `.pftrace`.
 - **SPA navigation:** run `unifiedShellSweep.spec.ts` across all ten routes in both themes at 320, 390,
-  768, 1024 and 1440 px. Check visible focus, text and focus contrast, page width, local assets and zero
+  768, 1024, 1100 and 1440 px. Check visible focus, text and focus contrast, page width, local assets and zero
   style elements under production CSP. Keyboard activation and history traversal preserve the live recording and socket.
   Check focus restoration, the CLI states, Install APK and Permissions under production CSP.
 - **Reports shared checks (R20, `#191`):** verified at `320`, `390`, `768`, `1024`, and `1440 px` (`320 px`

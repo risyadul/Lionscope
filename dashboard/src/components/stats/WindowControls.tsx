@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import { useSignal } from '../../hooks/useSignal.ts';
 import { formatClockShort } from '../../lib/format.ts';
 import type { Signal } from '../../lib/signal.ts';
@@ -52,14 +53,24 @@ export function WindowControls({
       <CursorReadout cursorX={cursorX} isPaused={isPaused} pausedAt={pausedAt} />
       <Segmented label="Time window" options={WINDOW_OPTIONS} value={windowMs} onChange={onWindowChange} />
       {isPaused ? (
-        <button type="button" className="btn live-btn" onClick={onResume}>
+        <Button
+          variant="secondary"
+          size="sm"
+          shape="pill"
+          type="button"
+          className="live-btn"
+          onClick={onResume}
+        >
           <span className="live-dot" aria-hidden="true" />
           Live
-        </button>
+        </Button>
       ) : (
-        <button
+        <Button
+          variant="secondary"
+          size="sm"
+          shape="pill"
           type="button"
-          className="btn"
+
           onClick={onPause}
           title="Freeze the charts; data keeps recording"
         >
@@ -68,7 +79,7 @@ export function WindowControls({
             <rect x="6.1" y="1" width="2.4" height="8" rx="0.6" fill="currentColor" />
           </svg>
           Pause
-        </button>
+        </Button>
       )}
     </>
   );

@@ -11,11 +11,7 @@
 }
 
 .readout {
-  min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--divider);
-  border-radius: var(--radius-panel);
-  background: var(--panel);
+  padding: 12px;
   --series: var(--action);
 }
 

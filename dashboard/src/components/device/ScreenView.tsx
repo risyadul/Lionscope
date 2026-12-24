@@ -1,3 +1,13 @@
+import {
+  Button,
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+  PopoverTitle,
+  buttonVariants,
+} from '../../ui/primitives/index.ts';
+import { MirrorTools, MirrorPin } from './DeviceColumn.tsx';
+import { SlidersHorizontal } from 'lucide-react';
 import { AnnotatedFrame, useAnnotations } from '../inspector/Annotations.tsx';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type {
@@ -70,7 +80,7 @@ const STREAM_PRESET_OPTIONS: readonly { value: DeviceStreamPreset; label: string
   { value: 'low', label: 'Low', title: 'Low (15 fps, 1 Mbps — saves bandwidth on weak Wi-Fi)' },
 ];
 
-const SIZE_OPTIONS = SCREEN_SIZES.map((size) => ({ value: size, label: String(size), title: `${size} px` }));
+const SIZE_OPTIONS = SCREEN_SIZES.map((size) => ({ value: size, label: size + 'p', title: `${size} px` }));
 
 /** How long the frame rate cap's note (a custom cap rounded or clamped) stays. */
 const FPS_NOTE_MS = 5000;
@@ -91,28 +101,16 @@ type ToolButtonProps = {
   /** Tooltip, when it should say more than the label. */
   title?: string;
   className?: string;
-  id?: string;
-  /** The id of the element it opens (with `isPressed` saying whether it is open). */
-  controls?: string;
 };
 
-export function ToolButton({
-  label,
-  icon,
-  disabled,
-  onClick,
-  isPressed,
-  title,
-  className,
-  id,
-  controls,
-}: ToolButtonProps) {
+export function ToolButton({ label, icon, disabled, onClick, isPressed, title, className }: ToolButtonProps) {
   return (
-    <button
-      id={id}
+    <Button
+      shape="pill"
+      size="icon"
+      variant="secondary"
       type="button"
-      aria-controls={controls}
-      className={`btn btn--icon device-tool${className ? ` ${className}` : ''}`}
+      className={`device-tool${className ? ` ${className}` : ''}`}
       aria-label={label}
       aria-pressed={isPressed}
       title={title ?? label}
@@ -120,7 +118,7 @@ export function ToolButton({
       onClick={onClick}
     >
       {icon}
-    </button>
+    </Button>
   );
 }
 
@@ -192,9 +190,16 @@ function InputDeniedBanner({
             the device.
             {message !== '' && <span className="device-input-denied-detail mono">{message}</span>}
           </p>
-          <button type="button" className="btn device-input-denied-dismiss" onClick={onDismiss}>
+          <Button
+            variant="secondary"
+            size="sm"
+            shape="pill"
+            type="button"
+            className="device-input-denied-dismiss"
+            onClick={onDismiss}
+          >
             Dismiss
-          </button>
+          </Button>
         </div>
       )}
     </div>
@@ -287,12 +292,13 @@ export function ScreenView({ serial, name, label, kind, transport, isVisible, en
     return bindMirror({ serial, send });
   }, [bindMirror, serial, send, isLive, inputDenied, info]);
   const locations = useLocationContext();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [isLocationOpen, setLocationOpen] = useState(false);
   const locationId = useId();
   const closeLocation = () => {
     setLocationOpen(false);
     // Closed from inside the panel (Esc, ×): focus goes back to its button rather than to the page.
-    document.getElementById(`${locationId}-button`)?.focus();
+    document.getElementById(`${locationId}-settings`)?.focus();
   };
   const isLocationSet = locations?.locations?.some((location) => location.serial === serial) ?? false;
   const frozen = inspector !== null && inspector.isActive ? inspector.snapshot : null;
@@ -316,82 +322,114 @@ export function ScreenView({ serial, name, label, kind, transport, isVisible, en
 
   return (
     <div className="screen-view">
-      <div className="device-toolbar" role="group" aria-label={`${label} controls`}>
-        <ToolButton
-          label="Power"
-          title="Power button (screen on/off)"
-          icon={<PowerIcon />}
-          disabled={!isLive}
-          onClick={() => send({ type: 'nav', button: 'power' })}
-        />
-        <ToolButton
-          label="Rotate left"
-          title={`Rotate left${rotateNote}`}
-          icon={<RotateLeftIcon />}
-          disabled={!isLive}
-          onClick={() => send({ type: 'rotate', direction: 'left' })}
-        />
-        <ToolButton
-          label="Rotate right"
-          title={`Rotate right${rotateNote}`}
-          icon={<RotateRightIcon />}
-          disabled={!isLive}
-          onClick={() => send({ type: 'rotate', direction: 'right' })}
-        />
-        <ToolButton
-          label="Share clipboard"
-          title={`Share clipboard with the ${kind}`}
-          icon={<ClipboardIcon />}
-          disabled={false}
-          isPressed={clipboard.isEnabled}
-          onClick={() => clipboard.setEnabled(!clipboard.isEnabled)}
-        />
-        {locations !== null && (
+      <MirrorTools>
+        {inspector !== null && (
           <ToolButton
-            label="Location"
-            title={
-              isLocationSet
-                ? `Location changed by Lionscope: open to move or reset it`
-                : `Change the ${kind}’s location`
-            }
-            icon={<PinIcon />}
-            disabled={false}
-            isPressed={isLocationOpen}
-            id={`${locationId}-button`}
-            controls={isLocationOpen ? `${locationId}-panel` : undefined}
-            className={`device-location${isLocationSet ? ' is-set' : ''}`}
-            onClick={() => setLocationOpen(!isLocationOpen)}
+            label="Inspect"
+            title="Inspect the layout: freezes the screen so you can pick a view (Esc exits)"
+            icon={<InspectIcon />}
+            disabled={!inspector.canInspect}
+            isPressed={inspector.isActive}
+            className="device-inspect"
+            onClick={inspector.toggle}
           />
         )}
-        <ToolButton
-          label="Screenshot"
-          icon={<CameraIcon />}
-          disabled={!isLive}
-          onClick={() => send({ type: 'screenshot' })}
-        />
-        {inspector !== null && (
-          <>
-            <ToolButton
-              label="Inspect"
-              title="Inspect the layout: freezes the screen so you can pick a view (Esc exits)"
-              icon={<InspectIcon />}
-              disabled={!inspector.canInspect}
-              isPressed={inspector.isActive}
-              className="device-inspect"
-              onClick={inspector.toggle}
-            />
-          </>
-        )}
-        <Segmented
-          className="device-size"
-          label="Frame size (short edge, px)"
-          options={SIZE_OPTIONS}
-          value={size}
-          onChange={setSize}
-          ignoreRepeat
-        />
-        {endTool}
-      </div>
+
+        <Popover open={settingsOpen} onOpenChange={setSettingsOpen}>
+          <PopoverTrigger
+            id={locationId + '-settings'}
+            aria-label="Mirror settings"
+            aria-controls={isLocationOpen ? locationId + '-panel' : undefined}
+            className={buttonVariants({ variant: 'ghost', size: 'icon' })}
+          >
+            <SlidersHorizontal />
+          </PopoverTrigger>
+          <PopoverContent
+            finalFocus={!isLocationOpen}
+            align="end"
+            className="max-h-[var(--available-height)] overflow-auto rounded-xl bg-panel p-4"
+          >
+            <PopoverTitle>Mirror settings</PopoverTitle>
+            <div
+              className="device-toolbar flex flex-wrap items-center gap-2"
+              role="group"
+              aria-label={label + ' controls'}
+            >
+              <ToolButton
+                label="Rotate left"
+                title={`Rotate left${rotateNote}`}
+                icon={<RotateLeftIcon />}
+                disabled={!isLive}
+                onClick={() => send({ type: 'rotate', direction: 'left' })}
+              />
+              <ToolButton
+                label="Share clipboard"
+                title={`Share clipboard with the ${kind}`}
+                icon={<ClipboardIcon />}
+                disabled={false}
+                isPressed={clipboard.isEnabled}
+                onClick={() => clipboard.setEnabled(!clipboard.isEnabled)}
+              />
+              {locations !== null && (
+                <ToolButton
+                  label="Location"
+                  title={
+                    isLocationSet
+                      ? `Location changed by Lionscope: open to move or reset it`
+                      : `Change the ${kind}’s location`
+                  }
+                  icon={<PinIcon />}
+                  disabled={false}
+                  className={`device-location${isLocationSet ? ' is-set' : ''}`}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setLocationOpen(true);
+                  }}
+                />
+              )}
+              <ToolButton
+                label="Screenshot"
+                icon={<CameraIcon />}
+                disabled={!isLive}
+                onClick={() => send({ type: 'screenshot' })}
+              />
+              <Segmented
+                className="device-size"
+                label="Frame size (short edge, px)"
+                options={SIZE_OPTIONS}
+                value={size}
+                onChange={setSize}
+                ignoreRepeat
+              />
+              {kind === 'emulator' && (
+                <FpsCapPicker value={fpsCap} onChange={setFpsCap} onNote={setFpsNote} />
+              )}
+              {kind === 'device' && (
+                <span className="device-fps-cap device-stream-preset">
+                  <Select
+                    aria-label="Stream quality preset"
+                    title={presetInfo?.title ?? 'Stream quality preset'}
+                    value={preset}
+                    onChange={(event) => {
+                      if (isValidDeviceStreamPreset(event.target.value)) setPreset(event.target.value);
+                    }}
+                  >
+                    {STREAM_PRESET_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </Select>
+                </span>
+              )}
+
+              {endTool}
+            </div>
+            <MirrorPin />
+          </PopoverContent>
+        </Popover>
+      </MirrorTools>
+
       {locations !== null && isLocationOpen && (
         <div className="loc-anchor">
           <LocationPanel
@@ -445,9 +483,16 @@ export function ScreenView({ serial, name, label, kind, transport, isVisible, en
                 ) : (
                   <>
                     <span>{inspector.failure}</span>
-                    <button type="button" className="btn device-retry" onClick={inspector.refresh}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      shape="pill"
+                      type="button"
+                      className="device-retry"
+                      onClick={inspector.refresh}
+                    >
                       Try again
-                    </button>
+                    </Button>
                   </>
                 )}
               </div>
@@ -457,14 +502,28 @@ export function ScreenView({ serial, name, label, kind, transport, isVisible, en
                 {state.status !== 'failed' && <span className="banner-spinner" aria-hidden="true" />}
                 <span>{status}</span>
                 {state.status === 'reconnecting' && isWireless && (
-                  <button type="button" className="btn device-retry" onClick={retry}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    shape="pill"
+                    type="button"
+                    className="device-retry"
+                    onClick={retry}
+                  >
                     Reconnect now
-                  </button>
+                  </Button>
                 )}
                 {state.status === 'failed' && (videoError === null || videoError.canRetry) && (
-                  <button type="button" className="btn device-retry" onClick={retry}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    shape="pill"
+                    type="button"
+                    className="device-retry"
+                    onClick={retry}
+                  >
                     Try again
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
@@ -474,30 +533,11 @@ export function ScreenView({ serial, name, label, kind, transport, isVisible, en
       </div>
 
       <InputDeniedBanner label={label} message={inputDenied} onDismiss={dismissInputDenied} />
-      <div className="device-nav" role="group" aria-label="Navigation buttons">
-        {kind === 'emulator' && <FpsCapPicker value={fpsCap} onChange={setFpsCap} onNote={setFpsNote} />}
-        {kind === 'device' && (
-          <span className="device-fps-cap device-stream-preset">
-            <Select
-              aria-label="Stream quality preset"
-              title={presetInfo?.title ?? 'Stream quality preset'}
-              value={preset}
-              onChange={(event) => {
-                if (isValidDeviceStreamPreset(event.target.value)) setPreset(event.target.value);
-              }}
-            >
-              {STREAM_PRESET_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
-          </span>
-        )}
-        <span className="device-fps mono" title="Frames per second" data-live={isLive || undefined}>
-          {isLive ? fps : '–'}
-          <span className="device-fps-unit"> fps</span>
-        </span>
+      <div
+        className="device-nav flex shrink-0 flex-wrap items-center justify-evenly gap-1 px-2"
+        role="group"
+        aria-label="Navigation buttons"
+      >
         {NAV_BUTTONS.map(({ button, label: name, icon }) => (
           <ToolButton
             key={button}
@@ -507,8 +547,32 @@ export function ScreenView({ serial, name, label, kind, transport, isVisible, en
             onClick={() => send({ type: 'nav', button })}
           />
         ))}
+        <ToolButton
+          label="Power"
+          title="Power button (screen on/off)"
+          icon={<PowerIcon />}
+          disabled={!isLive}
+          onClick={() => send({ type: 'nav', button: 'power' })}
+        />
+        <ToolButton
+          label="Rotate right"
+          title={`Rotate right${rotateNote}`}
+          icon={<RotateRightIcon />}
+          disabled={!isLive}
+          onClick={() => send({ type: 'rotate', direction: 'right' })}
+        />
       </div>
-      <p id={hintId} className="device-hint">
+      <div className="mirror-status mx-4 mt-3 flex items-center justify-between gap-2 border-t border-divider py-3 text-xs text-ink-muted">
+        <span className="flex items-center gap-2">
+          {isLive && !annotated && !inspector?.isActive && <span className="size-2 rounded-full bg-ok" />}
+          {annotated || inspector?.isActive ? 'Frozen' : isLive ? 'Streaming' : 'Stream paused'} · {size}p
+        </span>
+        <span className="device-fps mono" title="Frames per second" data-live={isLive || undefined}>
+          {isLive ? fps : '–'}
+          <span className="device-fps-unit"> fps</span>
+        </span>
+      </div>
+      <p id={hintId} className="device-hint sr-only">
         {annotated ? (
           'Frozen · select a label to inspect coordinates'
         ) : inspector?.isActive ? (

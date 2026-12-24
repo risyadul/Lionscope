@@ -1,6 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { formatInteger } from '../../lib/format.ts';
-import { Button } from '../../ui/primitives/index.ts';
+import { Button, PageHeader } from '../../ui/primitives/index.ts';
 import './side.css';
 
 export type SideTab =
@@ -142,17 +142,22 @@ export function SidePanel({
     const locked = TABS.find((t) => t.id === lockedTab);
     return (
       <aside className="side" data-locked={lockedTab} aria-labelledby={`side-title-${lockedTab}`}>
-        <div className="side-tabs">
-          <h2 id={`side-title-${lockedTab}`} className="side-tab side-title">
-            {locked?.label}
-            {counts[lockedTab] > 0 && (
-              <span className="side-tab-count mono" data-tab={lockedTab}>
-                {formatInteger(counts[lockedTab])}
-              </span>
-            )}
-          </h2>
+        <PageHeader
+          className="side-tabs"
+          id={`side-title-${lockedTab}`}
+          title={locked?.label}
+          subtitle={
+            <>
+              {counts[lockedTab] > 0 && (
+                <span className="side-tab-count mono" data-tab={lockedTab}>
+                  {formatInteger(counts[lockedTab])}
+                </span>
+              )}
+            </>
+          }
+        >
           {contextAction}
-        </div>
+        </PageHeader>
         {TABS.map((t) => (
           <div
             key={t.id}

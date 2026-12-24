@@ -24,7 +24,8 @@ test('permissions fit the workbench, update live, show errors and restore keyboa
   });
   await page.goto('/?scenario=permissions');
   await page.evaluate(() => document.fonts.ready);
-  const trigger = page.getByRole('button', { name: 'Permissions', exact: true });
+  if (page.viewportSize()!.width < 1024) await page.locator('.mobile-session').click();
+  const trigger = page.locator('.topbar').getByRole('button', { name: 'Permissions', exact: true });
   await expect(trigger).toBeEnabled();
   await trigger.focus();
   await page.keyboard.press('Enter');

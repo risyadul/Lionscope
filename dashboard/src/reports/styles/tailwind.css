@@ -4,6 +4,8 @@
 @import '../../styles/palette.css';
 @source '../../ui/';
 @source '../../artifacts/';
+@source '../../components/';
+@source '../../App.tsx';
 
 @custom-variant dark {
   @media (prefers-color-scheme: dark) {

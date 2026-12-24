@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import type { ClipboardToast as Toast } from './useClipboardShare.ts';
 
 type Props = {
@@ -18,9 +19,16 @@ export function ClipboardToast({ toast, noun, onCopy }: Props) {
           {toast.kind === 'manual' && (
             <>
               <span>{`Copied in the ${noun}`}</span>
-              <button type="button" className="btn device-toast-copy" onClick={onCopy}>
+              <Button
+                variant="secondary"
+                size="sm"
+                shape="pill"
+                type="button"
+                className="device-toast-copy"
+                onClick={onCopy}
+              >
                 Copy
-              </button>
+              </Button>
             </>
           )}
         </div>

@@ -53,6 +53,17 @@ it('sends the File directly, reports fallback and surfaces upload failures', asy
   expect((await screen.findByRole('alert')).textContent).toBe('Empty APK');
 });
 
+it('accepts an APK drop and clears the selection when a local path replaces it', () => {
+  render(<InstallApk serial={target.serial} delta enabled />);
+  const trigger = screen.getByRole('button', { name: 'Choose or drop APK file' });
+  const path = screen.getByLabelText('Local APK path') as HTMLInputElement;
+  fireEvent.change(path, { target: { value: '/tmp/first.apk' } });
+  fireEvent.drop(trigger, { dataTransfer: { files: [new File(['apk'], 'second.apk')] } });
+  expect(path.value).toBe('');
+  expect(trigger.textContent).toContain('second.apk');
+  fireEvent.change(path, { target: { value: '/tmp/third.apk' } });
+  expect(trigger.textContent).toContain('Choose or drop APK file');
+});
 it('reads redacted notifications as text, opens a URI, refreshes permissions and confirms only after Cancel receives focus', async () => {
   let granted = false;
   const mutations: unknown[] = [];

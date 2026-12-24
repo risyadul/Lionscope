@@ -10,6 +10,7 @@
 }
 
 .workspace {
+  min-width: 0;
   display: grid;
   flex: 1 1 auto;
   gap: 1px;
@@ -19,10 +20,6 @@
 
 /* The waterfall owns its 268px inspector. */
 .workspace[data-focus='timeline'] {
-  grid-template-columns: auto minmax(0, 1fr);
-}
-
-.workspace[data-device='overlay'][data-focus='timeline'] {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -90,87 +87,89 @@
   min-height: 0;
   min-width: 0;
 }
-.workspace[data-view='network'],
-.workspace[data-view='storage'] {
-  grid-template-columns: auto minmax(0, 1fr);
-}
-.workspace:is([data-view='network'], [data-view='storage'])[data-device='overlay'] {
-  grid-template-columns: minmax(0, 1fr);
-}
-.workspace:is([data-view='storage'], [data-view='network']) > .side {
-  min-width: 0;
-}
-@media (max-width: 1024px) {
-  .workspace[data-view='network'],
-  .workspace[data-view='storage'] {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-/* The two live inspection workspaces share a right-hand instrument shelf. */
-.workspace:is([data-view='network'], [data-view='inspect']) {
+/* Keep the side panel left of every docked mirror. */
+.workspace:is([data-view='network'], [data-view='inspect'], [data-view='storage']) {
   gap: 12px;
   padding: 12px;
   background: var(--canvas);
   grid-template-rows: minmax(0, 1fr);
 }
-.workspace:is([data-view='network'], [data-view='inspect']) > .side,
-.workspace:is([data-view='network'], [data-view='inspect']) .side-tabs {
+.workspace:is([data-view='network'], [data-view='inspect'], [data-view='storage']) > .side,
+.workspace:is([data-view='network'], [data-view='inspect'], [data-view='storage']) .side-tabs {
   background: transparent;
 }
-.workspace:is([data-view='network'], [data-view='inspect']) .side-tabs {
+.workspace:is([data-view='network'], [data-view='inspect'], [data-view='storage']) .side-tabs {
   align-items: center;
   padding: 0 0 10px;
   border: 0;
 }
-.workspace:is([data-view='network'], [data-view='inspect']) .side-title {
-  padding: 0;
-  font-size: var(--text-title);
-}
-.workspace:is([data-view='network'], [data-view='inspect']) .side-title::after {
-  display: none;
-}
-.workspace:is([data-view='network'], [data-view='inspect']) .device-col[data-mode='docked'] {
+.workspace:is([data-view='network'], [data-view='inspect'], [data-view='storage'])
+  .device-col[data-mode='docked'] {
   order: 1;
+  grid-column: 2;
   overflow: hidden;
   border: 1px solid var(--divider);
   border-radius: var(--radius-panel);
   background: var(--panel);
 }
-.workspace[data-view='network'] .device-col[data-collapsed] {
+.workspace:is([data-view='network'], [data-view='storage'], [data-analysis='heap'])
+  .device-col[data-collapsed] {
   display: none;
 }
 @media (min-width: 1025px) {
-  .workspace:is([data-view='network'], [data-view='inspect'])[data-device='docked'] {
+  .workspace:is([data-view='network'], [data-view='inspect'], [data-view='storage'])[data-device='docked'] {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .workspace[data-view='network']:has(.device-col[data-collapsed]) {
+  .workspace:is([data-view='network'], [data-view='storage'])[data-device]:has(.device-col[data-collapsed]) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .workspace:is([data-view='network'], [data-view='inspect']) .device-col[data-mode='docked'] {
+  .workspace:is([data-view='network'], [data-view='inspect'], [data-view='storage'])
+    .device-col[data-mode='docked'] {
     margin-top: 46px;
   }
 }
 @media (max-width: 1024px) {
-  .workspace:is([data-view='network'], [data-view='inspect']) {
+  .workspace:is([data-view='network'], [data-view='inspect'], [data-view='storage']) {
     padding: 8px;
     grid-template-rows: auto;
   }
-  .workspace:is([data-view='network'], [data-view='inspect']) > .side {
+  .workspace:is([data-view='network'], [data-view='inspect'], [data-view='storage']) > .side {
     height: auto;
     min-height: 74dvh;
   }
   .workspace[data-view='inspect'] .device-col[data-mode='docked'] {
     height: 76dvh;
     order: 0;
+    grid-column: 1;
   }
 }
-.workspace:is([data-view='network'], [data-view='inspect']) .device-toolbar {
-  flex-wrap: wrap;
+.reports-route,
+.artifact-route {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  background: var(--canvas);
+  font: 1rem/1.5 var(--font-ui);
 }
-.workspace:is([data-view='network'], [data-view='inspect']) .device-head .overline {
-  font-size: var(--text-body);
-  letter-spacing: normal;
-  text-transform: none;
-  color: var(--ink);
+.reports-route > .flex {
+  min-height: 100%;
+}
+.artifact-route {
+  padding: clamp(12px, 1.5vw, 24px);
+}
+.artifact-route h1 {
+  font-size: 22px;
+  font-weight: 600;
+}
+.workspace[hidden] {
+  display: none;
+}
+
+.app {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1023px) {
+  .app-shell {
+    flex-direction: column;
+  }
 }

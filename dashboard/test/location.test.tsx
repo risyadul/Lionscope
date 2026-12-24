@@ -214,10 +214,11 @@ describe('Location panel in the device column', () => {
   it('opens from the toolbar, sets a typed point, a map pick or a saved place, and closes on Escape', () => {
     const value = controller();
     renderPanel(value);
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     const toggle = screen.getByRole('button', { name: 'Location' });
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByRole('dialog', { name: 'Location' })).toBeNull();
     fireEvent.click(toggle);
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'Location' })).toBeNull();
     const dialog = screen.getByRole('dialog', { name: 'Location' });
     const input = screen.getByLabelText('Coordinates or a Google Maps link');
     expect(document.activeElement).toBe(input);
@@ -246,11 +247,12 @@ describe('Location panel in the device column', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Surabaya/ }));
     expect((input as HTMLInputElement).value).toBe('-7.2575, 112.7521');
 
-    expect(toggle.getAttribute('aria-controls')).toBe(dialog.id);
+    expect(screen.getByRole('button', { name: 'Mirror settings' }).getAttribute('aria-controls')).toBe(
+      dialog.id,
+    );
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
-    expect(document.activeElement).toBe(toggle);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Mirror settings' }));
   });
 
   it('shows the set location with Reset, the warning and the refusal, and marks the toolbar button', () => {
@@ -259,6 +261,7 @@ describe('Location panel in the device column', () => {
       error: 'The device refused mock locations',
     });
     renderPanel(value);
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     const toggle = screen.getByRole('button', { name: 'Location' });
     expect(toggle.className).toContain('is-set');
     fireEvent.click(toggle);
@@ -275,12 +278,14 @@ describe('Location panel in the device column', () => {
 
   it('disables changes while one is on its way or the server cannot change locations', () => {
     renderPanel(controller({ locations: [SET], pendingSerial: SERIAL }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Location' }));
     expect(screen.getByRole('button', { name: 'Setting…' }).hasAttribute('disabled')).toBe(true);
     expect(screen.getByRole('button', { name: 'Reset' }).hasAttribute('disabled')).toBe(true);
     cleanup();
 
     renderPanel(controller({ locations: null, blocker: 'This Lionscope server can’t change locations' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Location' }));
     expect(screen.getByText('This Lionscope server can’t change locations')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Coordinates or a Google Maps link'), {
@@ -335,6 +340,7 @@ describe('Location panel on a phone another server holds', () => {
         />
       </LocationContext.Provider>,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Location' }));
     expect(screen.getByText(/Mock location|Real location/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Reset the device’s location' }));

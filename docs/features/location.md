@@ -1,6 +1,6 @@
 # Changing the device's location
 
-**Location** (the pin in the Device column's toolbar) puts the device somewhere else, like the Android Studio
+**Location** (the pin in Mirror settings) puts the device somewhere else, like the Android Studio
 emulator's Location controls: click the map (or drag its pin), type `-6.1754, 106.8272`, or paste a Google Maps or
 OpenStreetMap link with coordinates in it, then **Set location**. Points you use often can be saved (in this
 browser). The pin turns violet while Lionscope has moved the device, and **Reset** undoes it.

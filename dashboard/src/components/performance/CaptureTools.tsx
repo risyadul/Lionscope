@@ -1,9 +1,10 @@
 import type { useSystemTraceCapture } from '../../hooks/useSystemTraceCapture.ts';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Activity, Database } from 'lucide-react';
 import type { AndroidCliCapabilities } from '@lionscope/protocol/wire';
 import {
   Button,
+  PageHeader,
   Popover,
   PopoverContent,
   PopoverTitle,
@@ -16,6 +17,7 @@ import { formatBytesCompact } from '../../lib/screenVisits.ts';
 
 type Target = { serial: string; packageName: string };
 type Props = {
+  mirror?: ReactNode;
   target: Target | null;
   api: number | null;
   cli?: Pick<AndroidCliCapabilities, 'systemtrace' | 'systemtracePrepare' | 'heapdump' | 'composeTracing'>;
@@ -24,7 +26,7 @@ type Props = {
 };
 const unsupported = 'Requires Android 10 (API 29+); SDK spans remain active';
 
-export function CaptureTools({ target, api, cli, onHeap, control }: Props) {
+export function CaptureTools({ mirror, target, api, cli, onHeap, control }: Props) {
   const [open, setOpen] = useState<'trace' | 'heap' | null>(null);
   const [duration, setDuration] = useState(30000);
   const [preset, setPreset] = useState('default');
@@ -91,16 +93,14 @@ export function CaptureTools({ target, api, cli, onHeap, control }: Props) {
   };
   const busy = Boolean(pending) || traceBusy;
   return (
-    <header className="perf-head">
-      <h1>
-        <span>Live › </span>Performance
-      </h1>
+    <PageHeader className="perf-head" title="Performance">
+      {mirror}
       <Popover open={open === 'trace'} onOpenChange={(v) => change('trace', v)}>
         <span title={reason ?? undefined}>
           <PopoverTrigger
             title={reason ?? undefined}
             disabled={!!reason}
-            render={<Button className="perf-action" size="sm" />}
+            render={<Button variant="primary" shape="pill" className="perf-action" size="sm" />}
           >
             <Activity aria-hidden />
             {watch ? 'Recording trace' : 'Record trace'}
@@ -239,6 +239,6 @@ export function CaptureTools({ target, api, cli, onHeap, control }: Props) {
           {error && <p role="alert">{error}</p>}
         </PopoverContent>
       </Popover>
-    </header>
+    </PageHeader>
   );
 }

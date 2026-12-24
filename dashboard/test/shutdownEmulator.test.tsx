@@ -149,9 +149,12 @@ describe('Shut down in the top bar', () => {
 describe('Shut down in the Device column', () => {
   it('sits in the screen toolbar with its own label, tooltip and icon, apart from the power key', () => {
     renderPanel(emulator({ managed: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     const toolbar = screen.getByRole('group', { name: 'Pixel 9a controls' });
     const shutdown = within(toolbar).getByRole('button', { name: 'Shut down emulator' });
-    const power = within(toolbar).getByRole('button', { name: 'Power' });
+    const power = within(screen.getByRole('group', { name: 'Navigation buttons' })).getByRole('button', {
+      name: 'Power',
+    });
     expect(shutdown.getAttribute('title')).toBe('Shut down emulator');
     expect(power.getAttribute('title')).toBe('Power button (screen on/off)');
     expect(shutdown.innerHTML).not.toBe(power.innerHTML);
@@ -163,11 +166,13 @@ describe('Shut down in the Device column', () => {
 
   it('shuts down one Lionscope booted at once, and asks for one it didn’t (or during a session)', () => {
     const onShutdown = renderPanel(emulator({ managed: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Shut down emulator' }));
     expect(onShutdown).toHaveBeenCalledWith('Pixel_9a', false);
 
     cleanup();
     const unmanaged = renderPanel(emulator({ managed: false }), { isInSession: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Shut down emulator' }));
     expect(dialog().textContent).toContain('wasn’t started by Lionscope');
     expect(dialog().textContent).toContain('The profiling session on Pixel 9a stops.');

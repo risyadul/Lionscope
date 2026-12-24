@@ -8,6 +8,8 @@ test('wireless device picker badges, connect/pair/QR dialog, and stream preset f
 
   await page.goto('/?scenario=wireless');
   await page.evaluate(() => document.fonts.ready);
+  if (page.viewportSize()!.width < 1024) await page.locator('.mobile-session').click();
+  await page.locator('.device-trigger').click();
 
   // Top bar shows Wi-Fi badge and Disconnect button for wireless device without horizontal overflow.
   await expect(page.locator('.transport-badge')).toHaveText('Wi-Fi');
@@ -85,6 +87,8 @@ test('confirmed public USB handoff completing before deadline does not override 
 
   await page.goto('/?scenario=wireless');
   await page.evaluate(() => document.fonts.ready);
+  if (page.viewportSize()!.width < 1024) await page.locator('.mobile-session').click();
+  await page.locator('.device-trigger').click();
 
   const picker = page.locator('#device-picker');
   await picker.selectOption('R58M123ABC');
@@ -118,6 +122,8 @@ test('late connect success does not hijack an open public-IP discovery confirmat
   await page.clock.install();
   await page.goto('/?scenario=wireless&publicDiscovery=1');
   await page.evaluate(() => document.fonts.ready);
+  if (page.viewportSize()!.width < 1024) await page.locator('.mobile-session').click();
+  await page.locator('.device-trigger').click();
 
   const picker = page.locator('#device-picker');
   await expect(picker).toHaveValue('192.168.1.42:5555');

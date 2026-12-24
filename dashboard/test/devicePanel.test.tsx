@@ -175,9 +175,11 @@ describe('ScreenView stream', () => {
     renderPanel({ serial: 'emulator-5554', emulator: RUNNING });
     const socket = await goLive();
     for (const name of ['Back', 'Home', 'Recents', 'Power', 'Rotate left', 'Rotate right', 'Screenshot']) {
+      if (name === 'Rotate left' || (name === 'Screenshot' && !screen.queryByRole('button', { name })))
+        fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
       fireEvent.click(screen.getByRole('button', { name }));
     }
-    fireEvent.click(screen.getByRole('radio', { name: '720' }));
+    fireEvent.click(screen.getByRole('radio', { name: '720p' }));
     expect(socket.messages()).toEqual([
       { type: 'nav', button: 'back' },
       { type: 'nav', button: 'home' },
@@ -398,7 +400,9 @@ describe('ScreenView review fixes', () => {
 
   it('a size picked while connecting is sent once the socket opens, and remembered', async () => {
     const view = renderPanel({ serial: 'emulator-5554', emulator: RUNNING });
-    fireEvent.click(screen.getByRole('radio', { name: '720' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
+
+    fireEvent.click(screen.getByRole('radio', { name: '720p' }));
     const socket = FakeScreenSocket.latest();
     expect(socket.sent).toEqual([]);
     act(() => socket.open());
@@ -407,12 +411,16 @@ describe('ScreenView review fixes', () => {
 
     view.unmount();
     renderPanel({ serial: 'emulator-5554', emulator: RUNNING });
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
+
     expect(FakeScreenSocket.latest().url).toContain('size=720');
-    expect(screen.getByRole('radio', { name: '720' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: '720p' }).getAttribute('aria-checked')).toBe('true');
   });
 
   it('caps the emulator at 30 fps by default; a cap picked goes to the live stream and is remembered', async () => {
     const view = renderPanel({ serial: 'emulator-5554', emulator: RUNNING });
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
+
     const socket = await goLive();
     expect(socket.url).toContain('fps=30');
     const cap = screen.getByRole('combobox', { name: 'Frame rate cap' });
@@ -429,12 +437,16 @@ describe('ScreenView review fixes', () => {
 
     view.unmount();
     renderPanel({ serial: 'emulator-5554', emulator: RUNNING });
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
+
     expect(FakeScreenSocket.latest().url).toContain('fps=60');
     expect((screen.getByRole('combobox', { name: 'Frame rate cap' }) as HTMLSelectElement).value).toBe('60');
   });
 
   it('takes a custom cap from the field (Enter or leaving it), live on the same socket, and remembers it', async () => {
     const view = renderPanel({ serial: 'emulator-5554', emulator: RUNNING });
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
+
     const socket = await goLive();
     const select = () => screen.getByRole('combobox', { name: 'Frame rate cap' }) as HTMLSelectElement;
     fireEvent.change(select(), { target: { value: 'custom' } });
@@ -479,12 +491,16 @@ describe('ScreenView review fixes', () => {
 
     view.unmount();
     renderPanel({ serial: 'emulator-5554', emulator: RUNNING });
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
+
     expect(FakeScreenSocket.latest().url).toContain('fps=20');
     expect(select().value).toBe('20');
   });
 
   it('clamps and rounds a custom cap into 5–60 with a note, refuses text, and Esc cancels', async () => {
     renderPanel({ serial: 'emulator-5554', emulator: RUNNING });
+    fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
+
     const socket = await goLive();
     const select = () => screen.getByRole('combobox', { name: 'Frame rate cap' }) as HTMLSelectElement;
     const custom = (text: string, key: 'Enter' | 'Escape' = 'Enter') => {
@@ -536,6 +552,8 @@ describe('ScreenView review fixes', () => {
       window.localStorage.clear();
       if (stored !== null) window.localStorage.setItem(LAYOUT_KEYS.screenFpsCap, stored);
       renderPanel({ serial: 'emulator-5554', emulator: RUNNING });
+      fireEvent.click(screen.getByRole('button', { name: 'Mirror settings' }));
+
       const fps = new URL(FakeScreenSocket.latest().url).searchParams.get('fps');
       expect((screen.getByRole('combobox', { name: 'Frame rate cap' }) as HTMLSelectElement).value).toBe(fps);
       return fps;

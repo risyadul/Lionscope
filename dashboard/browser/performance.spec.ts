@@ -210,6 +210,15 @@ test('Live Performance and Heap under production CSP', async ({ page }, info) =>
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await fits();
       await expect(page.locator('.readout')).toHaveCount(6);
+      expect(
+        await page
+          .locator('.timeline-toolbar')
+          .evaluate((bar) =>
+            Array.from(bar.children).every(
+              (item) => item.getBoundingClientRect().bottom <= bar.getBoundingClientRect().bottom + 1,
+            ),
+          ),
+      ).toBe(true);
       await expect(page.locator('.lane-plot').first()).toBeVisible();
       expect(
         await page
@@ -231,6 +240,15 @@ test('Live Performance and Heap under production CSP', async ({ page }, info) =>
       if (width === 1440) {
         const mirror = page.locator('.device-col');
         expect(await mirror.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(900);
+        const settings = mirror.getByRole('button', { name: 'Mirror settings' });
+        await settings.click();
+        await expect(page.getByRole('radio', { name: '720p' })).toBeVisible();
+        await page.getByRole('button', { name: 'Pin mirror', exact: true }).click();
+        await expect(mirror.locator('.device-collapse')).toHaveCount(0);
+        await page.getByRole('button', { name: 'Unpin mirror' }).click();
+        await assertCleanCspState(page, cspViolations, 'Mirror settings');
+        await page.keyboard.press('Escape');
+        await expect(settings).toBeFocused();
         await page.locator('.device-collapse').click();
         await expect(page.locator('.device-rail')).toBeVisible();
         await page.locator('.device-rail').click();

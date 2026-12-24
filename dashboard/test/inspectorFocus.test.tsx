@@ -132,6 +132,7 @@ describe('inspectorFocus', () => {
     const { focuses, push } = setup();
     fireEvent.click(option('Layout Inspector'));
     await push({ type: 'devices', devices: [EMU_DEVICE, PHONE] });
+    fireEvent.click(screen.getByRole('button', { name: 'Devices and emulators' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Device' }), { target: { value: 'R58M123ABC' } });
     expect(focuses()).toEqual(['emulator-5554', 'R58M123ABC']);
   });

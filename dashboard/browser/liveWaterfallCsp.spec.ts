@@ -104,6 +104,7 @@ test('Live visits open the shared waterfall and synchronized strips under produc
         await filters.click();
       }
       await assertDetailsContrast(page, 'Live waterfall ' + width, '.sv-canvas .report-panel');
+      await expect(page.locator('.device-col')).toHaveCount(0);
       await assertCleanCspState(page, cspViolations, 'Live waterfall ' + width);
       await page.screenshot({ path: info.outputPath('live-waterfall-' + width + '.png'), fullPage: true });
     }
