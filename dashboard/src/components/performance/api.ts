@@ -161,6 +161,7 @@ export const heapSchema = {
       readiness: {
         apiLevel: readiness.apiLevel === null ? null : count(readiness.apiLevel),
         heapdump: flag(readiness.heapdump),
+        debuggable: readiness.debuggable == null ? null : flag(readiness.debuggable),
       },
       usedBytes: count(body.usedBytes),
       limits: { count: count(limits.count), totalBytes: count(limits.totalBytes) },

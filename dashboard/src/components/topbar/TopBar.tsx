@@ -55,6 +55,7 @@ type Props = {
   packageName: string | null;
   onPackageChange: (packageName: string) => void;
   onRequestApps: () => void;
+  deviceApiLevel: number | null;
   session: SessionState;
   /** Sticky `adb reverse` failure for the SDK port, if any. */
   sdkLinkError: string | null;
@@ -97,6 +98,7 @@ export function TopBar({
   packageName,
   onPackageChange,
   onRequestApps,
+  deviceApiLevel,
   session,
   sdkLinkError,
   isSessionActive,
@@ -178,7 +180,7 @@ export function TopBar({
                   />
                   <span className="truncate">
                     {name}
-                    {session.sdk?.apiLevel ? ' · API ' + session.sdk.apiLevel : ''}
+                    {deviceApiLevel ? ' · API ' + deviceApiLevel : ''}
                   </span>
                   <ChevronDown className="shrink-0" size={14} />
                 </PopoverTrigger>

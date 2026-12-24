@@ -43,7 +43,13 @@ afterEach(async () => {
 
 async function fixture(api = 31, mode = 'full') {
   const adb = new FakeAdb((args) =>
-    args[3] === 'getprop ro.build.version.sdk' ? String(api) : args[3]?.includes('pidof') ? '123' : '',
+    args[3]?.includes('dumpsys')
+      ? 'Package [org.example.app]\n  flags=[ DEBUGGABLE ]'
+      : args[3] === 'getprop ro.build.version.sdk'
+        ? String(api)
+        : args[3]?.includes('pidof')
+          ? '123'
+          : '',
   );
   const script = path.join(dir, 'trace_processor_shell');
   const resolver = new TraceProcessorResolver({ env: { LIONSCOPE_TRACE_PROCESSOR: script } });
@@ -358,3 +364,16 @@ else if(args[2]==='capture'){
   },
   10000,
 );
+
+it('reports cold profiler timeouts without exposing CLI paths', async () => {
+  const { service } = await fixture(31, 'timeout');
+  const capture = service.capture({}, target);
+  await expect(capture).rejects.toThrow(/first-use profiler pack.*retry/);
+  await expect(capture).rejects.not.toThrow(/private\/path/);
+});
+
+it('shows only the live package debug flag and preserves unknown metadata', async () => {
+  const { service } = await fixture();
+  expect((await service.list(target.serial, target.packageName)).readiness.debuggable).toBe(true);
+  expect((await service.list(target.serial, 'org.example.other')).readiness.debuggable).toBeNull();
+});

@@ -1,3 +1,4 @@
+import { Button, Card, Badge } from '../../ui/primitives/index.ts';
 import { PanelHelp } from '../performance/PanelHelp.tsx';
 import { useMemo, useState } from 'react';
 import type {
@@ -79,11 +80,11 @@ function Twist() {
 function CompareCard({ label, summary }: { label: string; summary: StartupTypeSummary }) {
   const isEmpty = summary.count === 0;
   return (
-    <article className="startup-card" data-type={summary.type} data-empty={isEmpty || undefined}>
+    <Card className="startup-card" data-type={summary.type} data-empty={isEmpty || undefined}>
       <div className="startup-card-head">
-        <span className="startup-badge" data-type={summary.type}>
+        <Badge className="startup-badge" data-type={summary.type}>
           {label}
-        </span>
+        </Badge>
         <span className="startup-card-count startup-muted mono">
           {summary.count === 0 ? '0 runs' : `${summary.count} ${summary.count === 1 ? 'run' : 'runs'}`}
         </span>
@@ -104,7 +105,7 @@ function CompareCard({ label, summary }: { label: string; summary: StartupTypeSu
           latest TTID {formatDurationMs(summary.latestTtidMs)}
         </div>
       )}
-    </article>
+    </Card>
   );
 }
 
@@ -222,17 +223,20 @@ function RunRow({
 
   return (
     <li className="startup-run">
-      <button
+      <Button
+        variant="ghost"
+        shape="pill"
+        size="sm"
         type="button"
-        className="startup-run-head"
+        className="startup-run-head h-auto whitespace-normal"
         aria-expanded={open}
         onClick={onToggle}
         title={activity ?? undefined}
       >
         <Twist />
-        <span className="startup-badge" data-type={run.type}>
+        <Badge className="startup-badge" data-type={run.type}>
           {run.type.toUpperCase()}
-        </span>
+        </Badge>
         <span className="startup-run-name">{simpleActivityName(activity)}</span>
         <span className="startup-source mono" data-source={linked ? 'merged' : run.source}>
           {linked ? 'SDK + ADB' : run.source.toUpperCase()}
@@ -244,7 +248,7 @@ function RunRow({
           )}
         </span>
         <time className="startup-run-time startup-muted mono">{formatClock(displayTs)}</time>
-      </button>
+      </Button>
       {open && (
         <div className="startup-run-body">
           <p className="startup-muted startup-meta-line" title={activity ?? undefined}>
@@ -394,14 +398,17 @@ export function StartupPanel({ runs, stalls, inflates, isSdkCapable }: Props) {
           <h3 className="overline startup-section">Recorded launches ({visibleRuns.length})</h3>
           <div className="segmented startup-filter" role="group" aria-label="Filter launch type">
             {(['all', 'cold', 'warm', 'hot', 'unknown'] as const).map((value) => (
-              <button
+              <Button
+                variant="ghost"
+                shape="pill"
+                size="sm"
                 key={value}
                 type="button"
                 aria-pressed={filter === value}
                 onClick={() => setFilter(value)}
               >
                 {value === 'all' ? 'All' : value[0]!.toUpperCase() + value.slice(1)}
-              </button>
+              </Button>
             ))}
           </div>
         </div>

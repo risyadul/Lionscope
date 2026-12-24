@@ -50,17 +50,17 @@ describe('layout preference storage', () => {
 });
 
 describe('defaultDrawerHeight', () => {
-  it('takes a quarter of the column, between 160 and 240 px', () => {
+  it('takes a tenth of the column, between 64 and 160 px', () => {
     // 1440 × 900: the instrument column is about 840 px tall.
-    expect(defaultDrawerHeight(840)).toBe(210);
-    expect(defaultDrawerHeight(1400)).toBe(240);
-    expect(defaultDrawerHeight(500)).toBe(160);
+    expect(defaultDrawerHeight(840)).toBe(84);
+    expect(defaultDrawerHeight(1800)).toBe(160);
+    expect(defaultDrawerHeight(500)).toBe(64);
     expect(defaultDrawerHeight(0)).toBe(LOGCAT_DEFAULT_HEIGHT);
   });
 
   it('still leaves the timeline its minimum in a short column', () => {
-    expect(defaultDrawerHeight(360)).toBe(360 - TIMELINE_MIN_HEIGHT);
-    expect(defaultDrawerHeight(300)).toBe(LOGCAT_MIN_HEIGHT);
+    expect(defaultDrawerHeight(282)).toBe(282 - TIMELINE_MIN_HEIGHT);
+    expect(defaultDrawerHeight(275)).toBe(LOGCAT_MIN_HEIGHT);
   });
 });
 

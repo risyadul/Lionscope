@@ -146,9 +146,14 @@ Inside Profiler's **Screens** tab (Visit Summary and visit waterfall):
   **Capture trace** / **Stop trace** and one-time `trace_processor_shell` download confirmation) or **System
   trace · Unavailable** (`SDK-only`) on API 28 and below with capture and export hidden.
 - **Export `.pftrace` button:** available in both the Visit Summary Perfetto card and the visit waterfall
-  header, paired with a visible unfiltered other-process notice linked via `aria-describedby`. Clicking it runs a
+  header. A confirmation dialog explains that the trace contains unfiltered system-wide process data.
+  Cancel is focused by default. Confirming runs a
   stat-only `HEAD` availability check (showing `Exporting…` with `aria-busy="true"` while pending and an inline
   `role="alert"` error if the capture was evicted or unreachable) before triggering the native browser download.
+
+On first use Android CLI may need to download its profiler pack. Prepare and start allow 90 seconds.
+If setup fails, check connectivity and retry after the download finishes. Heap capture allows 120 seconds
+for the process by default, including setup. An explicit heap timeout still overrides this deadline.
 
 ## HTTP API and agent tools
 

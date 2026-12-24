@@ -1,6 +1,6 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { formatInteger } from '../../lib/format.ts';
-import { Button, PageHeader } from '../../ui/primitives/index.ts';
+import { Tabs, TabsList, TabsTrigger, TabsContent, PageHeader } from '../../ui/primitives/index.ts';
 import './side.css';
 
 export type SideTab =
@@ -122,22 +122,6 @@ export function SidePanel({
       ?.querySelector<HTMLElement>(`#side-tab-${tab}`)
       ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [tab]);
-  // WAI-ARIA tabs: arrows wrap, Home/End jump to the ends; selection follows focus.
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const at = PROFILER_TABS.findIndex((t) => t.id === tab);
-    let index: number;
-    if (event.key === 'ArrowRight') index = (at + 1) % PROFILER_TABS.length;
-    else if (event.key === 'ArrowLeft') index = (at - 1 + PROFILER_TABS.length) % PROFILER_TABS.length;
-    else if (event.key === 'Home') index = 0;
-    else if (event.key === 'End') index = PROFILER_TABS.length - 1;
-    else return;
-    const next = PROFILER_TABS[index];
-    if (!next) return;
-    event.preventDefault();
-    onTabChange(next.id);
-    event.currentTarget.querySelector<HTMLButtonElement>(`#side-tab-${next.id}`)?.focus();
-  };
-
   if (lockedTab !== undefined) {
     const locked = TABS.find((t) => t.id === lockedTab);
     return (
@@ -176,43 +160,33 @@ export function SidePanel({
 
   return (
     <aside className="side" aria-label="Performance analysis">
-      <div ref={strip} className="side-tabs" role="tablist" aria-label="Side panel" onKeyDown={handleKeyDown}>
+      <Tabs
+        className="flex min-h-0 flex-1 flex-col"
+        value={tab}
+        onValueChange={(value) => {
+          const next = PROFILER_TABS.find((t) => t.id === value);
+          if (next) onTabChange(next.id);
+        }}
+      >
+        <TabsList ref={strip} variant="underline" className="side-tabs" aria-label="Side panel">
+          {PROFILER_TABS.map((t) => (
+            <TabsTrigger key={t.id} id={'side-tab-' + t.id} className="side-tab" value={t.id}>
+              {t.label}
+              {counts[t.id] > 0 && (
+                <span className="side-tab-count mono" data-tab={t.id}>
+                  {formatInteger(counts[t.id])}
+                </span>
+              )}
+            </TabsTrigger>
+          ))}
+        </TabsList>
         {PROFILER_TABS.map((t) => (
-          <Button
-            variant="ghost"
-            size="sm"
-            key={t.id}
-            id={`side-tab-${t.id}`}
-            type="button"
-            role="tab"
-            className="side-tab"
-            aria-selected={tab === t.id}
-            aria-controls={`side-panel-${t.id}`}
-            tabIndex={tab === t.id ? 0 : -1}
-            onClick={() => onTabChange(t.id)}
-          >
-            {t.label}
-            {counts[t.id] > 0 && (
-              <span className="side-tab-count mono" data-tab={t.id}>
-                {formatInteger(counts[t.id])}
-              </span>
-            )}
-          </Button>
+          <TabsContent key={t.id} keepMounted value={t.id} id={'side-panel-' + t.id} className="side-panel">
+            {panels[t.id]}
+          </TabsContent>
         ))}
-      </div>
-      {TABS.map((t) => (
-        <div
-          key={t.id}
-          id={`side-panel-${t.id}`}
-          className="side-panel"
-          role="tabpanel"
-          aria-labelledby={`side-tab-${t.id}`}
-          tabIndex={0}
-          hidden={tab !== t.id}
-        >
-          {panels[t.id]}
-        </div>
-      ))}
+      </Tabs>
+      {contextAction}
     </aside>
   );
 }

@@ -270,7 +270,7 @@ describe('Inflation tracking toggle', () => {
     fireEvent.click(tab(/Stalls/));
     const names = within(panel(/Stalls/))
       .getAllByRole('switch')
-      .map((el) => el.textContent);
+      .map((el) => el.closest('label')?.textContent?.trim());
     expect(names).toEqual(['StrictMode', 'Inflation tracking', 'RxJava tracking']);
     expect(toggle().getAttribute('aria-checked')).toBe('true');
     fireEvent.click(toggle());

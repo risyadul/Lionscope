@@ -133,7 +133,7 @@ describe('LogcatDrawer', () => {
     expect(splitter().tabIndex).toBe(0);
   });
 
-  it('defaults to a quarter of the measured column, and a saved height wins', () => {
+  it('defaults to a tenth of the measured column, and a saved height wins', () => {
     class SizedResizeObserver {
       constructor(private readonly callback: ResizeObserverCallback) {}
       observe(target: Element) {
@@ -147,7 +147,7 @@ describe('LogcatDrawer', () => {
     }
     vi.stubGlobal('ResizeObserver', SizedResizeObserver);
     const view = render(<Harness />);
-    expect(value()).toBe(210);
+    expect(value()).toBe(84);
     view.unmount();
     window.localStorage.setItem(LAYOUT_KEYS.logcatHeight, '330');
     render(<Harness />);

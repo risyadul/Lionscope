@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import { useEffect, useState } from 'react';
 
 type CopyState = 'idle' | 'copied' | 'failed';
@@ -38,9 +39,12 @@ export function CopyButton({ text, label, ariaLabel, disabled, describedBy }: Pr
 
   return (
     <>
-      <button
+      <Button
+        variant="ghost"
+        shape="pill"
+        size="sm"
         type="button"
-        className="btn stall-copy"
+        className="stall-copy"
         data-state={state === 'idle' ? undefined : state}
         aria-label={ariaLabel}
         disabled={disabled}
@@ -72,7 +76,7 @@ export function CopyButton({ text, label, ariaLabel, disabled, describedBy }: Pr
           )}
         </svg>
         {state === 'copied' ? 'Copied' : state === 'failed' ? 'Can’t copy' : label}
-      </button>
+      </Button>
       <span className="sr-only" role="status">
         {state === 'copied'
           ? `${label}: copied`

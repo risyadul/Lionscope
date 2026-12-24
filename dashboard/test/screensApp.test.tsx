@@ -160,7 +160,9 @@ describe('SDK status', () => {
         },
       ]),
     );
-    const fpsTile = screen.getByText('FPS', { selector: 'dt' }).closest('.readout') as HTMLElement;
+    const fpsTile = screen
+      .getByText('Frame rate', { selector: '.overline' })
+      .closest('.readout') as HTMLElement;
     expect(fpsTile.title).toMatch(/in-app SDK saw no frames/);
     expect(screen.getByRole('note', { name: /Frames reported by the in-app Lionscope SDK/ })).toBeTruthy();
   });
@@ -296,7 +298,9 @@ describe('SDK review round 1', () => {
         },
       ]),
     );
-    const fpsTile = screen.getByText('FPS', { selector: 'dt' }).closest('.readout') as HTMLElement;
+    const fpsTile = screen
+      .getByText('Frame rate', { selector: '.overline' })
+      .closest('.readout') as HTMLElement;
     expect(within(fpsTile).getByText('UI idle')).toBeTruthy();
     expect(fpsTile.title).not.toMatch(/gfxinfo only sees/);
     expect(screen.queryByRole('note', { name: /gfxinfo only sees/ })).toBeNull();
@@ -393,7 +397,7 @@ describe('SDK review round 1', () => {
     expect(bands[0]?.getAttribute('tabindex')).toBe('0');
   });
 
-  it('tabs move with Home / End and the panels are focusable; logcat is no longer a tab', () => {
+  it('tabs move with Home / End and the panels are focusable; logcat is no longer a tab', async () => {
     setup(running(MISSING, Date.now()));
     expect(screen.queryByRole('tab', { name: 'Logcat' })).toBeNull();
     const screensTab = screen.getByRole('tab', { name: /Visits/ });
@@ -404,23 +408,42 @@ describe('SDK review round 1', () => {
     expect(screen.queryByRole('tab', { name: /Network|Storage|Inspector/ })).toBeNull();
     const crashesTab = screen.getByRole('tab', { name: /Crashes/ });
     const heapTab = screen.getByRole('tab', { name: /Heap/ });
-    fireEvent.keyDown(screensTab, { key: 'End' });
+    screensTab.focus();
+    await act(async () => {
+      fireEvent.keyDown(screensTab, { key: 'End' });
+    });
     expect(crashesTab.getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(crashesTab, { key: 'ArrowRight' });
+    await act(async () => {
+      fireEvent.keyDown(crashesTab, { key: 'ArrowRight' });
+    });
     expect(screensTab.getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(screensTab, { key: 'ArrowLeft' });
+    await act(async () => {
+      fireEvent.keyDown(screensTab, { key: 'ArrowLeft' });
+    });
     expect(crashesTab.getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(crashesTab, { key: 'ArrowLeft' });
+    await act(async () => {
+      fireEvent.keyDown(crashesTab, { key: 'ArrowLeft' });
+    });
     expect(heapTab.getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(heapTab, { key: 'ArrowLeft' });
+    await act(async () => {
+      fireEvent.keyDown(heapTab, { key: 'ArrowLeft' });
+    });
     expect(stateTab.getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(stateTab, { key: 'ArrowLeft' });
+    await act(async () => {
+      fireEvent.keyDown(stateTab, { key: 'ArrowLeft' });
+    });
     expect(startupTab.getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(startupTab, { key: 'ArrowLeft' });
+    await act(async () => {
+      fireEvent.keyDown(startupTab, { key: 'ArrowLeft' });
+    });
     expect(layoutsTab.getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(layoutsTab, { key: 'ArrowLeft' });
+    await act(async () => {
+      fireEvent.keyDown(layoutsTab, { key: 'ArrowLeft' });
+    });
     expect(screen.getByRole('tab', { name: /Stalls/ }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(screen.getByRole('tab', { name: /Stalls/ }), { key: 'Home' });
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole('tab', { name: /Stalls/ }), { key: 'Home' });
+    });
     expect(screensTab.getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('tabpanel', { name: /Visits/ }).getAttribute('tabindex')).toBe('0');
   });
@@ -439,4 +462,14 @@ describe('SDK review round 1', () => {
     expect(cell?.textContent).toBe('12.0worst 44.0');
     expect(screen.getByRole('button', { name: 'p90 typ' }).title).toMatch(/frame-weighted median/);
   });
+});
+
+it('omits the stopped session API level on a different idle device', () => {
+  setup([
+    hello,
+    { type: 'devices', devices: [EMULATOR] },
+    { type: 'session', session: session({ status: 'idle', serial: 'previous-device', sdk: CONNECTED }) },
+  ]);
+  expect(document.body.textContent).toContain(EMULATOR.model);
+  expect(document.body.textContent).not.toContain(' · API 34');
 });

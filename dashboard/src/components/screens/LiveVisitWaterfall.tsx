@@ -1,6 +1,21 @@
-import { Button, PageHeader } from '../../ui/primitives/index.ts';
+import { TraceExport } from './TraceExport.tsx';
+import {
+  Badge,
+  Button,
+  Select,
+  SelectItem,
+  SelectTrigger,
+  SelectContent,
+  Switch,
+  Input,
+  PageHeader,
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+  PopoverTitle,
+} from '../../ui/primitives/index.ts';
 import { VisitStepper } from './VisitStepper.tsx';
-import { Select } from '../ui/Select.tsx';
+
 import { VisitWaterfall } from '../../ui/waterfall/VisitWaterfall.tsx';
 import { adaptLiveVisit } from '../../ui/waterfall/liveVisit.ts';
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -157,190 +172,193 @@ export function LiveVisitWaterfall({
 
   return (
     <section className="sv-canvas" aria-label="Live visit waterfall">
-      {/* Context Bar */}
-      <PageHeader className="sv-canvas-bar" title="Visit waterfall">
-        <Button
-          variant="secondary"
-          size="sm"
-          shape="pill"
-          type="button"
-          className="sv-btn-compact"
-          ref={backRef}
-          onClick={onCloseTimeline}
-        >
-          ← Back to Live charts <span className="mono sv-head-meta">Esc</span>
-        </Button>
-
-        <div className="sv-canvas-title">
-          <span className="screen-swatch" data-color={screenColor(screenName)} aria-hidden="true" />
-          <span>{screenName}</span>
-          {visitId !== null && <span className="sv-tag mono">Visit #{visitId}</span>}
-          <span className="sv-canvas-meta mono">
+      <PageHeader className="sv-canvas-bar [&>div:first-child]:mr-0" title="Visit waterfall">
+        <Badge className="mr-auto max-w-full" title={enteredAt ? formatClockIso(enteredAt) : undefined}>
+          <span className="screen-swatch" data-color={screenColor(screenName)} aria-hidden />
+          <span className="truncate max-w-52">{screenName}</span>
+          <span className="whitespace-nowrap">
+            #{visitId} ·{' '}
             <span>
               {isOngoing ? 'Now ' : 'Exit '}
               {formatMsCompact(visitDurationMs)}
             </span>
-            {enteredAt ? ` · ${formatClockIso(enteredAt)}` : ''}
           </span>
-        </div>
-
-        <div className="sv-canvas-right">
-          {perfetto !== undefined && (
-            <>
-              <span
-                className={`sv-tag ${perfetto.jankSource === 'frame_timeline' ? 'sv-tag--startup' : 'sv-tag--3p'}`}
-              >
-                Perfetto · API {perfetto.apiLevel}
-                {perfetto.jankSource !== 'frame_timeline' ? ' (CPU frames)' : ''}
-              </span>
-              {perfetto.approximate && <span className="sv-tag sv-tag--approx">Approx</span>}
-              {perfetto.truncated && <span className="sv-tag sv-tag--3p">Truncated</span>}
-              {canExportPerfetto && (
+        </Badge>
+        {isRecording && (
+          <span role="status" className="sr-only">
+            Session recording
+          </span>
+        )}
+        <Button
+          variant="secondary"
+          size="sm"
+          shape="pill"
+          ref={backRef}
+          aria-label="Back to Live charts"
+          title="Back to Live charts (Esc)"
+          onClick={onCloseTimeline}
+        >
+          ← Back
+        </Button>
+        <VisitStepper visitIndex={visitIndex} totalVisits={totalVisits} onStepVisit={onStepVisit} />
+        {canExportPerfetto && (
+          <>
+            <TraceExport
+              key={perfetto.exportUrl}
+              noticeId={exportNoticeId}
+              busy={exportingPerfetto}
+              onConfirm={handleExportPerfetto}
+            />
+            <span id={exportNoticeId} className="sv-timeline-export-notice sr-only">
+              {exportNoticeText}
+            </span>
+          </>
+        )}
+        <Popover>
+          <PopoverTrigger render={<Button variant="outline" shape="pill" size="sm" />}>
+            Filters {hasActiveFilters ? '(active)' : ''}
+          </PopoverTrigger>
+          <PopoverContent align="end" className="sv-query w-96 max-h-[var(--available-height)] overflow-auto">
+            <PopoverTitle>Live filters</PopoverTitle>
+            {/* Filter Bar */}
+            <div className="sv-filters" role="region" aria-label="Timeline filters">
+              <div className="sv-kind-chips" role="group" aria-label="Filter by span kind">
                 <Button
-                  variant="secondary"
                   size="sm"
                   shape="pill"
-                  type="button"
-                  className="sv-btn-compact sv-export-btn"
-                  aria-describedby={exportNoticeId}
-                  aria-busy={exportingPerfetto || undefined}
-                  disabled={exportingPerfetto}
-                  onClick={handleExportPerfetto}
-                >
-                  {exportingPerfetto ? 'Exporting…' : '↓ Export .pftrace'}
-                </Button>
-              )}
-            </>
-          )}
-          <VisitStepper visitIndex={visitIndex} totalVisits={totalVisits} onStepVisit={onStepVisit} />
-          {isRecording && (
-            <span className="sv-recording-badge" role="status">
-              <span className="sv-recording-dot" aria-hidden="true" />
-              Session recording
-            </span>
-          )}
-        </div>
-        {canExportPerfetto && (
-          <div className="sv-timeline-export-meta">
-            <p id={exportNoticeId} className="sv-timeline-export-notice">
-              {exportNoticeText}
-            </p>
-            {exportPerfettoError && (
-              <p className="sv-perfetto-error sv-timeline-export-error" role="alert">
-                {exportPerfettoError}
-              </p>
-            )}
-          </div>
-        )}
-      </PageHeader>
-      <details className="sv-query">
-        <summary>Live filters {hasActiveFilters ? '(active)' : ''}</summary>
-        {/* Filter Bar */}
-        <div className="sv-filters" role="region" aria-label="Timeline filters">
-          <div className="sv-kind-chips" role="group" aria-label="Filter by span kind">
-            <button
-              type="button"
-              className="sv-kind-chip"
-              aria-pressed={filters.kind === 'all'}
-              onClick={() => onFiltersChange({ ...filters, kind: 'all' })}
-            >
-              All
-            </button>
-            {FILTERABLE_SPAN_KINDS.map((kind) => {
-              const meta = SPAN_KIND_META[kind];
-              const count = data?.kinds[kind];
-              // Always show core kinds; hide absent minor kinds only when full kind counts are loaded and zero.
-              if (
-                data &&
-                count === undefined &&
-                filters.kind !== kind &&
-                !['lifecycle', 'inflate', 'compose', 'api', 'db', 'image', 'task', 'method'].includes(kind)
-              ) {
-                return null;
-              }
-              return (
-                <button
-                  key={kind}
+                  variant="outline"
                   type="button"
                   className="sv-kind-chip"
-                  aria-pressed={filters.kind === kind}
-                  style={{ '--span-hue': meta.hueVar } as CSSProperties}
-                  title={`${meta.label}${count !== undefined ? ` (${count})` : ''}`}
-                  onClick={() => onFiltersChange({ ...filters, kind: filters.kind === kind ? 'all' : kind })}
+                  aria-pressed={filters.kind === 'all'}
+                  onClick={() => onFiltersChange({ ...filters, kind: 'all' })}
                 >
-                  <span className="sv-kind-swatch" aria-hidden="true" />
-                  {meta.code}
-                </button>
-              );
-            })}
-          </div>
+                  All
+                </Button>
+                {FILTERABLE_SPAN_KINDS.map((kind) => {
+                  const meta = SPAN_KIND_META[kind];
+                  const count = data?.kinds[kind];
+                  // Always show core kinds; hide absent minor kinds only when full kind counts are loaded and zero.
+                  if (
+                    data &&
+                    count === undefined &&
+                    filters.kind !== kind &&
+                    !['lifecycle', 'inflate', 'compose', 'api', 'db', 'image', 'task', 'method'].includes(
+                      kind,
+                    )
+                  ) {
+                    return null;
+                  }
+                  return (
+                    <Button
+                      size="sm"
+                      shape="pill"
+                      variant="outline"
+                      key={kind}
+                      type="button"
+                      className="sv-kind-chip"
+                      aria-pressed={filters.kind === kind}
+                      style={{ '--span-hue': meta.hueVar } as CSSProperties}
+                      title={`${meta.label}${count !== undefined ? ` (${count})` : ''}`}
+                      onClick={() =>
+                        onFiltersChange({ ...filters, kind: filters.kind === kind ? 'all' : kind })
+                      }
+                    >
+                      <span className="sv-kind-swatch" aria-hidden="true" />
+                      {meta.code}
+                    </Button>
+                  );
+                })}
+              </div>
 
-          <div className="sv-filter-controls">
-            <Select
-              aria-label="Filter by thread"
-              value={String(filters.thread)}
-              onChange={(e) => onFiltersChange({ ...filters, thread: parseThreadSelect(e.target.value) })}
-            >
-              <option value="all">
-                All threads{availableThreads.length > 0 ? ` (${availableThreads.length})` : ''}
-              </option>
-              <option value="main">main only</option>
-              <option value="background">Background only</option>
-              {availableThreads
-                .filter((t): t is number => typeof t === 'number')
-                .map((tid) => (
-                  <option key={tid} value={String(tid)}>
-                    tid {tid}
-                  </option>
-                ))}
-            </Select>
+              <div className="sv-filter-controls">
+                <Select
+                  value={String(filters.thread)}
+                  onValueChange={(next) => {
+                    if (next !== null) onFiltersChange({ ...filters, thread: parseThreadSelect(next) });
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label="Filter by thread">
+                    {filters.thread === 'all'
+                      ? 'All threads'
+                      : typeof filters.thread === 'number'
+                        ? 'tid ' + filters.thread
+                        : filters.thread + ' only'}
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All threads ({availableThreads.length})</SelectItem>
+                    <SelectItem value="main">main only</SelectItem>
+                    <SelectItem value="background">Background only</SelectItem>
+                    {availableThreads
+                      .filter((t): t is number => typeof t === 'number')
+                      .map((tid) => (
+                        <SelectItem key={tid} value={String(tid)}>
+                          tid {tid}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  size="sm"
+                  shape="pill"
+                  variant="outline"
+                  type="button"
+                  className="sv-toggle-chip"
+                  aria-pressed={filters.thirdPartyOnly}
+                  onClick={() => onFiltersChange({ ...filters, thirdPartyOnly: !filters.thirdPartyOnly })}
+                >
+                  3P only
+                </Button>
 
-            <button
-              type="button"
-              className="sv-toggle-chip"
-              aria-pressed={filters.thirdPartyOnly}
-              onClick={() => onFiltersChange({ ...filters, thirdPartyOnly: !filters.thirdPartyOnly })}
-            >
-              3P only
-            </button>
+                <Select
+                  value={filters.minDurationMs}
+                  onValueChange={(next) => {
+                    if (next !== null) onFiltersChange({ ...filters, minDurationMs: next });
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label="Minimum span duration">
+                    ≥ {filters.minDurationMs} ms
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MIN_DURATIONS.map((ms) => (
+                      <SelectItem key={ms} value={ms}>
+                        ≥ {ms} ms
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  type="search"
+                  className="sv-lib-input"
+                  aria-label="Filter by library"
+                  placeholder="Filter lib…"
+                  value={filters.lib}
+                  onChange={(e) => onFiltersChange({ ...filters, lib: e.target.value })}
+                />
 
-            <Select
-              aria-label="Minimum span duration"
-              value={String(filters.minDurationMs)}
-              onChange={(e) => onFiltersChange({ ...filters, minDurationMs: Number(e.target.value) })}
-            >
-              {MIN_DURATIONS.map((ms) => (
-                <option key={ms} value={String(ms)}>
-                  ≥ {ms} ms
-                </option>
-              ))}
-            </Select>
-
-            <input
-              type="search"
-              className="sv-lib-input"
-              aria-label="Filter by library"
-              placeholder="Filter lib…"
-              value={filters.lib}
-              onChange={(e) => onFiltersChange({ ...filters, lib: e.target.value })}
-            />
-
-            <label className="sv-check">
-              <input
-                type="checkbox"
-                checked={filters.includeBackground}
-                onChange={(e) => onFiltersChange({ ...filters, includeBackground: e.target.checked })}
-              />
-              <span>During-visit bg</span>
-            </label>
-            {isRefetching && (
-              <span className="sv-head-meta mono" role="status" aria-live="polite">
-                Updating…
-              </span>
-            )}
-          </div>
-        </div>
-      </details>
+                <label className="sv-check">
+                  <Switch
+                    checked={filters.includeBackground}
+                    onCheckedChange={(includeBackground) =>
+                      onFiltersChange({ ...filters, includeBackground })
+                    }
+                  />
+                  <span>During-visit bg</span>
+                </label>
+                {isRefetching && (
+                  <span className="sv-head-meta mono" role="status" aria-live="polite">
+                    Updating…
+                  </span>
+                )}
+              </div>
+            </div>
+          </PopoverContent>
+        </Popover>
+      </PageHeader>
+      {exportPerfettoError && (
+        <p className="sv-perfetto-error" role="alert">
+          {exportPerfettoError}
+        </p>
+      )}
       {showApi29FrameMetricsBanner && perfetto.cpuFrames && (
         <div className="sv-notice-strip sv-notice-strip--api29" role="status">
           <span>

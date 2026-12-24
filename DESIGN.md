@@ -107,9 +107,10 @@ because navigation, the emulator and a row editor are visible together.
 - Live, Reports and Artifacts share one Vite entry and a persistent session. Use real links, pushState
   and Back/Forward. Keep the live mirror, drafts and filters mounted when changing modes.
 - Live Performance docks the collapsible mirror on the right at 1025 px and above. Below that width the
-  mirror opens as a drawer. Six cards track CPU, memory, FPS, late frames, HTTP request count and threads.
-  Keep the p90 and budget with FPS so the Network card fits without losing frame warnings. Show capture
-  actions above the lanes and keep Logcat resizable. Heap expands across the chart and analysis columns
+  mirror opens as a drawer. Four cards track CPU, memory, frame rate and the last observed startup TTID.
+  Keep p90, budget and warnings with FPS. Telemetry carries request rate, late frames and threads so the
+  overview fits beside the mirror. Use one scrolling analysis tab row. Full-width Logcat defaults to a tenth
+  of the chart column to leave room for the overview tracks and keeps the saved resize preference. Heap expands across the chart and analysis columns
   for snapshot comparison. Label file deltas separately from shallow bytes and only compare files from the
   same app, device and format. Never infer retention or leak suspects from shallow size.
 - Profiler's **Visits** tab opens on **Visits** when protocol 16 visit data exists (with **By screen** one click
@@ -124,8 +125,8 @@ because navigation, the emulator and a row editor are visible together.
   on API 29–30, ART GC pills with a non-red pause tick, and a Main thread state ribbon), with roving-tabindex
   keyboard access (`ArrowLeft`/`ArrowRight`/`Home`/`End`), per-strip `partial` badges when a section hits its
   query limit, and an inline live detail bar. Both the Visit Summary Perfetto card and the timeline header
-  expose **Export `.pftrace`** paired with a visible unfiltered other-process notice linked via
-  `aria-describedby`, using a `HEAD` availability check for `Exporting…` (`aria-busy`) loading state and
+  expose **Export `.pftrace`** with an accessible other-process notice and a confirmation dialog that
+  focuses Cancel to prevent unintended disclosure. Only confirmation starts a `HEAD` availability check for `Exporting…` (`aria-busy`) loading state and
   `role="alert"` error feedback without buffering trace bytes in JS memory. Visit Summary also adds the Main
   thread state breakdown, GC table, and API 29–30 slow CPU frame phases. Approximate or truncated findings use
   dashed card borders, `~` prefixed italic values, and explicit badges (`Wall-clock approx`, `Truncated`,

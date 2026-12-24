@@ -1,3 +1,6 @@
+import { parsePackageMetadata } from '../session/appMetadata.ts';
+import { isValidPackageName } from '@lionscope/protocol';
+import { isProfilerSetupFailure, profilerPackHint } from '../androidCli/profilerFailure.ts';
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -100,11 +103,18 @@ export class HeapDumpService {
     ).trim();
     return /^\d{1,3}$/.test(value) ? Number(value) : null;
   }
-  async list(serial: string | null) {
+  async list(serial: string | null, packageName?: string | null) {
     const ready = (await this.androidCli.probe()).capabilities.heapdump;
-    const apiLevel =
-      serial && serialSchema.safeParse(serial).success ? await this.api(serial).catch(() => null) : null;
-    const captures = await this.store.list();
+    const device = serial && serialSchema.safeParse(serial).success ? serial : null;
+    const [apiLevel, debuggable, captures] = await Promise.all([
+      device ? this.api(device).catch(() => null) : null,
+      device && packageName && isValidPackageName(packageName)
+        ? adbShellArgs(this.adb, device, ['dumpsys', 'package', packageName], { timeoutMs: 2000 })
+            .then((raw) => parsePackageMetadata(raw, packageName).debuggable)
+            .catch(() => null)
+        : null,
+      this.store.list(),
+    ]);
     return {
       activeCaptures: Array.from(this.active.values(), (a) => a.view),
       captures,
@@ -112,6 +122,7 @@ export class HeapDumpService {
       usedBytes: captures.reduce((n, c) => n + c.sizeBytes, 0),
       readiness: {
         heapdump: ready,
+        debuggable,
         apiLevel,
         hprof: ready && apiLevel !== null && apiLevel >= 29,
         perfetto: ready && apiLevel !== null && apiLevel >= 31,
@@ -210,7 +221,7 @@ export class HeapDumpService {
           '--output',
           output,
         ],
-        { timeoutMs: timeout * 1000, signal, maxBufferBytes: 256 * 1024 },
+        { timeoutMs: (input.timeoutSeconds ?? 120) * 1000, signal, maxBufferBytes: 256 * 1024 },
       );
       signal.throwIfAborted();
       const files = await readdir(output, { withFileTypes: true });
@@ -227,6 +238,9 @@ export class HeapDumpService {
       );
     } catch (error) {
       if (launched) await terminate(cli, serial, session);
+      if (!signal.aborted && launched && isProfilerSetupFailure(error)) {
+        throw new HeapError(422, 'capture_failed', 'Heap capture failed. ' + profilerPackHint);
+      }
       throw error;
     } finally {
       await rm(dir, { recursive: true, force: true });

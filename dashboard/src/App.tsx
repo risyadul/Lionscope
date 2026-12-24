@@ -186,6 +186,8 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
   const inFlight = useRef<PendingRequest | null>(null);
   // The 1-minute window moves ~15 px/s, so it ticks faster to stay smooth.
   const now = useNow(windowMs <= 60_000 ? 250 : 1000);
+  const [heapSlot, setHeapSlot] = useState<HTMLDivElement | null>(null);
+  const [toolsSlot, setToolsSlot] = useState<HTMLDivElement | null>(null);
   const chartsRef = useRef<HTMLDivElement>(null);
   const [viewMode, setViewMode] = useViewMode();
   const theme = useReportsTheme();
@@ -482,7 +484,7 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
     visitTimelineState.reload();
   }, [visitsState, visitSummaryState, visitTimelineState]);
   const systemTraceCapture = useSystemTraceCapture({ onCaptured: handlePerfettoCaptured });
-  const deviceApiLevel = sdk?.apiLevel ?? null;
+  const deviceApiLevel = serial !== null && serial === state.session.serial ? (sdk?.apiLevel ?? null) : null;
   const canCaptureTrace = isActive && isOpen;
   const performanceVisible = live && viewMode === 'profile';
   const target =
@@ -765,6 +767,7 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
       <LocationContext.Provider value={locations}>
         <div className="app">
           <TopBar
+            deviceApiLevel={deviceApiLevel}
             artifacts={artifacts}
             permissionsAction={<PermissionsMenu permissions={state.permissions} isOnline={isOpen} />}
             connection={state.connection.status}
@@ -859,6 +862,7 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
           </div>
           <div className="app-shell">
             <ViewSwitch
+              deviceApiLevel={deviceApiLevel}
               value={viewMode}
               onChange={changeView}
               session={state.session}
@@ -906,6 +910,8 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                 {performanceVisible && !showWideTimeline && (
                   <>
                     <CaptureTools
+                      heapSlot={heapSlot}
+                      toolsSlot={toolsSlot}
                       mirror={
                         deviceColumn.mode === 'overlay' || sideTab === 'heap' ? (
                           <DeviceToggle isOpen={deviceColumn.isOpen} onOpenChange={deviceColumn.setOpen} />
@@ -922,12 +928,7 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                       }}
                     />
                     {sideTab !== 'heap' && (
-                      <StatStrip
-                        stats={stats}
-                        series={state}
-                        now={now}
-                        network={isNetworkCapable(sdk) || state.http.length > 0}
-                      />
+                      <StatStrip stats={stats} series={state} startups={state.appStartups} />
                     )}
                   </>
                 )}
@@ -976,6 +977,7 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                         <div ref={chartsRef} className="instrument-charts">
                           <Suspense fallback={<p>Loading timeline…</p>}>
                             <Timeline
+                              stats={stats}
                               cpu={series.cpu}
                               memory={series.memory}
                               frames={series.frames}
@@ -1108,6 +1110,8 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                               </button>
                             )}
                           </>
+                        ) : sideTab !== 'heap' ? (
+                          <div ref={setToolsSlot} />
                         ) : null
                       }
                       onTabChange={setSideTab}
@@ -1119,7 +1123,13 @@ export function App({ Timeline = LazyTimeline }: { Timeline?: typeof LazyTimelin
                       }
                       heap={
                         performanceVisible && sideTab === 'heap' ? (
-                          <Heap data={heap.data} error={heap.error} refresh={heap.refresh} />
+                          <Heap
+                            captureSlot={setHeapSlot}
+                            pid={target ? state.session.pid : null}
+                            data={heap.data}
+                            error={heap.error}
+                            refresh={heap.refresh}
+                          />
                         ) : null
                       }
                       screenCount={visitsState.hasV16Data ? visitsState.total : screenRows.length}

@@ -51,34 +51,10 @@
   min-height: 136px;
   margin: 0;
   border-top: 1px solid var(--rule);
-  animation: lane-in 420ms var(--ease-out) both;
 }
 
 .lane:first-child {
   border-top: 0;
-}
-
-.lane:nth-child(2) {
-  animation-delay: 40ms;
-}
-
-.lane:nth-child(3) {
-  animation-delay: 80ms;
-}
-
-.lane:nth-child(4) {
-  animation-delay: 120ms;
-}
-
-.lane:nth-child(n + 5) {
-  animation-delay: 160ms;
-}
-
-@keyframes lane-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
 }
 
 .lane-head {
@@ -125,27 +101,6 @@
 .lane-hint:focus-visible {
   color: var(--ink);
   background: var(--hover-wash);
-}
-
-.lane-toggle {
-  align-self: center;
-  height: 20px;
-  padding: 0 7px;
-  border: 1px solid var(--rule-strong);
-  border-radius: var(--radius-s);
-  background: transparent;
-  color: var(--ink-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-overline);
-  font-weight: 500;
-  transition:
-    background-color var(--dur-fast) linear,
-    color var(--dur-fast) linear;
-}
-
-.lane-toggle:hover {
-  background: var(--hover-wash);
-  color: var(--ink);
 }
 
 .lane-toggle[aria-pressed='true'] {
@@ -344,7 +299,7 @@
 }
 
 .lane-plot .u-hz .u-cursor-x {
-  border-right: 1px solid var(--ink-muted);
+  border-right: 1px solid var(--action);
 }
 
 .lane-plot .u-cursor-pt {
@@ -418,5 +373,25 @@
 
   .lane-head {
     padding-inline: var(--space-3);
+  }
+}
+
+/* Keep the four overview tracks together. Additional diagnostics remain on the same ruler below. */
+.timeline-lanes
+  > :is(:has(#lane-cpu-title), :has(#lane-memory-title), :has(#lane-frametime-title), .lane--network) {
+  order: -1;
+}
+@media (min-width: 1025px) {
+  .timeline-lanes .lane-head {
+    align-items: center;
+  }
+  .timeline-lanes .lane-legend {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    white-space: nowrap;
+  }
+  .timeline-lanes .lane-legend > li {
+    flex-shrink: 0;
   }
 }

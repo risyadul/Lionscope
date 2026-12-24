@@ -1,6 +1,6 @@
 .workspace[data-analysis] {
   grid-template-columns: minmax(0, 1.8fr) minmax(352px, 1fr) auto;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   background: var(--canvas);
   padding: 12px;
   gap: 10px;
@@ -10,7 +10,7 @@
 }
 .workspace[data-analysis] .device-col[data-mode='docked'] {
   grid-column: 3;
-  grid-row: 2/4;
+  grid-row: 2/5;
 }
 .workspace[data-analysis] .stat-strip {
   grid-column: 1/3;
@@ -22,14 +22,15 @@
   background: transparent;
   gap: 10px;
 }
-.workspace[data-analysis] :is(.side, .timeline, .logcat-drawer, .device-col[data-mode='docked']) {
+.workspace[data-analysis]:not([data-analysis='heap']) .side,
+.workspace[data-analysis] :is(.timeline, .logcat-drawer, .device-col[data-mode='docked']) {
   border: 1px solid var(--divider);
   border-radius: var(--radius-panel);
   overflow: hidden;
   background: var(--panel);
 }
 .workspace[data-analysis] .side-tabs {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   padding: 6px;
   gap: 2px;
 }
@@ -67,31 +68,12 @@
   letter-spacing: 0;
   text-transform: none;
 }
-.workspace[data-analysis='heap'] > .side {
-  grid-column: 1/3;
-  grid-row: 2/4;
-}
-.perf-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
 .perf-head h1 {
   margin: 0 auto 0 0;
   font-size: 1.25rem;
   letter-spacing: -0.025em;
   font-weight: 600;
 }
-.perf-head h1 span {
-  color: var(--ink-muted);
-  font-size: var(--text-body);
-  font-weight: 500;
-}
-.perf-head button {
-  border-radius: 999px;
-}
-
 .perf-popup {
   max-height: min(var(--available-height), calc(100dvh - 24px));
   overflow: auto;
@@ -115,12 +97,6 @@
   background: var(--accent-wash);
   color: var(--accent);
 }
-.perf-popup select {
-  border: 1px solid var(--control-line);
-  border-radius: 8px;
-  background: var(--panel);
-  padding: 6px 28px 6px 8px;
-}
 .perf-popup p,
 .perf-list p,
 .perf-list small {
@@ -133,8 +109,7 @@
   color: var(--slow-text);
 }
 .perf-list,
-.perf-card,
-.perf-history {
+.perf-card {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -146,21 +121,9 @@
   overflow: auto;
   flex: 1;
 }
-.perf-card {
-  background: var(--panel);
-  border-radius: 12px;
-  padding: 16px;
-  border: 1px solid var(--divider);
-}
 .perf-card summary {
   cursor: pointer;
   color: var(--accent);
-}
-.perf-badge {
-  border: 1px solid var(--control-line);
-  border-radius: 6px;
-  padding: 2px 6px;
-  font-size: var(--text-meta);
 }
 .perf-empty {
   display: grid;
@@ -196,38 +159,6 @@
   width: 100%;
   accent-color: var(--action);
 }
-.heap-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-  gap: 8px;
-  margin: 0;
-}
-.heap-stats div {
-  padding: 12px;
-  background: var(--raised);
-  border-radius: 10px;
-}
-.heap-stats dt {
-  font-size: var(--text-small);
-  color: var(--ink-muted);
-}
-.heap-stats dd {
-  font-size: var(--text-title);
-  font-weight: 600;
-  margin: 6px 0 0;
-}
-.heap-classes {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: right;
-}
-.heap-classes :is(td, th) {
-  border-bottom: 1px solid var(--divider);
-  padding: 8px 4px;
-}
-.heap-classes :first-child:is(td, th) {
-  text-align: left;
-}
 @media (max-width: 1024px) {
   .workspace[data-analysis][data-device='overlay'] {
     grid-template-columns: minmax(0, 1fr);
@@ -243,12 +174,8 @@
 @media (max-width: 639px), (any-pointer: coarse) {
   .workspace[data-analysis] .side-tab,
   .perf-popup label,
-  .perf-popup select,
   .perf-card summary {
     min-height: 44px;
-  }
-  .perf-popup select {
-    font-size: 16px;
   }
 }
 @media (max-width: 480px) {
@@ -263,42 +190,9 @@
   border-radius: 12px;
   background: var(--raised);
 }
-.workspace[data-analysis]
-  :is(.screens-empty, .layouts-empty, .stalls-empty, .startup-empty, .state-empty)::before {
-  content: '';
-  display: block;
-  width: 32px;
-  height: 16px;
-  margin: 0 auto 12px;
-  background: var(--action);
-  clip-path: polygon(
-    0 45%,
-    30% 45%,
-    42% 0,
-    58% 80%,
-    68% 45%,
-    100% 45%,
-    100% 56%,
-    72% 56%,
-    57% 100%,
-    42% 25%,
-    34% 56%,
-    0 56%
-  );
-}
 .perf-popup pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.heap-view {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-}
-.perf-history {
-  padding: 12px;
-  border-radius: 12px;
-  border: 1px solid var(--divider);
 }
 .heap-row progress {
   appearance: none;
@@ -319,16 +213,62 @@
   background: var(--action);
 }
 @media (min-width: 1025px) {
-  .heap-view {
-    grid-template-columns: minmax(270px, 2fr) minmax(0, 3fr);
-    align-items: start;
+  .workspace[data-analysis] .instrument {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+    grid-column: 1/3;
+    grid-row: 3/5;
   }
+  .workspace[data-analysis] .instrument-charts {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+    grid-column: 1/3;
+    grid-row: 1/3;
+  }
+  .workspace[data-analysis]:not([data-analysis='heap']) .side {
+    grid-column: 2;
+    grid-row: 3;
+    z-index: 1;
+  }
+  .workspace[data-analysis] .logcat-drawer {
+    grid-column: 1/3;
+    grid-row: 2;
+  }
+  .workspace[data-analysis] .timeline {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .workspace[data-analysis='heap'] {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .workspace[data-analysis='heap'] > .side {
+    grid-row: 2;
+    grid-column: 1/3;
+    background: transparent;
+    border: none;
+    gap: 12px;
+  }
+  .workspace[data-analysis='heap'] .side-tabs {
+    border: 1px solid var(--divider);
+    border-radius: 12px;
+    margin-bottom: 12px;
+    padding: 10px;
+  }
+  .workspace[data-analysis='heap'] .heap-view {
+    padding: 0;
+  }
+
   .workspace[data-analysis] .timeline-lanes .lane:has(.lane-plot) {
-    min-height: 96px;
+    min-height: 88px;
     flex: 1 0 auto;
   }
+  .workspace[data-analysis] .timeline-lanes > .lane--network {
+    min-height: 25%;
+  }
   .workspace[data-analysis] :is(.lane-plot, .stall-plot) {
-    min-height: 68px;
+    min-height: 60px;
   }
   .workspace[data-analysis] .lane-head {
     flex: none;
@@ -337,6 +277,9 @@
   }
 }
 @media (max-width: 1024px) {
+  .workspace[data-analysis='heap'] > .side {
+    height: auto;
+  }
   .workspace[data-analysis] .instrument-charts {
     height: clamp(650px, 90dvh, 900px);
     min-height: 0;

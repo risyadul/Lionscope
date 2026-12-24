@@ -44,7 +44,8 @@ export async function handleHeapDumps(
     }
     if (pathname === '/api/heap-dumps') {
       if (req.method !== 'GET') return fail(405, 'Use GET');
-      return sendJson(res, 200, { ok: true, ...(await heapDumps.list(sessions.getSessionState().serial)) });
+      const { serial, packageName } = sessions.getSessionState();
+      return sendJson(res, 200, { ok: true, ...(await heapDumps.list(serial, packageName)) });
     }
     const match = /^\/api\/heap-dumps\/([a-z0-9][a-z0-9_-]{0,63})(\/download)?$/.exec(pathname);
     if (!match?.[1]) return fail(404, 'Heap dump not found.');

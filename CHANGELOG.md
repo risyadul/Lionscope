@@ -8,6 +8,11 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Live Performance groups four readouts above Telemetry, visits and full-width Logcat. Heap shows measured
+  snapshot records beside capture controls. Visit trace exports now require confirmation because they include
+  other processes. First-use Android CLI profiler failures include download guidance, and switching idle
+  devices clears the previous API level.
+
 - The dashboard groups device actions under the device name and keeps Stop available during offline APK
   analysis. The mirror docks on the right, with settings above the screen and navigation below. Storage,
   Heap and the visit waterfall start full width. Rail tooltips dismiss on activation and keyboard navigation

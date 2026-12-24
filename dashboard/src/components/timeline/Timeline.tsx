@@ -1,3 +1,5 @@
+import { Button, Card } from '../../ui/primitives/index.ts';
+import type { LiveStats } from '../../lib/stats.ts';
 import { useMemo, useState, type ReactNode } from 'react';
 import type {
   CpuSample,
@@ -157,6 +159,7 @@ function SourceTag({ feed }: { feed: FrameFeed }) {
 }
 
 type Props = {
+  stats?: LiveStats;
   cpu: readonly CpuSample[];
   memory: readonly MemorySample[];
   frames: readonly FrameSample[];
@@ -210,6 +213,7 @@ type Props = {
 };
 
 export function Timeline({
+  stats,
   cpu,
   memory,
   frames,
@@ -282,8 +286,16 @@ export function Timeline({
   const laneCount =
     4 + Number(showScreens) + Number(showBreakdown) + Number(showMainThread) + Number(showNetwork);
 
+  const recentRequests = useMemo(() => {
+    let count = 0;
+    for (const exchange of http) if (exchange.ts <= endTs && exchange.ts > endTs - 30000) count++;
+    return count;
+  }, [http, endTs]);
   const cpuToggle = (
-    <button
+    <Button
+      variant="outline"
+      shape="pill"
+      size="xs"
       type="button"
       className="lane-toggle"
       aria-pressed={cpuMode === 'singleCore'}
@@ -291,14 +303,48 @@ export function Timeline({
       title="Show CPU relative to a single core (can exceed 100% on multi-core devices)"
     >
       1 core
-    </button>
+    </Button>
   );
 
   return (
-    <section className="timeline" aria-label="Timeline">
+    <Card role="region" className="timeline p-0" aria-label="Timeline">
       <div className="timeline-toolbar">
-        <span className="overline">Live telemetry</span>
+        <span className="overline">Telemetry</span>
         {toolbar}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-xs text-ink-muted tabular-nums">
+        {[
+          ['CPU', 'var(--viz-cpu)'],
+          ['Memory', 'var(--viz-mem-total)'],
+          ['Frame time', 'var(--viz-frametime)'],
+          ['Network', 'var(--data-line)'],
+        ].map(([name, color]) => (
+          <span
+            className="inline-flex items-center gap-1 whitespace-nowrap"
+            key={name}
+            title={name === 'Network' && showNetwork ? recentRequests + ' HTTP requests · 30 s' : undefined}
+          >
+            <span className="size-2 rounded-full" style={{ background: color }} />
+            {name}
+            {name === 'Network' &&
+              (showNetwork ? ' ' + (recentRequests / 30).toFixed(2) + ' req/s' : ' · Needs HTTP SDK')}
+          </span>
+        ))}
+        <span>Threads {stats?.threads ?? '—'}</span>
+        {stats && stats.jankPercent !== null && (
+          <span
+            title={
+              stats.jankFrames +
+              ' / ' +
+              stats.renderedFrames +
+              ' frames · ' +
+              stats.slowFrames +
+              ' slow · 30 s'
+            }
+          >
+            Late {stats.jankPercent.toFixed(1)}% · <span>slow {stats.slowFrames}</span>
+          </span>
+        )}
       </div>
       {notice}
       <div className="timeline-lanes" data-dense={laneCount >= DENSE_LANE_COUNT || undefined}>
@@ -362,7 +408,7 @@ export function Timeline({
           legendItems={FRAME_TIME_LEGEND}
           legendColumns={frameTimeData.slice(1)}
           thresholds={thresholds}
-          showTimeAxis={!showBreakdown && !showMainThread}
+          showTimeAxis
           weight={1.1}
           {...shared}
         />
@@ -417,6 +463,6 @@ export function Timeline({
         )}
       </div>
       {overlay}
-    </section>
+    </Card>
   );
 }

@@ -1,3 +1,4 @@
+import { Input, Button } from '../../ui/primitives/index.ts';
 import {
   useCallback,
   useEffect,
@@ -177,7 +178,8 @@ export function LogcatPanel({ logs, pid, probeTs }: Props) {
           <circle cx="5.5" cy="5.5" r="4.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
           <path d="m8.6 8.6 3.4 3.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
-        <input
+        <Input
+          className="rounded-full"
           type="search"
           value={query}
           placeholder="Tag or message"
@@ -189,9 +191,11 @@ export function LogcatPanel({ logs, pid, probeTs }: Props) {
           }}
         />
       </label>
-      <button
-        type="button"
-        className="btn logcat-clear"
+      <Button
+        size="sm"
+        shape="pill"
+        variant="ghost"
+        className="logcat-clear"
         onClick={() => {
           setClearedTs(logs.reduce((max, r) => (r.ts > max ? r.ts : max), clearedTs ?? -Infinity));
           clearSelection();
@@ -201,7 +205,7 @@ export function LogcatPanel({ logs, pid, probeTs }: Props) {
         title="Hide the lines received so far (the buffer is kept)"
       >
         Clear
-      </button>
+      </Button>
     </>
   );
 

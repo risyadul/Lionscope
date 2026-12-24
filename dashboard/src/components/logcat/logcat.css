@@ -182,8 +182,9 @@
 
 .log-msg {
   color: var(--ink);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .log-row mark {
@@ -416,14 +417,10 @@
   }
 }
 
-/* Narrow panel: the message gets its own line, indented under the level column. */
-@container logcat (max-width: 560px) {
+@container logcat (max-width:560px) {
   .log-row {
-    grid-template-columns: 12.5ch 2.4ch minmax(0, 1fr);
-    padding-block: 2px;
-  }
-
-  .log-msg {
-    grid-column: 2 / -1;
+    grid-template-columns: 12ch 2ch minmax(0, 1fr) minmax(0, 2fr);
+    gap: 4px;
+    padding-inline: 4px;
   }
 }

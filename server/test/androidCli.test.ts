@@ -61,6 +61,7 @@ const args = process.argv.slice(3);
 const key = args.join(' ');
 const responses = ${JSON.stringify(responses)};
 if (args[0] === 'hang') setInterval(()=>{},1000);
+else if (key.startsWith('profiler cold ')) { console[args[2]]('Downloading profiler pack to /private/host/sdk'); process.exitCode=2; }
 else if (args[0] === 'fail') { console.error('oops private-value'); process.exitCode=3; }
 else if (args[0] === 'echo' || args[0].startsWith('--sdk=')) { console.error('private-value'); console.log(JSON.stringify(args)); }
 else if (args[0]==='install' && args.at(-1).endsWith('artifact.apk')) console.error('Failure [INSTALL_FAILED_TEST] private-value');
@@ -482,3 +483,13 @@ it('uses one snapshot across engines and never retries explicit delta or cancell
   });
   expect(adb.execCalls).toHaveLength(2);
 });
+
+it.each(['log', 'error'])(
+  'classifies profiler pack output on console.%s without returning paths',
+  async (stream) => {
+    standIn();
+    const result = createAndroidCli(file).exec(['profiler', 'cold', stream]);
+    await expect(result).rejects.toThrow(/first-use profiler pack/);
+    await expect(result).rejects.not.toThrow(/private/);
+  },
+);

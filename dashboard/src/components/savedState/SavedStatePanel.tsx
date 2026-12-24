@@ -1,3 +1,5 @@
+import { Button } from '../../ui/primitives/index.ts';
+import { Switch } from '../../ui/primitives/index.ts';
 import { PanelHelp } from '../performance/PanelHelp.tsx';
 import { useState, type ReactNode } from 'react';
 import type { SavedStateInstance, SavedStateSample, TransactionFailure } from '@lionscope/protocol/wire';
@@ -85,14 +87,17 @@ function FailureRow({ failure }: { failure: TransactionFailure }) {
   const { report } = failure;
   return (
     <li className="state-failure-entry">
-      <button
+      <Button
+        variant="ghost"
+        shape="pill"
+        size="sm"
         type="button"
         className="state-failure state-failure-head"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
         {content(<Twist />)}
-      </button>
+      </Button>
       {open && (
         <div className="state-report-body">
           <ReportBody report={report} />
@@ -197,7 +202,15 @@ function Report({
 }) {
   return (
     <li className="state-report">
-      <button type="button" className="state-report-head" aria-expanded={open} onClick={onToggle}>
+      <Button
+        variant="ghost"
+        shape="pill"
+        size="sm"
+        type="button"
+        className="state-report-head h-auto whitespace-normal"
+        aria-expanded={open}
+        onClick={onToggle}
+      >
         <Twist />
         <span className="state-report-size mono">{formatBytes(report.totalBytes)}</span>
         <span className="state-report-name" title={report.activity}>
@@ -206,7 +219,7 @@ function Report({
         <span className="state-report-meta state-muted mono">
           {formatFixed(report.measureMs + (report.breakdownMs ?? 0), 1)} ms · {formatClock(report.ts)}
         </span>
-      </button>
+      </Button>
       {open && (
         <div className="state-report-body">
           <ReportBody report={report} />
@@ -233,7 +246,15 @@ function SaveRow({
   const delta = formatDelta(report.totalBytes, previous?.totalBytes);
   return (
     <li className="state-save">
-      <button type="button" className="state-report-head" aria-expanded={open} onClick={onToggle}>
+      <Button
+        variant="ghost"
+        shape="pill"
+        size="sm"
+        type="button"
+        className="state-report-head h-auto whitespace-normal"
+        aria-expanded={open}
+        onClick={onToggle}
+      >
         <Twist />
         <span className="state-report-size mono">{formatBytes(report.totalBytes)}</span>
         <span className="state-report-name state-chain-name">
@@ -243,7 +264,7 @@ function SaveRow({
         <span className="state-report-meta state-muted mono">
           {formatFixed(report.measureMs + (report.breakdownMs ?? 0), 1)} ms · {formatClock(report.ts)}
         </span>
-      </button>
+      </Button>
       {open && (
         <div className="state-report-body">
           <ReportBody report={report} />
@@ -299,7 +320,7 @@ function ChainRow({
   if (!saved) {
     return (
       <li className="state-report state-chain" data-state={head.state} data-saved="false">
-        <div className="state-report-head" title={title}>
+        <div className="state-report-head h-auto whitespace-normal" title={title}>
           {NO_TWIST}
           <span className="state-report-size mono" />
           {name}
@@ -310,9 +331,12 @@ function ChainRow({
   }
   return (
     <li className="state-report state-chain" data-state={head.state} data-saved="true">
-      <button
+      <Button
+        variant="ghost"
+        shape="pill"
+        size="sm"
         type="button"
-        className="state-report-head"
+        className="state-report-head h-auto whitespace-normal"
         aria-expanded={open}
         onClick={onToggle}
         title={title}
@@ -321,7 +345,7 @@ function ChainRow({
         <span className="state-report-size mono">{formatBytes(row.lastBytes)}</span>
         {name}
         {meta}
-      </button>
+      </Button>
       {open && (
         <div className="state-report-body">
           <p className="state-muted state-report-activity">
@@ -402,9 +426,16 @@ export function SavedStatePanel({
         ))}
       </ul>
       {flat.length > shown.length && (
-        <button type="button" className="btn state-more" onClick={() => setShowAll(true)}>
+        <Button
+          variant="ghost"
+          shape="pill"
+          size="sm"
+          type="button"
+          className="state-more"
+          onClick={() => setShowAll(true)}
+        >
           Show all {flat.length}
-        </button>
+        </Button>
       )}
     </>
   );
@@ -419,20 +450,17 @@ export function SavedStatePanel({
           </p>
         </PanelHelp>
         {tracking !== null && (
-          <button
-            type="button"
-            role="switch"
-            className="switch"
-            aria-checked={tracking}
-            disabled={onTrackingChange === undefined}
-            title="Measure each Activity's saved state in the app (main-thread cost per save; see Saved state in the docs)"
-            onClick={() => onTrackingChange?.(!tracking)}
-          >
-            <span className="switch-track" aria-hidden="true">
-              <span className="switch-thumb" />
-            </span>
+          <label className="touch-target inline-flex items-center gap-2 text-xs">
+            <Switch
+              nativeButton
+              render={<button type="button" />}
+              checked={tracking}
+              disabled={onTrackingChange === undefined}
+              title="Measure each Activity's saved state in the app (main-thread cost per save; see Saved state in the docs)"
+              onCheckedChange={() => onTrackingChange?.(!tracking)}
+            />
             Saved-state tracking
-          </button>
+          </label>
         )}
       </div>
       <div className="state-body">
@@ -453,14 +481,17 @@ export function SavedStatePanel({
               <h4 className="state-group">Live ({live.length})</h4>
               <div className="segmented state-order" role="group" aria-label="Order">
                 {(['largest', 'latest'] as const).map((value) => (
-                  <button
+                  <Button
+                    variant="ghost"
+                    shape="pill"
+                    size="sm"
                     key={value}
                     type="button"
                     aria-pressed={order === value}
                     onClick={() => setOrder(value)}
                   >
                     {value === 'largest' ? 'Largest' : 'Latest'}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>
@@ -476,7 +507,10 @@ export function SavedStatePanel({
             )}
             {closed.length > 0 && (
               <>
-                <button
+                <Button
+                  variant="ghost"
+                  shape="pill"
+                  size="sm"
                   type="button"
                   className="state-group state-group-toggle"
                   aria-expanded={showClosed}
@@ -484,7 +518,7 @@ export function SavedStatePanel({
                 >
                   <Twist />
                   Closed ({closed.length})
-                </button>
+                </Button>
                 {showClosed && <ul className="state-reports">{closed.map(chainRow)}</ul>}
               </>
             )}

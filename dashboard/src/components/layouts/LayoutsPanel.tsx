@@ -1,3 +1,5 @@
+import { Button } from '../../ui/primitives/index.ts';
+import { Switch } from '../../ui/primitives/index.ts';
 import { PanelHelp } from '../performance/PanelHelp.tsx';
 import { Fragment, useMemo, useState } from 'react';
 import type { InflateSample } from '@lionscope/protocol/wire';
@@ -95,9 +97,16 @@ function EmptyPanel({ empty, onEnableTracking }: { empty: LayoutsEmpty; onEnable
             inflates from then on.
           </p>
           {onEnableTracking && (
-            <button type="button" className="btn layouts-empty-action" onClick={onEnableTracking}>
+            <Button
+              variant="ghost"
+              shape="pill"
+              size="sm"
+              type="button"
+              className="layouts-empty-action"
+              onClick={onEnableTracking}
+            >
               Turn on inflation tracking
-            </button>
+            </Button>
           )}
         </div>
       );
@@ -276,30 +285,34 @@ export function LayoutsPanel({ inflates, fromTs, toTs, empty, isTrackingOff, onE
           </span>
         </p>
         {(empty === null || empty.kind === 'window') && (
-          <button
-            type="button"
-            role="switch"
-            className="switch layouts-library"
-            aria-checked={showLibrary}
-            title="Layouts from the Android framework and libraries (AppCompat, Material, AndroidX). Hidden by default: they are rarely yours to fix."
-            onClick={() => setShowLibrary((v) => !v)}
-          >
-            <span className="switch-track" aria-hidden="true">
-              <span className="switch-thumb" />
-            </span>
+          <label className="touch-target inline-flex items-center gap-2 text-xs  layouts-library">
+            <Switch
+              nativeButton
+              render={<button type="button" />}
+              checked={showLibrary}
+              title="Layouts from the Android framework and libraries (AppCompat, Material, AndroidX). Hidden by default: they are rarely yours to fix."
+              onCheckedChange={() => setShowLibrary((v) => !v)}
+            />
             Show library layouts
             {hiddenLibrary > 0 && (
               <span className="layouts-hidden mono">+{formatInteger(hiddenLibrary)}</span>
             )}
-          </button>
+          </label>
         )}
         {isTrackingOff && empty === null && (
           <p className="layouts-off-note">
             Inflation tracking is off: no new layouts are recorded.
             {onEnableTracking && (
-              <button type="button" className="layouts-link" onClick={onEnableTracking}>
+              <Button
+                variant="ghost"
+                shape="pill"
+                size="sm"
+                type="button"
+                className="layouts-link"
+                onClick={onEnableTracking}
+              >
                 Turn on
-              </button>
+              </Button>
             )}
           </p>
         )}
@@ -315,9 +328,16 @@ export function LayoutsPanel({ inflates, fromTs, toTs, empty, isTrackingOff, onE
               The app inflated {formatInteger(hiddenLibrary)} library or framework{' '}
               {hiddenLibrary === 1 ? 'layout' : 'layouts'} and none of its own.
             </p>
-            <button type="button" className="btn layouts-empty-action" onClick={() => setShowLibrary(true)}>
+            <Button
+              variant="ghost"
+              shape="pill"
+              size="sm"
+              type="button"
+              className="layouts-empty-action"
+              onClick={() => setShowLibrary(true)}
+            >
               Show library layouts
-            </button>
+            </Button>
           </div>
         ) : (
           <>
@@ -337,7 +357,10 @@ export function LayoutsPanel({ inflates, fromTs, toTs, empty, isTrackingOff, onE
                           : undefined
                       }
                     >
-                      <button
+                      <Button
+                        variant="ghost"
+                        shape="pill"
+                        size="sm"
                         type="button"
                         className="sort-btn"
                         onClick={() => sortBy(column)}
@@ -347,7 +370,7 @@ export function LayoutsPanel({ inflates, fromTs, toTs, empty, isTrackingOff, onE
                         <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
                           <path d="M1.5 3 4 5.5 6.5 3" fill="none" stroke="currentColor" strokeWidth="1.4" />
                         </svg>
-                      </button>
+                      </Button>
                     </th>
                   ))}
                 </tr>
@@ -392,9 +415,16 @@ export function LayoutsPanel({ inflates, fromTs, toTs, empty, isTrackingOff, onE
                 them.
               </span>
               {sorted.length > LAYOUTS_PREVIEW && (
-                <button type="button" className="layouts-link" onClick={() => setIsExpanded((v) => !v)}>
+                <Button
+                  variant="ghost"
+                  shape="pill"
+                  size="sm"
+                  type="button"
+                  className="layouts-link"
+                  onClick={() => setIsExpanded((v) => !v)}
+                >
                   {isExpanded ? `Show top ${LAYOUTS_PREVIEW}` : `Show all ${formatInteger(sorted.length)}`}
-                </button>
+                </Button>
               )}
             </p>
           </>

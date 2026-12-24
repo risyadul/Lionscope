@@ -1,3 +1,4 @@
+import { Button, Card } from '../primitives/index.ts';
 import type { TimeSpan } from '../../reports/lib/waterfallModel.ts';
 import { type ReactNode, useRef, useState, type KeyboardEvent } from 'react';
 import { computeCpuFrameSegments, isSectionTruncated, shortGcKind } from '../../lib/perfettoTimeline.ts';
@@ -95,7 +96,7 @@ function TraceRow({
       aria-label={`Perfetto ${label}`}
     >
       <div className={`sv-perfetto-gutter ${narrow ? 'col-span-2' : 'col-span-3'}`}>
-        <strong>{label}</strong> <span className="mono">{note}</span>
+        <strong>{label}</strong> <span className="mono whitespace-nowrap">{note}</span>
         {partial && <span className="sv-tag sv-tag--3p sv-perfetto-partial">partial</span>}
       </div>
       <div className={`sv-track-area ${narrow ? 'col-start-2' : ''}`} ref={ref}>
@@ -148,14 +149,19 @@ export function PerfettoTimelineStrips({
   const compose = perfetto.apiLevel >= 31 ? (perfetto.composeSlices ?? []) : [];
   const partial = (...names: string[]) => isSectionTruncated(truncatedSections, names);
   return (
-    <div
-      className="sv-strips"
+    <Card
+      className="sv-strips mb-3 p-0 py-2"
       style={{ width, maxWidth: '100%' }}
       data-approx={perfetto.approximate || undefined}
     >
       <div className={`grid px-2 py-1 text-xs text-ink-muted ${axis.columns}`}>
-        <strong className={axis.narrow ? '' : 'col-span-3'}>Perfetto</strong>
-        <span className="flex flex-wrap justify-between font-mono">
+        <div className={axis.narrow ? 'col-span-2' : 'col-span-3'}>
+          <strong className="mr-2 text-sm text-ink">Perfetto</strong>API {perfetto.apiLevel} · GPU not
+          available yet
+        </div>
+        <span
+          className={`flex justify-between whitespace-nowrap font-mono ${axis.narrow ? 'col-start-2' : ''}`}
+        >
           <span>{Number((axis.range.startMs / 1000).toFixed(3))} s</span>
           <span>{Number((axis.range.endMs / 1000).toFixed(3))} s</span>
         </span>
@@ -218,7 +224,11 @@ export function PerfettoTimelineStrips({
               key: `compose-${s.monoNs}-${i}`,
               startOffsetMs: s.startOffsetMs,
               durationMs,
-              className: s.skipped ? 'sv-compose-bar bar-striped' : 'sv-compose-bar bg-[var(--event)]',
+              className: s.skipped
+                ? 'sv-compose-bar bar-striped'
+                : s.recomposition
+                  ? 'sv-compose-bar bg-[var(--slow)]'
+                  : 'sv-compose-bar bg-[var(--event)]',
               summary: `${action} · ${formatMsCompact(durationMs)} at +${formatMsCompact(s.startOffsetMs)} · recomposition count ${s.recompositionCount ?? 'unknown'} · Untrusted app data: ${s.name}`,
             };
           })}
@@ -262,7 +272,7 @@ export function PerfettoTimelineStrips({
         selectedMarker={selected}
         onClearMarker={() => setSelected(null)}
       />
-    </div>
+    </Card>
   );
 }
 /** Compact legend for active Perfetto strips, pairing every color with a non-color cue and label. */
@@ -315,7 +325,11 @@ function PerfettoTimelineLegend({
           <>
             <span className="sv-swatch-item">
               <span className="sv-swatch bg-[var(--event)]" aria-hidden="true" />
-              Composed / recomposed
+              Initial
+            </span>
+            <span className="sv-swatch-item">
+              <span className="sv-swatch bg-[var(--slow)]" aria-hidden />
+              Recompose
             </span>
             <span className="sv-swatch-item">
               <span className="sv-swatch bar-striped" aria-hidden="true" />
@@ -353,14 +367,15 @@ function PerfettoTimelineLegend({
       {selectedMarker && (
         <div className="sv-perfetto-detail mono" role="status" aria-live="polite">
           <span>{selectedMarker.summary}</span>
-          <button
-            type="button"
-            className="btn sv-btn-compact"
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            shape="pill"
             aria-label="Clear selected Perfetto marker"
             onClick={onClearMarker}
           >
-            Dismiss
-          </button>
+            ×
+          </Button>
         </div>
       )}
     </div>

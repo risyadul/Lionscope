@@ -1,3 +1,4 @@
+import { Switch } from '../../ui/primitives/index.ts';
 import { useId } from 'react';
 import type { SdkOptions } from '@lionscope/protocol/wire';
 import { STALL_THRESHOLDS_MS } from '@lionscope/protocol/wire';
@@ -69,51 +70,42 @@ export function StallControls({
           ignoreRepeat
         />
       </div>
-      <button
-        type="button"
-        role="switch"
-        className="switch"
-        aria-checked={options.strictMode}
-        disabled={isDisabled}
-        aria-describedby={isDisabled ? blockerId : undefined}
-        title={STRICT_MODE_TITLE}
-        onClick={() => onChange({ strictMode: !options.strictMode })}
-      >
-        <span className="switch-track" aria-hidden="true">
-          <span className="switch-thumb" />
-        </span>
+      <label className="touch-target inline-flex items-center gap-2 text-xs">
+        <Switch
+          nativeButton
+          render={<button type="button" />}
+          checked={options.strictMode}
+          disabled={isDisabled}
+          aria-describedby={isDisabled ? blockerId : undefined}
+          title={STRICT_MODE_TITLE}
+          onCheckedChange={() => onChange({ strictMode: !options.strictMode })}
+        />
         StrictMode
-      </button>
-      <button
-        type="button"
-        role="switch"
-        className="switch"
-        aria-checked={options.inflateTracking}
-        disabled={isDisabled || inflateBlocker !== null}
-        aria-describedby={inflateBlocker !== null && !isDisabled ? inflateBlockerId : undefined}
-        title={INFLATE_TITLE}
-        onClick={() => onChange({ inflateTracking: !options.inflateTracking })}
-      >
-        <span className="switch-track" aria-hidden="true">
-          <span className="switch-thumb" />
-        </span>
+      </label>
+      <label className="touch-target inline-flex items-center gap-2 text-xs">
+        <Switch
+          nativeButton
+          render={<button type="button" />}
+          checked={options.inflateTracking}
+          disabled={isDisabled || inflateBlocker !== null}
+          aria-describedby={inflateBlocker !== null && !isDisabled ? inflateBlockerId : undefined}
+          title={INFLATE_TITLE}
+          onCheckedChange={() => onChange({ inflateTracking: !options.inflateTracking })}
+        />
         Inflation tracking
-      </button>
-      <button
-        type="button"
-        role="switch"
-        className="switch"
-        aria-checked={options.rxTracking}
-        disabled={isDisabled || rxBlocker !== null}
-        aria-describedby={rxBlocker !== null && !isDisabled ? rxBlockerId : undefined}
-        title={RX_TITLE}
-        onClick={() => onChange({ rxTracking: !options.rxTracking })}
-      >
-        <span className="switch-track" aria-hidden="true">
-          <span className="switch-thumb" />
-        </span>
+      </label>
+      <label className="touch-target inline-flex items-center gap-2 text-xs">
+        <Switch
+          nativeButton
+          render={<button type="button" />}
+          checked={options.rxTracking}
+          disabled={isDisabled || rxBlocker !== null}
+          aria-describedby={rxBlocker !== null && !isDisabled ? rxBlockerId : undefined}
+          title={RX_TITLE}
+          onCheckedChange={() => onChange({ rxTracking: !options.rxTracking })}
+        />
         RxJava tracking
-      </button>
+      </label>
       {!isDisabled && inflateBlocker !== null && (
         <p id={inflateBlockerId} className="stall-blocker">
           {inflateBlocker}

@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import { PanelHelp } from '../performance/PanelHelp.tsx';
 import { useState } from 'react';
 import type { FrameStage } from '@lionscope/protocol/wire';
@@ -250,11 +251,18 @@ export function ScreenPanel({
           </span>
         </p>
         {selected !== null && (
-          <button type="button" className="btn screens-filter" onClick={() => onSelect(null)}>
+          <Button
+            size="sm"
+            shape="pill"
+            type="button"
+            variant="outline"
+            className="screens-filter"
+            onClick={() => onSelect(null)}
+          >
             <span className="screen-swatch" data-color={screenColor(selected)} aria-hidden="true" />
             <span className="screens-filter-name">{selected}</span>
             <span className="screens-filter-hint">Clear · Esc</span>
-          </button>
+          </Button>
         )}
       </header>
 
@@ -279,8 +287,11 @@ export function ScreenPanel({
                           : undefined
                       }
                     >
-                      <button
+                      <Button
+                        size="sm"
+                        shape="pill"
                         type="button"
+                        variant="ghost"
                         className="sort-btn"
                         onClick={() => sortBy(column)}
                         title={column.title}
@@ -289,7 +300,7 @@ export function ScreenPanel({
                         <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
                           <path d="M1.5 3 4 5.5 6.5 3" fill="none" stroke="currentColor" strokeWidth="1.4" />
                         </svg>
-                      </button>
+                      </Button>
                     </th>
                   ))}
                   {/* Explicit roles: narrow panels position this column out of the table layout. */}
@@ -317,8 +328,11 @@ export function ScreenPanel({
                             {NO_SCREEN_LABEL}
                           </span>
                         ) : (
-                          <button
+                          <Button
+                            size="sm"
+                            shape="pill"
                             type="button"
+                            variant="ghost"
                             className="screen-cell"
                             aria-pressed={isSelected}
                             onClick={(event) => {
@@ -332,7 +346,7 @@ export function ScreenPanel({
                               aria-hidden="true"
                             />
                             <span className="screen-cell-name">{row.name}</span>
-                          </button>
+                          </Button>
                         )}
                       </th>
                       <td data-col="frames" className="mono">

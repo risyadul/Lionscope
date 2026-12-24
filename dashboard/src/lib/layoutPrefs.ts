@@ -58,12 +58,12 @@ export function parsePositiveInt<F>(raw: string | null, fallback: F): number | F
 // ---------------------------------------------------------------------------
 
 /** Until the user sizes it, the drawer takes this share of the instrument column, within the bounds below. */
-export const LOGCAT_DEFAULT_SHARE = 0.25;
-export const LOGCAT_DEFAULT_MIN = 160;
-export const LOGCAT_DEFAULT_MAX = 240;
+export const LOGCAT_DEFAULT_SHARE = 0.1;
+export const LOGCAT_DEFAULT_MIN = 64;
+export const LOGCAT_DEFAULT_MAX = 160;
 /** Default before the column has been measured. */
 export const LOGCAT_DEFAULT_HEIGHT = 210;
-export const LOGCAT_MIN_HEIGHT = 120;
+export const LOGCAT_MIN_HEIGHT = 60;
 /** The timeline keeps at least this much of the instrument column. */
 export const TIMELINE_MIN_HEIGHT = 220;
 /** Upper bound before the column has been measured. */
@@ -80,7 +80,7 @@ export function clampDrawerHeight(height: number, columnHeight: number, barHeigh
   return Math.round(Math.max(LOGCAT_MIN_HEIGHT, Math.min(height, Math.max(LOGCAT_MIN_HEIGHT, max))));
 }
 
-/** A quarter of the column (160–240 px): at 1440 × 900 the timeline keeps room for every lane. */
+/** Reserve room for two rows of logs and keep the overview tracks in view. */
 export function defaultDrawerHeight(columnHeight: number): number {
   if (columnHeight <= 0) return LOGCAT_DEFAULT_HEIGHT;
   const share = Math.round(columnHeight * LOGCAT_DEFAULT_SHARE);

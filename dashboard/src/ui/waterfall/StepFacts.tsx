@@ -1,3 +1,4 @@
+import { Button } from '../primitives/index.ts';
 import type { VisitHttpSummary } from '../../lib/screenVisits.ts';
 import { formatMsPlain } from '@lionscope/protocol/reports';
 import { SPAN_KIND_LABELS, formatThread } from '../../reports/lib/visitDetailModel.ts';
@@ -14,13 +15,14 @@ interface StepFactsProps {
   live?: LiveActions;
   onParent: () => void;
   node: SpanNode;
+  visitMs: number;
   parentName: string | null;
   onZoom: () => void;
   onClose: () => void;
 }
 
 /** Everything recorded about one step, with its full name and honest flags. */
-export function StepFacts({ node, live, onParent, parentName, onZoom, onClose }: StepFactsProps) {
+export function StepFacts({ node, visitMs, live, onParent, parentName, onZoom, onClose }: StepFactsProps) {
   const { span } = node;
   const http = live?.httpById.get(span.id);
   const facts: [string, string][] = [
@@ -40,7 +42,7 @@ export function StepFacts({ node, live, onParent, parentName, onZoom, onClose }:
   ];
 
   return (
-    <div className="border-y border-divider bg-panel px-3 py-2.5">
+    <div className="border-t border-divider pt-3">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <p className="min-w-0 flex-1 basis-60 font-mono text-sm [overflow-wrap:anywhere] text-ink-strong">
           {span.name}
@@ -55,10 +57,23 @@ export function StepFacts({ node, live, onParent, parentName, onZoom, onClose }:
         </span>
       </div>
       <p className="mt-3 text-xs text-ink-muted">Duration</p>
-      <p className="text-lg font-semibold text-ink-strong">{formatMsPlain(span.durationMs)}</p>
-      <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-3 lg:grid-cols-2">
+      <p className="text-3xl tabular-nums whitespace-nowrap font-semibold text-ink-strong">
+        {formatMsPlain(span.durationMs)}
+      </p>
+      {visitMs > 0 && (
+        <div className="my-3 flex items-center gap-2 text-xs tabular-nums text-link">
+          <progress
+            aria-label="Step duration relative to visit"
+            className="h-2 min-w-0 flex-1 appearance-none overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-raised [&::-webkit-progress-value]:bg-[var(--action)] [&::-moz-progress-bar]:bg-[var(--action)]"
+            max={visitMs}
+            value={span.durationMs}
+          />
+          {((100 * span.durationMs) / visitMs).toFixed(1)}%
+        </div>
+      )}
+      <dl className="mt-3 grid gap-2 text-xs">
         {facts.map(([label, value]) => (
-          <div key={label} className="min-w-0">
+          <div key={label} className="grid grid-cols-[40%_1fr] gap-2">
             <dt className="text-ink-muted">{label}</dt>
             <dd className="[overflow-wrap:anywhere] text-ink-strong">
               {label === 'Inside' ? (
@@ -79,12 +94,12 @@ export function StepFacts({ node, live, onParent, parentName, onZoom, onClose }:
             {http.method} {http.path ?? http.url} · {http.status ?? http.state ?? 'Unknown status'}
           </p>
           {!live.bodiesAvailable && <p>Request and response bodies unavailable</p>}
-          <button className="btn sv-btn-compact" onClick={() => live.onInspectHttp(http, span.id)}>
+          <Button variant="outline" shape="pill" onClick={() => live.onInspectHttp(http, span.id)}>
             Inspect HTTP detail
-          </button>
-          <button className="btn btn--primary sv-btn-compact" onClick={() => live.onOpenInNetwork(http)}>
+          </Button>
+          <Button shape="pill" onClick={() => live.onOpenInNetwork(http)}>
             Open in Network
-          </button>
+          </Button>
         </div>
       )}
     </div>

@@ -167,6 +167,8 @@ test('Perfetto API 31+ overlays, non-red IO wait, keyboard strip focus, and Expo
   // Trigger Export .pftrace download from Visit Summary.
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: /Export \.pftrace/i }).click();
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('button', { name: 'Export .pftrace' }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe('lionscope-cap_api36_1.pftrace');
 
@@ -180,16 +182,19 @@ test('Perfetto API 31+ overlays, non-red IO wait, keyboard strip focus, and Expo
   await expect(canvas.locator('[data-strip="gc"]')).toBeVisible();
   await expect(canvas.locator('[data-strip="main-state"]')).toBeVisible();
 
-  // F1: Timeline header Export button has a visible unfiltered-data notice linked via aria-describedby.
-  const timelineExportBtn = canvas.getByRole('button', { name: /Export \.pftrace/i });
-  const timelineNoticeId = await timelineExportBtn.getAttribute('aria-describedby');
-  expect(timelineNoticeId).toBeTruthy();
-  const timelineNotice = canvas.locator(`#${timelineNoticeId}`);
-  await expect(timelineNotice).toBeVisible();
-  await expect(timelineNotice).toContainText(/unfiltered other-process data/i);
-
-  const timelineDownloadPromise = page.waitForEvent('download');
+  const timelineExportBtn = canvas.getByRole('button', { name: 'Export .pftrace' });
+  let downloads = 0;
+  page.on('download', () => downloads++);
   await timelineExportBtn.click();
+  await expect(dialog).toContainText('unfiltered system-wide process data');
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(timelineExportBtn).toBeFocused();
+  expect(downloads).toBe(0);
+  await timelineExportBtn.click();
+  const timelineDownloadPromise = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Export .pftrace' }).click();
   const timelineDownload = await timelineDownloadPromise;
   expect(timelineDownload.suggestedFilename()).toBe('lionscope-cap_api36_1.pftrace');
 

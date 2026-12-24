@@ -107,14 +107,19 @@ function drawEvents(u: uPlot, live: LiveInputs, theme: ChartTheme): void {
   }
   if (live.showEventLabels) {
     const h = 14 * px;
-    const boxes = placeLabels(visible, bbox.left + bbox.width, 3 * px);
+    // Reserve a single label row above the series. Keep coincident hairlines even
+    // when their labels cannot fit without covering another marker.
+    const boxes = placeLabels(visible, bbox.left + bbox.width, 3 * px, 2);
     visible.forEach((label, i) => {
       const box = boxes[i];
-      if (!box) return;
-      const top = bbox.top + box.row * (h + 2 * px);
-      ctx.fillStyle = theme.colors.event;
-      ctx.fillRect(box.left, top, label.width, h);
+      if (!box || box.row !== 0 || box.left < bbox.left) return;
+      const top = bbox.top - h - 2 * px;
       ctx.fillStyle = theme.colors.surface;
+      ctx.beginPath();
+      ctx.roundRect(box.left, top, label.width, h, h / 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = theme.colors.ink;
       ctx.fillText(label.text, box.left + padX, top + 2.5 * px);
     });
   }
@@ -275,7 +280,12 @@ export function buildOptions({ spec, theme, width, height, live }: BuildOptionsI
     width,
     height,
     legend: { show: false },
-    padding: [10, RIGHT_PAD, () => (live.current.showTimeAxis ? 0 : 6), 0],
+    padding: [
+      live.current.showEventLabels ? 18 : 10,
+      RIGHT_PAD,
+      () => (live.current.showTimeAxis ? 0 : 6),
+      0,
+    ],
     series: [{}, ...spec.series.map((s) => buildSeries(s, theme))],
     bands: (spec.bands ?? []).map((b) => ({
       series: [b.upper, b.lower],

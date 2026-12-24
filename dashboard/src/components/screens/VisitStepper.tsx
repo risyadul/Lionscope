@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 export function VisitStepper({
   visitIndex,
   totalVisits,
@@ -10,27 +11,33 @@ export function VisitStepper({
   if (totalVisits <= 1 || visitIndex < 0) return null;
   return (
     <div className="sv-stepper" aria-label="Step between visits">
-      <button
+      <Button
+        size="icon-sm"
+        variant="outline"
+        shape="pill"
         type="button"
-        className="btn sv-btn-icon"
+
         aria-label="Newer visit"
         disabled={visitIndex <= 0}
         onClick={() => onStepVisit(-1)}
       >
         ‹
-      </button>
+      </Button>
       <span className="sv-step-pos mono">
         {visitIndex + 1} / {totalVisits}
       </span>
-      <button
+      <Button
+        size="icon-sm"
+        variant="outline"
+        shape="pill"
         type="button"
-        className="btn sv-btn-icon"
+
         aria-label="Older visit"
         disabled={visitIndex < 0 || visitIndex >= totalVisits - 1}
         onClick={() => onStepVisit(1)}
       >
         ›
-      </button>
+      </Button>
     </div>
   );
 }

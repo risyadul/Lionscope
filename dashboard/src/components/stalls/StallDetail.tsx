@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import { useEffect, useMemo, useRef } from 'react';
 import type { StackFrame, StallSample } from '@lionscope/protocol/wire';
 import { MAX_STACK_FRAMES } from '@lionscope/protocol/wire';
@@ -229,17 +230,28 @@ export function StallDetail({ item, position, onBack, onStep }: Props) {
   return (
     <article ref={articleRef} className="stall-detail" aria-label="Selected event" tabIndex={-1}>
       <nav className="detail-nav" aria-label="Events">
-        <button type="button" className="btn detail-back" onClick={onBack} title="Back to the list (Esc)">
+        <Button
+          variant="ghost"
+          shape="pill"
+          size="sm"
+          type="button"
+          className="detail-back"
+          onClick={onBack}
+          title="Back to the list (Esc)"
+        >
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <path d="M8 5H2.2M4.6 2.4 2 5l2.6 2.6" fill="none" stroke="currentColor" strokeWidth="1.4" />
           </svg>
           All events
-        </button>
+        </Button>
         {position && (
           <span className="detail-step">
-            <button
+            <Button
+              variant="ghost"
+              shape="pill"
+              size="sm"
               type="button"
-              className="btn btn--icon"
+              className="px-2"
               onClick={() => onStep(-1)}
               disabled={position.index === 0}
               aria-label="Newer event"
@@ -247,13 +259,16 @@ export function StallDetail({ item, position, onBack, onStep }: Props) {
               <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
                 <path d="M2 6.5 5 3.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.4" />
               </svg>
-            </button>
+            </Button>
             <span className="detail-position mono">
               {formatInteger(position.index + 1)} / {formatInteger(position.total)}
             </span>
-            <button
+            <Button
+              variant="ghost"
+              shape="pill"
+              size="sm"
               type="button"
-              className="btn btn--icon"
+              className="px-2"
               onClick={() => onStep(1)}
               disabled={position.index >= position.total - 1}
               aria-label="Older event"
@@ -261,7 +276,7 @@ export function StallDetail({ item, position, onBack, onStep }: Props) {
               <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
                 <path d="M2 3.5 5 6.5l3-3" fill="none" stroke="currentColor" strokeWidth="1.4" />
               </svg>
-            </button>
+            </Button>
           </span>
         )}
       </nav>

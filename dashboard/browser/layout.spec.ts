@@ -210,9 +210,7 @@ test('warning flags stay inside narrow metric panels in a wide or narrow window'
     await test.step(`${width}px panel`, async () => {
       await ready(page, `/?scenario=stats&panelWidth=${width}`);
       const panel = await bounds(page.getByTestId('stats-panel'));
-      let expectedColumns = 6;
-      if (panel.width <= 420) expectedColumns = 2;
-      else if (panel.width <= 760) expectedColumns = 3;
+      const expectedColumns = panel.width <= 760 ? 2 : 4;
       await expect(page.locator('.readout-flag')).toHaveCount(2);
       await expect(page.locator('.readout-flag').filter({ hasText: 'Over Budget' })).toBeVisible();
       expect(

@@ -1,6 +1,6 @@
 import { adaptLiveVisit } from '../src/ui/waterfall/liveVisit.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within, waitFor } from '@testing-library/react';
 import {
   classifyCpuFramePhaseGroup,
   classifySummaryPhaseName,
@@ -648,7 +648,7 @@ describe('useSystemTraceCapture hook', () => {
 });
 
 describe('Perfetto overlays in VisitFindings and LiveVisitWaterfall (#90)', () => {
-  it('renders API 31+ summary sections, non-red IO wait row, and working Export .pftrace button', () => {
+  it('renders API 31+ summary sections, non-red IO wait row, and working Export .pftrace button', async () => {
     const onExport = vi.fn();
     const data = makeBaseSummary();
     const { container } = render(
@@ -670,6 +670,12 @@ describe('Perfetto overlays in VisitFindings and LiveVisitWaterfall (#90)', () =
     const exportBtn = screen.getByRole('button', { name: /Export \.pftrace/i });
     expect(exportBtn.getAttribute('aria-describedby')).toBeTruthy();
     fireEvent.click(exportBtn);
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    fireEvent.click(cancel);
+    expect(onExport).not.toHaveBeenCalled();
+    fireEvent.click(exportBtn);
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Export .pftrace' }));
     expect(onExport).toHaveBeenCalledWith('/api/system-trace/cap_api36_1/export.pftrace', 'cap_api36_1');
 
     // Main thread state bar + table with explicit IO wait row and kernel fn
@@ -1100,7 +1106,7 @@ describe('Perfetto overlays in VisitFindings and LiveVisitWaterfall (#90)', () =
     expect(screen.queryByRole('button', { name: /Export \.pftrace/i })).toBeNull();
   });
 
-  it('exposes visible unfiltered-data notice linked via aria-describedby on the timeline Export button (F1)', () => {
+  it('exposes accessible unfiltered-data notice linked via aria-describedby on the timeline Export button (F1)', () => {
     const summary = makeBaseSummary();
     const timelineState = makeTimelineState();
     const { container } = render(
@@ -1156,6 +1162,7 @@ describe('Perfetto overlays in VisitFindings and LiveVisitWaterfall (#90)', () =
 
     const exportBtn = screen.getByRole('button', { name: /Export \.pftrace/i });
     fireEvent.click(exportBtn);
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Export .pftrace' }));
 
     // Loading feedback while HEAD is in flight (kills F2a: must use HEAD, never GET)
     await waitFor(() => expect(exportBtn.getAttribute('aria-busy')).toBe('true'));
@@ -1176,6 +1183,7 @@ describe('Perfetto overlays in VisitFindings and LiveVisitWaterfall (#90)', () =
     // 404 evicted capture -> role="alert" shown, no download triggered
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
     fireEvent.click(exportBtn);
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Export .pftrace' }));
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(/no longer available on disk/i);
     expect(clickSpy).toHaveBeenCalledTimes(1);
@@ -1183,6 +1191,7 @@ describe('Perfetto overlays in VisitFindings and LiveVisitWaterfall (#90)', () =
     // Network failure -> fixed user-friendly role="alert" shown, no download triggered (kills F2e)
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     fireEvent.click(exportBtn);
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Export .pftrace' }));
     const netAlert = await screen.findByRole('alert');
     expect(netAlert.textContent).toMatch(/Could not reach the Lionscope server/i);
     expect(clickSpy).toHaveBeenCalledTimes(1);
@@ -1212,6 +1221,7 @@ describe('Perfetto overlays in VisitFindings and LiveVisitWaterfall (#90)', () =
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Export \.pftrace/i }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Export .pftrace' }));
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('HTTP 500');
     expect(clickSpy).not.toHaveBeenCalled();

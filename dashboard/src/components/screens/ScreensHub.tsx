@@ -1,3 +1,5 @@
+import { Badge, Button } from '../../ui/primitives/index.ts';
+import { ChevronRight, FileText } from 'lucide-react';
 import { VisitStepper } from './VisitStepper.tsx';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { screenColor } from '../../lib/screens.ts';
@@ -149,23 +151,33 @@ export function ScreensHub({
       <div className="sv-hub">
         <div className="sv-head">
           <div className="sv-nav-left">
-            <button type="button" className="btn sv-btn-compact" onClick={handleBackToVisits}>
+            <Button
+              variant="ghost"
+              shape="pill"
+              size="sm"
+              type="button"
+              className="sv-btn-compact"
+              onClick={handleBackToVisits}
+            >
               ← Visits
-            </button>
+            </Button>
             <VisitStepper
               visitIndex={selectedIndex}
               totalVisits={visitsState.visits.length}
               onStepVisit={stepVisit}
             />
           </div>
-          <button
+          <Button
+            variant="ghost"
+            shape="pill"
+            size="sm"
             type="button"
-            className="btn btn--primary sv-btn-compact"
+            className="bg-primary text-primary-foreground"
             ref={timelineTriggerRef}
             onClick={() => onOpenTimeline()}
           >
             Open visit waterfall
-          </button>
+          </Button>
         </div>
         <VisitFindings
           visit={selectedVisit}
@@ -197,7 +209,10 @@ export function ScreensHub({
           aria-label="Screens view mode"
           onKeyDown={handleModeKeyDown}
         >
-          <button
+          <Button
+            variant="ghost"
+            shape="pill"
+            size="sm"
             id="sv-mode-visits"
             type="button"
             role="tab"
@@ -206,8 +221,11 @@ export function ScreensHub({
             onClick={() => setUserChoice('visits')}
           >
             Visits{visitsState.total > 0 ? ` (${visitsState.total})` : ''}
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="ghost"
+            shape="pill"
+            size="sm"
             id="sv-mode-by_screen"
             type="button"
             role="tab"
@@ -216,7 +234,7 @@ export function ScreensHub({
             onClick={() => setUserChoice('by_screen')}
           >
             By screen{byScreenCount > 0 ? ` (${byScreenCount})` : ''}
-          </button>
+          </Button>
         </div>
 
         {activeMode === 'visits' && (
@@ -281,9 +299,16 @@ function VisitsListBody({
           <p className="sv-state-title">Could not load screen visits</p>
           <p>{error ?? 'The server did not return the visit list.'}</p>
           <div className="sv-state-actions">
-            <button type="button" className="btn sv-btn-compact" onClick={reload}>
+            <Button
+              variant="ghost"
+              shape="pill"
+              size="sm"
+              type="button"
+              className="sv-btn-compact"
+              onClick={reload}
+            >
               Retry
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -320,17 +345,27 @@ function VisitsListBody({
         {error !== null && (
           <div className="sv-inline-error" role="alert">
             <span>Could not refresh visits: {error}</span>
-            <button type="button" className="btn sv-btn-compact" onClick={reload}>
+            <Button
+              variant="ghost"
+              shape="pill"
+              size="sm"
+              type="button"
+              className="sv-btn-compact"
+              onClick={reload}
+            >
               Retry
-            </button>
+            </Button>
           </div>
         )}
         <ul ref={listRef} className="sv-visits-list" aria-label="Recorded screen visits">
           {visits.map((v) => (
             <li className="sv-visit-item" key={v.id}>
-              <button
+              <Button
+                variant="ghost"
+                shape="pill"
+                size="sm"
                 type="button"
-                className="sv-visit-row"
+                className="sv-visit-row h-auto whitespace-normal"
                 data-visit-id={v.id}
                 onClick={() => (v.legacySdk ? onSelectVisit(v.id) : onOpenTimeline(v.id))}
               >
@@ -341,50 +376,37 @@ function VisitsListBody({
                     aria-hidden="true"
                   />
                   <span className="sv-visit-name">{v.screen.name}</span>
-                  <span className="sv-tag mono">#{v.id}</span>
-                  {v.ongoing && <span className="sv-tag sv-tag--measured">Ongoing</span>}
-                  {v.legacySdk && <span className="sv-tag sv-tag--3p">v15</span>}
-                  <span className="sv-visit-time mono">
-                    {formatMsCompact(v.durationMs)} · {formatClockIso(v.enteredAt).slice(0, 8)}
+                  <Badge className="ml-auto whitespace-nowrap">{formatMsCompact(v.durationMs)}</Badge>
+                  <ChevronRight size={14} aria-hidden />
+                </span>
+                <span className="flex flex-wrap items-center gap-2 text-xs text-ink-muted" title={v.headline}>
+                  #{v.id} · {v.ongoing ? 'Ongoing' : formatClockIso(v.enteredAt).slice(0, 8)}
+                  {v.legacySdk && <Badge>v15</Badge>}
+                  {/\bcompose\b/i.test(v.headline) && <Badge>Compose</Badge>}
+                  {v.jankPercent !== null && (
+                    <Badge variant={v.jankPercent >= 5 ? 'slow' : 'neutral'}>
+                      {v.jankPercent.toFixed(1)}% jank
+                    </Badge>
+                  )}
+                  <span className="sr-only">
+                    {v.headline} · TTR {formatMsCompact(v.timeToReadyMs)} · Blocked{' '}
+                    {formatMsCompact(v.blockedMs)} · {v.requestCount} HTTP · {v.dbQueryCount} DB ·{' '}
+                    {v.spanCount} spans
                   </span>
                 </span>
-                <p className="sv-visit-headline">{v.headline}</p>
-                <span className="sv-visit-stats mono">
-                  <span>
-                    TTR <strong>{formatMsCompact(v.timeToReadyMs)}</strong>
-                  </span>
-                  <span>
-                    Blocked{' '}
-                    <strong className={(v.blockedMs ?? 0) >= 100 ? 'sv-stat-warn' : undefined}>
-                      {formatMsCompact(v.blockedMs)}
-                    </strong>
-                  </span>
-                  <span>
-                    Jank{' '}
-                    <strong className={(v.jankPercent ?? 0) >= 5 ? 'sv-stat-warn' : undefined}>
-                      {v.jankPercent !== null ? `${v.jankPercent.toFixed(1)}%` : 'n/a'}
-                    </strong>
-                  </span>
-                  <span>
-                    <strong>{v.requestCount}</strong> HTTP
-                  </span>
-                  <span>
-                    <strong>{v.dbQueryCount}</strong> DB
-                  </span>
-                  <span>
-                    <strong>{v.spanCount}</strong> {v.spanCount === 1 ? 'span' : 'spans'}
-                  </span>
-                </span>
-              </button>
+              </Button>
               {!v.legacySdk && (
-                <button
-                  type="button"
-                  className="btn sv-btn-compact"
+                <Button
+                  variant="ghost"
+                  shape="pill"
+                  size="icon"
+                  aria-label={`Summary #${v.id}`}
+                  title="Visit summary"
                   data-summary-id={v.id}
                   onClick={() => onSelectVisit(v.id)}
                 >
-                  Summary #{v.id}
-                </button>
+                  <FileText aria-hidden />
+                </Button>
               )}
             </li>
           ))}
@@ -396,9 +418,17 @@ function VisitsListBody({
           <span>
             Showing {visits.length} of {visitsState.total} visits
           </span>
-          <button type="button" className="btn sv-btn-compact" disabled={loadingMore} onClick={loadMore}>
+          <Button
+            variant="ghost"
+            shape="pill"
+            size="sm"
+            type="button"
+            className="sv-btn-compact"
+            disabled={loadingMore}
+            onClick={loadMore}
+          >
             {loadingMore ? 'Loading…' : 'Load older visits'}
-          </button>
+          </Button>
         </div>
       )}
     </>

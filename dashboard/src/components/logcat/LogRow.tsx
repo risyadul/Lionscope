@@ -52,7 +52,7 @@ export const LogRow = memo(function LogRow({ record, query, isSelected, onHover,
       <span className="log-tag" title={record.tag}>
         <Highlight text={record.tag} query={query} />
       </span>
-      <span className="log-msg">
+      <span className="log-msg" title={record.message}>
         <Highlight text={record.message} query={query} />
       </span>
       {/* Out of the tab order (a thousand stops): the keyboard path is select + Cmd/Ctrl+C on the list. */}

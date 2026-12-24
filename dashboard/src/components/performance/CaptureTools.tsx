@@ -1,9 +1,15 @@
+import { createPortal } from 'react-dom';
 import type { useSystemTraceCapture } from '../../hooks/useSystemTraceCapture.ts';
 import { useState, type ReactNode } from 'react';
 import { Activity, Database } from 'lucide-react';
 import type { AndroidCliCapabilities } from '@lionscope/protocol/wire';
 import {
   Button,
+  Select,
+  SelectItem,
+  SelectTrigger,
+  SelectContent,
+  Card,
   PageHeader,
   Popover,
   PopoverContent,
@@ -11,12 +17,14 @@ import {
   PopoverTrigger,
   Switch,
 } from '../../ui/primitives/index.ts';
-import { Select } from '../ui/Select.tsx';
+
 import { mutate, traceSchema, useResource } from './api.ts';
 import { formatBytesCompact } from '../../lib/screenVisits.ts';
 
 type Target = { serial: string; packageName: string };
 type Props = {
+  heapSlot?: HTMLElement | null;
+  toolsSlot?: HTMLElement | null;
   mirror?: ReactNode;
   target: Target | null;
   api: number | null;
@@ -26,7 +34,7 @@ type Props = {
 };
 const unsupported = 'Requires Android 10 (API 29+); SDK spans remain active';
 
-export function CaptureTools({ mirror, target, api, cli, onHeap, control }: Props) {
+export function CaptureTools({ heapSlot, toolsSlot, mirror, target, api, cli, onHeap, control }: Props) {
   const [open, setOpen] = useState<'trace' | 'heap' | null>(null);
   const [duration, setDuration] = useState(30000);
   const [preset, setPreset] = useState('default');
@@ -92,153 +100,248 @@ export function CaptureTools({ mirror, target, api, cli, onHeap, control }: Prop
     if (show) setError('');
   };
   const busy = Boolean(pending) || traceBusy;
+  const heapForm = (
+    <>
+      <fieldset>
+        <legend>Format</legend>
+        <label>
+          <input type="radio" name="heap-format" checked={!perfetto} onChange={() => setGraph(false)} />
+          HPROF · API 29+
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="heap-format"
+            checked={perfetto}
+            disabled={(api ?? 0) < 31}
+            onChange={() => setGraph(true)}
+          />
+          Perfetto heap graph · API 31+
+        </label>
+      </fieldset>
+      <label>
+        Force GC before dump (--gc)
+        <Switch disabled={perfetto} checked={gc && !perfetto} onCheckedChange={setGc} />
+      </label>
+      {perfetto && <p>HPROF only · GC is off</p>}
+      {!cli?.heapdump && <p>CLI optional for profiling. Install Android CLI with heapdump to capture.</p>}
+      <p>The app may pause. Keep raw dumps private.</p>
+      <Button
+        shape="pill"
+        disabled={!!heapReason || busy || !cli?.heapdump}
+        onClick={() => void run('capture')}
+      >
+        {busy ? 'Working…' : perfetto ? 'Capture heap graph' : 'Capture HPROF'}
+      </Button>
+      {heapReason && <p>{heapReason}</p>}
+      {pending === 'capture' && <p role="status">First use may download the Android CLI profiler pack.</p>}
+      {error && open !== 'trace' && <p role="alert">{error}</p>}
+    </>
+  );
   return (
-    <PageHeader className="perf-head" title="Performance">
-      {mirror}
-      <Popover open={open === 'trace'} onOpenChange={(v) => change('trace', v)}>
-        <span title={reason ?? undefined}>
-          <PopoverTrigger
-            title={reason ?? undefined}
-            disabled={!!reason}
-            render={<Button variant="primary" shape="pill" className="perf-action" size="sm" />}
-          >
-            <Activity aria-hidden />
-            {watch ? 'Recording trace' : 'Record trace'}
-          </PopoverTrigger>
-        </span>
-        <PopoverContent align="end" className="perf-popup">
-          <PopoverTitle>Perfetto system trace</PopoverTitle>
-          {occupied ? (
-            <p>Another app has a trace on this device.</p>
-          ) : active ? (
-            <Button disabled={busy} onClick={() => void run('stop')}>
-              Stop
+    <>
+      {heapSlot &&
+        createPortal(
+          <Card tabIndex={-1} id="heap-capture" className="perf-popup flex flex-col gap-3">
+            <strong>Dump heap</strong>
+            {heapForm}
+          </Card>,
+          heapSlot,
+        )}
+      {toolsSlot &&
+        createPortal(
+          <div className="flex flex-col gap-1 border-t border-divider p-3">
+            <strong className="text-xs tracking-widest text-ink-muted uppercase">Capture tools</strong>
+            <Button
+              size="sm"
+              shape="pill"
+              variant="ghost"
+              className="justify-start"
+              disabled={!!reason}
+              title={reason ?? undefined}
+              onClick={() => change('trace', true)}
+            >
+              <Activity className="text-link" aria-hidden />
+              Perfetto system trace
             </Button>
-          ) : (
-            <>
-              <label>
-                Duration
-                <Select value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
-                  {[10, 30, 60, 120].map((s) => (
-                    <option key={s} value={s * 1000}>
-                      {s === 120 ? 'Manual up to 120 s' : s + ' s'}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-              {prepared ? (
-                <p>Prepared · Start with the saved trace options.</p>
-              ) : advanced ? (
-                <>
-                  <label>
-                    Preset
-                    <Select value={preset} onChange={(e) => setPreset(e.target.value)}>
-                      <option>default</option>
-                      <option>graphics</option>
-                    </Select>
-                  </label>
-                  <label>
-                    Trace Jetpack Compose
-                    <Switch
-                      checked={compose && cli.composeTracing}
-                      disabled={!cli.composeTracing}
-                      onCheckedChange={setCompose}
-                    />
-                  </label>
-                  {!cli.composeTracing && <p>This CLI lacks Compose tracing.</p>}
-                </>
-              ) : (
-                <p>ADB CPU frames only · Compose/GPU tracing requires Android 12+ and Android CLI</p>
-              )}
-              <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              shape="pill"
+              variant="ghost"
+              className="justify-start"
+              disabled={!!heapReason}
+              title={heapReason ?? undefined}
+              onClick={() => change('heap', true)}
+            >
+              <Database className="text-link" aria-hidden />
+              JVM heap dump
+            </Button>
+          </div>,
+          toolsSlot,
+        )}
+      <PageHeader className="perf-head" title="Performance">
+        {mirror}
+        <Popover open={open === 'trace'} onOpenChange={(v) => change('trace', v)}>
+          <span title={reason ?? undefined}>
+            <PopoverTrigger
+              title={reason ?? undefined}
+              disabled={!!reason}
+              render={<Button variant="primary" shape="pill" className="perf-action" size="sm" />}
+            >
+              <Activity aria-hidden />
+              {watch ? 'Recording trace' : 'Record trace'}
+            </PopoverTrigger>
+          </span>
+          <PopoverContent align="end" className="perf-popup">
+            <PopoverTitle>Perfetto system trace</PopoverTitle>
+            {occupied ? (
+              <p>Another app has a trace on this device.</p>
+            ) : active ? (
+              <Button disabled={busy} onClick={() => void run('stop')}>
+                Stop
+              </Button>
+            ) : (
+              <>
+                <div className="flex items-center justify-between">
+                  Duration
+                  <Select
+                    value={duration}
+                    onValueChange={(next) => {
+                      if (next !== null) setDuration(next);
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label="Duration">
+                      {duration === 120000 ? 'Manual up to 120 s' : duration / 1000 + ' s'}
+                    </SelectTrigger>
+                    <SelectContent>
+                      {[10, 30, 60, 120].map((seconds) => (
+                        <SelectItem key={seconds} value={seconds * 1000}>
+                          {seconds === 120 ? 'Manual up to 120 s' : seconds + ' s'}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 {prepared ? (
-                  <Button variant="outline" disabled={busy} onClick={() => void run('stop')}>
-                    Cancel preparation
-                  </Button>
+                  <p>Prepared · Start with the saved trace options.</p>
+                ) : advanced ? (
+                  <>
+                    <div className="flex items-center justify-between">
+                      Preset
+                      <Select
+                        value={preset}
+                        onValueChange={(next) => {
+                          if (next !== null) setPreset(next);
+                        }}
+                      >
+                        <SelectTrigger size="sm" aria-label="Preset">
+                          {preset}
+                        </SelectTrigger>
+                        <SelectContent>
+                          {['default', 'graphics'].map((name) => (
+                            <SelectItem key={name} value={name}>
+                              {name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <label>
+                      Trace Jetpack Compose
+                      <Switch
+                        checked={compose && cli.composeTracing}
+                        disabled={!cli.composeTracing}
+                        onCheckedChange={setCompose}
+                      />
+                    </label>
+                    {!cli.composeTracing && <p>This CLI lacks Compose tracing.</p>}
+                  </>
                 ) : (
-                  advanced && (
-                    <Button
-                      variant="outline"
-                      disabled={busy || !cli.systemtracePrepare || !status.data}
-                      onClick={() => void run('prepare')}
-                    >
-                      Prepare
-                    </Button>
-                  )
+                  <p>ADB CPU frames only · Compose/GPU tracing requires Android 12+ and Android CLI</p>
                 )}
-                <Button disabled={busy || !status.data} onClick={() => void run('start')}>
-                  Start trace
+                <div className="flex flex-wrap gap-2">
+                  {prepared ? (
+                    <Button variant="outline" disabled={busy} onClick={() => void run('stop')}>
+                      Cancel preparation
+                    </Button>
+                  ) : (
+                    advanced && (
+                      <Button
+                        variant="outline"
+                        disabled={busy || !cli.systemtracePrepare || !status.data}
+                        onClick={() => void run('prepare')}
+                      >
+                        Prepare
+                      </Button>
+                    )
+                  )}
+                  <Button disabled={busy || !status.data} onClick={() => void run('start')}>
+                    Start trace
+                  </Button>
+                </div>
+              </>
+            )}
+            {!watch && processor?.status === 'confirmation_required' && (
+              <>
+                <p>
+                  Analysis needs a one-time download of trace_processor_shell {processor.version}{' '}
+                  {processor.sizeBytes !== undefined
+                    ? '(' + formatBytesCompact(processor.sizeBytes) + ')'
+                    : ''}
+                  . Capture works without it.
+                </p>
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void run('trace-processor/download')}
+                >
+                  Confirm download
                 </Button>
-              </div>
-            </>
-          )}
-          {!watch && processor?.status === 'confirmation_required' && (
-            <>
-              <p>
-                Analysis needs a one-time download of trace_processor_shell {processor.version}{' '}
-                {processor.sizeBytes !== undefined ? '(' + formatBytesCompact(processor.sizeBytes) + ')' : ''}
-                . Capture works without it.
+              </>
+            )}
+            {status.error && (
+              <p role="alert">
+                {status.error}{' '}
+                <Button variant="outline" onClick={status.refresh}>
+                  Retry
+                </Button>
               </p>
-              <Button variant="outline" disabled={busy} onClick={() => void run('trace-processor/download')}>
-                Confirm download
-              </Button>
-            </>
-          )}
-          {status.error && (
-            <p role="alert">
-              {status.error}{' '}
-              <Button variant="outline" onClick={status.refresh}>
-                Retry
-              </Button>
-            </p>
-          )}
-          {busy && <p role="status">Working…</p>}
-          {(error || control.error) && <p role="alert">{error || control.error}</p>}
-        </PopoverContent>
-      </Popover>
-      <Popover open={open === 'heap'} onOpenChange={(v) => change('heap', v)}>
-        <span title={heapReason ?? undefined}>
-          <PopoverTrigger
-            title={heapReason ?? undefined}
-            disabled={!!heapReason}
-            render={<Button variant="outline" size="sm" />}
-          >
+            )}
+            {busy && (
+              <p role="status">
+                Working…{' '}
+                {advanced &&
+                  (pending === 'prepare' || pending === 'start') &&
+                  'First use may download the Android CLI profiler pack.'}
+              </p>
+            )}
+            {(error || control.error) && <p role="alert">{error || control.error}</p>}
+          </PopoverContent>
+        </Popover>
+        {heapSlot ? (
+          <Button size="sm" shape="pill" onClick={() => document.getElementById('heap-capture')?.focus()}>
             <Database aria-hidden />
             Dump heap
-          </PopoverTrigger>
-        </span>
-        <PopoverContent align="end" className="perf-popup">
-          <PopoverTitle>Dump heap</PopoverTitle>
-          <fieldset>
-            <legend>Format</legend>
-            <label>
-              <input type="radio" name="heap-format" checked={!perfetto} onChange={() => setGraph(false)} />
-              HPROF · API 29+
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="heap-format"
-                checked={perfetto}
-                disabled={(api ?? 0) < 31}
-                onChange={() => setGraph(true)}
-              />
-              Perfetto heap graph · API 31+
-            </label>
-          </fieldset>
-          <label>
-            Force GC before dump (--gc)
-            <Switch disabled={perfetto} checked={gc && !perfetto} onCheckedChange={setGc} />
-          </label>
-          {perfetto && <p>HPROF only · GC is off</p>}
-          {!cli?.heapdump && <p>CLI optional for profiling. Install Android CLI with heapdump to capture.</p>}
-          <p>The app may pause. Keep raw dumps private.</p>
-          <Button disabled={busy || !cli?.heapdump} onClick={() => void run('capture')}>
-            {busy ? 'Working…' : perfetto ? 'Capture heap graph' : 'Capture HPROF'}
           </Button>
-          {error && <p role="alert">{error}</p>}
-        </PopoverContent>
-      </Popover>
-    </PageHeader>
+        ) : (
+          <Popover open={open === 'heap'} onOpenChange={(v) => change('heap', v)}>
+            <span title={heapReason ?? undefined}>
+              <PopoverTrigger
+                title={heapReason ?? undefined}
+                disabled={!!heapReason}
+                render={<Button variant="outline" shape="pill" size="sm" />}
+              >
+                <Database aria-hidden />
+                Dump heap
+              </PopoverTrigger>
+            </span>
+            <PopoverContent align="end" className="perf-popup">
+              <PopoverTitle>Dump heap</PopoverTitle>
+              {heapForm}
+            </PopoverContent>
+          </Popover>
+        )}
+      </PageHeader>
+    </>
   );
 }

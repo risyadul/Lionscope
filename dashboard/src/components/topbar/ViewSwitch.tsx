@@ -55,6 +55,7 @@ type Group = (typeof groups)[number];
 type Props = {
   value: ViewMode;
   onChange: (mode: ViewMode) => void;
+  deviceApiLevel: number | null;
   session: SessionState;
   now: number;
   onStop: () => void;
@@ -69,6 +70,7 @@ type Props = {
 export function ViewSwitch({
   value,
   onChange,
+  deviceApiLevel,
   session,
   now,
   onStop,
@@ -300,7 +302,7 @@ export function ViewSwitch({
               <Smartphone size={19} />
               <div>
                 {device ?? 'No device selected'}
-                {session.sdk?.apiLevel ? ' · API ' + session.sdk.apiLevel : ''}
+                {deviceApiLevel ? ' · API ' + deviceApiLevel : ''}
                 <small className="block text-ink-muted">{app ?? 'No app selected'}</small>
               </div>
             </div>

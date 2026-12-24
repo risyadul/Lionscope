@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import { useEffect, useRef, type RefObject } from 'react';
 import { formatConfidenceValue } from '../../lib/perfettoTimeline.ts';
 import { screenColor } from '../../lib/screens.ts';
@@ -119,9 +120,16 @@ export function VisitFindings({
           <p className="sv-state-title">Could not load visit summary</p>
           <p>{error ?? 'The server did not return a summary for this visit.'}</p>
           <div className="sv-state-actions">
-            <button type="button" className="btn sv-btn-compact" onClick={reload}>
+            <Button
+              variant="ghost"
+              shape="pill"
+              size="sm"
+              type="button"
+              className="sv-btn-compact"
+              onClick={reload}
+            >
               Retry
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -207,9 +215,16 @@ export function VisitFindings({
           {error !== null && (
             <div className="sv-notice sv-notice--critical sv-notice-row" role="alert">
               <span>Could not refresh visit summary: {error}</span>
-              <button type="button" className="btn sv-btn-compact" onClick={reload}>
+              <Button
+                variant="ghost"
+                shape="pill"
+                size="sm"
+                type="button"
+                className="sv-btn-compact"
+                onClick={reload}
+              >
                 Retry
-              </button>
+              </Button>
             </div>
           )}
           <div className="sv-title-block">
@@ -405,7 +420,10 @@ export function VisitFindings({
               <ul className="sv-mini-list">
                 {data.requests.slice(0, 8).map((req) => (
                   <li className="sv-mini-item" key={req.id}>
-                    <button
+                    <Button
+                      variant="ghost"
+                      shape="pill"
+                      size="sm"
                       type="button"
                       className="sv-mini-btn"
                       data-visit-http-id={req.id}
@@ -425,7 +443,7 @@ export function VisitFindings({
                         </span>
                       </span>
                       <span className="mono">{formatMsCompact(req.durationMs)}</span>
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>

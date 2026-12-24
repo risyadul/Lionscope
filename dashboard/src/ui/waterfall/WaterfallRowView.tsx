@@ -10,7 +10,7 @@ export const NARROW_COLUMNS = 'grid-cols-[76px_minmax(0,1fr)] gap-x-2';
 
 const INDENT = { wide: { stepPx: 14, maxLevels: 9 }, narrow: { stepPx: 8, maxLevels: 9 } } as const;
 
-/** A striped bar needs room for its outline to look hollow. */
+/** Leave enough room to distinguish the hatch on very short parallel steps. */
 const MIN_STRIPED_PX = 7;
 const MIN_SOLID_PX = 2;
 
@@ -43,14 +43,14 @@ function Bar({ row, range, readyPct }: BarProps) {
   const hasGaps =
     row.blocks.length !== 1 ||
     (isWaiting && row.type === 'step' && row.node.children.some((child) => child.path === 'waiting'));
-  const solid = row.hasLongestWait ? 'bg-link' : 'bg-[var(--db)]';
+  const solid = row.hasLongestWait ? 'bg-[var(--slow)]' : 'bg-link';
 
   return (
     <span className="relative block h-3 overflow-hidden">
       {hasGaps && isInRange(row) && (
         <span
           style={place(row)}
-          className={`absolute top-[5px] h-0.5 ${isWaiting ? 'bg-[var(--data-2)]' : 'bg-[var(--data-line)]'}`}
+          className={`absolute top-[3px] h-1.5 rounded-sm ${isWaiting ? 'bg-[var(--data-2)]' : 'bg-[var(--data-line)]'}`}
         />
       )}
       {row.blocks.filter(isInRange).map((block, idx) => (
@@ -131,7 +131,7 @@ export function WaterfallRowView(props: WaterfallRowViewProps) {
         title={rowLabel(row)}
         className={`truncate ${row.type === 'step' ? 'font-mono' : ''} ${isMuted ? 'text-ink-muted' : 'text-ink-strong'}`}
       >
-        {rowLabel(row)}
+        {rowLabel(row).replace(/^androidx\.compose\.(?:ui\.platform\.)?/, '…')}
       </span>
     </span>
   );

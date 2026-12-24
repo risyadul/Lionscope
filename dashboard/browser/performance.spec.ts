@@ -66,6 +66,32 @@ async function setup(page: Page) {
     );
     ws.send(Buffer.concat([Buffer.from([SCREEN_BINARY_KIND.frame]), Buffer.from(png, 'base64')]));
   });
+  const visits = ['CheckoutScreen', 'ProductListScreen', 'CartScreen', 'PaymentScreen'].map((name, i) => ({
+    id: 4 - i,
+    sdkVisitId: 4 - i,
+    screen: { name, className: name, kind: 'activity' },
+    enterTs: Date.now() - 10000 * (i + 1),
+    exitTs: Date.now() - 10000 * (i + 1) + 1200,
+    enteredAt: new Date(Date.now() - 10000 * (i + 1)).toISOString(),
+    exitedAt: new Date(Date.now() - 10000 * (i + 1) + 1200).toISOString(),
+    enterMonoNs: null,
+    exitMonoNs: null,
+    durationMs: 1200,
+    ongoing: false,
+    approximate: false,
+    legacySdk: false,
+    headline: 'Compose · 3 HTTP',
+    timeToReadyMs: 420,
+    timeToReadyConfidence: 'measured',
+    blockedMs: 80,
+    jankPercent: i === 0 ? 6.2 : 0,
+    requestCount: 3,
+    dbQueryCount: 2,
+    spanCount: 15,
+  }));
+  await page.route('**/api/screens/visits**', (route) =>
+    route.fulfill({ json: { total: 4, returned: 4, limit: 50, hasMore: false, nextCursor: null, visits } }),
+  );
   await page.routeWebSocket('**/ws', (ws) => {
     const now = Date.now();
     const send = (message: object) => ws.send(JSON.stringify(message));
@@ -93,12 +119,45 @@ async function setup(page: Page) {
         sdk: {
           connected: true,
           sdkVersion: '0.14.0',
-          protocolVersion: 7,
+          protocolVersion: 16,
           processName: target.packageName,
           apiLevel: 35,
           framesActive: true,
         },
       }),
+    });
+    for (const [i, ttidMs] of [410, 610, 490, 550, 430, 650, 505].entries()) {
+      const ts = now - 290000 + i * 40000;
+      send({
+        type: 'appStartup',
+        run: {
+          id: i + 1,
+          ts,
+          displayedTs: ts + ttidMs,
+          fullyDrawnTs: null,
+          pid: 100 + i,
+          type: 'cold',
+          classificationSource: 'application_start_info',
+          activity: 'com.example.shop.Checkout',
+          ttidMs,
+          ttfdMs: null,
+          amStart: null,
+          displayedMs: null,
+          displayedTotalMs: null,
+          fullyDrawnLogMs: null,
+          source: 'sdk',
+          phases: [],
+          milestones: [],
+        },
+      });
+    }
+    send({
+      type: 'event',
+      event: { ts: now - 49000, kind: 'startup_ttid', pid: 106, source: 'sdk', detail: 'SDK COLD TTID' },
+    });
+    send({
+      type: 'event',
+      event: { ts: now - 150000, kind: 'startup_ttid', pid: 103, source: 'adb', detail: 'ADB COLD TTID' },
     });
     send({ type: 'screen', span: span(now - 15000, null, 'CheckoutScreen') });
     for (let i = 0; i < 150; i++) {
@@ -144,7 +203,7 @@ async function setup(page: Page) {
           capture,
           { ...capture, id: 'older', sizeBytes: 3145728, createdAt: capture.createdAt - 60000 },
         ],
-        readiness: { heapdump: true, apiLevel: 35 },
+        readiness: { heapdump: true, apiLevel: 35, debuggable: true },
         usedBytes: 7340032,
         limits: { count: 5, totalBytes: 1073741824 },
       },
@@ -203,13 +262,13 @@ test('Live Performance and Heap under production CSP', async ({ page }, info) =>
     const { cspViolations, pageErrors } = await attachCspViolationTracker(page);
     await setup(page);
     await page.goto(server.baseUrl);
-    await expect(page.locator('.spark')).toHaveCount(6);
+    await expect(page.locator('.spark')).toHaveCount(4);
     for (const width of [1440, 1024, 768, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       const fits = async () =>
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await fits();
-      await expect(page.locator('.readout')).toHaveCount(6);
+      await expect(page.locator('.readout')).toHaveCount(4);
       expect(
         await page
           .locator('.timeline-toolbar')
@@ -232,11 +291,22 @@ test('Live Performance and Heap under production CSP', async ({ page }, info) =>
           ),
       ).toBe(true);
       expect(
-        Math.min(...(await contrast(page, '.readout-value,.readout dt,.perf-action'))),
+        Math.min(...(await contrast(page, '.readout-value,.readout .overline,.perf-action'))),
       ).toBeGreaterThanOrEqual(4.5);
       expect(Math.min(...(await contrast(page, '.spark')))).toBeGreaterThanOrEqual(3);
+      if (width === 1440) {
+        await expect(page.locator('[data-visit-id="4"]')).toBeVisible();
+        const log = await page.locator('.logcat-drawer').boundingBox();
+        const side = await page.locator('.side').boundingBox();
+        expect(log!.x + log!.width).toBeCloseTo(side!.x + side!.width, 0);
+        expect(log!.y).toBeGreaterThanOrEqual(side!.y + side!.height);
+      }
       if (width === 1440) await expect(page.locator('.device-canvas')).toHaveAttribute('width', '360');
-      await page.screenshot({ path: info.outputPath('performance-' + width + '.png'), fullPage: true });
+      await page.screenshot({
+        path: info.outputPath('performance-' + width + '.png'),
+        fullPage: true,
+        animations: 'disabled',
+      });
       if (width === 1440) {
         const mirror = page.locator('.device-col');
         expect(await mirror.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(900);
@@ -258,10 +328,18 @@ test('Live Performance and Heap under production CSP', async ({ page }, info) =>
         await page.keyboard.press('Escape');
         await expect(page.locator('.device-col')).toHaveCount(0);
       }
+      if (width === 1440) {
+        await page.getByRole('button', { name: 'Perfetto system trace' }).click();
+        await expect(page.getByText('Trace Jetpack Compose')).toBeVisible();
+        await page.keyboard.press('Escape');
+      }
       const trace = page.getByRole('button', { name: 'Record trace' });
       await trace.focus();
       await page.keyboard.press('Enter');
       await expect(page.getByText('Trace Jetpack Compose')).toBeVisible();
+      await page.getByRole('combobox', { name: 'Preset' }).click();
+      await page.getByRole('option', { name: 'graphics' }).click();
+      await expect(page.getByRole('combobox', { name: 'Preset' })).toHaveText('graphics');
       await fits();
       await assertCleanCspState(page, cspViolations, 'trace');
       await page.keyboard.press('Escape');
@@ -273,14 +351,21 @@ test('Live Performance and Heap under production CSP', async ({ page }, info) =>
       const heap = page.locator('#side-tab-heap');
       await expect(heap).toBeFocused();
       expect(await heap.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe('none');
-      await expect(page.getByText('android.graphics.Bitmap')).toBeVisible();
+      await expect(page.getByRole('table').getByText('android.graphics.Bitmap')).toBeVisible();
+      await expect(page.getByRole('columnheader', { name: 'Objects' })).toHaveCSS('white-space', 'nowrap');
+      await expect(page.getByText('Debuggable', { exact: true })).toBeVisible();
+      await expect(page.locator('#side-panel-heap').getByText('Not available yet')).toHaveCount(2);
       await fits();
       await page.getByRole('button', { name: 'Dump heap' }).click();
       await page.getByLabel(/Perfetto heap graph/).check();
       await expect(page.getByText(/HPROF only/)).toBeVisible();
       await fits();
       await assertCleanCspState(page, cspViolations, 'heap');
-      await page.screenshot({ path: info.outputPath('heap-' + width + '.png'), fullPage: true });
+      await page.screenshot({
+        path: info.outputPath('heap-' + width + '.png'),
+        fullPage: true,
+        animations: 'disabled',
+      });
       await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'Delete', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -288,7 +373,7 @@ test('Live Performance and Heap under production CSP', async ({ page }, info) =>
       await page.keyboard.press('Escape');
       await heap.focus();
       await page.keyboard.press('Home');
-      await expect(page.locator('.spark')).toHaveCount(6);
+      await expect(page.locator('.spark')).toHaveCount(4);
       await page.evaluate(() => window.scrollTo(0, 0));
     }
     expect(pageErrors).toEqual([]);

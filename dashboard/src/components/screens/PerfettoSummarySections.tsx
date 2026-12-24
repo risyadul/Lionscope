@@ -1,3 +1,5 @@
+import { Button } from '../../ui/primitives/index.ts';
+import { TraceExport } from './TraceExport.tsx';
 import { useId } from 'react';
 import type { GcFinding, JankFinding, MainThreadBlockedFinding } from '@lionscope/protocol/insights';
 import {
@@ -82,16 +84,12 @@ export function PerfettoTraceCard({
             )}
           </div>
           {canDownload && (
-            <button
-              type="button"
-              className="btn sv-btn-compact sv-export-btn"
-              aria-describedby={noticeId}
-              aria-busy={exporting || undefined}
-              disabled={exporting}
-              onClick={handleExport}
-            >
-              {exporting ? 'Exporting…' : '↓ Export .pftrace'}
-            </button>
+            <TraceExport
+              key={perfetto.exportUrl}
+              noticeId={noticeId}
+              busy={exporting}
+              onConfirm={handleExport}
+            />
           )}
         </div>
         {perfetto.truncated && perfetto.truncatedSections.length > 0 && (
@@ -143,23 +141,27 @@ export function PerfettoTraceCard({
         </div>
         {showCaptureButton &&
           (phase === 'recording' || phase === 'stopping' ? (
-            <button
+            <Button
+              size="sm"
+              shape="pill"
               type="button"
-              className="btn btn--primary sv-btn-compact"
+              variant="primary"
               disabled={phase === 'stopping'}
               onClick={() => void captureControl.stop()}
             >
               {phase === 'stopping' ? 'Stopping trace…' : '■ Stop trace'}
-            </button>
+            </Button>
           ) : (
-            <button
+            <Button
+              size="sm"
+              shape="pill"
               type="button"
-              className="btn sv-btn-compact"
+              variant="outline"
               disabled={phase === 'starting' || phase === 'downloading'}
               onClick={() => void captureControl.start()}
             >
               {phase === 'starting' ? 'Starting trace…' : '● Capture trace'}
-            </button>
+            </Button>
           ))}
       </div>
       <p className="sv-perfetto-disclosure">
@@ -173,14 +175,16 @@ export function PerfettoTraceCard({
             Trace saved on disk; one-time <code className="mono">trace_processor_shell</code> download needed
             to parse it.
           </span>
-          <button
+          <Button
+            size="sm"
+            shape="pill"
             type="button"
-            className="btn sv-btn-compact"
+            variant="outline"
             disabled={phase === 'downloading'}
             onClick={() => void captureControl.confirmTraceProcessorDownload()}
           >
             {phase === 'downloading' ? 'Downloading…' : 'Download & parse'}
-          </button>
+          </Button>
         </div>
       )}
       {captureControl?.error && (

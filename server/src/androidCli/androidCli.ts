@@ -1,3 +1,4 @@
+import { isProfilerSetupFailure, profilerPackHint } from '../androidCli/profilerFailure.ts';
 import { EventEmitter } from 'node:events';
 import { execFile, spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
@@ -71,6 +72,13 @@ export function createAndroidCli(file: string): AndroidCli {
             const clean = scrubKnownSecrets(stderr, options.redactValues ?? []);
             if (!error) return resolve({ stdout, stderr: clean });
             // Node's error.message includes the entire command line.
+            if (
+              args[0] === 'profiler' &&
+              !options.signal?.aborted &&
+              isProfilerSetupFailure(new Error(stdout + '\n' + clean))
+            ) {
+              return reject(new Error(profilerPackHint));
+            }
             const detail = options.signal?.aborted
               ? 'aborted'
               : error.killed

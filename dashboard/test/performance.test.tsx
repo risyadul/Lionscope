@@ -94,8 +94,23 @@ describe('Performance captures', () => {
     });
     click('Record trace');
     await screen.findByText('Confirm download');
-    fireEvent.change(screen.getByLabelText('Preset'), { target: { value: 'graphics' } });
-    fireEvent.change(screen.getByLabelText('Duration'), { target: { value: '120000' } });
+    for (const [label, option] of [
+      ['Preset', 'graphics'],
+      ['Duration', 'Manual up to 120 s'],
+    ] as const) {
+      const trigger = screen.getByRole('combobox', { name: label });
+      trigger.focus();
+      fireEvent.click(trigger);
+      const item = screen.getByRole('option', { name: option });
+      fireEvent.pointerDown(item);
+      fireEvent.click(item);
+      await waitFor(() => expect(trigger.textContent).toContain(option));
+      // JSDOM returns focus to the document when the portaled list unmounts.
+      if (!screen.queryByRole('combobox', { name: label })) {
+        click('Record trace');
+        await screen.findByText('Confirm download');
+      }
+    }
     fireEvent.click(screen.getByRole('switch'));
     click('Prepare');
     await screen.findByText(/Prepared ·/);

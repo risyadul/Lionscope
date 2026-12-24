@@ -1,3 +1,4 @@
+import { isProfilerSetupFailure, profilerPackHint } from '../androidCli/profilerFailure.ts';
 import { z } from 'zod';
 import { isValidSerial } from '@lionscope/protocol';
 import { adbShell, type Adb } from '../adb/adb.ts';
@@ -68,10 +69,13 @@ export async function command(
 ) {
   try {
     await session.cli.exec(['profiler', 'systemtrace', action, ...target(session), ...args], {
-      timeoutMs: action === 'stop' ? 60000 : 15000,
+      timeoutMs: action === 'stop' ? 60000 : 90000,
       signal,
     });
-  } catch {
+  } catch (error) {
+    if (!signal?.aborted && action !== 'stop' && isProfilerSetupFailure(error)) {
+      throw new PerfettoError('capture_failed', `Could not ${action} trace. ${profilerPackHint}`);
+    }
     throw new PerfettoError('capture_failed', `Android CLI systemtrace ${action} failed or timed out.`);
   }
 }

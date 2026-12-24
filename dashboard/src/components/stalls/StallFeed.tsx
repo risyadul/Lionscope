@@ -1,3 +1,4 @@
+import { Button } from '../../ui/primitives/index.ts';
 import { formatBlockMs, formatClockShort, formatInteger } from '../../lib/format.ts';
 import {
   culpritLabel,
@@ -54,7 +55,10 @@ function FeedRow({ item, onSelect }: { item: FeedItem; onSelect: (key: string) =
   ].join(', ');
   return (
     <li>
-      <button
+      <Button
+        variant="ghost"
+        shape="pill"
+        size="sm"
         type="button"
         className="feed-row"
         data-kind={item.kind}
@@ -92,7 +96,7 @@ function FeedRow({ item, onSelect }: { item: FeedItem; onSelect: (key: string) =
           )}
         </span>
         <span className="feed-screen">{item.sample.screen ?? '—'}</span>
-      </button>
+      </Button>
     </li>
   );
 }
@@ -129,20 +133,26 @@ export function StallFeed({
         />
       </div>
       {culprit && (
-        <button
+        <Button
+          variant="ghost"
+          shape="pill"
+          size="sm"
           type="button"
-          className="btn feed-culprit-filter"
+          className="feed-culprit-filter"
           onClick={onClearCulprit}
           aria-label={`Clear line filter: ${culprit}`}
         >
           <span className="feed-culprit-filter-name mono">{culprit}</span>
           <span className="feed-culprit-filter-hint">Clear</span>
-        </button>
+        </Button>
       )}
       {origin && (
-        <button
+        <Button
+          variant="ghost"
+          shape="pill"
+          size="sm"
           type="button"
-          className="btn feed-culprit-filter"
+          className="feed-culprit-filter"
           onClick={onClearOrigin}
           aria-label={`Clear origin filter: ${originText(origin)}`}
         >
@@ -154,7 +164,7 @@ export function StallFeed({
             {origin.detail && <span className="mono"> · {origin.detail}</span>}
           </span>
           <span className="feed-culprit-filter-hint">Clear</span>
-        </button>
+        </Button>
       )}
       {rows.length === 0 ? (
         <p className="stalls-note">

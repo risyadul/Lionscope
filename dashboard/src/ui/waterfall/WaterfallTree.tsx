@@ -1,3 +1,4 @@
+import { Card } from '../primitives/index.ts';
 import type { VisitTimelinePerfetto } from '../../lib/screenVisits.ts';
 import { PerfettoTimelineStrips } from './PerfettoTimelineStrips.tsx';
 import { formatMsPlain, formatAxisTimePlain } from '@lionscope/protocol/reports';
@@ -40,7 +41,9 @@ function ticksFor(range: TimeSpan, step: number): number[] {
 }
 
 interface WaterfallTreeProps {
+  toolbar: React.ReactNode;
   tree: Tree;
+  visitMs: number;
   live?: LiveActions;
   focusId: number | null;
   perfetto?: VisitTimelinePerfetto;
@@ -260,6 +263,7 @@ export function WaterfallTree(props: WaterfallTreeProps) {
     <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_268px]">
       <div className="min-w-0">
         {strips}
+        {props.toolbar}
         <div
           ref={scrollRef}
           data-row-height={rowPx}
@@ -380,8 +384,8 @@ export function WaterfallTree(props: WaterfallTreeProps) {
           </div>
         </div>
       </div>
-      <div className="min-w-0 border-divider lg:border-l lg:pl-3">
-        <h4 className="text-xs text-ink-muted mb-2">Selected step</h4>
+      <Card className="self-stretch">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-muted mb-4">Step details</h4>
         {!openNode && (foundActiveIndex < 0 || active?.type !== 'step') && (
           <p className="text-sm text-ink-muted">Select a step</p>
         )}
@@ -421,6 +425,7 @@ export function WaterfallTree(props: WaterfallTreeProps) {
             }}
           >
             <StepFacts
+              visitMs={props.visitMs}
               node={openNode}
               live={live}
               onParent={() => {
@@ -444,7 +449,7 @@ export function WaterfallTree(props: WaterfallTreeProps) {
             />
           </div>
         )}
-      </div>
+      </Card>
     </div>
   );
 }

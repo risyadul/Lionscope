@@ -26,14 +26,7 @@ import {
   type TimeSpan,
   type WaterfallOrder,
 } from '../../reports/lib/waterfallModel.ts';
-import {
-  Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../../reports/primitives/index.ts';
+import { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../primitives/index.ts';
 import { FunctionTimesTable } from './FunctionTimesTable.tsx';
 import { WaterfallTree } from './WaterfallTree.tsx';
 
@@ -43,10 +36,10 @@ const ORDER_LABELS: Readonly<Record<WaterfallOrder, string>> = {
 };
 
 const LEGEND = [
-  { label: 'Longest wait', swatch: 'h-2.5 rounded-[2px] bg-link' },
-  { label: 'Self wait', swatch: 'h-2.5 rounded-[2px] bg-[var(--db)]' },
-  { label: 'Child wait', swatch: 'h-0.5 bg-[var(--data-2)]' },
-  { label: 'Non-blocking', swatch: 'h-2.5 rounded-[2px] bar-striped' },
+  { label: 'Longest wait', swatch: 'h-2.5 rounded-[2px] bg-[var(--slow)]' },
+  { label: 'Self wait', swatch: 'h-2.5 rounded-[2px] bg-link' },
+  { label: 'Child wait', swatch: 'h-1.5 bg-[var(--data-2)]' },
+  { label: 'Non-blocking', swatch: 'h-2.5 rounded-[2px] bar-striped waterfall-parallel' },
 ] as const;
 
 interface VisitWaterfallProps {
@@ -262,9 +255,11 @@ export function VisitWaterfall({
   );
   return (
     <div className="report-panel p-3">
-      {toolbar}
+      {(!live || rows.length === 0) && toolbar}
       {rows.length > 0 || (spans.length === 0 && perfetto) ? (
         <WaterfallTree
+          toolbar={live ? toolbar : null}
+          visitMs={visit.durationMs}
           tree={tree}
           live={live}
           focusId={focusId}

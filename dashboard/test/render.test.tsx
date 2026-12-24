@@ -309,7 +309,9 @@ describe('App frame semantics', () => {
         sample: frame(now - 300, { frameCount: 0, jankCount: 0, slowCount: 0, fps: 0, durationsMs: [] }),
       },
     ]);
-    const fpsTile = screen.getByText('FPS', { selector: 'dt' }).closest('.readout') as HTMLElement;
+    const fpsTile = screen
+      .getByText('Frame rate', { selector: '.overline' })
+      .closest('.readout') as HTMLElement;
     expect(within(fpsTile).getByText('no UI frames')).toBeTruthy();
     expect(fpsTile.title).toMatch(/SurfaceView, video, maps in SurfaceView mode and Flutter/);
     const legend = screen.getByRole('list', { name: 'Rendering values' });
