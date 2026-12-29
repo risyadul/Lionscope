@@ -83,6 +83,22 @@ pub fn inspect(path: &Path) -> io::Result<Artifact> {
     }
 }
 
+/// Summarize the read-only descriptor already checked by the local server.
+/// The worker is never given a device-supplied path.
+#[cfg(unix)]
+pub fn inspect_stdin() -> io::Result<Artifact> {
+    use std::os::{fd::AsFd, unix::fs::MetadataExt};
+    let input = io::stdin();
+    let mut file = File::from(input.as_fd().try_clone_to_owned()?);
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.len() > MAX_FILE_BYTES {
+        return Err(invalid("Expected a private, bounded regular heap file."));
+    }
+    file.rewind()?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    heap_summary(&mut reader, meta.len(), Duration::from_secs(3)).map(Artifact::Hprof)
+}
+
 // Same summary semantics as server/src/heapDumps/hprofSummary.ts. The buffered reader
 // can skip a large HEAP_DUMP_SEGMENT without copying the payload into memory.
 fn heap_summary<R: Read + Seek>(

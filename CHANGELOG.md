@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- The macOS app’s bundled server can use the Rust HPROF reader for captured heaps, sharing
+  the same summary format with existing dashboard, CLI and MCP clients.
+
 - Select a view in the desktop Layout Inspector’s frozen screenshot to reveal its bounds and
   tree entry. The selection is shared with dashboard and agent clients.
 

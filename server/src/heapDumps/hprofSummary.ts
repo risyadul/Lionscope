@@ -1,9 +1,100 @@
+import { spawn } from 'node:child_process';
 import type { FileHandle } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { z } from 'zod';
+import { IS_BUNDLE } from '../config.ts';
+
+const count = z.number().int().nonnegative();
+export const hprofSchema = z.object({
+  type: z.literal('hprof'),
+  version: z.enum(['1.0.2', '1.0.3']),
+  idSize: z.union([z.literal(4), z.literal(8)]),
+  timestampMs: count,
+  loadClassCount: count,
+  utf8Count: count,
+  heapDumpBytes: count,
+  complete: z.boolean(),
+});
+type HeapSummary = z.infer<typeof hprofSchema>;
+
+// Only a server in the desktop bundle may use its sibling executable. No PATH
+// lookup or device-controlled arguments. Normal npm and source builds keep scan().
+export function desktopReader(modulePath: string): string | undefined {
+  const suffix = '.app/Contents/Resources/lionscope/dist/lionscope.mjs';
+  if (!path.isAbsolute(modulePath) || !modulePath.endsWith(suffix)) return undefined;
+  return path.resolve(path.dirname(modulePath), '../../../MacOS/lionscope-native');
+}
+const reader =
+  IS_BUNDLE && process.platform === 'darwin' ? desktopReader(fileURLToPath(import.meta.url)) : undefined;
+const MAX_REPLY = 1024;
+
+function nativeSummary(
+  binary: string,
+  file: FileHandle,
+  size: number,
+  signal: AbortSignal,
+): Promise<HeapSummary | undefined> {
+  return new Promise((resolve) => {
+    const child = spawn(binary, ['hprof-stdin'], {
+      stdio: [file.fd, 'pipe', 'ignore'],
+      env: {},
+      signal,
+      timeout: 3000,
+      killSignal: 'SIGKILL',
+    });
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let failed = false;
+    child.on('error', () => {
+      failed = true;
+    });
+    child.stdout?.on('error', () => {
+      failed = true;
+      child.kill('SIGKILL');
+    });
+    child.stdout?.on('data', (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > MAX_REPLY) {
+        failed = true;
+        child.kill('SIGKILL');
+        return;
+      }
+      chunks.push(chunk);
+    });
+    child.once('close', (code) => {
+      if (code === 0 && !failed && !signal.aborted) {
+        try {
+          const data = hprofSchema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          const minimum = 31 + (data.utf8Count + data.loadClassCount) * 9 + data.heapDumpBytes;
+          if (minimum <= size) {
+            resolve(data);
+            return;
+          }
+        } catch {
+          // Only bounded, validated structural data can enter the metadata sidecar.
+        }
+      }
+      resolve(undefined);
+    });
+  });
+}
+
+export async function hprofSummary(file: FileHandle, size: number, signal: AbortSignal, binary = reader) {
+  signal.throwIfAborted();
+  const deadline = performance.now() + 3000;
+  if (binary) {
+    const summary = await nativeSummary(binary, file, size, signal).catch(() => undefined);
+    signal.throwIfAborted();
+    if (summary) return summary;
+  }
+  // Explicit positions are independent of any file offset advanced by the child.
+  return scan(file, size, signal, deadline);
+}
 
 // Only inspect the header and 9-byte record prefixes. Skip payloads by offset,
 // including UTF8 strings and heap segments that may be hundreds of MiB long.
-export async function hprofSummary(file: FileHandle, size: number, signal: AbortSignal) {
-  const deadline = performance.now() + 3000;
+async function scan(file: FileHandle, size: number, signal: AbortSignal, deadline: number) {
   const buffer = Buffer.alloc(64 * 1024);
   let start = 0;
   let end = 0;

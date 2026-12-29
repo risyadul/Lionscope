@@ -69,6 +69,8 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let mut success = true;
     let value = match &args[..] {
+        #[cfg(unix)]
+        [cmd] if cmd == "hprof-stdin" => serde_json::to_value(artifacts::inspect_stdin()?)?,
         [cmd, path] if cmd == "analyze" => {
             serde_json::to_value(artifacts::inspect(Path::new(path))?)?
         }

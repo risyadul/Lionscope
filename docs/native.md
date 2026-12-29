@@ -115,6 +115,11 @@ dashboard and dependency notices. It does not bundle Node.js, adb, FFmpeg or And
 For local server startup from Finder, install Node at a standard Homebrew location or start the server
 from a terminal. For a disconnected example run `open native/target/macos/Lionscope.app --args --demo`.
 
+When a server starts from this app bundle it delegates captured HPROF summaries to the native CLI.
+The helper reads the already-open capture via stdin. The server validates the bounded structural
+response and can fall back to the TypeScript reader within the same time budget. If the app attaches
+to an existing server, that server keeps its original reader. Ordinary npm installs still work alone.
+
 The bundle is ad-hoc signed for local testing. It has no Developer ID signature or notarization.
 Review redistribution requirements, including the source-built OpenH264 decoder, before publishing.
 

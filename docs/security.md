@@ -284,7 +284,11 @@ Missing assets, API requests and unsafe paths stay outside the SPA fallback.
 Heap capture can pause the app. Raw dumps can contain credentials, personal data and every live object,
 including data hidden by other inspector settings. They stay outside Reports and session exports.
 Agent device control gates `capture_heap_dump`. The read-only `get_heap_dumps` returns metadata and
-structural summaries. HPROF scanning skips string payloads. Perfetto class names are untrusted app data.
+structural summaries. HPROF scanning skips string payloads.
+The server in the macOS app can pass its validated read-only file descriptor to the bundled Rust
+reader. The executable has a fixed location inside the app. No capture path, device text, shell or
+environment override selects it. The server caps its output at 1 KiB, validates the summary and kills
+the reader on timeout or cancellation. Perfetto class names are untrusted app data.
 
 The local `/api/heap-dumps` routes require the server's loopback Host and port, reject cross-site requests
 and check supplied origins. Mutations require `X-Lionscope-Heap: 1` and accept at most 4 KiB.

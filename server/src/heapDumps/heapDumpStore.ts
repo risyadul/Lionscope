@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { isValidPackageName, isValidSerial } from '@lionscope/protocol';
 import { z } from 'zod';
 import { perfettoSchema } from './perfettoSummary.ts';
+import { hprofSchema } from './hprofSummary.ts';
 
 export const limits = { fileBytes: 512 * 1024 ** 2, count: 5, totalBytes: 1024 ** 3 };
 export const idPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -33,21 +34,7 @@ const metadata = z.object({
   apiLevel: count,
   kept: z.boolean(),
   note: z.literal(gcNote).optional(),
-  summary: z
-    .union([
-      perfettoSchema,
-      z.object({
-        type: z.literal('hprof'),
-        version: z.enum(['1.0.2', '1.0.3']),
-        idSize: z.union([z.literal(4), z.literal(8)]),
-        timestampMs: count,
-        loadClassCount: count,
-        utf8Count: count,
-        heapDumpBytes: count,
-        complete: z.boolean(),
-      }),
-    ])
-    .nullable(),
+  summary: z.union([perfettoSchema, hprofSchema]).nullable(),
 });
 export type HeapDump = z.infer<typeof metadata>;
 export class HeapError extends Error {
