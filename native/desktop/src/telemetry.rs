@@ -9,17 +9,28 @@ const RENDER: u32 = 0xd97522;
 const LABEL: f32 = 12.;
 
 fn readiness(visit: &Visit) -> String {
-    let time = format_ms(visit.time_to_ready_ms);
-    if visit.time_to_ready_ms.is_some() && visit.time_to_ready_confidence != "measured" {
-        format!("~{time}")
-    } else {
-        time
-    }
+    ready_time(
+        visit.time_to_ready_ms,
+        Some(&visit.time_to_ready_confidence),
+    )
+}
+
+fn at_cursor<T>(
+    samples: &std::collections::VecDeque<T>,
+    from: f64,
+    cursor: f64,
+    timestamp: impl Fn(&T) -> f64,
+) -> Option<&T> {
+    samples.iter().rev().find(|sample| {
+        let at = timestamp(sample);
+        at >= from && at <= cursor && cursor - at <= 6000.
+    })
 }
 
 struct Series {
     name: &'static str,
     unit: &'static str,
+    value: Option<f64>,
     note: String,
     color: u32,
     points: Vec<(f64, f64)>,
@@ -125,17 +136,12 @@ impl Workspace {
             name,
             points,
             color,
+            value,
             note,
             unit,
             scale,
         } = series;
         let cursor = self.chart_cursor;
-        let ts = from + (until - from) * cursor.unwrap_or(1.) as f64;
-        let value = points
-            .iter()
-            .rev()
-            .find(|(t, _)| *t <= ts && *t >= from && ts - *t <= 6000.)
-            .map(|(_, v)| *v);
         let label = value.map_or_else(
             || "—".into(),
             |v| {
@@ -217,9 +223,10 @@ impl Workspace {
         let until = samples.latest();
         let from = until - self.range_secs as f64 * 1000.;
         let compact = width < 740.;
-        let cpu = samples.cpu.back();
-        let mem = samples.memory.back();
-        let frames = samples.frames.back();
+        let ts = from + (until - from) * self.chart_cursor.unwrap_or(1.) as f64;
+        let cpu = at_cursor(&samples.cpu, from, ts, |v| v.ts);
+        let mem = at_cursor(&samples.memory, from, ts, |v| v.ts);
+        let frames = at_cursor(&samples.frames, from, ts, |v| v.ts);
         let mut segments = row()
             .p(px(3.))
             .bg(rgb(SIDE))
@@ -299,6 +306,7 @@ impl Workspace {
                 name: "CPU",
                 unit: "%",
                 color: CPU,
+                value: cpu.map(|v| v.percent),
                 note: cpu
                     .map(|c| format!("{} threads", c.threads))
                     .unwrap_or_default(),
@@ -309,6 +317,7 @@ impl Workspace {
                 name: "Memory",
                 unit: "MiB",
                 color: MEMORY,
+                value: mem.map(|v| v.total_pss_kb as f64 / 1024.),
                 note: mem
                     .map(|m| format!("PSS · {} MiB Java", m.java_heap_kb / 1024))
                     .unwrap_or_default(),
@@ -319,6 +328,7 @@ impl Workspace {
                 name: "Rendering",
                 unit: "FPS",
                 color: RENDER,
+                value: frames.map(|v| v.fps),
                 note: frames
                     .map(|f| format!("p90 · {:.1} ms", f.p90_ms))
                     .unwrap_or_default(),
@@ -1021,6 +1031,20 @@ mod tests {
         assert_eq!(super::ordered_steps(&timeline.spans, false, true)[0], 3);
         let main = super::ordered_steps(&timeline.spans, true, false);
         assert_eq!(main, vec![0, 1, 5, 7]);
+    }
+    #[test]
+    fn hover_uses_the_same_sample_for_notes_and_values_and_clears_gaps() {
+        let samples = std::collections::VecDeque::from([(2100., 24., 20), (10900., 42., 35)]);
+        assert_eq!(
+            super::at_cursor(&samples, 100., 2200., |p| p.0),
+            Some(&(2100., 24., 20))
+        );
+        assert_eq!(super::at_cursor(&samples, 100., 10300., |p| p.0), None);
+        assert_eq!(super::at_cursor(&samples, 2150., 2200., |p| p.0), None);
+        assert_eq!(
+            super::at_cursor(&samples, 100., 10900., |p| p.0),
+            Some(&(10900., 42., 35))
+        );
     }
     #[test]
     fn chart_uses_one_clock_and_breaks_on_missing_data() {

@@ -284,14 +284,6 @@ impl Workspace {
                                 range
                                     .filter_map(|i| {
                                         let v = s.report.as_ref()?.visits.get(i)?;
-                                        let approx = if v.time_to_ready_ms.is_some()
-                                            && v.time_to_ready_confidence.as_deref()
-                                                != Some("measured")
-                                        {
-                                            "~"
-                                        } else {
-                                            ""
-                                        };
                                         Some(
                                             row()
                                                 .w_full()
@@ -310,9 +302,9 @@ impl Workspace {
                                                 )
                                                 .child(
                                                     mono(
-                                                        format!(
-                                                            "{approx}{}",
-                                                            format_ms(v.time_to_ready_ms)
+                                                        ready_time(
+                                                            v.time_to_ready_ms,
+                                                            v.time_to_ready_confidence.as_deref(),
                                                         ),
                                                         11.,
                                                         SUB,

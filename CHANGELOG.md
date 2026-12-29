@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- The native performance cursor now aligns thread count, Java heap and p90 frame time with
+  the hovered sample, hiding stale measurements in gaps.
+
 - Desktop device selection keeps the chosen app list when slower replies arrive from another device.
 
 - Direct ADB waits for a replacement process during app restarts, deduplicates frames across

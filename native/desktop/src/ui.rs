@@ -207,6 +207,15 @@ pub fn empty(glyph: &'static str, title: &'static str, body: impl Into<SharedStr
         )
 }
 
+pub fn ready_time(ms: Option<f64>, confidence: Option<&str>) -> String {
+    let time = format_ms(ms);
+    if ms.is_some() && confidence != Some("measured") {
+        format!("~{time}")
+    } else {
+        time
+    }
+}
+
 pub fn format_ms(ms: Option<f64>) -> String {
     match ms {
         Some(n) if n >= 60000. => {
