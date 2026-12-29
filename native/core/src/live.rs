@@ -168,7 +168,16 @@ pub struct Samples {
     rename_all_fields = "camelCase"
 )]
 pub enum Update {
+    Permissions {
+        permissions: Permissions,
+    },
+    Storage {
+        request_id: u32,
+        response: serde_json::Value,
+    },
     Hello {
+        permissions: Option<Permissions>,
+        storage_consent: Option<String>,
         server_version: String,
         protocol_version: u32,
     },
@@ -220,6 +229,13 @@ pub enum Update {
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
+    StorageList {
+        request_id: u32,
+    },
+    StorageRead {
+        request_id: u32,
+        read: serde_json::Value,
+    },
     RefreshDevices,
     ListApps {
         serial: String,
@@ -238,8 +254,16 @@ pub enum Command {
     },
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Permissions {
+    pub storage_read: bool,
+}
+
 #[derive(Default, Debug)]
 pub struct Live {
+    pub storage_read: bool,
+    pub storage: crate::storage::Browser,
     pub server_version: String,
     pub protocol: u32,
     pub devices: Vec<Device>,
@@ -328,13 +352,41 @@ impl Samples {
 }
 
 impl Live {
+    pub fn can_read_storage(&self) -> bool {
+        self.storage_read
+            && self.session.active()
+            && self.session.sdk.as_ref().is_some_and(|sdk| sdk.connected)
+    }
+
     pub fn apply(&mut self, update: Update) {
         let before_logs = self.samples.logs.len();
         match update {
+            Update::Permissions { permissions } => {
+                self.storage_read = permissions.storage_read;
+                if !self.storage_read {
+                    self.storage.clear();
+                }
+            }
+            Update::Storage {
+                request_id,
+                response,
+            } => {
+                if self.can_read_storage() {
+                    self.storage.receive(request_id, response, &self.session);
+                } else {
+                    self.storage.clear();
+                }
+            }
             Update::Hello {
                 server_version,
                 protocol_version,
+                permissions,
+                storage_consent,
             } => {
+                self.storage_read = permissions.map_or_else(
+                    || matches!(storage_consent.as_deref(), Some("read" | "read_write")),
+                    |p| p.storage_read,
+                );
                 self.server_version = server_version;
                 self.protocol = protocol_version;
             }
@@ -359,7 +411,21 @@ impl Live {
                 }
             }
             Update::Session { session } => {
-                if session.identity() != self.session.identity() {
+                let changed = session.identity() != self.session.identity();
+                if changed
+                    || !session.active()
+                    || session.pid != self.session.pid
+                    || session.sdk.as_ref().is_none_or(|sdk| !sdk.connected)
+                    || self
+                        .session
+                        .sdk
+                        .as_ref()
+                        .and_then(|sdk| sdk.link_generation)
+                        != session.sdk.as_ref().and_then(|sdk| sdk.link_generation)
+                {
+                    self.storage.clear();
+                }
+                if changed {
                     self.samples = Samples::default();
                     self.inspection = None;
                     self.error = None;
@@ -428,6 +494,36 @@ mod tests {
 
     fn apply(live: &mut Live, v: Value) {
         live.apply(serde_json::from_value(v).unwrap());
+    }
+
+    #[test]
+    fn live_storage_resets_on_permission_and_link_changes() {
+        let mut live = Live::default();
+        let session = json!({"status":"running","serial":"demo","packageName":"org.example","pid":123,"startedAt":1,"sdk":{"connected":true,"linkGeneration":3}});
+        apply(&mut live, json!({"type":"session","session":session}));
+        assert!(!live.can_read_storage());
+        apply(
+            &mut live,
+            json!({"type":"permissions","permissions":{"storageRead":true}}),
+        );
+        assert!(live.can_read_storage());
+        live.storage.begin(crate::storage::Read::List).unwrap();
+        let mut changed = session.clone();
+        changed["sdk"]["linkGeneration"] = json!(4);
+        apply(&mut live, json!({"type":"session","session":changed}));
+        assert!(!live.storage.waiting());
+        live.storage.begin(crate::storage::Read::List).unwrap();
+        apply(
+            &mut live,
+            json!({"type":"permissions","permissions":{"storageRead":false}}),
+        );
+        apply(
+            &mut live,
+            json!({"type":"storage","requestId":2,"response":{"ok":true,"kind":"list","target":{"serial":"demo","packageName":"org.example","link":1},"prefs":[],"databases":[],"prefsTruncated":false}}),
+        );
+        assert!(
+            !live.can_read_storage() && !live.storage.waiting() && live.storage.catalog.is_none()
+        );
     }
 
     #[test]

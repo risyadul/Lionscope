@@ -304,13 +304,17 @@ impl Feed {
         }
     }
     pub fn send(&mut self, command: &Command) -> io::Result<()> {
-        send(&mut self.socket, command)
+        send(&mut self.socket, command, 16 * 1024)
     }
 }
 
-fn send(socket: &mut WebSocket<TcpStream>, command: &impl Serialize) -> io::Result<()> {
+fn send(
+    socket: &mut WebSocket<TcpStream>,
+    command: &impl Serialize,
+    limit: usize,
+) -> io::Result<()> {
     let text = serde_json::to_string(command)?;
-    if text.len() > 2048 {
+    if text.len() > limit {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
             "Command too large.",
@@ -406,7 +410,7 @@ impl Screen {
             }
             _ => return Err(io::Error::new(ErrorKind::InvalidInput, "Outside display.")),
         };
-        send(&mut self.socket, &value)
+        send(&mut self.socket, &value, 2048)
     }
 }
 

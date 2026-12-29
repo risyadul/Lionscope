@@ -278,10 +278,50 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                 state!(|s: &mut Workspace, _, cx| s.show(Page::Inspector, cx));
                 capture!("live-inspector");
             }
+            if std::env::var("LIONSCOPE_TEST_STORAGE").as_deref() == Ok("sample") {
+                use lionscope_core::storage::Read;
+                state!(|s: &mut Workspace, _, cx| {
+                    verify(s);
+                    s.show(Page::Storage, cx);
+                    assert!(s.live.can_read_storage());
+                });
+                for request in [
+                    Read::List,
+                    Read::Prefs("app_settings".into()),
+                    Read::Schema("shop.db".into()),
+                    Read::Table("item".into()),
+                ] {
+                    state!(|s: &mut Workspace, _, _| {
+                        verify(s);
+                        s.read_storage(request.clone());
+                        assert!(s.live.storage.waiting());
+                    });
+                    for _ in 0..120 {
+                        if state!(|s: &mut Workspace, _, _| !s.live.storage.waiting()) {
+                            break;
+                        }
+                        wait!(100);
+                    }
+                    state!(|s: &mut Workspace, _, _| {
+                        assert!(!s.live.storage.waiting() && s.live.storage.error.is_none());
+                        assert!(s.live.storage.catalog.is_some());
+                    });
+                    if matches!(request, Read::Table(_)) {
+                        state!(|s: &mut Workspace, _, _| {
+                            let grid = s.live.storage.grid.as_ref().unwrap();
+                            assert_eq!(grid.table.as_deref(), Some("item"));
+                            assert_eq!(grid.columns, ["id", "name", "price", "qty"]);
+                            assert!(!grid.rows.is_empty());
+                        });
+                        capture!("storage");
+                    }
+                }
+            }
             state!(|s: &mut Workspace, _, cx| {
                 verify(s);
                 s.freeze();
                 s.show(Page::Reports, cx);
+                assert!(s.live.storage.catalog.is_none() && s.live.storage.grid.is_none());
             });
             for _ in 0..80 {
                 if state!(|s: &mut Workspace, _, _| s.reports.iter().any(|r| r.active)) {

@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Desktop Storage browses preferences, registered Room schemas and paged rows. It discards
+  sensitive values when the view closes, permissions change or the original SDK link is lost.
+
 - Direct ADB mode in the Rust desktop and CLI profiles CPU, memory, frames and Logcat on a
   selected device without Node.js. The shared server remains available for SDK and agent workflows.
 

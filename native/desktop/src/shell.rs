@@ -17,7 +17,7 @@ impl Workspace {
             if !self.available(page) {
                 continue;
             }
-            if matches!(index, 0 | 5 | 6) || (self.direct() && page == Page::Artifacts) {
+            if matches!(index, 0 | 5 | 7) || (self.direct() && page == Page::Artifacts) {
                 let section = match index {
                     0 => "Profiling",
                     5 => "Inspect",
@@ -778,6 +778,7 @@ impl Render for Workspace {
             match self.page {
                 Page::Performance => self.performance(available, window, cx),
                 Page::Visits => self.waterfall(available, cx),
+                Page::Storage => self.storage(available, cx),
                 _ => self.table_panel(cx),
             }
         };

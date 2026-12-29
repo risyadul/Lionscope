@@ -5,6 +5,7 @@ mod device;
 mod library;
 mod panels;
 mod shell;
+mod storage;
 mod telemetry;
 mod transport;
 mod ui;

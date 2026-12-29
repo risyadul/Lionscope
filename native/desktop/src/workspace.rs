@@ -25,18 +25,20 @@ pub enum Page {
     Logs,
     Network,
     Inspector,
+    Storage,
     Stalls,
     Reports,
     Artifacts,
 }
 impl Page {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Performance,
         Self::Visits,
         Self::Logs,
         Self::Network,
         Self::Stalls,
         Self::Inspector,
+        Self::Storage,
         Self::Reports,
         Self::Artifacts,
     ];
@@ -48,6 +50,7 @@ impl Page {
             Self::Network => "Network",
             Self::Stalls => "Stalls",
             Self::Inspector => "Layout Inspector",
+            Self::Storage => "Storage",
             Self::Reports => "Reports",
             Self::Artifacts => "Artifacts",
         }
@@ -60,6 +63,7 @@ impl Page {
             Self::Network => "globe",
             Self::Stalls => "clock-3",
             Self::Inspector => "layers",
+            Self::Storage => "database",
             Self::Reports => "folders",
             Self::Artifacts => "file-box",
         }
@@ -225,6 +229,9 @@ impl Workspace {
         self.source == crate::Source::Demo
     }
     pub fn available(&self, page: Page) -> bool {
+        if self.example() && page == Page::Storage {
+            return false;
+        }
         !self.direct() || matches!(page, Page::Performance | Page::Logs | Page::Artifacts)
     }
     pub fn change_source(&mut self, source: crate::Source, cx: &mut Cx) {
@@ -255,6 +262,9 @@ impl Workspace {
         if !self.available(page) {
             self.notice=Some("This workspace requires the local server. Stop Direct ADB and switch to server mode.".into());
             return;
+        }
+        if self.page == Page::Storage && page != Page::Storage {
+            self.live.storage.clear();
         }
         self.page = page;
         if page == Page::Visits
@@ -408,6 +418,9 @@ impl Workspace {
             return 250;
         }
         let now = Instant::now();
+        if self.live.storage.expire() {
+            cx.notify();
+        }
         if self.connection.is_none() && now >= self.retry_at {
             self.connect();
         }
@@ -598,6 +611,7 @@ impl Workspace {
             self.dialog = None;
             self.typing = false;
             self.filter.clear();
+            self.live.storage.clear();
             self.page = Page::Performance;
         }
     }

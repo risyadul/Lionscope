@@ -35,6 +35,7 @@ impl AssetSource for Icons {
         }
         Ok(assets!(
             "activity",
+            "database",
             "chart-no-axes-gantt",
             "logs",
             "globe",
