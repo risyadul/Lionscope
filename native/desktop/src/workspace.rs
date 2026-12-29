@@ -82,6 +82,23 @@ pub enum Dialog {
     Stop,
 }
 
+/// A file can be in flight independently of the latest server detail request.
+#[derive(Default)]
+pub struct Loading {
+    server: Option<Page>,
+    file: bool,
+}
+
+impl Loading {
+    pub fn active(&self, page: Page) -> bool {
+        if page == Page::Artifacts {
+            self.file
+        } else {
+            self.server == Some(page)
+        }
+    }
+}
+
 pub struct Workspace {
     pub focus: FocusHandle,
     pub host: Host,
@@ -113,7 +130,7 @@ pub struct Workspace {
     pub reports: Vec<Report>,
     pub report: Option<Recording>,
     pub artifact: Option<(String, Artifact)>,
-    pub reading_file: bool,
+    pub loading: Loading,
     file_token: u64,
     pub mirror: Option<Mirror>,
     pub png: bool,
@@ -122,7 +139,6 @@ pub struct Workspace {
     pub compact: bool,
     pub notice: Option<String>,
     pub offline: Option<String>,
-    pub busy: bool,
     pub chart_cursor: Option<f32>,
     pub chart_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     pub screen_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -174,7 +190,7 @@ impl Workspace {
             reports: vec![],
             report: None,
             artifact: None,
-            reading_file: false,
+            loading: Loading::default(),
             file_token: 0,
             mirror: None,
             png: false,
@@ -183,7 +199,6 @@ impl Workspace {
             compact: false,
             notice: None,
             offline: None,
-            busy: false,
             chart_cursor: None,
             chart_bounds: Default::default(),
             screen_bounds: Default::default(),
@@ -311,7 +326,7 @@ impl Workspace {
         self.epoch += 1;
         self.detail_token += 1;
         self.refreshing = false;
-        self.busy = false;
+        self.loading.server = None;
         self.pending = None;
         self.paused = None;
         self.chart_cursor = None;
@@ -672,7 +687,7 @@ impl Workspace {
                         }
                         if let Some(id) = id
                             && view.page == Page::Visits
-                            && !view.busy
+                            && !view.loading.active(Page::Visits)
                         {
                             view.fetch_timeline(id, cx);
                         }
@@ -760,7 +775,7 @@ impl Workspace {
     ) {
         self.detail_token += 1;
         let (host, token) = (self.host, self.detail_token);
-        self.busy = true;
+        self.loading.server = Some(self.page);
         let task = cx.background_executor().spawn(async move { work(host) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -768,7 +783,7 @@ impl Workspace {
                 if token != view.detail_token {
                     return;
                 }
-                view.busy = false;
+                view.loading.server = None;
                 match result {
                     Ok(value) => done(view, value),
                     Err(e) => view.notice = Some(e.to_string()),
@@ -811,7 +826,7 @@ impl Workspace {
         // File reads are local and independent of the current server and target.
         self.file_token += 1;
         let token = self.file_token;
-        self.reading_file = true;
+        self.loading.file = true;
         let task = cx.background_executor().spawn(async move {
             let name = path
                 .file_name()
@@ -824,7 +839,7 @@ impl Workspace {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
                 if view.file_token == token {
-                    view.reading_file = false;
+                    view.loading.file = false;
                     match result {
                         Ok(data) => view.artifact = Some(data),
                         Err(e) => view.notice = Some(e.to_string()),
@@ -903,4 +918,23 @@ fn launch_server(host: Host) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Loading, Page};
+    #[test]
+    fn files_and_remote_details_finish_independently() {
+        let mut loading = Loading {
+            server: Some(Page::Reports),
+            file: true,
+        };
+        assert!(loading.active(Page::Artifacts) && loading.active(Page::Reports));
+        assert!(!loading.active(Page::Visits));
+        loading.server = None;
+        assert!(loading.active(Page::Artifacts) && !loading.active(Page::Reports));
+        loading.server = Some(Page::Reports);
+        loading.file = false;
+        assert!(loading.active(Page::Reports) && !loading.active(Page::Artifacts));
+    }
 }

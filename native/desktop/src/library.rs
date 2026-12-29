@@ -1,4 +1,4 @@
-use crate::{Workspace, ui::*};
+use crate::{Page, Workspace, ui::*};
 use gpui::{prelude::*, *};
 use lionscope_core::artifacts::Artifact;
 
@@ -35,7 +35,12 @@ impl Workspace {
             )
             .child(rule());
         let Some((name, file)) = &self.artifact else {
-            return panel.child(empty("file-box",if self.reading_file{"Analyzing file…"}else{"Drop an Android build or heap dump"},"Open an APK, AAB, JAR, AAR or HPROF file up to 512 MiB. Analysis runs locally without a device or server."));
+            let title = if self.loading.active(Page::Artifacts) {
+                "Analyzing file…"
+            } else {
+                "Drop an Android build or heap dump"
+            };
+            return panel.child(empty("file-box",title,"Open an APK, AAB, JAR, AAR or HPROF file up to 512 MiB. Analysis runs locally without a device or server."));
         };
         panel = panel.child(
             row()
@@ -173,7 +178,12 @@ impl Workspace {
             )
             .child(rule());
         if self.reports.is_empty() {
-            return body.child(empty("folders",if self.busy{"Loading recordings…"}else{"No recordings"},"The local server records profiling sessions. Connect to a server with recording enabled to review one here."));
+            let title = if self.loading.active(Page::Reports) {
+                "Loading recordings…"
+            } else {
+                "No recordings"
+            };
+            return body.child(empty("folders",title,"The local server records profiling sessions. Connect to a server with recording enabled to review one here."));
         }
         let needle = self.filter.to_lowercase();
         let mut list = col()
@@ -346,7 +356,7 @@ impl Workspace {
         } else {
             pane = pane.child(empty(
                 "folders",
-                if self.busy {
+                if self.loading.active(Page::Reports) {
                     "Opening recording…"
                 } else {
                     "Choose a recording"

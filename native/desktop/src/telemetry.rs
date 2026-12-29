@@ -746,7 +746,7 @@ impl Workspace {
             return body
                 .child(row().flex_1().min_h_0().child(list).child(pane.child(empty(
                     "chart-no-axes-gantt",
-                    if self.busy {
+                    if self.loading.active(Page::Visits) {
                         "Loading waterfall…"
                     } else {
                         "Select a visit"
