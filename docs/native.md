@@ -54,6 +54,25 @@ Use **Web dashboard** for advanced actions such as editing app storage and views
 mocks, comparing reports or capturing Perfetto traces. The current desktop build targets macOS.
 Windows, Linux, physical-device mirroring and distribution signing require separate verification.
 
+## Build a local Mac application
+
+From the repository root on macOS, with npm dependencies installed, run the packaging script.
+
+```sh
+native/macos/package.sh
+open native/target/macos/Lionscope.app
+```
+
+The script builds the locked Rust workspace in release mode and the production CLI and dashboard.
+The resulting app targets the build machine’s architecture. Copy the entire app to another directory
+if desired. It contains the GPUI executable, `Contents/MacOS/lionscope-native`, server assets, the
+dashboard and dependency notices. It does not bundle Node.js, adb, FFmpeg or Android SDK tools.
+For local server startup from Finder, install Node at a standard Homebrew location or start the server
+from a terminal. For a disconnected example run `open native/target/macos/Lionscope.app --args --demo`.
+
+The bundle is ad-hoc signed for local testing. It has no Developer ID signature or notarization.
+Review redistribution requirements, including the source-built OpenH264 decoder, before publishing.
+
 ## Inspect files locally
 
 ```sh
