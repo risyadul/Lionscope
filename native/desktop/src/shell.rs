@@ -517,7 +517,7 @@ impl Workspace {
                 .gap(px(4.));
             for (i, device) in self.live.devices.iter().enumerate() {
                 let serial = device.serial.clone();
-                let selected = self.target.as_ref() == Some(&serial);
+                let selected = self.live.app_target.as_ref() == Some(&serial);
                 let ready = device.state == "device";
                 let model = device.model.clone().unwrap_or_else(|| serial.clone());
                 let name = if ready {
@@ -574,7 +574,7 @@ impl Workspace {
                     "Stop the current session before switching apps.",
                 ));
             } else if let Some((serial, _)) = &self.live.apps
-                && self.target.as_ref() == Some(serial)
+                && self.live.app_target.as_ref() == Some(serial)
             {
                 let indexes = self.matches_apps();
                 let count = indexes.len();
@@ -633,7 +633,7 @@ impl Workspace {
             } else {
                 apps = apps.child(empty(
                     "smartphone",
-                    if self.target.is_some() {
+                    if self.live.app_target.is_some() {
                         "Loading apps…"
                     } else {
                         "Select a device"
@@ -704,7 +704,7 @@ impl Workspace {
                     let indices = self.matches_apps();
                     if let [index] = &indices[..]
                         && let Some((serial, apps)) = &self.live.apps
-                        && self.target.as_ref() == Some(serial)
+                        && self.live.app_target.as_ref() == Some(serial)
                     {
                         self.start(serial.clone(), apps[*index].package_name.clone());
                     }

@@ -89,7 +89,6 @@ pub struct Workspace {
     pub page: Page,
     pub source: crate::Source,
     pub dialog: Option<Dialog>,
-    pub target: Option<String>,
     pub pending: Option<Instant>,
     pub filter: String,
     pub typing: bool,
@@ -147,7 +146,6 @@ impl Workspace {
             page: Page::Performance,
             source: options.source,
             dialog: None,
-            target: None,
             pending: None,
             filter: String::new(),
             typing: false,
@@ -328,7 +326,8 @@ impl Workspace {
         self.selected_node = None;
         self.selected_log = None;
         self.selected_stall = None;
-        self.target = None;
+        self.live.app_target = None;
+        self.live.apps = None;
         self.filter.clear();
         self.typing = false;
         self.dialog = None;
@@ -464,7 +463,6 @@ impl Workspace {
             };
             let revision = self.live.revision;
             let first = matches!(update, Update::Hello { .. });
-            let devices = matches!(update, Update::Devices { .. });
             let inspection = matches!(update, Update::Inspection { .. });
             if let Update::InspectorSelection { selection } = &update {
                 // An agent-origin selection must never be echoed as a user click.
@@ -485,19 +483,6 @@ impl Workspace {
                 if self.page == Page::Reports {
                     self.load_reports(cx);
                 }
-            }
-            if devices
-                && self.dialog == Some(Dialog::Targets)
-                && self.target.as_ref().is_none_or(|target| {
-                    !self
-                        .live
-                        .devices
-                        .iter()
-                        .any(|d| d.state == "device" && d.serial == *target)
-                })
-            {
-                self.target = None;
-                self.live.apps = None;
             }
             if was_active && !self.live.session.active() {
                 self.pending = None;
@@ -593,7 +578,7 @@ impl Workspace {
         self.dialog = Some(Dialog::Targets);
         self.filter.clear();
         self.typing = true;
-        self.target = None;
+        self.live.app_target = None;
         self.live.apps = None;
         self.send(Command::RefreshDevices);
         if let Some(serial) = self
@@ -620,14 +605,15 @@ impl Workspace {
     }
 
     pub fn list_apps(&mut self, serial: String) {
-        self.target = Some(serial.clone());
-        self.live.apps = None;
         self.filter.clear();
-        self.send(Command::ListApps { serial });
+        let command = self.live.request_apps(serial);
+        if !self.send(command) {
+            self.live.app_target = None;
+        }
     }
 
     pub fn start(&mut self, serial: String, package_name: String) {
-        if self.target.as_ref() != Some(&serial)
+        if self.live.app_target.as_ref() != Some(&serial)
             || !self.live.apps.as_ref().is_some_and(|(device, apps)| {
                 *device == serial && apps.iter().any(|app| app.package_name == package_name)
             })

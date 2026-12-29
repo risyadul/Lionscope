@@ -8,6 +8,8 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Desktop device selection keeps the chosen app list when slower replies arrive from another device.
+
 - Direct ADB waits for a replacement process during app restarts, deduplicates frames across
   windows and infers the refresh interval on devices without frame deadlines.
 

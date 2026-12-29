@@ -349,6 +349,7 @@ pub struct Live {
     pub samples: Samples,
     pub inspection: Option<Inspection>,
     pub error: Option<String>,
+    pub app_target: Option<String>,
     pub apps: Option<(String, Vec<InstalledApp>)>,
     pub revision: u64,
     pub log_revision: u64,
@@ -430,6 +431,12 @@ impl Samples {
 }
 
 impl Live {
+    pub fn request_apps(&mut self, serial: String) -> Command {
+        self.app_target = Some(serial.clone());
+        self.apps = None;
+        Command::ListApps { serial }
+    }
+
     pub fn can_read_storage(&self) -> bool {
         self.storage_read
             && self.session.active()
@@ -471,20 +478,24 @@ impl Live {
             Update::HttpExchange { id, exchange } => self.network.receive(id, exchange),
             Update::Devices { devices } => {
                 self.devices = devices;
-                if let Some((serial, _)) = &self.apps
-                    && !self
+                if self.app_target.as_ref().is_some_and(|serial| {
+                    !self
                         .devices
                         .iter()
                         .any(|d| d.serial == *serial && d.state == "device")
-                {
+                }) {
+                    self.app_target = None;
                     self.apps = None;
                 }
             }
             Update::Apps { serial, apps } => {
-                if self
-                    .devices
-                    .iter()
-                    .any(|d| d.serial == serial && d.state == "device")
+                // The server answers concurrently. A late A reply must not discard
+                // the list for B, including while the picker is still loading.
+                if self.app_target.as_ref() == Some(&serial)
+                    && self
+                        .devices
+                        .iter()
+                        .any(|d| d.serial == serial && d.state == "device")
                 {
                     self.apps = Some((serial, apps));
                 }
@@ -605,6 +616,30 @@ mod tests {
         assert!(
             !live.can_read_storage() && !live.storage.waiting() && live.storage.catalog.is_none()
         );
+    }
+
+    #[test]
+    fn late_package_list_does_not_displace_the_active_device() {
+        let mut live = Live::default();
+        apply(
+            &mut live,
+            json!({"type":"devices","devices":[{"serial":"A","state":"device"},{"serial":"B","state":"device"}]}),
+        );
+        let _ = live.request_apps("A".into());
+        let _ = live.request_apps("B".into());
+        for serial in ["B", "A"] {
+            apply(
+                &mut live,
+                json!({"type":"apps","serial":serial,"apps":[{"packageName":"org.example","pid":1,"thirdParty":true}]}),
+            );
+        }
+        assert_eq!(live.apps.as_ref().unwrap().0, "B");
+        apply(
+            &mut live,
+            json!({"type":"devices","devices":[{"serial":"A","state":"device"}]}),
+        );
+        apply(&mut live, json!({"type":"apps","serial":"B","apps":[]}));
+        assert!(live.apps.is_none() && live.app_target.is_none());
     }
 
     #[test]
