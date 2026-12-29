@@ -65,7 +65,7 @@ open native/target/macos/Lionscope.app
 
 The script builds the locked Rust workspace in release mode and the production CLI and dashboard.
 The resulting app targets the build machine’s architecture. Copy the entire app to another directory
-if desired. It contains the GPUI executable, `Contents/MacOS/lionscope-native`, server assets, the
+if desired. It contains the GPUI executable, `Contents/MacOS/lionscope-native`, `Contents/MacOS/lionscope-mcp`, server assets, the
 dashboard and dependency notices. It does not bundle Node.js, adb, FFmpeg or Android SDK tools.
 For local server startup from Finder, install Node at a standard Homebrew location or start the server
 from a terminal. For a disconnected example run `open native/target/macos/Lionscope.app --args --demo`.
@@ -118,6 +118,32 @@ frame samples exist. The test reads the session, timeline, recording and one PNG
 ```sh
 cd native
 LIONSCOPE_PORT=18701 cargo test --locked -p lionscope-core --test local_server -- --ignored
+```
+
+## Native MCP over stdio
+
+The Rust `lionscope-mcp` executable uses the official `rmcp` SDK. It connects to the existing
+loopback `/mcp` endpoint on `LIONSCOPE_PORT` (default 8701). Start the server first. No desktop
+window is needed. Use the absolute path to the built executable as the MCP client's command.
+It accepts no command-line arguments.
+
+```sh
+cd native
+cargo build --locked --release -p lionscope-mcp
+LIONSCOPE_PORT=8701 ./target/release/lionscope-mcp
+```
+
+Discovery, schemas and tool calls come from the running server. Its permissions govern the entire
+connection. This bridge does not accept client-side permission flags. Use the original
+`lionscope mcp` if you need further client-specific restrictions or automatic server startup.
+The bridge advertises only tools, limits stdin to 1 MiB per line and bounds upstream JSON and SSE
+replies at 16 MiB. HTTP redirects, proxy routing and automatic POST replay on session expiry are
+disabled. Treat interruption during a mutation as an unknown outcome and verify state before
+acting again. The integration test below exercises discovery and the read-only status call.
+
+```sh
+cd native
+LIONSCOPE_PORT=18701 cargo test --locked -p lionscope-mcp --test stdio -- --include-ignored
 ```
 
 ## Checks

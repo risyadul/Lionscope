@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- `lionscope-mcp` connects stdio clients to the existing local server using the official Rust SDK.
+  The server continues to enforce permissions when listing and calling tools.
+
 - The macOS packaging script builds an ad-hoc signed Lionscope app with the native CLI and local server assets.
 
 - [Lionscope Desktop](docs/native.md) brings live profiling, a device mirror, screen visits, Logcat,
