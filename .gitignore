@@ -20,3 +20,6 @@ local.properties
 .kotlin/
 *.iml
 .idea/
+
+# Rust workspace
+/native/target/

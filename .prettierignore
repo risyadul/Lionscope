@@ -8,3 +8,6 @@ playwright-report
 server/test/fixtures
 package-lock.json
 android-sdk
+
+# Generated Rust build output
+native/target

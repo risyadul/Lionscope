@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- The native Rust CLI reads HPROF summaries and inventories Android archive sizes locally.
+  Run `lionscope-native analyze` with an HPROF, APK, AAB, AAR or JAR file.
+
 - Live Performance groups four readouts above Telemetry, visits and full-width Logcat. Heap shows measured
   snapshot records beside capture controls. Visit trace exports now require confirmation because they include
   other processes. First-use Android CLI profiler failures include download guidance, and switching idle

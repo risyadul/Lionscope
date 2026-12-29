@@ -14,6 +14,7 @@ export default defineConfig(
       '**/node_modules/**',
       '.omc/**',
       'android-sdk/**',
+      'native/target/**',
     ],
   },
   js.configs.recommended,
