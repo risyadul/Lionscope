@@ -40,7 +40,9 @@ function nativeSummary(
       stdio: [file.fd, 'pipe', 'ignore'],
       env: {},
       signal,
-      timeout: 3000,
+      // The child checks its own 2 s budget. Reserve time for process startup
+      // and a positional fallback scan within the overall 3 s deadline.
+      timeout: 2500,
       killSignal: 'SIGKILL',
     });
     const chunks: Buffer[] = [];
@@ -103,13 +105,17 @@ async function scan(file: FileHandle, size: number, signal: AbortSignal, deadlin
     end = offset;
     while (end < offset + length) {
       signal.throwIfAborted();
-      if (performance.now() >= deadline) throw new Error('Summary timed out');
+      // If process teardown ran late, still verify the fixed header and preserve
+      // a valid dump with partial counts rather than deleting the capture.
+      if (offset > 0 && performance.now() >= deadline) return false;
       const { bytesRead } = await file.read(buffer, end - start, buffer.length - (end - start), end);
       if (!bytesRead) throw new Error('Truncated HPROF');
       end += bytesRead;
     }
+    return true;
   }
   await fill(0, 31);
+  signal.throwIfAborted();
   const magic = buffer.toString('latin1', 0, 19);
   const idSize = buffer.readUInt32BE(19);
   const timestampMs = Number(buffer.readBigUInt64BE(23));
@@ -135,7 +141,10 @@ async function scan(file: FileHandle, size: number, signal: AbortSignal, deadlin
       summary.complete = false;
       break;
     }
-    if (offset + 9 > end) await fill(offset, 9);
+    if (offset + 9 > end && !(await fill(offset, 9))) {
+      summary.complete = false;
+      break;
+    }
     const tag = buffer[offset - start];
     const length = buffer.readUInt32BE(offset - start + 5);
     offset += 9 + length;

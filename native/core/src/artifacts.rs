@@ -1,6 +1,6 @@
 //! Bounded, local-only inspection. Never extract an archive, decode heap objects or retain heap strings.
 use serde::Serialize;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -60,7 +60,22 @@ pub fn inspect(path: &Path) -> io::Result<Artifact> {
             "Choose a regular file, not a directory or symbolic link.",
         ));
     }
-    let file = File::open(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    // The final component may change after the friendly preflight above. Refuse
+    // to follow a replacement link, and never block on an unexpected FIFO.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
         return Err(invalid("Choose a regular file no larger than 512 MiB."));
@@ -96,7 +111,9 @@ pub fn inspect_stdin() -> io::Result<Artifact> {
     }
     file.rewind()?;
     let mut reader = BufReader::with_capacity(64 * 1024, file);
-    heap_summary(&mut reader, meta.len(), Duration::from_secs(3)).map(Artifact::Hprof)
+    // Return partial counts before the parent's 2.5 s process deadline. The
+    // remaining half second belongs to the positional TypeScript fallback.
+    heap_summary(&mut reader, meta.len(), Duration::from_secs(2)).map(Artifact::Hprof)
 }
 
 // Same summary semantics as server/src/heapDumps/hprofSummary.ts. The buffered reader

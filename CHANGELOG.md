@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- The native heap worker reserves time for fallback when processing large files. The CLI
+  marks archive metadata as untrusted and refuses symbolic links at file open.
+
 - The macOS app’s bundled server can use the Rust HPROF reader for captured heaps, sharing
   the same summary format with existing dashboard, CLI and MCP clients.
 

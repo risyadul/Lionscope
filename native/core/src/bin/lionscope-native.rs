@@ -72,7 +72,9 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         #[cfg(unix)]
         [cmd] if cmd == "hprof-stdin" => serde_json::to_value(artifacts::inspect_stdin()?)?,
         [cmd, path] if cmd == "analyze" => {
-            serde_json::to_value(artifacts::inspect(Path::new(path))?)?
+            let mut report = serde_json::to_value(artifacts::inspect(Path::new(path))?)?;
+            report["untrusted"] = UNTRUSTED.into();
+            report
         }
         [cmd] if cmd == "devices" => {
             json!({"untrusted":UNTRUSTED,"devices":adb::runtime()?.block_on(Adb::default().devices())?})

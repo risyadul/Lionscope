@@ -12,3 +12,6 @@ zip = { version = "9.10", default-features = false }
 tungstenite = "0.29"
 ureq = { version = "3", default-features = false }
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

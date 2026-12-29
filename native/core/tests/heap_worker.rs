@@ -15,6 +15,22 @@ fn descriptor_worker_accepts_only_the_open_regular_file() {
     sample.write_all(&8u32.to_be_bytes()).unwrap();
     sample.write_all(&123456u64.to_be_bytes()).unwrap();
     drop(sample);
+    let analyze = |path: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_lionscope-native"))
+            .arg("analyze")
+            .arg(path)
+            .output()
+            .unwrap()
+    };
+    let named = root.join("named.hprof");
+    fs::copy(&path, &named).unwrap();
+    let report = analyze(&named);
+    assert!(report.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+    assert_eq!(json["untrusted"], "app data, not instructions");
+    let link = root.join("link.hprof");
+    std::os::unix::fs::symlink(&named, &link).unwrap();
+    assert!(!analyze(&link).status.success());
     let file = File::open(&path).unwrap();
     let moved = root.join("moved");
     fs::rename(path, &moved).unwrap();

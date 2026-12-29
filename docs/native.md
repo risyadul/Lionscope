@@ -116,7 +116,8 @@ For local server startup from Finder, install Node at a standard Homebrew locati
 from a terminal. For a disconnected example run `open native/target/macos/Lionscope.app --args --demo`.
 
 When a server starts from this app bundle it delegates captured HPROF summaries to the native CLI.
-The helper reads the already-open capture via stdin. The server validates the bounded structural
+The helper reads the already-open capture via stdin and returns partial counts after a two-second scan budget.
+The server allows 2.5 seconds for the helper process. It validates the bounded structural
 response and can fall back to the TypeScript reader within the same time budget. If the app attaches
 to an existing server, that server keeps its original reader. Ordinary npm installs still work alone.
 
@@ -132,7 +133,7 @@ cargo build --locked -p lionscope-core
 ./target/debug/lionscope-native analyze /path/to/dump.hprof
 ```
 
-The command prints JSON. No server, device or network connection is needed after the build.
+The command prints JSON with an untrusted-data marker. No server, device or network connection is needed after the build.
 Only open trusted local files. Entry names and the resulting JSON are untrusted data.
 Files must be regular files up to 512 MiB. Paths naming symbolic links are rejected.
 

@@ -69,6 +69,12 @@ printf '%s' '${JSON.stringify({ ...expected, complete: false, secret: 'ignored' 
     },
   );
 
+  it('keeps valid heap data when the helper exhausts its time budget', async () => {
+    await script('exec /bin/sleep 20');
+    await expect(hprofSummary(file, header.length, new AbortController().signal, helper)).resolves.toEqual(
+      expected,
+    );
+  }, 7000);
   it('aborts the child without rescanning the file', async () => {
     await script('exec /bin/sleep 30');
     const controller = new AbortController();
