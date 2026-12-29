@@ -288,6 +288,53 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                 state!(|s: &mut Workspace, _, cx| s.show(Page::Inspector, cx));
                 capture!("live-inspector");
             }
+            if std::env::var("LIONSCOPE_TEST_NETWORK").as_deref() == Ok("sample") {
+                state!(|s: &mut Workspace, _, cx| {
+                    verify(s);
+                    s.show(Page::Network, cx);
+                    let id = s
+                        .samples()
+                        .http
+                        .iter()
+                        .rev()
+                        .find(|req| {
+                            req.method == "POST"
+                                && req.url == "http://10.0.2.2:8745/v1/cart"
+                                && req.status == Some(201)
+                        })
+                        .expect("make a sample cart request first")
+                        .id;
+                    s.select_request(Some(id));
+                    s.fetch_request();
+                });
+                for _ in 0..80 {
+                    if state!(|s: &mut Workspace, _, _| !s.live.network.waiting()) {
+                        break;
+                    }
+                    wait!(100);
+                }
+                state!(|s: &mut Workspace, _, _| {
+                    let exchange = s.live.network.exchange.as_ref().expect("missing exchange");
+                    assert_eq!(Some(exchange.id), s.selected_request);
+                    assert!(
+                        exchange
+                            .request_body
+                            .as_ref()
+                            .and_then(|b| b.text.as_ref())
+                            .is_some()
+                    );
+                    assert!(
+                        exchange
+                            .response_body
+                            .as_ref()
+                            .and_then(|b| b.text.as_ref())
+                            .is_some()
+                    );
+                });
+                capture!("network-response");
+                state!(|s: &mut Workspace, _, _| s.request_body = true);
+                capture!("network-request");
+            }
             if std::env::var("LIONSCOPE_TEST_STORAGE").as_deref() == Ok("sample") {
                 use lionscope_core::storage::Read;
                 state!(|s: &mut Workspace, _, cx| {
@@ -331,6 +378,7 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                 verify(s);
                 s.freeze();
                 s.show(Page::Reports, cx);
+                assert!(s.live.network.exchange.is_none() && s.selected_request.is_none());
                 assert!(s.live.storage.catalog.is_none() && s.live.storage.grid.is_none());
             });
             for _ in 0..80 {

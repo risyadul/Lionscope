@@ -406,7 +406,7 @@ impl Workspace {
                                         ("request", i),
                                         format!("{} request {id}", r.method),
                                         cx,
-                                        move |s, _, _| s.selected_request = Some(id),
+                                        move |s, _, _| s.select_request(Some(id)),
                                     )
                                     .w_full()
                                     .h(px(35.))
@@ -449,33 +449,206 @@ impl Workspace {
             );
         }
         if let Some(request) = data.iter().find(|r| Some(r.id) == self.selected_request) {
-            body = body.child(
-                detail(
-                    format!(
-                        "{}  ·  {} UTC  ·  {}",
-                        request.method,
-                        clock(request.ts),
-                        request.screen.as_deref().unwrap_or("No screen")
-                    ),
-                    |s| s.selected_request = None,
-                    cx,
-                )
-                .child(
-                    col()
-                        .id("url")
-                        .max_h(px(100.))
-                        .overflow_y_scroll()
-                        .child(wrapped(request.url.clone())),
-                )
-                .child(
-                    row()
-                        .gap(px(14.))
-                        .child(copy(request.url.clone(), cx))
-                        .child(text("Copied URLs may contain credentials.", 12., QUIET)),
-                ),
-            );
+            body = body.child(self.exchange_view(request, cx));
         }
         body
+    }
+
+    pub fn select_request(&mut self, id: Option<u64>) {
+        self.live.network.clear();
+        self.selected_request = id;
+        self.request_body = false;
+    }
+
+    pub fn fetch_request(&mut self) {
+        if self.page != Page::Network
+            || !self.connected()
+            || self.direct()
+            || self.live.network.waiting()
+        {
+            return;
+        }
+        let Some(item) = self
+            .live
+            .samples
+            .http
+            .iter()
+            .find(|item| Some(item.id) == self.selected_request)
+        else {
+            self.notice = Some("This exchange is no longer available.".into());
+            return;
+        };
+        let command = self.live.network.begin(item);
+        if !self.send(command) {
+            self.live.network.clear();
+        }
+    }
+
+    fn exchange_view(&self, request: &Request, cx: &mut Cx) -> Div {
+        let capture = &self.live.network;
+        let mut panel = detail(
+            format!(
+                "{}  ·  {} UTC  ·  {}",
+                request.method,
+                clock(request.ts),
+                request.screen.as_deref().unwrap_or("No screen")
+            ),
+            |s| s.select_request(None),
+            cx,
+        );
+        let title = capture.exchange.as_ref().map_or(&request.url, |e| &e.url);
+        panel = panel.child(
+            row()
+                .gap(px(8.))
+                .child(
+                    col()
+                        .flex_1()
+                        .id("url")
+                        .max_h(px(64.))
+                        .overflow_y_scroll()
+                        .child(wrapped(title.clone())),
+                )
+                .child(copy(title.clone(), cx)),
+        );
+        if let Some(exchange) = &capture.exchange {
+            let (headers, body) = if self.request_body {
+                (&exchange.request_headers, &exchange.request_body)
+            } else {
+                (&exchange.response_headers, &exchange.response_body)
+            };
+            let mut tabs = row().gap(px(10.));
+            for (id, label, req) in [
+                ("data-request", "Request", true),
+                ("data-response", "Response", false),
+            ] {
+                tabs = tabs.child(
+                    target(id, label, cx, move |s, _, _| s.request_body = req)
+                        .px(px(9.))
+                        .h(px(26.))
+                        .rounded(px(5.))
+                        .when(self.request_body == req, |e| e.bg(rgb(TINT)))
+                        .child(strong(
+                            label,
+                            12.,
+                            if self.request_body == req { BLUE } else { SUB },
+                        )),
+                );
+            }
+            panel = panel.child(
+                tabs.child(spacer())
+                    .child(text(
+                        exchange.protocol.clone().unwrap_or_default(),
+                        11.,
+                        SUB,
+                    ))
+                    .child(text(
+                        if exchange.original_values {
+                            "May contain credentials"
+                        } else {
+                            "Legacy capture"
+                        },
+                        11.,
+                        ORANGE,
+                    ))
+                    .child(tool(
+                        "reload-exchange",
+                        "Reload capture",
+                        "refresh-cw",
+                        cx,
+                        |s, _, _| s.fetch_request(),
+                    )),
+            );
+            let mut content = col()
+                .id(if self.request_body {
+                    "request-data"
+                } else {
+                    "response-data"
+                })
+                .max_h(px(180.))
+                .overflow_y_scroll()
+                .gap(px(7.))
+                .p(px(10.))
+                .border_1()
+                .border_color(rgb(LINE))
+                .rounded(px(5.))
+                .bg(rgb(PAPER));
+            if self.request_body && exchange.request_complete == Some(false) {
+                content =
+                    content.child(text("Incomplete request capture", 12., ORANGE).flex_shrink_0());
+            }
+            if !headers.is_empty() {
+                let lines = headers
+                    .iter()
+                    .map(|(key, value)| format!("{key}: {value}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                content = content.child(wrapped(lines).flex_shrink_0()).child(rule());
+            }
+            if let Some(data) = body {
+                let size = data
+                    .size
+                    .map(bytes)
+                    .unwrap_or_else(|| "Unknown size".into());
+                let status = if data.truncated { " · truncated" } else { "" };
+                content = content.child(
+                    strong(
+                        format!(
+                            "{}  ·  {size}{status}",
+                            data.content_type.as_deref().unwrap_or("Body")
+                        ),
+                        12.,
+                        SUB,
+                    )
+                    .flex_shrink_0(),
+                );
+                if let Some(value) = &data.text {
+                    content = content.child(wrapped(value.clone()).flex_shrink_0());
+                } else {
+                    content = content.child(
+                        text(
+                            format!(
+                                "Text omitted ({})",
+                                data.omitted.as_deref().unwrap_or("not captured")
+                            ),
+                            12.,
+                            QUIET,
+                        )
+                        .flex_shrink_0(),
+                    );
+                }
+            } else {
+                content = content.child(text("No body captured", 12., QUIET).flex_shrink_0());
+            }
+            panel = panel.child(content);
+        } else {
+            panel = panel.child(
+                row()
+                    .gap(px(10.))
+                    .when(!self.example(), |el| {
+                        el.child(action(
+                            "exchange-details",
+                            if capture.waiting() {
+                                "Loading…"
+                            } else {
+                                "View capture"
+                            },
+                            "",
+                            cx,
+                            |s, _, _| s.fetch_request(),
+                        ))
+                    })
+                    .child(text(
+                        if capture.unavailable {
+                            "This capture is no longer available."
+                        } else {
+                            "URLs, headers and bodies may contain credentials."
+                        },
+                        12.,
+                        QUIET,
+                    )),
+            );
+        }
+        panel
     }
 
     fn inspector(&self, cx: &mut Cx) -> Div {

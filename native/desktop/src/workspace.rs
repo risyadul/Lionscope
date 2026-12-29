@@ -106,6 +106,7 @@ pub struct Workspace {
     pub main_only: bool,
     pub longest_first: bool,
     pub selected_request: Option<u64>,
+    pub request_body: bool,
     pub selected_node: Option<u32>,
     pub selected_log: Option<lionscope_core::live::Log>,
     pub selected_stall: Option<f64>,
@@ -166,6 +167,7 @@ impl Workspace {
             main_only: false,
             longest_first: false,
             selected_request: None,
+            request_body: false,
             selected_node: None,
             selected_log: None,
             selected_stall: None,
@@ -266,6 +268,9 @@ impl Workspace {
         if !self.available(page) {
             self.notice=Some("This workspace requires the local server. Stop Direct ADB and switch to server mode.".into());
             return;
+        }
+        if self.page == Page::Network && page != Page::Network {
+            self.select_request(None);
         }
         if self.page == Page::Storage && page != Page::Storage {
             self.live.storage.clear();
@@ -425,7 +430,7 @@ impl Workspace {
             return 250;
         }
         let now = Instant::now();
-        if self.live.storage.expire() {
+        if self.live.storage.expire() || self.live.network.expire() {
             cx.notify();
         }
         if self.connection.is_none() && now >= self.retry_at {
@@ -484,6 +489,12 @@ impl Workspace {
                 self.pending = None;
                 self.dialog = None;
                 self.refresh_at = Instant::now();
+            }
+            if self
+                .selected_request
+                .is_some_and(|id| !self.samples().http.iter().any(|r| r.id == id))
+            {
+                self.select_request(None);
             }
             if inspection {
                 self.selected_node = None;

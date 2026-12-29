@@ -206,6 +206,10 @@ pub enum Update {
     Logs {
         entries: Vec<Log>,
     },
+    HttpExchange {
+        id: u64,
+        exchange: Option<Box<crate::network::Exchange>>,
+    },
     Http {
         exchange: Request,
     },
@@ -229,6 +233,9 @@ pub enum Update {
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
+    GetHttpExchange {
+        id: u64,
+    },
     StorageList {
         request_id: u32,
     },
@@ -262,6 +269,7 @@ pub struct Permissions {
 
 #[derive(Default, Debug)]
 pub struct Live {
+    pub network: crate::network::Detail,
     pub storage_read: bool,
     pub storage: crate::storage::Browser,
     pub server_version: String,
@@ -390,6 +398,7 @@ impl Live {
                 self.server_version = server_version;
                 self.protocol = protocol_version;
             }
+            Update::HttpExchange { id, exchange } => self.network.receive(id, exchange),
             Update::Devices { devices } => {
                 self.devices = devices;
                 if let Some((serial, _)) = &self.apps
@@ -426,6 +435,7 @@ impl Live {
                     self.storage.clear();
                 }
                 if changed {
+                    self.network.clear();
                     self.samples = Samples::default();
                     self.inspection = None;
                     self.error = None;

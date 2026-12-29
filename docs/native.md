@@ -40,19 +40,24 @@ disconnected, synthetic example. It never connects to a device, sends commands o
    Artifacts. Open Stalls from the sidebar. Click a filter or press ⌘F and type to narrow a list.
    Escape clears a filter or dismisses a dialog. **Capture** replaces the Inspector snapshot
    shared with the dashboard. Selecting a node sends that selection to the server.
-6. In **Storage**, choose **List sources** to load the current SDK link’s registered databases
+6. In **Network**, choose a request, then **View capture** to load headers and bodies from
+   the shared dashboard socket. The request and response views show only captured data, including
+   existing omissions and truncation. Closing the detail or switching pages clears the payload.
+7. In **Storage**, choose **List sources** to load the current SDK link’s registered databases
    and SharedPreferences names. Select a file, or select a database and then a table. Use **Next**
    for more rows, the column arrows for wide results and the refresh icon to return to page one.
    Click a cell to read the value and type. BLOBs show sizes. Truncation and legacy masking are
    preserved. The native pane is read only. See [Storage](features/storage.md) for read costs.
-7. Open a file with ⌘O, drop it into the window, or pass a path as an argument. Local analysis
+8. Open a file with ⌘O, drop it into the window, or pass a path as an argument. Local analysis
    works offline. Open **Reports** to review frame counts, readiness and blocked time by visit.
 
 ### Scope and privacy
 
 The native client uses the same device, permissions and session as the web dashboard. It keeps
 bounded live data in memory, including up to 5,000 log lines, 1,000 request summaries and 200 stalls.
-URLs, view text and logs may include sensitive content. Only copy trusted values. The desktop
+URLs, view text and logs may include sensitive content. Network captures on SDK protocol 14+
+can include original authorization headers, cookies and bodies. The agent-only Network bodies
+permission does not control the desktop dashboard. Only copy trusted values. The desktop
 does not request HTTP bodies or database labels for live timelines. Storage can display original
 credentials on negotiated SDK protocol 12+. The pane discards results on navigation, permission
 revocation, app, session or link changes. It never automatically reads the next page. It discards pending commands
@@ -219,6 +224,11 @@ LIONSCOPE_BACKGROUND=1 LIONSCOPE_VISUAL_DIR="$PWD/target/visual-device" \
 
 Pass `-- --adb-only` to the live GPUI command to test a separate Direct ADB session against the
 same sample. This test needs adb access and the emulator serial. It does not touch the shared session.
+
+To check Network, use the [sample network demo](features/network.md) on the dedicated emulator,
+make a successful POST to the local sample API’s `/v1/cart` and set `LIONSCOPE_TEST_NETWORK=sample`.
+The test captures the synthetic request and response including sample credentials. Never use
+an app containing private data.
 
 To verify read-only Storage on a dedicated emulator, first open the sample’s `StorageActivity`
 and set `LIONSCOPE_TEST_STORAGE=sample`. The check reads synthetic settings, the registered

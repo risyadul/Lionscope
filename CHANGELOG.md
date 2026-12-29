@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Desktop Network loads selected HTTP request and response headers and bodies on demand. The
+  native client preserves the SDK’s redaction and truncation indicators.
+
 - The native waterfall shortens labels to class and method, shows full names on selection,
   and supports main-thread filtering and longest-first ordering.
 

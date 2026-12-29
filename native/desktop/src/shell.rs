@@ -684,7 +684,7 @@ impl Workspace {
                 self.filter.clear();
             } else {
                 self.selected_log = None;
-                self.selected_request = None;
+                self.select_request(None);
                 self.notice = None;
             }
             self.focus.focus(window, cx);
