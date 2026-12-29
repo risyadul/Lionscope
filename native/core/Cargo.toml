@@ -9,3 +9,5 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zip = { version = "9.10", default-features = false }
+tungstenite = "0.29"
+ureq = { version = "3", default-features = false }

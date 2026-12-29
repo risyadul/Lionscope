@@ -24,6 +24,32 @@ Files must be regular files up to 512 MiB. Paths naming symbolic links are rejec
   metadata is limited to 24 MiB and 50,000 entries. The size inventory uses declared sizes. It
   does not verify CRCs, signatures, manifest properties or R8 diagnostics.
 
+## Connect to a running server
+
+Start Lionscope with the existing CLI. The Rust client connects to loopback on port 8701 by default.
+Set `LIONSCOPE_PORT` to select another port. It does not create or stop a server on its own.
+
+```sh
+cd native
+cargo run --locked --bin lionscope-native -- status
+cargo run --locked --bin lionscope-native -- query get_summary '{"window":"1m"}'
+```
+
+The query command accepts the server's tool name and one JSON object. Read the complete response
+including the untrusted-data warning. The process exits unsuccessfully for a tool error. Device,
+Network and Storage permissions remain server-controlled. Mutations can change the app, the selected
+session or device settings. If the connection fails, check state before taking further action.
+The client does not automatically replay a command.
+
+An opt-in integration test reads an existing SDK-enabled sample session on a mirror-capable emulator.
+Use an isolated server with the Reports recorder enabled. Wait until a visit and CPU, memory and
+frame samples exist. The test reads the session, timeline, recording and one PNG frame.
+
+```sh
+cd native
+LIONSCOPE_PORT=18701 cargo test --locked -p lionscope-core --test local_server -- --ignored
+```
+
 ## Checks
 
 ```sh

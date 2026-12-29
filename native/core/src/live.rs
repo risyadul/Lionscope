@@ -1,0 +1,493 @@
+//! A bounded projection of the dashboard protocol. Optional SDK streams stay optional.
+//! Never carry values (including request URLs or inspector data) between session identities.
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Device {
+    pub serial: String,
+    pub model: Option<String>,
+    pub state: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledApp {
+    pub package_name: String,
+    pub pid: Option<u32>,
+    pub third_party: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sdk {
+    pub connected: bool,
+    pub api_level: Option<u32>,
+    pub sdk_version: Option<String>,
+    pub link_generation: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub status: String,
+    pub serial: Option<String>,
+    pub package_name: Option<String>,
+    pub pid: Option<u32>,
+    pub started_at: Option<u64>,
+    pub sdk: Option<Sdk>,
+    pub error: Option<String>,
+}
+
+impl Session {
+    pub fn active(&self) -> bool {
+        matches!(self.status.as_str(), "running" | "waiting_for_process")
+    }
+
+    pub fn identity(&self) -> (&Option<String>, &Option<String>, Option<u64>) {
+        (&self.serial, &self.package_name, self.started_at)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Cpu {
+    pub ts: f64,
+    pub percent: f64,
+    pub threads: u32,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Memory {
+    pub ts: f64,
+    pub total_pss_kb: u64,
+    pub java_heap_kb: u64,
+    pub native_heap_kb: u64,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Frames {
+    pub ts: f64,
+    pub fps: f64,
+    pub jank_count: u32,
+    pub frame_count: u32,
+    pub p90_ms: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Log {
+    pub ts: f64,
+    pub level: String,
+    pub tag: String,
+    pub message: String,
+    pub pid: u32,
+    pub tid: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Request {
+    pub id: u64,
+    pub ts: f64,
+    pub method: String,
+    pub url: String,
+    pub status: Option<u16>,
+    pub state: String,
+    pub duration_ms: Option<f64>,
+    pub response_size: Option<u64>,
+    pub screen: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stall {
+    pub ts: f64,
+    pub duration_ms: f64,
+    pub screen: Option<String>,
+    pub debugger: bool,
+    pub frames: Vec<StackFrame>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StackFrame {
+    pub class_name: String,
+    pub method: String,
+    pub file: Option<String>,
+    pub line: Option<i32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Inspection {
+    pub id: String,
+    pub serial: String,
+    pub source: String,
+    pub nodes: Vec<Node>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Node {
+    pub id: u32,
+    pub parent: Option<u32>,
+    pub class_name: String,
+    pub resource_id: Option<String>,
+    pub bounds: [i32; 4],
+    pub text: Option<String>,
+    pub content_description: Option<String>,
+    pub visibility: String,
+    pub clickable: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Samples {
+    pub cpu: VecDeque<Cpu>,
+    pub memory: VecDeque<Memory>,
+    pub frames: VecDeque<Frames>,
+    pub logs: VecDeque<Log>,
+    pub stalls: VecDeque<Stall>,
+    pub http: VecDeque<Request>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Update {
+    Hello {
+        server_version: String,
+        protocol_version: u32,
+    },
+    Devices {
+        devices: Vec<Device>,
+    },
+    Apps {
+        serial: String,
+        apps: Vec<InstalledApp>,
+    },
+    Session {
+        session: Session,
+    },
+    Snapshot {
+        snapshot: Box<Samples>,
+    },
+    Cpu {
+        sample: Cpu,
+    },
+    Memory {
+        sample: Memory,
+    },
+    Frames {
+        sample: Frames,
+    },
+    Logs {
+        entries: Vec<Log>,
+    },
+    Http {
+        exchange: Request,
+    },
+    Stall {
+        sample: Stall,
+    },
+    Inspection {
+        snapshot: Inspection,
+    },
+    Error {
+        message: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Command {
+    RefreshDevices,
+    ListApps {
+        serial: String,
+    },
+    StartSession {
+        serial: String,
+        package_name: String,
+    },
+    StopSession,
+    Inspect {
+        serial: String,
+    },
+    SelectInspectorNode {
+        snapshot_id: String,
+        node_id: Option<u32>,
+    },
+}
+
+#[derive(Default, Debug)]
+pub struct Live {
+    pub server_version: String,
+    pub protocol: u32,
+    pub devices: Vec<Device>,
+    pub session: Session,
+    pub samples: Samples,
+    pub inspection: Option<Inspection>,
+    pub error: Option<String>,
+    pub apps: Option<(String, Vec<InstalledApp>)>,
+    pub revision: u64,
+    pub log_revision: u64,
+}
+
+fn clip(value: &mut String, bytes: usize) {
+    if value.len() > bytes {
+        value.truncate(value.floor_char_boundary(bytes));
+        value.push('…');
+        value.shrink_to_fit();
+    }
+}
+
+fn cap<T>(data: &mut VecDeque<T>, max: usize) {
+    data.drain(..data.len().saturating_sub(max));
+}
+
+fn trim_log(log: &mut Log) {
+    clip(&mut log.tag, 256);
+    clip(&mut log.message, 4096);
+    clip(&mut log.level, 8);
+}
+
+fn trim_request(request: &mut Request) {
+    clip(&mut request.url, 4096);
+    clip(&mut request.method, 32);
+    clip(&mut request.state, 32);
+    if let Some(name) = &mut request.screen {
+        clip(name, 256);
+    }
+}
+
+fn trim_stall(stall: &mut Stall) {
+    stall.frames.truncate(64);
+    if let Some(name) = &mut stall.screen {
+        clip(name, 256);
+    }
+    for frame in &mut stall.frames {
+        clip(&mut frame.class_name, 256);
+        clip(&mut frame.method, 256);
+        if let Some(name) = &mut frame.file {
+            clip(name, 256);
+        }
+    }
+}
+
+impl Samples {
+    pub fn latest(&self) -> f64 {
+        [
+            self.cpu.back().map(|s| s.ts),
+            self.memory.back().map(|s| s.ts),
+            self.frames.back().map(|s| s.ts),
+            self.logs.back().map(|s| s.ts),
+            self.stalls.back().map(|s| s.ts),
+            self.http.back().map(|s| s.ts),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(0.0, f64::max)
+    }
+
+    fn prune(&mut self) {
+        let since = self.latest() - 600_000.;
+        macro_rules! bound {
+            ($list:ident, $limit:expr) => {{
+                cap(&mut self.$list, $limit);
+                while self.$list.front().is_some_and(|item| item.ts < since) {
+                    self.$list.pop_front();
+                }
+            }};
+        }
+        bound!(cpu, 2400);
+        bound!(memory, 2400);
+        bound!(frames, 2400);
+        bound!(logs, 5000);
+        bound!(stalls, 200);
+        bound!(http, 1000);
+    }
+}
+
+impl Live {
+    pub fn apply(&mut self, update: Update) {
+        let before_logs = self.samples.logs.len();
+        match update {
+            Update::Hello {
+                server_version,
+                protocol_version,
+            } => {
+                self.server_version = server_version;
+                self.protocol = protocol_version;
+            }
+            Update::Devices { devices } => {
+                self.devices = devices;
+                if let Some((serial, _)) = &self.apps
+                    && !self
+                        .devices
+                        .iter()
+                        .any(|d| d.serial == *serial && d.state == "device")
+                {
+                    self.apps = None;
+                }
+            }
+            Update::Apps { serial, apps } => {
+                if self
+                    .devices
+                    .iter()
+                    .any(|d| d.serial == serial && d.state == "device")
+                {
+                    self.apps = Some((serial, apps));
+                }
+            }
+            Update::Session { session } => {
+                if session.identity() != self.session.identity() {
+                    self.samples = Samples::default();
+                    self.inspection = None;
+                    self.error = None;
+                    self.revision += 1;
+                }
+                self.session = session;
+            }
+            Update::Snapshot { snapshot } => {
+                self.samples = *snapshot;
+                self.samples.prune();
+                self.samples.logs.iter_mut().for_each(trim_log);
+                self.samples.http.iter_mut().for_each(trim_request);
+                self.samples.stalls.iter_mut().for_each(trim_stall);
+                self.log_revision += 1;
+            }
+            Update::Cpu { sample } => self.samples.cpu.push_back(sample),
+            Update::Memory { sample } => self.samples.memory.push_back(sample),
+            Update::Frames { sample } => self.samples.frames.push_back(sample),
+            Update::Logs { entries } => {
+                for mut entry in entries.into_iter().rev().take(5000).rev() {
+                    trim_log(&mut entry);
+                    self.samples.logs.push_back(entry);
+                }
+                self.log_revision += 1;
+            }
+            Update::Stall { mut sample } => {
+                trim_stall(&mut sample);
+                self.samples.stalls.push_back(sample);
+            }
+            Update::Http { mut exchange } => {
+                trim_request(&mut exchange);
+                let items = &mut self.samples.http;
+                if let Some(entry) = items.iter_mut().rev().find(|item| item.id == exchange.id) {
+                    *entry = exchange;
+                } else {
+                    items.push_back(exchange);
+                }
+            }
+            Update::Inspection { snapshot } => {
+                if self
+                    .session
+                    .serial
+                    .as_ref()
+                    .is_none_or(|serial| *serial == snapshot.serial)
+                {
+                    self.inspection = Some(snapshot);
+                }
+            }
+            Update::Error { mut message } => {
+                clip(&mut message, 512);
+                self.error = Some(message);
+            }
+            Update::Other => return,
+        }
+        self.samples.prune();
+        if before_logs != self.samples.logs.len() {
+            self.log_revision += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn apply(live: &mut Live, v: Value) {
+        live.apply(serde_json::from_value(v).unwrap());
+    }
+
+    #[test]
+    fn snapshot_replaces_and_http_updates_do_not_duplicate() {
+        let mut live = Live::default();
+        let exchange = json!({"id":1,"ts":1234,"method":"GET","state":"pending","url":"/example","status":null});
+        apply(
+            &mut live,
+            json!({"type":"snapshot","snapshot":{"http":[exchange],"cpu":[{"ts":1200,"threads":2,"percent":5.5}]}}),
+        );
+        let mut finished = exchange;
+        finished["status"] = json!(204);
+        apply(&mut live, json!({"type":"http","exchange":finished}));
+        assert_eq!(live.samples.http.len(), 1);
+        assert_eq!(live.samples.http[0].status, Some(204));
+        apply(
+            &mut live,
+            json!({"type":"futureStream","payload":"ignored"}),
+        );
+        assert_eq!(live.samples.cpu.len(), 1);
+        apply(&mut live, json!({"type":"snapshot","snapshot":{}}));
+        assert!(live.samples.cpu.is_empty() && live.samples.http.is_empty());
+    }
+
+    #[test]
+    fn same_session_keeps_history_but_restart_clears_all_app_data() {
+        let mut live = Live::default();
+        let mut session = json!({"status":"running","serial":"emulator-5554","packageName":"com.example","pid":42,"startedAt":100});
+        apply(&mut live, json!({"type":"session","session":session}));
+        apply(
+            &mut live,
+            json!({"type":"cpu","sample":{"ts":112.5,"percent":3.5,"threads":10}}),
+        );
+        apply(
+            &mut live,
+            json!({"type":"inspection","snapshot":{"id":"test","serial":"emulator-5554","source":"sdk","nodes":[],"truncated":false}}),
+        );
+        session["status"] = json!("idle");
+        apply(&mut live, json!({"type":"session","session":session}));
+        assert_eq!(live.samples.cpu.len(), 1);
+        session["startedAt"] = json!(222);
+        apply(&mut live, json!({"type":"session","session":session}));
+        assert!(live.samples.cpu.is_empty() && live.inspection.is_none());
+        assert_eq!(live.revision, 2);
+    }
+
+    #[test]
+    fn caps_log_counts_and_bytes_at_unicode_boundaries() {
+        let mut live = Live::default();
+        let log = Log {
+            ts: 1.,
+            pid: 1,
+            tid: 1,
+            level: "I".into(),
+            tag: "Test".into(),
+            message: "x".into(),
+        };
+        let mut entries = vec![log; 6000];
+        entries.last_mut().unwrap().message = "字".repeat(2000);
+        live.apply(Update::Logs { entries });
+        assert_eq!(live.samples.logs.len(), 5000);
+        assert!(live.samples.logs.back().unwrap().message.ends_with('…'));
+        live.apply(Update::Cpu {
+            sample: Cpu {
+                ts: 600_002.,
+                threads: 1,
+                percent: 0.,
+            },
+        });
+        assert!(live.samples.logs.is_empty());
+    }
+}

@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Rust clients can read live metrics, visits, screen frames and recorded sessions from the existing
+  local server. The native CLI supports `status` and `query` with JSON arguments.
+
 - The native Rust CLI reads HPROF summaries and inventories Android archive sizes locally.
   Run `lionscope-native analyze` with an HPROF, APK, AAB, AAR or JAR file.
 
