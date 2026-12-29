@@ -1,0 +1,298 @@
+//! Optional macOS smoke test. Exercise GPUI's own dispatch tree and renderer even
+//! on an occluded display. This module is excluded from shipping builds.
+use crate::{Page, Workspace};
+use gpui::*;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+fn capture(window: &mut Window, cx: &mut App, out: &Path, name: &str) {
+    window.draw(cx).clear(cx);
+    let image = window.render_to_image().expect("render the GPUI frame");
+    let width = f32::from(window.viewport_size().width) as u32;
+    let height = f32::from(window.viewport_size().height) as u32;
+    assert!(image.width() >= width && image.height() >= height);
+    let resized =
+        image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle);
+    resized
+        .save(out.join(format!("{name}.png")))
+        .expect("write screenshot");
+}
+
+fn click(window: &mut Window, cx: &mut App, x: f32, y: f32) {
+    let position = point(px(x), px(y));
+    let button = MouseButton::Left;
+    window.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            button,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+    window.dispatch_event(
+        PlatformInput::MouseUp(MouseUpEvent {
+            position,
+            button,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+}
+
+pub fn schedule(window: &Window, cx: &mut Context<Workspace>, demo: bool) {
+    let Some(out) = std::env::var_os("LIONSCOPE_VISUAL_DIR").map(PathBuf::from) else {
+        return;
+    };
+    std::fs::create_dir_all(&out).unwrap();
+    cx.spawn_in(window, async move |this, cx| {
+        macro_rules! wait {
+            ($ms:expr) => {
+                cx.background_executor()
+                    .timer(Duration::from_millis($ms))
+                    .await
+            };
+        }
+        macro_rules! state {
+            ($body:expr) => {
+                cx.update(|w, cx| {
+                    this.update(cx, |view, cx| {
+                        let result = ($body)(view, w, &mut *cx);
+                        cx.notify();
+                        result
+                    })
+                    .unwrap()
+                })
+                .unwrap()
+            };
+        }
+        macro_rules! capture {
+            ($name:expr) => {{
+                wait!(60);
+                cx.update(|w, cx| capture(w, cx, &out, $name)).unwrap();
+            }};
+        }
+        wait!(400);
+        if demo {
+            capture!("performance");
+            cx.update(|w, cx| click(w, cx, 76., 151.)).unwrap();
+            wait!(100);
+            assert_eq!(state!(|s: &mut Workspace, _, _| s.page), Page::Visits);
+            capture!("waterfall");
+            state!(|s: &mut Workspace, _, _| {
+                s.selected_span = Some(3);
+                s.zoom = 2.;
+            });
+            capture!("waterfall-zoom");
+            for (page, name) in [
+                (Page::Logs, "logs"),
+                (Page::Network, "network"),
+                (Page::Stalls, "stalls"),
+                (Page::Inspector, "inspector"),
+            ] {
+                state!(|s: &mut Workspace, _, cx| s.show(page, cx));
+                capture!(name);
+            }
+            state!(|s: &mut Workspace, _, cx| s.show(Page::Performance, cx));
+            cx.update(|w, _| w.resize(size(px(930.), px(650.))))
+                .unwrap();
+            wait!(280);
+            capture!("small");
+        } else {
+            let target = std::env::var("LIONSCOPE_TEST_EMULATOR")
+                .expect("use --demo or an isolated test emulator");
+            assert!(target.starts_with("emulator-"));
+            let verify = |s: &Workspace| {
+                assert_eq!(s.live.session.serial.as_ref(), Some(&target));
+                assert_eq!(
+                    s.live.session.package_name.as_deref(),
+                    Some("io.github.risyadul.lionscope.sample")
+                );
+            };
+            for _ in 0..80 {
+                if state!(|s: &mut Workspace, _, _| s.connected() && !s.samples().cpu.is_empty()) {
+                    break;
+                }
+                wait!(100);
+            }
+            state!(|s: &mut Workspace, w, cx| {
+                verify(s);
+                s.toggle_mirror(w, cx);
+            });
+            for _ in 0..100 {
+                if state!(|s: &mut Workspace, _, _| s
+                    .mirror
+                    .as_ref()
+                    .is_some_and(|m| m.image.is_some()))
+                {
+                    break;
+                }
+                wait!(100);
+            }
+            state!(|s: &mut Workspace, _, _| {
+                verify(s);
+                assert!(s.mirror.as_ref().unwrap().image.is_some());
+            });
+            if std::env::var("LIONSCOPE_TEST_INPUT").as_deref() == Ok("sample") {
+                use lionscope_core::live::Command;
+                let original = state!(|s: &mut Workspace, _, _| {
+                    verify(s);
+                    s.live.inspection = None;
+                    assert!(s.send(Command::Inspect {
+                        serial: target.clone()
+                    }));
+                    s.samples().stalls.len()
+                });
+                for _ in 0..80 {
+                    if state!(|s: &mut Workspace, _, _| s.live.inspection.is_some()) {
+                        break;
+                    }
+                    wait!(100);
+                }
+                capture!("mirror-before-input");
+                let tap = state!(|s: &mut Workspace, _, _| {
+                    verify(s);
+                    let snapshot = s
+                        .live
+                        .inspection
+                        .as_ref()
+                        .expect("missing Inspector snapshot");
+                    assert_eq!(snapshot.package_name, s.live.session.package_name);
+                    let display = snapshot.display.as_ref().unwrap();
+                    let button = snapshot
+                        .nodes
+                        .iter()
+                        .find(|node| {
+                            node.resource_id.as_deref() == Some("block_main")
+                                && node.visibility == "visible"
+                        })
+                        .expect("start on the sample app home tab");
+                    let [x1, y1, x2, y2] = button.bounds;
+                    let screen = s.screen_bounds.get().unwrap();
+                    let x = screen.origin.x
+                        + screen.size.width * ((x1 + x2) as f32 / 2. / display.width as f32);
+                    let y = screen.origin.y
+                        + screen.size.height * ((y1 + y2) as f32 / 2. / display.height as f32);
+                    (f32::from(x), f32::from(y))
+                });
+                cx.update(|w, cx| click(w, cx, tap.0, tap.1)).unwrap();
+                for _ in 0..60 {
+                    if state!(|s: &mut Workspace, _, _| s.samples().stalls.len() > original) {
+                        break;
+                    }
+                    wait!(100);
+                }
+                state!(|s: &mut Workspace, _, _| {
+                    assert!(
+                        s.samples().stalls.len() > original,
+                        "expected injected sample stall"
+                    );
+                    s.bottom = Page::Stalls;
+                });
+            }
+            capture!("live-mirror");
+            state!(|s: &mut Workspace, w, cx| {
+                s.toggle_mirror(w, cx);
+                s.freeze();
+                assert!(s.paused.is_some());
+            });
+            capture!("live-frozen");
+            if state!(|s: &mut Workspace, _, _| s.live.inspection.is_some()) {
+                state!(|s: &mut Workspace, _, cx| s.show(Page::Inspector, cx));
+                capture!("live-inspector");
+            }
+            state!(|s: &mut Workspace, _, cx| {
+                verify(s);
+                s.freeze();
+                s.show(Page::Reports, cx);
+            });
+            wait!(450);
+            state!(|s: &mut Workspace, _, cx| {
+                let id = s.reports.iter().find(|r| r.active).unwrap().id.clone();
+                s.open_report(id, cx);
+            });
+            wait!(450);
+            state!(|s: &mut Workspace, _, _| {
+                verify(s);
+                assert!(s.report.is_some());
+            });
+            capture!("reports");
+            if let Some(path) = std::env::var_os("LIONSCOPE_TEST_APK") {
+                state!(|s: &mut Workspace, _, cx| s.open_artifact(path.into(), cx));
+                wait!(500);
+                state!(|s: &mut Workspace, _, _| {
+                    assert!(s.artifact.is_some());
+                });
+                capture!("artifact");
+            }
+            // Only for an owned, disposable emulator and dedicated server. Stop and
+            // start the synthetic target through the same paths used by the controls.
+            if std::env::var("LIONSCOPE_TEST_CYCLE").as_deref() == Ok("sample") {
+                let old = state!(|s: &mut Workspace, _, cx| {
+                    verify(s);
+                    s.show(Page::Performance, cx);
+                    s.dialog = Some(crate::workspace::Dialog::Stop);
+                    s.live.session.started_at
+                });
+                capture!("stop-confirmation");
+                state!(|s: &mut Workspace, _, _| {
+                    verify(s);
+                    s.stop();
+                });
+                for _ in 0..150 {
+                    if state!(|s: &mut Workspace, _, _| s.connected() && !s.live.session.active()) {
+                        break;
+                    }
+                    wait!(100);
+                }
+                state!(|s: &mut Workspace, _, _| {
+                    assert!(s.connected() && !s.live.session.active());
+                    s.choose_target();
+                });
+                for _ in 0..100 {
+                    if state!(|s: &mut Workspace, _, _| s.live.apps.is_some()) {
+                        break;
+                    }
+                    wait!(100);
+                }
+                state!(|s: &mut Workspace, _, _| {
+                    let (device, apps) = s.live.apps.as_ref().expect("missing package list");
+                    assert_eq!(device, &target);
+                    assert!(
+                        apps.iter()
+                            .any(|a| a.package_name == "io.github.risyadul.lionscope.sample")
+                    );
+                    s.filter = "io.github.risyadul.lionscope.sample".into();
+                });
+                capture!("choose-app");
+                state!(|s: &mut Workspace, _, _| s
+                    .start(target.clone(), "io.github.risyadul.lionscope.sample".into()));
+                for _ in 0..140 {
+                    if state!(|s: &mut Workspace, _, _| s.live.session.active()
+                        && s.live.session.started_at != old
+                        && s.live.session.sdk.as_ref().is_some_and(|sdk| sdk.connected))
+                    {
+                        break;
+                    }
+                    wait!(100);
+                }
+                state!(|s: &mut Workspace, _, _| {
+                    verify(s);
+                    assert_ne!(old, s.live.session.started_at);
+                    assert!(
+                        s.live.session.active()
+                            && s.live.session.sdk.as_ref().is_some_and(|sdk| sdk.connected)
+                    );
+                    assert!(s.selected_node.is_none() && s.paused.is_none() && s.mirror.is_none());
+                });
+                capture!("restarted");
+            }
+        }
+        println!("GPUI visual checks passed");
+        cx.update(|_, cx| cx.quit()).unwrap();
+    })
+    .detach();
+}

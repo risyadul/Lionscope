@@ -8,6 +8,10 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- [Lionscope Desktop](docs/native.md) brings live profiling, a device mirror, screen visits, Logcat,
+  stalls, request summaries, view inspection, recorded visits and local artifact analysis to Rust and GPUI.
+  The web dashboard, SDK and agent endpoints continue to use the same local server.
+
 - Rust clients can read live metrics, visits, screen frames and recorded sessions from the existing
   local server. The native CLI supports `status` and `query` with JSON arguments.
 

@@ -23,6 +23,16 @@
 | `android-sdk/` | Gradle build: `:lionscope` (debug SDK), `:lionscope-noop` (release no-op), `:sample` (demo app)                                                                                                                                                              |
 | `cli/`         | The `lionscope` npm package: the server bundled with esbuild into `dist/lionscope.mjs`, plus the built dashboard                                                                                                                                             |
 
+## Native desktop and CLI
+
+The [Rust workspace](native.md) adds two clients alongside the dashboard. The desktop reads `/ws`
+and opens `/ws/screen` only for an explicitly requested mirror. One worker owns each socket.
+Losing a connection discards its command channel and session state. The next connection starts with
+a new hello and snapshot. Visit and report downloads run off the UI thread. A session change
+invalidates pending visit results. Independent local file analysis continues across reconnects.
+The Rust CLI uses the existing loopback JSON tool endpoint and keeps its complete outcome envelope.
+The Node server still owns device discovery, the SDK link, recording, permission settings and agent tools.
+
 ## Dashboard and Android CLI
 
 [ADR 0007](adr/0007-unify-obsidian-signal-shell-and-android-cli.md) unifies Live (`/`), Reports

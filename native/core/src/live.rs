@@ -119,7 +119,16 @@ pub struct StackFrame {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct Display {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Inspection {
+    pub package_name: Option<String>,
+    pub display: Option<Display>,
     pub id: String,
     pub serial: String,
     pub source: String,

@@ -3,6 +3,10 @@
 Lionscope is a lightweight Android profiler and Layout Inspector in your browser, and your AI agent can use it
 too. No Android Studio needed: run `npx lionscope@latest`, pick a device and an app.
 
+[Lionscope Desktop](docs/native.md) is a native Rust and GPUI client for the same local session.
+Run it on macOS with `cd native && cargo run --locked -p lionscope-desktop`. Pass `-- --demo` for an
+offline example. The web dashboard remains available.
+
 - **Profile**: CPU, memory, frame rendering, main-thread stalls, layout inflation and logcat for one app, on a
   single shared time axis. With the SDK, each stall names the line that blocked and where its work came from (an
   RxJava chain and the line that subscribed it, a coroutine, a posted Runnable, a click).

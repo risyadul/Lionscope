@@ -3,6 +3,57 @@
 The Cargo workspace under `native/` builds independently of the npm packages. Use rustup with the
 toolchain in `native/rust-toolchain.toml`. Run Cargo from `native/` so rustup picks up that file.
 
+## Desktop on macOS
+
+Use the Xcode build tools and a Metal-capable Mac. GPUI compiles its shaders at runtime.
+The desktop uses system fonts. The sidebar, compact toolbar, shared time axis and contextual
+detail rows are native GPUI views. They are independent of the web dashboard’s design tokens.
+
+```sh
+# From the repository root, to build the existing server for Start local server
+npm ci
+npm run build:cli
+cd native
+cargo run --locked -p lionscope-desktop
+```
+
+If you already have a local server, you can skip the npm commands. For a different dashboard
+port pass `-- --port 18701`. Run `cargo run --locked -p lionscope-desktop -- --demo` to open the
+disconnected, synthetic example. It never connects to a device, sends commands or saves a recording.
+
+1. Use **Start local server** if disconnected. It runs the existing CLI in the background and
+   requires Node.js ≥ 22.12 and Android platform-tools. The client also reconnects if you start
+   the server yourself. Close the window to leave the server and any active recording running.
+2. Use **Profile app** (⌘K) and pick a device and package. The picker starts with user apps.
+   Switch **User apps** to **All apps** to see system packages. Stop an existing session before
+   starting another. **Stop** affects every attached client and requires confirmation.
+3. Hover over CPU, PSS and FPS to compare the same instant. Choose a 30-second to 10-minute view.
+   **Freeze** (⇧⌘P) holds the displayed samples while collection continues. Screen readiness
+   prefixed with `~` is an estimate. The visit list shows the newest 50 visits. Open a visit
+   for up to 500 timeline steps, select one, then zoom around its timing.
+4. Open **Mirror** (⌘M) to operate the selected device. Click or drag the frame, or use Back,
+   Home and Recents. The separate screen socket negotiates H.264 with a PNG fallback for
+   emulators. The mirror always shows the current device, even when the charts are frozen.
+   Closing the mirror releases its connection.
+5. Use ⌘1–⌘7 for Performance, Screen visits, Logcat, Network, Layout Inspector, Reports and
+   Artifacts. Open Stalls from the sidebar. Click a filter or press ⌘F and type to narrow a list.
+   Escape clears a filter or dismisses a dialog. **Capture** replaces the Inspector snapshot
+   shared with the dashboard. Selecting a node sends that selection to the server.
+6. Open a file with ⌘O, drop it into the window, or pass a path as an argument. Local analysis
+   works offline. Open **Reports** to review frame counts, readiness and blocked time by visit.
+
+### Scope and privacy
+
+The native client uses the same device, permissions and session as the web dashboard. It keeps
+bounded live data in memory, including up to 5,000 log lines, 1,000 request summaries and 200 stalls.
+URLs, view text and logs may include sensitive content. Only copy trusted values. The desktop
+does not request HTTP bodies or database labels for live timelines. It discards pending commands
+when disconnected. Verify the session before repeating an operation whose outcome is unknown.
+
+Use **Web dashboard** for advanced actions such as editing app storage and views, configuring network
+mocks, comparing reports or capturing Perfetto traces. The current desktop build targets macOS.
+Windows, Linux, physical-device mirroring and distribution signing require separate verification.
+
 ## Inspect files locally
 
 ```sh
@@ -27,7 +78,7 @@ Files must be regular files up to 512 MiB. Paths naming symbolic links are rejec
 ## Connect to a running server
 
 Start Lionscope with the existing CLI. The Rust client connects to loopback on port 8701 by default.
-Set `LIONSCOPE_PORT` to select another port. It does not create or stop a server on its own.
+Set `LIONSCOPE_PORT` to select another port. The Rust CLI does not create or stop a server on its own.
 
 ```sh
 cd native
@@ -58,3 +109,36 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
+
+## Visual checks
+
+Run the macOS-only GPUI harness on a graphical login session. It draws frames using the native
+renderer, checks sidebar navigation and writes PNGs for review, including a 930 × 650 window.
+The feature is excluded from normal builds. Use a new directory for each run.
+
+```sh
+cd native
+LIONSCOPE_BACKGROUND=1 LIONSCOPE_VISUAL_DIR="$PWD/target/visual-demo" \
+  cargo run --locked --features visual-checks -p lionscope-desktop -- --demo
+```
+
+For live tests use only a dedicated loopback server, a disposable emulator showing the SDK sample’s
+Home tab and synthetic app data. No other app or client should use this server. The mirror test
+needs a working host FFmpeg H.264 encoder. The recording test needs the recorder enabled.
+
+```sh
+cd native
+export LIONSCOPE_PORT=18701 LIONSCOPE_TEST_EMULATOR=emulator-5724
+cargo test --locked --workspace -- --ignored
+LIONSCOPE_BACKGROUND=1 LIONSCOPE_VISUAL_DIR="$PWD/target/visual-device" \
+  cargo run --locked --features visual-checks -p lionscope-desktop
+```
+
+Optionally set `LIONSCOPE_TEST_APK` to an absolute path to the built sample APK. The two additional
+test modes have side effects. `LIONSCOPE_TEST_INPUT=sample` replaces the shared Inspector snapshot,
+clicks the sample’s deliberate stall button through the mirror and checks for a recorded stall.
+`LIONSCOPE_TEST_CYCLE=sample` **stops and restarts the session**, exercising the target picker and
+checking the SDK reconnect. Leave both unset for read-only checks.
+
+The desktop uses [GPUI](https://gpui.rs/), OpenH264 and locally embedded Lucide icons.
+See the [Lucide license](../native/desktop/assets/LUCIDE-LICENSE).
