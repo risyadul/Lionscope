@@ -351,6 +351,25 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                 capture!("live-waterfall");
                 state!(|s: &mut Workspace, _, _| s.longest_first = true);
                 capture!("live-longest");
+                if state!(|s: &mut Workspace, _, _| s.timeline.as_ref().is_some_and(|v| v.has_more))
+                {
+                    for next in [true, false] {
+                        state!(|s: &mut Workspace, _, cx| s.turn_page(next, cx));
+                        for _ in 0..100 {
+                            if state!(|s: &mut Workspace, _, _| !s.loading.active(Page::Visits)) {
+                                break;
+                            }
+                            wait!(100);
+                        }
+                        state!(|s: &mut Workspace, _, _| {
+                            assert_eq!(s.cursors.len(), usize::from(next));
+                            assert_eq!(s.timeline.as_ref().unwrap().visit.id, id);
+                        });
+                        if next {
+                            capture!("live-next-page");
+                        }
+                    }
+                }
                 state!(|s: &mut Workspace, _, cx| s.show(Page::Performance, cx));
             }
             state!(|s: &mut Workspace, w, cx| {

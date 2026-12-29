@@ -544,14 +544,20 @@ impl Workspace {
 
 fn short_step(span: &Span) -> &str {
     let name = &span.name;
-    if span.kind != "method" {
+    if !matches!(span.kind.as_str(), "method" | "compose") {
         return name;
     }
     // Retain the owning class and method instead of a repeated package prefix.
     let path = name.split_once('(').map_or(name.as_str(), |(path, _)| path);
-    path.rmatch_indices('.')
+    let label = path
+        .rmatch_indices('.')
         .nth(1)
-        .map_or(name.as_str(), |(i, _)| &name[i + 1..])
+        .map_or(path, |(i, _)| &path[i + 1..]);
+    if span.kind == "compose" {
+        label.trim_end()
+    } else {
+        &name[path.len() - label.len()..]
+    }
 }
 
 fn ordered_steps(spans: &[Span], main_only: bool, longest: bool) -> Vec<usize> {
@@ -653,7 +659,13 @@ impl Workspace {
                             "Refresh visits",
                             "refresh-cw",
                             cx,
-                            |s, _, cx| s.show(Page::Visits, cx),
+                            |s, _, cx| {
+                                if let Some(id) = s.selected_visit {
+                                    s.visit(id, cx);
+                                } else {
+                                    s.show(Page::Visits, cx);
+                                }
+                            },
                         ))
                     }),
             )
@@ -756,6 +768,47 @@ impl Workspace {
                 .child(self.footer());
         };
         let spans = &timeline.spans;
+        if timeline.has_more || !self.cursors.is_empty() {
+            let paging = self.loading.active(Page::Visits);
+            let mut pages = row()
+                .h(px(34.))
+                .flex_shrink_0()
+                .px(px(15.))
+                .gap(px(8.))
+                .bg(rgb(SOFT))
+                .child(text(
+                    format!(
+                        "Page {}  ·  {} of {} spans",
+                        self.cursors.len() + 1,
+                        spans.len(),
+                        timeline.total_spans
+                    ),
+                    12.,
+                    SUB,
+                ))
+                .child(spacer());
+            if paging {
+                pages = pages.child(text("Loading…", 11., QUIET));
+            } else {
+                if !self.cursors.is_empty() {
+                    pages = pages.child(
+                        action("step-prev", "Previous", "chevron-left", cx, |s, _, cx| {
+                            s.turn_page(false, cx)
+                        })
+                        .h(px(25.)),
+                    );
+                }
+                if timeline.has_more && timeline.next_cursor.is_some() {
+                    pages = pages.child(
+                        action("step-next", "Next", "chevron-right", cx, |s, _, cx| {
+                            s.turn_page(true, cx)
+                        })
+                        .h(px(25.)),
+                    );
+                }
+            }
+            pane = pane.child(pages);
+        }
         if spans.is_empty() {
             pane=pane.child(empty("chart-no-axes-gantt","No spans for this visit","Enable screen timeline instrumentation in the debug build to capture individual steps."));
         } else {
@@ -773,14 +826,10 @@ impl Workspace {
                         .flex_shrink_0()
                         .when(width >= 780., |e| e.child(strong("Waterfall", 13., TEXT)))
                         .child(text(
-                            if timeline.has_more {
-                                format!("{visible} of {} loaded", timeline.total_spans)
+                            if visible == 1 {
+                                "1 span".into()
                             } else {
-                                if visible == 1 {
-                                    "1 span".into()
-                                } else {
-                                    format!("{visible} spans")
-                                }
+                                format!("{visible} spans")
                             },
                             12.,
                             SUB,
@@ -848,7 +897,9 @@ impl Workspace {
                     uniform_list(
                         (
                             "spans",
-                            usize::from(self.main_only) * 2 + usize::from(self.longest_first),
+                            self.cursors.len() * 4
+                                + usize::from(self.main_only) * 2
+                                + usize::from(self.longest_first),
                         ),
                         visible,
                         cx.processor(move |s, rows: std::ops::Range<usize>, _, cx| {

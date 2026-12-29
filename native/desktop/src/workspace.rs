@@ -117,6 +117,7 @@ pub struct Workspace {
     pub visits: Vec<Visit>,
     pub selected_visit: Option<u64>,
     pub timeline: Option<Timeline>,
+    pub cursors: Vec<String>,
     pub zoom: f32,
     pub selected_span: Option<u64>,
     pub main_only: bool,
@@ -177,6 +178,7 @@ impl Workspace {
             visits: vec![],
             selected_visit: None,
             timeline: None,
+            cursors: Vec::new(),
             zoom: 1.,
             selected_span: None,
             main_only: false,
@@ -332,6 +334,7 @@ impl Workspace {
         self.chart_cursor = None;
         self.visits.clear();
         self.timeline = None;
+        self.cursors.clear();
         self.selected_visit = None;
         self.selected_span = None;
         self.main_only = false;
@@ -684,9 +687,11 @@ impl Workspace {
                             view.selected_visit = id;
                             view.selected_span = None;
                             view.timeline = None;
+                            view.cursors.clear();
                         }
                         if let Some(id) = id
                             && view.page == Page::Visits
+                            && view.cursors.is_empty()
                             && !view.loading.active(Page::Visits)
                         {
                             view.fetch_timeline(id, cx);
@@ -710,11 +715,43 @@ impl Workspace {
         self.selected_visit = Some(id);
         self.selected_span = None;
         self.timeline = None;
+        self.cursors.clear();
         self.zoom = 1.;
         self.fetch_timeline(id, cx);
     }
 
+    pub fn turn_page(&mut self, next: bool, cx: &mut Cx) {
+        let Some(data) = &self.timeline else {
+            return;
+        };
+        if self.loading.active(Page::Visits) {
+            return;
+        }
+        let mut cursors = self.cursors.clone();
+        if next {
+            let Some(cursor) = data
+                .next_cursor
+                .as_ref()
+                .filter(|v| data.has_more && v.len() <= 192)
+            else {
+                return;
+            };
+            if cursors.len() >= 100 || cursors.contains(cursor) {
+                self.notice = Some("This page is no longer available. Refresh the visit.".into());
+                return;
+            }
+            cursors.push(cursor.clone());
+        } else if cursors.pop().is_none() {
+            return;
+        }
+        self.fetch_page(data.visit.id, cursors, cx);
+    }
+
     fn fetch_timeline(&mut self, id: u64, cx: &mut Cx) {
+        self.fetch_page(id, Vec::new(), cx);
+    }
+
+    fn fetch_page(&mut self, id: u64, cursors: Vec<String>, cx: &mut Cx) {
         let Some(visit) = self.visits.iter().find(|v| v.id == id) else {
             return;
         };
@@ -723,11 +760,17 @@ impl Workspace {
             return;
         }
         let enter = visit.enter_ts;
+        let cursor = cursors.last().cloned();
         self.job(
             cx,
-            move |host| host.timeline(id),
+            move |host| host.timeline_page(id, cursor.as_deref()),
             move |view, data| {
                 if view.selected_visit == Some(id) && data.visit.enter_ts == enter {
+                    if view.cursors != cursors {
+                        view.selected_span = None;
+                        view.zoom = 1.;
+                    }
+                    view.cursors = cursors;
                     if view
                         .selected_span
                         .is_some_and(|id| !data.spans.iter().any(|span| span.seq_id == id))

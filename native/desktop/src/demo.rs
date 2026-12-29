@@ -204,5 +204,6 @@ pub fn timeline(visit: &Visit) -> Timeline {
         spans,
         total_spans: 8,
         has_more: false,
+        next_cursor: None,
     }
 }

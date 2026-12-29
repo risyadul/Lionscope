@@ -157,7 +157,22 @@ impl Host {
     }
 
     pub fn timeline(self, id: u64) -> io::Result<Timeline> {
-        let data: Timeline = self.get(&format!("/api/screens/visits/{id}/timeline?limit=500"))?;
+        self.timeline_page(id, None)
+    }
+
+    pub fn timeline_page(self, id: u64, cursor: Option<&str>) -> io::Result<Timeline> {
+        let mut path = format!("/api/screens/visits/{id}/timeline?limit=500");
+        if let Some(cursor) = cursor {
+            if cursor.is_empty() || cursor.len() > 192 {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "Invalid timeline cursor.",
+                ));
+            }
+            path.push_str("&cursor=");
+            path.push_str(&encode(cursor));
+        }
+        let data: Timeline = self.get(&path)?;
         if data.visit.id != id {
             return Err(io::Error::other("Visit changed. Refresh the visit list."));
         }
@@ -489,6 +504,7 @@ pub struct Timeline {
     pub spans: Vec<Span>,
     pub total_spans: usize,
     pub has_more: bool,
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -572,6 +588,7 @@ mod tests {
         assert!(host.inspector_png("abcdefghijklmnop").is_err());
         assert_eq!(encode("a:b&fps=90"), "a%3Ab%26fps%3D90");
         assert_eq!(host.origin(), "http://127.0.0.1:8701");
+        assert!(host.timeline_page(1, Some(&"x".repeat(193))).is_err());
     }
 
     #[test]

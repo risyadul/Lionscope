@@ -8,49 +8,16 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
-- The native performance cursor now aligns thread count, Java heap and p90 frame time with
-  the hovered sample, hiding stale measurements in gaps.
-
-- Desktop device selection keeps the chosen app list when slower replies arrive from another device.
-
-- Direct ADB waits for a replacement process during app restarts, deduplicates frames across
-  windows and infers the refresh interval on devices without frame deadlines.
-
-- The native heap worker reserves time for fallback when processing large files. The CLI
-  marks archive metadata as untrusted and refuses symbolic links at file open.
-
-- The macOS app’s bundled server can use the Rust HPROF reader for captured heaps, sharing
-  the same summary format with existing dashboard, CLI and MCP clients.
-
-- Select a view in the desktop Layout Inspector’s frozen screenshot to reveal its bounds and
-  tree entry. The selection is shared with dashboard and agent clients.
-
-- Desktop Network loads selected HTTP request and response headers and bodies on demand. The
-  native client preserves the SDK’s redaction and truncation indicators.
-
-- The native waterfall shortens labels to class and method, shows full names on selection,
-  and supports main-thread filtering and longest-first ordering.
-
-- Desktop Storage browses preferences, registered Room schemas and paged rows. It discards
-  sensitive values when the view closes, permissions change or the original SDK link is lost.
-
-- Direct ADB mode in the Rust desktop and CLI profiles CPU, memory, frames and Logcat on a
-  selected device without Node.js. The shared server remains available for SDK and agent workflows.
-
-- `lionscope-mcp` connects stdio clients to the existing local server using the official Rust SDK.
-  The server continues to enforce permissions when listing and calling tools.
-
-- The macOS packaging script builds an ad-hoc signed Lionscope app with the native CLI and local server assets.
-
-- [Lionscope Desktop](docs/native.md) brings live profiling, a device mirror, screen visits, Logcat,
-  stalls, request summaries, view inspection, recorded visits and local artifact analysis to Rust and GPUI.
-  The web dashboard, SDK and agent endpoints continue to use the same local server.
-
-- Rust clients can read live metrics, visits, screen frames and recorded sessions from the existing
-  local server. The native CLI supports `status` and `query` with JSON arguments.
-
-- The native Rust CLI reads HPROF summaries and inventories Android archive sizes locally.
-  Run `lionscope-native analyze` with an HPROF, APK, AAB, AAR or JAR file.
+- [Lionscope Desktop](docs/native.md) is a Rust and GPUI workbench for macOS. Explore CPU,
+  memory and frames on a shared cursor, filter Logcat, review stalls and recorded visits,
+  and navigate screen waterfalls with paging, thread filters, duration ordering and zoom.
+- The native client mirrors and controls a device, shares Layout Inspector selections with
+  the dashboard and agents, loads HTTP details on demand and browses preferences and Room
+  rows in a read-only Storage pane. Shared sessions continue running after the window closes.
+- The desktop and Rust CLI can also collect CPU, PSS, frames and Logcat directly over adb
+  without a server. Inspect Android archive sizes and HPROF summaries offline. The macOS
+  bundle includes the native CLI, Rust MCP stdio bridge and local server assets. Its server
+  delegates heap summaries to the Rust reader using an already-validated file descriptor.
 
 - Live Performance groups four readouts above Telemetry, visits and full-width Logcat. Heap shows measured
   snapshot records beside capture controls. Visit trace exports now require confirmation because they include
