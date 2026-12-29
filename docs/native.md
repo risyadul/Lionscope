@@ -92,8 +92,9 @@ to end collection. Stopping leaves the app running. Use **Use local server** to 
 
 The CLI prints one JSON object per poll for 1 to 3,600 seconds. Pass `--logs` to include Logcat.
 The desktop displays Logcat by default. Data from adb is untrusted and may be sensitive. CPU and
-frame rate need two samples. Slow polls, busy log buffers, multiple windows and HWUI history rollover
-can lose or aggregate events. Memory is sampled roughly every three seconds. The process filter
+frame rate need two samples. Direct mode counts each vsync once across windows and keeps the slowest frame. Jank uses the frame
+deadline when available, then a reported or inferred refresh interval, then 60 Hz. Slow polls,
+busy log buffers and HWUI history rollover can lose events. Memory is sampled roughly every three seconds. The process filter
 uses `logcat --pid` and the most recent 250 lines per poll. Lines at a timestamp already delivered
 can be missed. Logs are omitted if clock alignment is unavailable. The desktop's Direct ADB mode
 requires API 24+ and access to process counters. Runtime verification covers the API 36 sample

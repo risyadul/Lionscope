@@ -227,28 +227,11 @@ impl Capture {
         // Only a validated package is interpolated. The device's PID is accepted solely
         // as decimal digits. Verify it still maps to the requested package after stat.
         let script = format!(
-            r#"p=$(pidof {0}); p=${{p%% *}}; case "$p" in ''|*[!0-9]*) echo waiting;; *) cat /proc/uptime /proc/$p/stat && pidof {0} || echo changed;; esac"#,
+            r#"p=$(pidof {0}); p=${{p%% *}}; case "$p" in ''|*[!0-9]*) echo waiting;; *) echo "$p"; cat /proc/uptime /proc/$p/stat; pidof {0} || echo changed;; esac"#,
             self.package
         );
         let data = self.adb.shell(&self.serial, &script).await?;
-        if data.trim() == "waiting" {
-            return Ok(None);
-        }
-        let Some(stat) = parse::stat(&data) else {
-            return Err(io::Error::other(
-                "Cannot read the process counters for this app.",
-            ));
-        };
-        if !data
-            .lines()
-            .last()
-            .unwrap_or_default()
-            .split_ascii_whitespace()
-            .any(|n| n.parse::<u32>() == Ok(stat.pid))
-        {
-            return Ok(None);
-        }
-        Ok(Some(stat))
+        parse::process_reading(&data)
     }
 
     pub async fn poll(&mut self) -> io::Result<Vec<Update>> {

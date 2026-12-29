@@ -1,7 +1,7 @@
 //! Parsers for the same Android counters as server/src/parsers. Do not use command
 //! output as another command. Truncated, unrecognized and unavailable counters stay absent.
 use crate::live::{Cpu, Device, Frames, InstalledApp, Log, Memory};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 pub(super) fn valid_serial(s: &str) -> bool {
     if s.starts_with('[') {
@@ -157,13 +157,47 @@ pub(super) fn memory(data: &str, ts: f64) -> Option<Memory> {
     })
 }
 
+/// The shell checks pidof before and after reading stat. A disappearing
+/// process is a transient state, while inaccessible counters on a stable PID are an error.
+pub(super) fn process_reading(text: &str) -> std::io::Result<Option<Reading>> {
+    if text.trim() == "waiting" {
+        return Ok(None);
+    }
+    let Some((first, rest)) = text.split_once('\n') else {
+        return Err(std::io::Error::other("Invalid process probe."));
+    };
+    let pid = first
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| std::io::Error::other("Invalid process ID."))?;
+    let Some((counters, last)) = rest.trim_end().rsplit_once('\n') else {
+        if rest.trim() == "changed" {
+            return Ok(None);
+        }
+        return Err(std::io::Error::other("Incomplete process probe."));
+    };
+    if !last.split_whitespace().any(|n| n.parse::<u32>() == Ok(pid)) {
+        return Ok(None);
+    }
+    let reading = stat(counters)
+        .ok_or_else(|| std::io::Error::other("Cannot read the process counters for this app."))?;
+    Ok((reading.pid == pid).then_some(reading))
+}
+
 struct Frame {
     vsync: u64,
     duration: f64,
-    late: bool,
+    deadline_missed: Option<bool>,
+    interval: Option<u64>,
 }
 
-fn parse_frames(data: &str) -> Option<Vec<Frame>> {
+struct FrameBatch {
+    frames: Vec<Frame>,
+    inferred: Option<u64>,
+}
+
+fn parse_frames(data: &str) -> Option<FrameBatch> {
+    let mut inferred = None::<u64>;
     let mut found = false;
     let mut frames = Vec::new();
     let mut blocks = data.split("---PROFILEDATA---").skip(1);
@@ -182,6 +216,7 @@ fn parse_frames(data: &str) -> Option<Vec<Frame>> {
             index("FrameStartTime"),
         );
         found = true;
+        let start_index = frames.len();
         for line in lines.take(4096) {
             let cells = line.split(',').take(128).collect::<Vec<_>>();
             let val = |i: Option<usize>| cells.get(i?)?.trim().parse::<u64>().ok();
@@ -198,48 +233,90 @@ fn parse_frames(data: &str) -> Option<Vec<Frame>> {
             let interval = [val(interval), val(start)]
                 .into_iter()
                 .flatten()
-                .find(|&v| (4_000_000..=50_000_000).contains(&v))
-                .unwrap_or(16_666_667);
-            let late = val(deadline)
-                .filter(|&d| d > 0)
-                .map_or(done - begin > interval, |d| done > d);
+                .find(|&v| (4_000_000..=50_000_000).contains(&v));
+            let deadline_missed = val(deadline).filter(|&d| d > 0).map(|d| done > d);
             frames.push(Frame {
                 vsync: begin,
                 duration: (done - begin) as f64 / 1e6,
-                late,
+                interval,
+                deadline_missed,
             });
         }
+        // Infer gaps inside each window. Interleaved windows must not shorten the cadence.
+        let window = &mut frames[start_index..];
+        window.sort_unstable_by_key(|f| f.vsync);
+        for pair in window.windows(2) {
+            let gap = pair[1].vsync - pair[0].vsync;
+            if (4_000_000..=50_000_000).contains(&gap) {
+                inferred = Some(inferred.map_or(gap, |old| old.min(gap)));
+            }
+        }
     }
-    found.then_some(frames)
+    found.then_some(FrameBatch { frames, inferred })
 }
 
 /// Read-only polling: do not issue 'gfxinfo reset', which would discard another profiler's samples.
 #[derive(Default)]
 pub(super) struct FrameHistory {
     last: Option<(u64, f64)>,
+    inferred: VecDeque<u64>,
+    interval_ns: Option<u64>,
 }
 
 impl FrameHistory {
     pub fn update(&mut self, data: &str, at: f64, ts: f64) -> Option<Frames> {
-        let mut frames = parse_frames(data)?;
-        let high = frames.iter().map(|f| f.vsync).max().unwrap_or(0);
-        let (prior, then) = self
-            .last
-            .replace((high.max(self.last.map_or(0, |p| p.0)), at))?;
+        let FrameBatch {
+            mut frames,
+            inferred,
+        } = parse_frames(data)?;
+        // Multiple windows can draw on the same vsync. Retain the slowest only.
+        frames.sort_by(|a, b| {
+            a.vsync
+                .cmp(&b.vsync)
+                .then_with(|| b.duration.total_cmp(&a.duration))
+        });
+        frames.dedup_by_key(|f| f.vsync);
+        let prior = self.last.map_or(0, |last| last.0);
+        frames.retain(|frame| frame.vsync > prior);
+        let high = frames.last().map_or(prior, |frame| frame.vsync);
+        let mut reported = frames
+            .iter()
+            .filter_map(|frame| frame.interval)
+            .collect::<Vec<_>>();
+        if !reported.is_empty() {
+            reported.sort_unstable();
+            self.interval_ns = Some(reported[(reported.len() - 1) / 2]);
+        } else if let Some(gap) = inferred {
+            if self.inferred.len() >= 8 {
+                self.inferred.pop_front();
+            }
+            self.inferred.push_back(gap);
+            self.interval_ns = self.inferred.iter().min().copied();
+        }
+        let (_, then) = self.last.replace((high, at))?;
         if at <= then {
             return None;
         }
-        frames.retain(|frame| frame.vsync > prior);
         frames.sort_unstable_by(|a, b| a.duration.total_cmp(&b.duration));
         let n = frames.len();
         let p90 = frames
             .get((n * 9).div_ceil(10).saturating_sub(1))
             .map_or(0., |f| f.duration);
+        let interval_ms = self.interval_ns.map_or(1000. / 60., |ns| ns as f64 / 1e6);
+        let fps = n as f64 / (at - then);
+        let jank_count = frames
+            .iter()
+            .filter(|f| f.deadline_missed.unwrap_or(f.duration > interval_ms))
+            .count() as u32;
         Some(Frames {
             ts,
-            fps: n as f64 / (at - then),
+            fps: if self.interval_ns.is_some() {
+                fps.min(1000. / interval_ms)
+            } else {
+                fps
+            },
             frame_count: n as u32,
-            jank_count: frames.iter().filter(|f| f.late).count() as u32,
+            jank_count,
             p90_ms: p90,
         })
     }
@@ -369,6 +446,40 @@ mod tests {
         );
         assert_eq!(history.update(next, 2., 1100.).unwrap().frame_count, 0);
         assert!(history.update("missing", 3., 2200.).is_none());
+    }
+
+    #[test]
+    fn changed_pid_waits_for_restart_but_a_denied_counter_is_an_error() {
+        assert!(process_reading("waiting").unwrap().is_none());
+        assert!(process_reading("11\n123 00\nchanged").unwrap().is_none());
+        assert!(process_reading("11\n123 00\n12").unwrap().is_none());
+        assert!(process_reading("11\n123 00\n11").is_err());
+        let probe =
+            "11\n125.4 0.0\n11 (demo) S 1 2 3 4 5 6 7 8 9 10 20 4 13 14 15 16 5 18 1234\n11";
+        assert_eq!(process_reading(probe).unwrap().unwrap().pid, 11);
+    }
+
+    #[test]
+    fn high_refresh_rate_and_overlapping_windows_count_once_at_slowest_duration() {
+        let block = |rows: &str| {
+            format!(
+                "---PROFILEDATA---\nFlags,IntendedVsync,FrameCompleted\n{rows}\n---PROFILEDATA---\n"
+            )
+        };
+        let mut h = FrameHistory::default();
+        let prime = block("0,1000000,1300000\n0,9333333,9600000");
+        assert!(h.update(&prime, 0., 1.).is_none());
+        let frame = h
+            .update(
+                &(block("0,18000000,22000000") + &block("0,18000000,30000000")),
+                1.,
+                2.,
+            )
+            .unwrap();
+        assert_eq!(
+            (frame.frame_count, frame.fps, frame.p90_ms, frame.jank_count),
+            (1, 1., 12., 1)
+        );
     }
 
     #[test]

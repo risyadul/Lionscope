@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Direct ADB waits for a replacement process during app restarts, deduplicates frames across
+  windows and infers the refresh interval on devices without frame deadlines.
+
 - The native heap worker reserves time for fallback when processing large files. The CLI
   marks archive metadata as untrusted and refuses symbolic links at file open.
 
