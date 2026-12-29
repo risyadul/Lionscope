@@ -87,6 +87,13 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                 s.zoom = 2.;
             });
             capture!("waterfall-zoom");
+            state!(|s: &mut Workspace, _, _| {
+                s.longest_first = true;
+                s.main_only = true;
+                s.selected_span = None;
+                s.zoom = 1.;
+            });
+            capture!("waterfall-main");
             for (page, name) in [
                 (Page::Logs, "logs"),
                 (Page::Network, "network"),
@@ -241,7 +248,8 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
             let visit = state!(|s: &mut Workspace, _, _| s
                 .visits
                 .iter()
-                .find(|v| v.span_count > 0)
+                .filter(|v| v.span_count > 0)
+                .max_by_key(|v| v.span_count)
                 .map(|v| v.id));
             if let Some(id) = visit {
                 state!(|s: &mut Workspace, _, cx| s.visit(id, cx));
@@ -266,6 +274,8 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                         .map(|span| span.seq_id);
                 });
                 capture!("live-waterfall");
+                state!(|s: &mut Workspace, _, _| s.longest_first = true);
+                capture!("live-longest");
                 state!(|s: &mut Workspace, _, cx| s.show(Page::Performance, cx));
             }
             state!(|s: &mut Workspace, w, cx| {

@@ -1,6 +1,6 @@
 use crate::{Page, Workspace, ui::*};
 use gpui::{prelude::*, *};
-use lionscope_core::client::{Thread, Visit};
+use lionscope_core::client::{Span, Thread, Visit};
 
 const GUTTER: f32 = 148.;
 const CPU: u32 = 0x2f65de;
@@ -532,6 +532,36 @@ impl Workspace {
     }
 }
 
+fn short_step(span: &Span) -> &str {
+    let name = &span.name;
+    if span.kind != "method" {
+        return name;
+    }
+    // Retain the owning class and method instead of a repeated package prefix.
+    let path = name.split_once('(').map_or(name.as_str(), |(path, _)| path);
+    path.rmatch_indices('.')
+        .nth(1)
+        .map_or(name.as_str(), |(i, _)| &name[i + 1..])
+}
+
+fn ordered_steps(spans: &[Span], main_only: bool, longest: bool) -> Vec<usize> {
+    let mut visible = spans
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !main_only || matches!(&s.thread,Thread::Name(name) if name=="main"))
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    if longest {
+        visible.sort_by(|&a, &b| {
+            spans[b]
+                .duration_ms
+                .unwrap_or(-1.)
+                .total_cmp(&spans[a].duration_ms.unwrap_or(-1.))
+        });
+    }
+    visible
+}
+
 fn span_color(kind: &str) -> u32 {
     match kind {
         "api" => CPU,
@@ -563,11 +593,25 @@ fn extent(spans: &[lionscope_core::client::Span], selected: Option<u64>, zoom: f
             }
         }
     }
-    let width = (max - min) / zoom.clamp(1., 32.) as f64;
+    let width = (max - min) / zoom.clamp(1., 1_048_576.) as f64;
     let left = (center.unwrap_or(min) - width / 2.)
         .max(min)
         .min(max - width);
     (left, left + width)
+}
+
+fn pixel_bar(start: f32, width: f32, track: f32) -> (f32, f32) {
+    // Preserve even subpixel spans at the right edge of long recordings.
+    let width = (width * track).max(2.5).min(track);
+    ((start * track).min(track - width).max(0.), width)
+}
+
+fn axis_label(t: f64) -> String {
+    if t.abs() > 10000. {
+        format!("{:.3} s", t / 1000.)
+    } else {
+        format_ms(Some(t))
+    }
 }
 
 fn position(start: f64, duration: f64, range: (f64, f64)) -> Option<(f32, f32)> {
@@ -706,6 +750,8 @@ impl Workspace {
             pane=pane.child(empty("chart-no-axes-gantt","No spans for this visit","Enable screen timeline instrumentation in the debug build to capture individual steps."));
         } else {
             let range = extent(spans, self.selected_span, self.zoom);
+            let order = ordered_steps(spans, self.main_only, self.longest_first);
+            let visible = order.len();
             let label_width = if width < 840. { 119. } else { 210. };
             pane = pane
                 .child(rule())
@@ -715,17 +761,47 @@ impl Workspace {
                         .px(px(15.))
                         .gap(px(6.))
                         .flex_shrink_0()
-                        .child(strong("Waterfall", 13., TEXT))
+                        .when(width >= 780., |e| e.child(strong("Waterfall", 13., TEXT)))
                         .child(text(
                             if timeline.has_more {
-                                format!("First {} of {}", spans.len(), timeline.total_spans)
+                                format!("{visible} of {} loaded", timeline.total_spans)
                             } else {
-                                format!("{} spans", spans.len())
+                                if visible == 1 {
+                                    "1 span".into()
+                                } else {
+                                    format!("{visible} spans")
+                                }
                             },
                             12.,
                             SUB,
                         ))
                         .child(spacer())
+                        .child(action(
+                            "threads",
+                            if self.main_only {
+                                "Main only"
+                            } else {
+                                "All threads"
+                            },
+                            "",
+                            cx,
+                            |s, _, _| {
+                                s.main_only = !s.main_only;
+                                s.selected_span = None;
+                                s.zoom = 1.;
+                            },
+                        ))
+                        .child(action(
+                            "step-order",
+                            if self.longest_first {
+                                "Longest"
+                            } else {
+                                "By start"
+                            },
+                            "",
+                            cx,
+                            |s, _, _| s.longest_first = !s.longest_first,
+                        ))
                         .child(tool("zoom-out", "Zoom out", "zoom-out", cx, |s, _, _| {
                             s.zoom = (s.zoom / 2.).max(1.)
                         }))
@@ -738,7 +814,7 @@ impl Workspace {
                             "Zoom in around selection",
                             "zoom-in",
                             cx,
-                            |s, _, _| s.zoom = (s.zoom * 2.).min(32.),
+                            |s, _, _| s.zoom = (s.zoom * 2.).min(1_048_576.),
                         )),
                 )
                 .child(
@@ -753,50 +829,61 @@ impl Workspace {
                             row()
                                 .flex_1()
                                 .justify_between()
-                                .child(mono(format_ms(Some(range.0)), 10., QUIET))
-                                .child(mono(format_ms(Some(range.1)), 10., QUIET)),
+                                .child(mono(axis_label(range.0), 10., QUIET))
+                                .child(mono(axis_label(range.1), 10., QUIET)),
                         )
                         .child(text("Duration", 11., QUIET).w(px(73.)).text_right()),
                 )
                 .child(
                     uniform_list(
-                        "spans",
-                        spans.len(),
+                        (
+                            "spans",
+                            usize::from(self.main_only) * 2 + usize::from(self.longest_first),
+                        ),
+                        visible,
                         cx.processor(move |s, rows: std::ops::Range<usize>, _, cx| {
                             rows.filter_map(|i| {
-                                let span = s.timeline.as_ref()?.spans.get(i)?;
+                                let span = s.timeline.as_ref()?.spans.get(*order.get(i)?)?;
                                 let key = span.seq_id;
                                 let color = span_color(&span.kind);
                                 let pos = span
                                     .start_offset_ms
                                     .zip(span.duration_ms)
                                     .and_then(|(at, duration)| position(at, duration, range));
-                                let track = div()
-                                    .relative()
-                                    .flex_1()
-                                    .h_full()
-                                    .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .left(relative(0.5))
-                                            .h_full()
-                                            .w_px()
-                                            .bg(rgb(FAINT)),
-                                    )
-                                    .when_some(pos, |el, (start, width)| {
-                                        el.child(
-                                            div()
-                                                .absolute()
-                                                .top(px(10.))
-                                                .left(relative(start))
-                                                .w(relative(width))
-                                                .min_w(px(2.))
-                                                .h(px(12.))
-                                                .rounded(px(3.))
-                                                .bg(rgb(color)),
-                                        )
-                                    });
+                                let track = canvas(
+                                    |_, _, _| {},
+                                    move |b, _, window, _| {
+                                        let width = f32::from(b.size.width);
+                                        if width <= 0. {
+                                            return;
+                                        }
+                                        window.paint_quad(fill(
+                                            Bounds::new(
+                                                point(b.origin.x + b.size.width * 0.5, b.origin.y),
+                                                size(px(1.), b.size.height),
+                                            ),
+                                            rgb(LINE),
+                                        ));
+                                        if let Some((start, fraction)) = pos {
+                                            let (x, w) = pixel_bar(start, fraction, width);
+                                            window.paint_quad(
+                                                fill(
+                                                    Bounds::new(
+                                                        point(
+                                                            b.origin.x + px(x),
+                                                            b.origin.y + px(10.),
+                                                        ),
+                                                        size(px(w), px(12.)),
+                                                    ),
+                                                    rgb(color),
+                                                )
+                                                .corner_radii(px(2.)),
+                                            );
+                                        }
+                                    },
+                                )
+                                .flex_1()
+                                .h_full();
                                 Some(
                                     target(("span", i), span.name.clone(), cx, move |s, _, _| {
                                         s.selected_span = Some(key)
@@ -814,7 +901,10 @@ impl Workspace {
                                             .w(px(label_width))
                                             .gap(px(7.))
                                             .child(dot(color))
-                                            .child(text(span.name.clone(), 12., TEXT)),
+                                            .child(
+                                                text(short_step(span).to_owned(), 12., TEXT)
+                                                    .text_ellipsis_middle(),
+                                            ),
                                     )
                                     .child(track)
                                     .child(
@@ -830,31 +920,69 @@ impl Workspace {
                     .flex_1()
                     .min_h_0(),
                 );
-            if let Some(span) = spans.iter().find(|s| Some(s.seq_id) == self.selected_span) {
+            if visible == 0 {
+                pane = pane.child(
+                    text("No main-thread steps. Switch to All threads.", 12., SUB)
+                        .px(px(18.))
+                        .py(px(12.)),
+                );
+            } else if let Some(span) = spans.iter().find(|s| Some(s.seq_id) == self.selected_span) {
                 let thread = match &span.thread {
                     Thread::Name(n) => n.clone(),
                     Thread::Id(id) => format!("Thread {id}"),
                 };
                 pane = pane.child(
-                    crate::panels::detail(span.name.clone(), |s| s.selected_span = None, cx)
-                        .child(text(
-                            format!(
-                                "{}  ·  {}  ·  {}  ·  {}",
-                                span.kind, thread, span.confidence, span.attribution
-                            ),
-                            12.,
-                            SUB,
-                        ))
-                        .child(mono(
-                            format!(
-                                "{}   +{}   {}",
-                                span.lib,
-                                format_ms(span.start_offset_ms),
-                                format_ms(span.duration_ms)
-                            ),
-                            11.,
-                            SUB,
-                        )),
+                    crate::panels::detail(
+                        short_step(span).to_string(),
+                        |s| s.selected_span = None,
+                        cx,
+                    )
+                    .when(short_step(span) != span.name || span.name.len() > 48, |e| {
+                        e.child(
+                            col()
+                                .id("full-step")
+                                .max_h(px(80.))
+                                .overflow_y_scroll()
+                                .child(crate::panels::wrapped(span.name.clone())),
+                        )
+                    })
+                    .when_some(span.duration_ms, |el, duration| {
+                        let all = extent(spans, None, 1.);
+                        let focus = ((all.1 - all.0) / (duration * 3.).max(1.))
+                            .clamp(1., 1_048_576.) as f32;
+                        el.child(
+                            target("focus-span", "Fit selected span", cx, move |s, _, _| {
+                                s.zoom = if s.zoom == focus { 1. } else { focus }
+                            })
+                            .child(strong(
+                                if self.zoom == focus {
+                                    "Show all steps"
+                                } else {
+                                    "Fit selected step"
+                                },
+                                12.,
+                                BLUE,
+                            )),
+                        )
+                    })
+                    .child(text(
+                        format!(
+                            "{}  ·  {}  ·  {}  ·  {}",
+                            span.kind, thread, span.confidence, span.attribution
+                        ),
+                        12.,
+                        SUB,
+                    ))
+                    .child(mono(
+                        format!(
+                            "{}   Start {}   Duration {}",
+                            span.lib,
+                            format_ms(span.start_offset_ms),
+                            format_ms(span.duration_ms)
+                        ),
+                        11.,
+                        SUB,
+                    )),
                 );
             } else {
                 pane = pane.child(
@@ -876,6 +1004,24 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::{extent, position, segments};
+    #[test]
+    fn subpixel_steps_stay_on_the_axis() {
+        assert_eq!(super::pixel_bar(0.99999, 0.000001, 500.), (497.5, 2.5));
+        assert_eq!(super::pixel_bar(0.25, 0.5, 100.), (25., 50.));
+    }
+    #[test]
+    fn labels_keep_method_names_and_sorting_does_not_rekey_selection() {
+        let mut timeline = crate::demo::timeline(&crate::demo::visits()[0]);
+        timeline.spans[0].name = "org.example.Cart.bind(org.example.Row)".into();
+        assert_eq!(
+            super::short_step(&timeline.spans[0]),
+            "Cart.bind(org.example.Row)"
+        );
+        assert_eq!(super::short_step(&timeline.spans[3]), "GET /v2/items");
+        assert_eq!(super::ordered_steps(&timeline.spans, false, true)[0], 3);
+        let main = super::ordered_steps(&timeline.spans, true, false);
+        assert_eq!(main, vec![0, 1, 5, 7]);
+    }
     #[test]
     fn chart_uses_one_clock_and_breaks_on_missing_data() {
         let runs = segments(

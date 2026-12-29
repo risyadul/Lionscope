@@ -103,6 +103,8 @@ pub struct Workspace {
     pub timeline: Option<Timeline>,
     pub zoom: f32,
     pub selected_span: Option<u64>,
+    pub main_only: bool,
+    pub longest_first: bool,
     pub selected_request: Option<u64>,
     pub selected_node: Option<u32>,
     pub selected_log: Option<lionscope_core::live::Log>,
@@ -161,6 +163,8 @@ impl Workspace {
             timeline: None,
             zoom: 1.,
             selected_span: None,
+            main_only: false,
+            longest_first: false,
             selected_request: None,
             selected_node: None,
             selected_log: None,
@@ -310,6 +314,9 @@ impl Workspace {
         self.timeline = None;
         self.selected_visit = None;
         self.selected_span = None;
+        self.main_only = false;
+        self.longest_first = false;
+        self.zoom = 1.;
         self.selected_request = None;
         self.selected_node = None;
         self.selected_log = None;
@@ -694,6 +701,13 @@ impl Workspace {
             move |host| host.timeline(id),
             move |view, data| {
                 if view.selected_visit == Some(id) && data.visit.enter_ts == enter {
+                    if view
+                        .selected_span
+                        .is_some_and(|id| !data.spans.iter().any(|span| span.seq_id == id))
+                    {
+                        view.selected_span = None;
+                        view.zoom = 1.;
+                    }
                     view.timeline = Some(data);
                 }
             },

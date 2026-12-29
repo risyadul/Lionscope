@@ -30,7 +30,8 @@ disconnected, synthetic example. It never connects to a device, sends commands o
 3. Hover over CPU, PSS and FPS to compare the same instant. Choose a 30-second to 10-minute view.
    **Freeze** (⇧⌘P) holds the displayed samples while collection continues. Screen readiness
    prefixed with `~` is an estimate. The visit list shows the newest 50 visits. Open a visit
-   for up to 500 timeline steps, select one, then zoom around its timing.
+   for up to 500 timeline steps. Filter to the main thread, sort by duration and select a step
+   to see its full label and zoom around its timing.
 4. Open **Mirror** (⌘M) to operate the selected device. Click or drag the frame, or use Back,
    Home and Recents. The separate screen socket negotiates H.264 with a PNG fallback for
    emulators. The mirror always shows the current device, even when the charts are frozen.

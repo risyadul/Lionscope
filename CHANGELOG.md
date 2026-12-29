@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- The native waterfall shortens labels to class and method, shows full names on selection,
+  and supports main-thread filtering and longest-first ordering.
+
 - Desktop Storage browses preferences, registered Room schemas and paged rows. It discards
   sensitive values when the view closes, permissions change or the original SDK link is lost.
 
