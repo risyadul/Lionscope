@@ -35,7 +35,7 @@ impl Workspace {
             )
             .child(rule());
         let Some((name, file)) = &self.artifact else {
-            return panel.child(empty("file-box",if self.busy{"Analyzing file…"}else{"Drop an Android build or heap dump"},"Open an APK, AAB, JAR, AAR or HPROF file up to 512 MiB. Analysis runs locally without a device or server."));
+            return panel.child(empty("file-box",if self.reading_file{"Analyzing file…"}else{"Drop an Android build or heap dump"},"Open an APK, AAB, JAR, AAR or HPROF file up to 512 MiB. Analysis runs locally without a device or server."));
         };
         panel = panel.child(
             row()
@@ -354,7 +354,7 @@ impl Workspace {
         } else {
             pane = pane.child(empty(
                 "folders",
-                if self.reading_file {
+                if self.busy {
                     "Opening recording…"
                 } else {
                     "Choose a recording"
