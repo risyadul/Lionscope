@@ -54,6 +54,36 @@ Use **Web dashboard** for advanced actions such as editing app storage and views
 mocks, comparing reports or capturing Perfetto traces. The current desktop build targets macOS.
 Windows, Linux, physical-device mirroring and distribution signing require separate verification.
 
+## Direct ADB without Node.js
+
+Choose **Direct ADB** on the disconnected screen, or run one of these commands with the sample
+open on an emulator. Replace the serial with the one printed by `devices`.
+
+```sh
+cd native
+cargo run --locked -p lionscope-desktop -- --adb-only
+cargo build --locked -p lionscope-core
+./target/debug/lionscope-native devices
+./target/debug/lionscope-native apps emulator-5554
+./target/debug/lionscope-native profile emulator-5554 io.github.risyadul.lionscope.sample 30
+```
+
+This is a private, in-memory profiling session. The Rust worker starts the installed `adb` process
+directly. Set `LIONSCOPE_ADB` to its absolute path if needed. Select an installed package. The worker
+waits for its main process, measures CPU across all cores, samples PSS and reads HWUI frame history
+without resetting it. It checks the PID and process start ticks before attributing a batch. No SDK
+link, server, device input, recording or MCP connection is opened. Close the window or stop profiling
+to end collection. Stopping leaves the app running. Use **Use local server** to return to shared mode.
+
+The CLI prints one JSON object per poll for 1 to 3,600 seconds. Pass `--logs` to include Logcat.
+The desktop displays Logcat by default. Data from adb is untrusted and may be sensitive. CPU and
+frame rate need two samples. Slow polls, busy log buffers, multiple windows and HWUI history rollover
+can lose or aggregate events. Memory is sampled roughly every three seconds. The process filter
+uses `logcat --pid` and the most recent 250 lines per poll. Lines at a timestamp already delivered
+can be missed. Logs are omitted if clock alignment is unavailable. The desktop's Direct ADB mode
+requires API 24+ and access to process counters. Runtime verification covers the API 36 sample
+emulator on macOS arm64. Other API levels and device vendors have not been validated here.
+
 ## Build a local Mac application
 
 From the repository root on macOS, with npm dependencies installed, run the packaging script.
@@ -178,6 +208,9 @@ cargo test --locked --workspace -- --ignored
 LIONSCOPE_BACKGROUND=1 LIONSCOPE_VISUAL_DIR="$PWD/target/visual-device" \
   cargo run --locked --features visual-checks -p lionscope-desktop
 ```
+
+Pass `-- --adb-only` to the live GPUI command to test a separate Direct ADB session against the
+same sample. This test needs adb access and the emulator serial. It does not touch the shared session.
 
 Optionally set `LIONSCOPE_TEST_APK` to an absolute path to the built sample APK. The two additional
 test modes have side effects. `LIONSCOPE_TEST_INPUT=sample` replaces the shared Inspector snapshot,

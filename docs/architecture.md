@@ -33,6 +33,10 @@ invalidates pending visit results. Independent local file analysis continues acr
 The Rust CLI uses the existing loopback JSON tool endpoint and keeps its complete outcome envelope.
 The Node server still owns device discovery, the SDK link, recording, permission settings and agent tools.
 
+Direct ADB mode is an explicit alternative to the shared connection. The native CLI and desktop
+use the same Rust collector and bounded session projection. This mode starts no listener and
+does not negotiate the SDK protocol. It cannot administer the shared server or use its device controls.
+
 ## Dashboard and Android CLI
 
 [ADR 0007](adr/0007-unify-obsidian-signal-shell-and-android-cli.md) unifies Live (`/`), Reports

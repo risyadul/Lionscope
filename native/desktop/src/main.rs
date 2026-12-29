@@ -39,10 +39,18 @@ actions!(
     ]
 );
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    #[default]
+    Server,
+    Direct,
+    Demo,
+}
+
 #[derive(Default)]
 struct Options {
     host: Host,
-    demo: bool,
+    source: Source,
     file: Option<PathBuf>,
 }
 
@@ -62,9 +70,13 @@ impl Options {
                         .ok_or("Expected --port 1…65535")?;
                     options.host = Host::new(port).map_err(|e| e.to_string())?;
                 }
-                Some("--demo") => options.demo = true,
+                Some("--demo" | "--adb-only") if options.source != Source::Server => {
+                    return Err("Choose either --demo or --adb-only.".into());
+                }
+                Some("--demo") => options.source = Source::Demo,
+                Some("--adb-only") => options.source = Source::Direct,
                 Some("-h" | "--help") => {
-                    println!("lionscope-desktop [--port PORT] [--demo] [FILE]");
+                    println!("lionscope-desktop [--port PORT] [--demo|--adb-only] [FILE]");
                     std::process::exit(0);
                 }
                 Some(s) if s.starts_with("-psn_") => {}

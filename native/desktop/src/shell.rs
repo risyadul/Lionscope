@@ -14,7 +14,10 @@ impl Workspace {
             .pb(px(12.))
             .gap(px(3.));
         for (index, page) in Page::ALL.into_iter().enumerate() {
-            if matches!(index, 0 | 5 | 6) {
+            if !self.available(page) {
+                continue;
+            }
+            if matches!(index, 0 | 5 | 6) || (self.direct() && page == Page::Artifacts) {
                 let section = match index {
                     0 => "Profiling",
                     5 => "Inspect",
@@ -62,10 +65,10 @@ impl Workspace {
             );
         }
         panel = panel.child(spacer());
-        if self.demo {
+        if self.example() {
             panel = panel.child(
                 target("leave-example", "Return to server", cx, |s, _, cx| {
-                    s.leave_demo(cx)
+                    s.change_source(Source::Server, cx)
                 })
                 .gap(px(8.))
                 .p(px(9.))
@@ -74,6 +77,20 @@ impl Workspace {
                 .child(icon("arrow-left", 16., BLUE))
                 .when(!narrow, |e| e.child(strong("Exit example", 12., BLUE))),
             );
+        } else if self.direct() {
+            if !self.live.session.active() && self.pending.is_none() {
+                panel = panel.child(
+                    target("use-server", "Switch to server", cx, |s, _, cx| {
+                        s.change_source(Source::Server, cx)
+                    })
+                    .gap(px(8.))
+                    .p(px(9.))
+                    .rounded(px(6.))
+                    .hover(|e| e.bg(rgb(LINE)))
+                    .child(icon("arrow-left", 16., BLUE))
+                    .when(!narrow, |e| e.child(strong("Use local server", 12., BLUE))),
+                );
+            }
         } else if self.connected() {
             panel = panel.child(
                 target("web", "Open web dashboard", cx, |s, _, cx| {
@@ -93,7 +110,7 @@ impl Workspace {
                 .pt(px(10.))
                 .gap(px(8.))
                 .when(narrow, |e| e.justify_center())
-                .child(dot(if self.demo {
+                .child(dot(if self.example() {
                     ORANGE
                 } else if self.connected() {
                     TEAL
@@ -102,8 +119,10 @@ impl Workspace {
                 }))
                 .when(!narrow, |e| {
                     e.child(text(
-                        if self.demo {
+                        if self.example() {
                             "Example data".to_string()
+                        } else if self.direct() {
+                            "Direct ADB".into()
                         } else if self.connected() {
                             format!("Server · :{}", self.host.port())
                         } else {
@@ -158,7 +177,7 @@ impl Workspace {
                 cx,
                 |s, _, _| s.compact = !s.compact,
             ));
-        if self.demo {
+        if self.example() {
             return bar
                 .child(icon("smartphone", 15., SUB))
                 .child(text("Example device", 13., SUB))
@@ -171,7 +190,7 @@ impl Workspace {
                     "Exit example",
                     "arrow-left",
                     cx,
-                    |s, _, cx| s.leave_demo(cx),
+                    |s, _, cx| s.change_source(Source::Server, cx),
                 ));
         }
         if !self.connected() {
@@ -249,7 +268,7 @@ impl Workspace {
                 |s, _, _| s.choose_target(),
             ));
         }
-        if session.serial.is_some() {
+        if session.serial.is_some() && !self.direct() {
             bar = bar.child(action(
                 "mirror-toggle",
                 if self.mirror.is_some() {
@@ -311,6 +330,13 @@ impl Workspace {
                         |s, _, cx| s.start_server(cx),
                     ))
                     .child(action(
+                        "direct-start",
+                        "Direct ADB",
+                        "smartphone",
+                        cx,
+                        |s, _, cx| s.change_source(Source::Direct, cx),
+                    ))
+                    .child(action(
                         "reconnect",
                         "Reconnect",
                         "refresh-cw",
@@ -353,7 +379,11 @@ impl Workspace {
                 if count == 0 {
                     "Start an emulator or connect an Android device with USB debugging."
                 } else {
-                    "Select a connected device and app to start recording."
+                    if self.direct() {
+                        "Direct ADB keeps CPU, memory, frames and Logcat in this window."
+                    } else {
+                        "Select a connected device and app to start recording."
+                    }
                 },
                 13.,
                 SUB,
@@ -454,7 +484,7 @@ impl Workspace {
         if stop {
             content=content.child(col().p(px(20.)).gap(px(8.))
                 .child(strong(self.live.session.package_name.clone().unwrap_or_default(),13.,TEXT))
-                .child(div().text_color(rgb(SUB)).child("This stops the shared session for the CLI, dashboard and agents. You can still review its recorded data.")))
+                .child(div().text_color(rgb(SUB)).child(if self.direct(){"This stops the private ADB capture. The samples remain in this window until you start another session or switch modes."}else{"This stops the shared session for the CLI, dashboard and agents. You can still review its recorded data."})))
                 .child(row().p(px(16.)).justify_end().gap(px(8.)).child(action("cancel-stop","Cancel","",cx,|s,_,_|s.dismiss()))
                     .child(target("confirm-stop","Stop profiling",cx,|s,_,_|s.stop())
                     .h(px(32.)).px(px(13.)).rounded(px(7.)).bg(rgb(RED)).hover(|e|e.bg(rgb(0xb32f2f)))
@@ -738,7 +768,7 @@ impl Render for Workspace {
         }
         let panel = if self.page == Page::Artifacts {
             self.artifacts(cx)
-        } else if !self.demo && !self.connected() {
+        } else if !self.example() && !self.connected() {
             self.offline_view(cx)
         } else if self.page == Page::Reports {
             self.report_panel(cx)

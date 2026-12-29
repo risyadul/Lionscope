@@ -118,7 +118,7 @@ impl Workspace {
                     s.send(Command::Inspect { serial });
                 }
             }));
-        } else if !self.demo && self.page != Page::Inspector {
+        } else if !self.example() && self.page != Page::Inspector {
             head = head.child(action(
                 "freeze-list",
                 if self.paused.is_none() {

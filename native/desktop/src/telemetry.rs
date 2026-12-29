@@ -246,7 +246,7 @@ impl Workspace {
             .child(self.heading("Performance"))
             .child(spacer())
             .child(segments);
-        if !self.demo {
+        if !self.example() {
             head = head.child(action(
                 "pause",
                 if self.paused.is_none() {
@@ -333,7 +333,7 @@ impl Workspace {
             let t = self.range_secs * i / 6;
             axis = axis.child(mono(
                 if i == 0 {
-                    if self.paused.is_some() || self.demo || !self.live.session.active() {
+                    if self.paused.is_some() || self.example() || !self.live.session.active() {
                         "End".into()
                     } else {
                         "Now".into()
@@ -370,6 +370,9 @@ impl Workspace {
             .into_iter()
             .enumerate()
         {
+            if !self.available(page) {
+                continue;
+            }
             let active = self.bottom == page;
             let n = match page {
                 Page::Visits => self.visits.len(),
@@ -416,7 +419,7 @@ impl Workspace {
             .border_t_1()
             .border_color(rgb(LINE))
             .bg(rgb(SOFT));
-        if self.demo {
+        if self.example() {
             return bar.child(text("Example data · no device connected", 11., SUB));
         }
         if self.paused.is_some() && self.page != Page::Inspector {
@@ -439,7 +442,13 @@ impl Workspace {
                 });
         } else {
             bar = bar.child(text(
-                if session.active() {
+                if self.direct() {
+                    if session.active() {
+                        "Direct ADB · in memory"
+                    } else {
+                        "Direct ADB · stopped"
+                    }
+                } else if session.active() {
                     "ADB only"
                 } else {
                     "Session stopped"
@@ -584,7 +593,7 @@ impl Workspace {
                     .child(self.heading("Screen visits"))
                     .child(spacer())
                     .child(self.search("Filter screens", cx).w(px(186.)))
-                    .when(!self.demo, |e| {
+                    .when(!self.example(), |e| {
                         e.child(tool(
                             "visits-refresh",
                             "Refresh visits",

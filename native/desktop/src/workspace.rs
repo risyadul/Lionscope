@@ -83,7 +83,7 @@ pub struct Workspace {
     pub host: Host,
     pub live: Live,
     pub page: Page,
-    pub demo: bool,
+    pub source: crate::Source,
     pub dialog: Option<Dialog>,
     pub target: Option<String>,
     pub pending: Option<Instant>,
@@ -137,7 +137,7 @@ impl Workspace {
             host: options.host,
             live: Live::default(),
             page: Page::Performance,
-            demo: options.demo,
+            source: options.source,
             dialog: None,
             target: None,
             pending: None,
@@ -147,7 +147,11 @@ impl Workspace {
             warnings_only: false,
             paused: None,
             range_secs: 60,
-            bottom: Page::Visits,
+            bottom: if options.source == crate::Source::Direct {
+                Page::Logs
+            } else {
+                Page::Visits
+            },
             visits: vec![],
             selected_visit: None,
             timeline: None,
@@ -182,8 +186,8 @@ impl Workspace {
             starting: false,
         };
         #[cfg(feature = "visual-checks")]
-        crate::visual::schedule(window, cx, options.demo);
-        if options.demo {
+        crate::visual::schedule(window, cx, options.source);
+        if options.source == crate::Source::Demo {
             view.load_demo(cx);
         } else {
             view.connect();
@@ -208,13 +212,50 @@ impl Workspace {
     }
 
     pub fn connected(&self) -> bool {
-        !self.demo && !self.live.server_version.is_empty()
+        if self.direct() {
+            self.connection.is_some()
+        } else {
+            !self.example() && !self.live.server_version.is_empty()
+        }
+    }
+    pub fn direct(&self) -> bool {
+        self.source == crate::Source::Direct
+    }
+    pub fn example(&self) -> bool {
+        self.source == crate::Source::Demo
+    }
+    pub fn available(&self, page: Page) -> bool {
+        !self.direct() || matches!(page, Page::Performance | Page::Logs | Page::Artifacts)
+    }
+    pub fn change_source(&mut self, source: crate::Source, cx: &mut Cx) {
+        if self.live.session.active() || self.pending.is_some() || self.starting {
+            return;
+        }
+        self.connection = None;
+        self.source = source;
+        self.notice = None;
+        self.offline = None;
+        self.reset_session(cx);
+        self.bottom = if self.direct() {
+            Page::Logs
+        } else {
+            Page::Visits
+        };
+        self.reports.clear();
+        self.report = None;
+        self.live = Live::default();
+        self.show(Page::Performance, cx);
+        self.connect();
     }
     pub fn samples(&self) -> &Samples {
         self.paused.as_ref().unwrap_or(&self.live.samples)
     }
 
     pub fn show(&mut self, page: Page, cx: &mut Cx) {
+        if !self.available(page) {
+            self.notice=Some("This workspace requires the local server. Stop Direct ADB and switch to server mode.".into());
+            return;
+        }
         self.page = page;
         if page == Page::Visits
             && self.paused.is_some()
@@ -236,7 +277,7 @@ impl Workspace {
     }
 
     pub fn freeze(&mut self) {
-        if self.demo || !self.connected() || self.live.session.started_at.is_none() {
+        if self.example() || !self.connected() || self.live.session.started_at.is_none() {
             return;
         }
         if self.paused.take().is_none() {
@@ -282,6 +323,9 @@ impl Workspace {
     }
 
     pub fn toggle_mirror(&mut self, window: &mut Window, cx: &mut Cx) {
+        if self.direct() {
+            return;
+        }
         if self.mirror.is_some() {
             self.close_mirror(Some(window), cx);
             return;
@@ -318,7 +362,8 @@ impl Workspace {
 
     pub fn load_demo(&mut self, cx: &mut Cx) {
         self.connection = None;
-        self.demo = true;
+        self.source = crate::Source::Demo;
+        self.bottom = Page::Visits;
         self.offline = None;
         self.reset_session(cx);
         self.report = None;
@@ -331,19 +376,15 @@ impl Workspace {
         self.notice = None;
     }
 
-    pub fn leave_demo(&mut self, cx: &mut Cx) {
-        self.reset_session(cx);
-        self.live = Live::default();
-        self.demo = false;
-        self.show(Page::Performance, cx);
-        self.connect();
-    }
-
     pub fn connect(&mut self) {
-        if self.demo || self.connection.is_some() {
+        if self.example() || self.connection.is_some() {
             return;
         }
-        self.connection = Some(Connection::open(self.host));
+        self.connection = Some(if self.direct() {
+            Connection::direct()
+        } else {
+            Connection::open(self.host)
+        });
     }
 
     fn disconnected(&mut self, message: String, cx: &mut Cx) {
@@ -363,7 +404,7 @@ impl Workspace {
     }
 
     fn tick(&mut self, cx: &mut Cx) -> u64 {
-        if self.demo {
+        if self.example() {
             return 250;
         }
         let now = Instant::now();
@@ -450,6 +491,7 @@ impl Workspace {
             cx.notify();
         }
         if self.connected()
+            && !self.direct()
             && self.live.session.started_at.is_some()
             && !self.refreshing
             && now >= self.refresh_at
@@ -628,7 +670,7 @@ impl Workspace {
         let Some(visit) = self.visits.iter().find(|v| v.id == id) else {
             return;
         };
-        if self.demo {
+        if self.example() {
             self.timeline = Some(demo::timeline(visit));
             return;
         }
@@ -645,7 +687,7 @@ impl Workspace {
     }
 
     pub fn load_reports(&mut self, cx: &mut Cx) {
-        if self.connected() {
+        if self.connected() && !self.direct() {
             self.job(
                 cx,
                 |host| host.reports(),
@@ -755,7 +797,7 @@ impl Workspace {
     }
 
     pub fn start_server(&mut self, cx: &mut Cx) {
-        if self.starting || self.connected() || self.demo {
+        if self.starting || self.connected() || self.example() {
             return;
         }
         let host = self.host;

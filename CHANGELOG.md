@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Direct ADB mode in the Rust desktop and CLI profiles CPU, memory, frames and Logcat on a
+  selected device without Node.js. The shared server remains available for SDK and agent workflows.
+
 - `lionscope-mcp` connects stdio clients to the existing local server using the official Rust SDK.
   The server continues to enforce permissions when listing and calling tools.
 

@@ -43,7 +43,7 @@ fn click(window: &mut Window, cx: &mut App, x: f32, y: f32) {
     );
 }
 
-pub fn schedule(window: &Window, cx: &mut Context<Workspace>, demo: bool) {
+pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Source) {
     let Some(out) = std::env::var_os("LIONSCOPE_VISUAL_DIR").map(PathBuf::from) else {
         return;
     };
@@ -76,7 +76,7 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, demo: bool) {
             }};
         }
         wait!(400);
-        if demo {
+        if source == crate::Source::Demo {
             capture!("performance");
             cx.update(|w, cx| click(w, cx, 76., 151.)).unwrap();
             wait!(100);
@@ -101,6 +101,50 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, demo: bool) {
                 .unwrap();
             wait!(280);
             capture!("small");
+        } else if source == crate::Source::Direct {
+            let device = std::env::var("LIONSCOPE_TEST_EMULATOR").unwrap();
+            assert!(device.starts_with("emulator-"));
+            let app = "io.github.risyadul.lionscope.sample";
+            for _ in 0..100 {
+                if state!(|s: &mut Workspace, _, _| s
+                    .live
+                    .devices
+                    .iter()
+                    .any(|d| d.serial == device))
+                {
+                    break;
+                }
+                wait!(100);
+            }
+            state!(|s: &mut Workspace, _, _| s.list_apps(device.clone()));
+            for _ in 0..120 {
+                if state!(|s: &mut Workspace, _, _| s.live.apps.is_some()) {
+                    break;
+                }
+                wait!(100);
+            }
+            state!(|s: &mut Workspace, _, _| s.start(device.clone(), app.to_owned()));
+            for _ in 0..140 {
+                if state!(|s: &mut Workspace, _, _| s.live.samples.cpu.len() >= 4) {
+                    break;
+                }
+                wait!(100);
+            }
+            state!(|s: &mut Workspace, _, _| {
+                assert!(s.direct() && s.live.session.active());
+                assert_eq!(s.live.session.serial.as_ref(), Some(&device));
+                assert_eq!(s.live.session.package_name.as_deref(), Some(app));
+                assert!(
+                    !s.live.samples.cpu.is_empty()
+                        && !s.live.samples.memory.is_empty()
+                        && !s.live.samples.frames.is_empty()
+                );
+                assert!(s.live.server_version.is_empty() && s.live.session.sdk.is_none());
+            });
+            capture!("direct");
+            state!(|s: &mut Workspace, _, _| s.stop());
+            wait!(500);
+            state!(|s: &mut Workspace, _, _| assert!(!s.live.session.active()));
         } else {
             let target = std::env::var("LIONSCOPE_TEST_EMULATOR")
                 .expect("use --demo or an isolated test emulator");
@@ -194,6 +238,36 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, demo: bool) {
                 });
             }
             capture!("live-mirror");
+            let visit = state!(|s: &mut Workspace, _, _| s
+                .visits
+                .iter()
+                .find(|v| v.span_count > 0)
+                .map(|v| v.id));
+            if let Some(id) = visit {
+                state!(|s: &mut Workspace, _, cx| s.visit(id, cx));
+                for _ in 0..80 {
+                    if state!(|s: &mut Workspace, _, _| s.timeline.is_some()) {
+                        break;
+                    }
+                    wait!(100);
+                }
+                state!(|s: &mut Workspace, _, _| {
+                    let timeline = s.timeline.as_ref().expect("missing timeline");
+                    assert_eq!(timeline.visit.id, id);
+                    assert!(!timeline.spans.is_empty());
+                    s.selected_span = timeline
+                        .spans
+                        .iter()
+                        .max_by(|a, b| {
+                            a.duration_ms
+                                .unwrap_or_default()
+                                .total_cmp(&b.duration_ms.unwrap_or_default())
+                        })
+                        .map(|span| span.seq_id);
+                });
+                capture!("live-waterfall");
+                state!(|s: &mut Workspace, _, cx| s.show(Page::Performance, cx));
+            }
             state!(|s: &mut Workspace, w, cx| {
                 s.toggle_mirror(w, cx);
                 s.freeze();
@@ -209,12 +283,22 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, demo: bool) {
                 s.freeze();
                 s.show(Page::Reports, cx);
             });
-            wait!(450);
+            for _ in 0..80 {
+                if state!(|s: &mut Workspace, _, _| s.reports.iter().any(|r| r.active)) {
+                    break;
+                }
+                wait!(100);
+            }
             state!(|s: &mut Workspace, _, cx| {
                 let id = s.reports.iter().find(|r| r.active).unwrap().id.clone();
                 s.open_report(id, cx);
             });
-            wait!(450);
+            for _ in 0..80 {
+                if state!(|s: &mut Workspace, _, _| s.report.is_some()) {
+                    break;
+                }
+                wait!(100);
+            }
             state!(|s: &mut Workspace, _, _| {
                 verify(s);
                 assert!(s.report.is_some());

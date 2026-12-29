@@ -23,6 +23,13 @@ pub struct Connection {
 }
 
 impl Connection {
+    pub fn direct() -> Self {
+        let (tx, updates) = mpsc::sync_channel(8);
+        let (commands, requests) = mpsc::sync_channel(8);
+        thread::spawn(move || lionscope_core::adb::run(requests, tx));
+        Self { updates, commands }
+    }
+
     pub fn open(host: Host) -> Self {
         let (tx, updates) = mpsc::sync_channel(4);
         let (commands, requests) = mpsc::sync_channel(8);
