@@ -220,7 +220,8 @@ LIONSCOPE_BACKGROUND=1 LIONSCOPE_VISUAL_DIR="$PWD/target/visual-demo" \
 ```
 
 For live tests use only a dedicated loopback server, a disposable emulator showing the SDK sample’s
-Home tab and synthetic app data. No other app or client should use this server. The mirror test
+Home tab and synthetic app data. The harness verifies the foreground package with adb before
+saving each live screenshot. No other app or client should use this server. The mirror test
 needs a working host FFmpeg H.264 encoder. The recording test needs the recorder enabled.
 
 ```sh
@@ -235,7 +236,7 @@ Pass `-- --adb-only` to the live GPUI command to test a separate Direct ADB sess
 same sample. This test needs adb access and the emulator serial. It does not touch the shared session.
 
 Set `LIONSCOPE_TEST_INSPECT=sample` to replace the current Inspector state and test picking
-a clickable sample view in the captured image. The selection is shared with other clients.
+a visible sample view in the captured image. The selection is shared with other clients.
 
 To check Network, use the [sample network demo](features/network.md) on the dedicated emulator,
 make a successful POST to the local sample API’s `/v1/cart` and set `LIONSCOPE_TEST_NETWORK=sample`.

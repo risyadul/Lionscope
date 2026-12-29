@@ -23,6 +23,17 @@ pub(super) fn valid_package(s: &str) -> bool {
         })
 }
 
+pub(super) fn resumed_package(text: &str) -> Option<&str> {
+    let resumed = text.lines().map(str::trim).find(|line| {
+        line.starts_with("topResumedActivity=") || line.starts_with("mResumedActivity:")
+    })?;
+    resumed
+        .split_ascii_whitespace()
+        .filter_map(|word| word.split_once('/'))
+        .map(|(name, _)| name)
+        .find(|name| valid_package(name))
+}
+
 pub(super) fn devices(output: &str) -> Vec<Device> {
     output
         .lines()
@@ -361,6 +372,23 @@ pub(super) fn logs(data: &str, pid: u32, offset: f64, after: f64, now: f64) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resumed_package_never_matches_a_background_or_prefixed_package() {
+        assert_eq!(
+            resumed_package(
+                "task org.example/.Demo\n topResumedActivity=ActivityRecord{abc u0 org.example.other/.MainActivity t1}"
+            ),
+            Some("org.example.other")
+        );
+        assert_eq!(resumed_package("no activity org.example/.Demo"), None);
+        assert_eq!(
+            resumed_package(
+                "topResumedActivity=null\n topResumedActivity=ActivityRecord{abc u0 org.example/.MainActivity t1}"
+            ),
+            None
+        );
+    }
+
     #[test]
     fn identifiers_are_data_not_shell_fragments() {
         for bad in ["", "-s", "a b", "usb;echo", "a\nb", "--help"] {

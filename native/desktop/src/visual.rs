@@ -7,6 +7,49 @@ use std::{
     time::Duration,
 };
 
+const SAMPLE: &str = "io.github.risyadul.lionscope.sample";
+
+fn safe_frame(source: crate::Source, s: &Workspace, target: &str) -> bool {
+    if s.source != source {
+        return false;
+    }
+    if source == crate::Source::Demo {
+        return s.page != Page::Artifacts;
+    }
+    if s.live.session.serial.as_deref() != Some(target)
+        || s.live.session.package_name.as_deref() != Some(SAMPLE)
+    {
+        return false;
+    }
+    if s.mirror
+        .as_ref()
+        .is_some_and(|mirror| mirror.serial != target)
+    {
+        return false;
+    }
+    if s.page == Page::Inspector {
+        return s.live.inspection.as_ref().is_some_and(|snap| {
+            snap.serial == target && snap.package_name.as_deref() == Some(SAMPLE)
+        });
+    }
+    true
+}
+
+fn foreground(target: &str) -> bool {
+    if !target
+        .strip_prefix("emulator-")
+        .is_some_and(|port| port.parse::<u16>().is_ok())
+    {
+        return false;
+    }
+    let Ok(runtime) = lionscope_core::adb::runtime() else {
+        return false;
+    };
+    runtime
+        .block_on(lionscope_core::adb::Adb::default().is_foreground(target, SAMPLE))
+        .unwrap_or(false)
+}
+
 fn capture(window: &mut Window, cx: &mut App, out: &Path, name: &str) {
     window.draw(cx).clear(cx);
     let image = window.render_to_image().expect("render the GPUI frame");
@@ -69,9 +112,30 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                 .unwrap()
             };
         }
+        let serial = std::env::var("LIONSCOPE_TEST_EMULATOR").unwrap_or_default();
+        macro_rules! require_sample {
+            () => {{
+                if source != crate::Source::Demo {
+                    let target = serial.clone();
+                    let safe = cx
+                        .background_executor()
+                        .spawn(async move { foreground(&target) })
+                        .await;
+                    assert!(
+                        safe,
+                        "Expected only the synthetic sample in the foreground."
+                    );
+                }
+                assert!(
+                    state!(|s: &mut Workspace, _, _| safe_frame(source, s, &serial)),
+                    "Refusing a screenshot from a different app, session or device."
+                );
+            }};
+        }
         macro_rules! capture {
             ($name:expr) => {{
                 wait!(60);
+                require_sample!();
                 cx.update(|w, cx| capture(w, cx, &out, $name)).unwrap();
             }};
         }
@@ -203,6 +267,16 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                     }
                     wait!(100);
                 }
+                state!(|s: &mut Workspace, _, _| {
+                    verify(s);
+                    assert!(
+                        s.live
+                            .inspection
+                            .as_ref()
+                            .is_some_and(|snap| snap.serial == target
+                                && snap.package_name.as_deref() == Some(SAMPLE))
+                    );
+                });
                 capture!("mirror-before-input");
                 let tap = state!(|s: &mut Workspace, _, _| {
                     verify(s);
@@ -229,6 +303,7 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                         + screen.size.height * ((y1 + y2) as f32 / 2. / display.height as f32);
                     (f32::from(x), f32::from(y))
                 });
+                require_sample!();
                 cx.update(|w, cx| click(w, cx, tap.0, tap.1)).unwrap();
                 for _ in 0..60 {
                     if state!(|s: &mut Workspace, _, _| s.samples().stalls.len() > original) {
@@ -299,8 +374,6 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                     }
                     wait!(100);
                 }
-            }
-            if inspect || state!(|s: &mut Workspace, _, _| s.live.inspection.is_some()) {
                 state!(|s: &mut Workspace, _, cx| s.show(Page::Inspector, cx));
                 for _ in 0..80 {
                     if state!(|s: &mut Workspace, _, _| s.preview.picture.is_some()) {
@@ -309,43 +382,40 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                     wait!(100);
                 }
                 capture!("live-inspector");
-                if inspect {
-                    let point = state!(|s: &mut Workspace, _, _| {
-                        verify(s);
-                        let snap = s.live.inspection.as_ref().unwrap();
-                        assert_eq!(snap.package_name, s.live.session.package_name);
-                        let display = snap.display.as_ref().unwrap();
-                        let bounds = s.preview.bounds.get().expect("no snapshot preview");
-                        let (id, x, y) = snap
-                            .nodes
-                            .iter()
-                            .filter(|n| n.clickable == Some(true) && n.resource_id.is_some())
-                            .find_map(|n| {
-                                let [a, b, c, d] = n.visible_bounds?;
-                                let x = (a + c) / 2;
-                                let y = (b + d) / 2;
-                                (snap.pick(x, y) == Some(n.id)).then_some((n.id, x, y))
-                            })
-                            .expect("sample app needs a visible button");
-                        (
-                            id,
-                            f32::from(
-                                bounds.origin.x
-                                    + bounds.size.width * (x as f32 / display.width as f32),
-                            ),
-                            f32::from(
-                                bounds.origin.y
-                                    + bounds.size.height * (y as f32 / display.height as f32),
-                            ),
-                        )
-                    });
-                    cx.update(|w, cx| click(w, cx, point.1, point.2)).unwrap();
-                    wait!(300);
-                    state!(|s: &mut Workspace, _, _| {
-                        assert_eq!(s.selected_node, Some(point.0));
-                    });
-                    capture!("picked");
-                }
+                let point = state!(|s: &mut Workspace, _, _| {
+                    verify(s);
+                    let snap = s.live.inspection.as_ref().unwrap();
+                    assert_eq!(snap.package_name, s.live.session.package_name);
+                    let display = snap.display.as_ref().unwrap();
+                    let bounds = s.preview.bounds.get().expect("no snapshot preview");
+                    let (id, x, y) = snap
+                        .nodes
+                        .iter()
+                        .filter(|n| n.clickable == Some(true) || n.text.is_some())
+                        .find_map(|n| {
+                            let [a, b, c, d] = n.visible_bounds?;
+                            let x = (a + c) / 2;
+                            let y = (b + d) / 2;
+                            (snap.pick(x, y) == Some(n.id)).then_some((n.id, x, y))
+                        })
+                        .expect("sample app needs visible text or a clickable view");
+                    (
+                        id,
+                        f32::from(
+                            bounds.origin.x + bounds.size.width * (x as f32 / display.width as f32),
+                        ),
+                        f32::from(
+                            bounds.origin.y
+                                + bounds.size.height * (y as f32 / display.height as f32),
+                        ),
+                    )
+                });
+                cx.update(|w, cx| click(w, cx, point.1, point.2)).unwrap();
+                wait!(300);
+                state!(|s: &mut Workspace, _, _| {
+                    assert_eq!(s.selected_node, Some(point.0));
+                });
+                capture!("picked");
             }
             if std::env::var("LIONSCOPE_TEST_NETWORK").as_deref() == Ok("sample") {
                 state!(|s: &mut Workspace, _, cx| {

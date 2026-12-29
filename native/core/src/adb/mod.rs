@@ -118,6 +118,15 @@ impl Adb {
         Ok(parse::devices(&self.run(&["devices", "-l"]).await?))
     }
 
+    /// Check the resumed activity without returning other applications' names.
+    pub async fn is_foreground(&self, serial: &str, package: &str) -> io::Result<bool> {
+        if !parse::valid_package(package) {
+            return Ok(false);
+        }
+        let state = self.shell(serial, "dumpsys activity activities").await?;
+        Ok(parse::resumed_package(&state) == Some(package))
+    }
+
     pub async fn apps(&self, serial: &str) -> io::Result<Vec<InstalledApp>> {
         let (all, third, ps) = tokio::join!(
             self.shell(serial, "pm list packages"),
