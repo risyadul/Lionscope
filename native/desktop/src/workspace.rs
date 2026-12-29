@@ -108,6 +108,7 @@ pub struct Workspace {
     pub selected_request: Option<u64>,
     pub request_body: bool,
     pub selected_node: Option<u32>,
+    pub preview: crate::inspector::Preview,
     pub selected_log: Option<lionscope_core::live::Log>,
     pub selected_stall: Option<f64>,
     pub reports: Vec<Report>,
@@ -169,6 +170,7 @@ impl Workspace {
             selected_request: None,
             request_body: false,
             selected_node: None,
+            preview: Default::default(),
             selected_log: None,
             selected_stall: None,
             reports: vec![],
@@ -464,6 +466,18 @@ impl Workspace {
             let first = matches!(update, Update::Hello { .. });
             let devices = matches!(update, Update::Devices { .. });
             let inspection = matches!(update, Update::Inspection { .. });
+            if let Update::InspectorSelection { selection } = &update {
+                // An agent-origin selection must never be echoed as a user click.
+                self.selected_node = selection
+                    .as_ref()
+                    .filter(|s| {
+                        self.live
+                            .inspection
+                            .as_ref()
+                            .is_some_and(|i| i.id == s.snapshot_id)
+                    })
+                    .map(|s| s.node_id);
+            }
             let was_active = self.live.session.active();
             self.live.apply(update);
             if revision != self.live.revision {
@@ -521,6 +535,7 @@ impl Workspace {
             }
             cx.notify();
         }
+        self.update_preview(cx);
         if self.connected()
             && !self.direct()
             && self.live.session.started_at.is_some()

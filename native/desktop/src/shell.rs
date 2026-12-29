@@ -779,7 +779,7 @@ impl Render for Workspace {
                 Page::Performance => self.performance(available, window, cx),
                 Page::Visits => self.waterfall(available, cx),
                 Page::Storage => self.storage(available, cx),
-                _ => self.table_panel(cx),
+                _ => self.table_panel(available, window, cx),
             }
         };
         let body = row()

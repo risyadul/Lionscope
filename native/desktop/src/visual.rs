@@ -284,9 +284,68 @@ pub fn schedule(window: &Window, cx: &mut Context<Workspace>, source: crate::Sou
                 assert!(s.paused.is_some());
             });
             capture!("live-frozen");
-            if state!(|s: &mut Workspace, _, _| s.live.inspection.is_some()) {
+            let inspect = std::env::var("LIONSCOPE_TEST_INSPECT").as_deref() == Ok("sample");
+            if inspect {
+                state!(|s: &mut Workspace, _, _| {
+                    verify(s);
+                    s.live.inspection = None;
+                    assert!(s.send(lionscope_core::live::Command::Inspect {
+                        serial: target.clone()
+                    }));
+                });
+                for _ in 0..80 {
+                    if state!(|s: &mut Workspace, _, _| s.live.inspection.is_some()) {
+                        break;
+                    }
+                    wait!(100);
+                }
+            }
+            if inspect || state!(|s: &mut Workspace, _, _| s.live.inspection.is_some()) {
                 state!(|s: &mut Workspace, _, cx| s.show(Page::Inspector, cx));
+                for _ in 0..80 {
+                    if state!(|s: &mut Workspace, _, _| s.preview.picture.is_some()) {
+                        break;
+                    }
+                    wait!(100);
+                }
                 capture!("live-inspector");
+                if inspect {
+                    let point = state!(|s: &mut Workspace, _, _| {
+                        verify(s);
+                        let snap = s.live.inspection.as_ref().unwrap();
+                        assert_eq!(snap.package_name, s.live.session.package_name);
+                        let display = snap.display.as_ref().unwrap();
+                        let bounds = s.preview.bounds.get().expect("no snapshot preview");
+                        let (id, x, y) = snap
+                            .nodes
+                            .iter()
+                            .filter(|n| n.clickable == Some(true) && n.resource_id.is_some())
+                            .find_map(|n| {
+                                let [a, b, c, d] = n.visible_bounds?;
+                                let x = (a + c) / 2;
+                                let y = (b + d) / 2;
+                                (snap.pick(x, y) == Some(n.id)).then_some((n.id, x, y))
+                            })
+                            .expect("sample app needs a visible button");
+                        (
+                            id,
+                            f32::from(
+                                bounds.origin.x
+                                    + bounds.size.width * (x as f32 / display.width as f32),
+                            ),
+                            f32::from(
+                                bounds.origin.y
+                                    + bounds.size.height * (y as f32 / display.height as f32),
+                            ),
+                        )
+                    });
+                    cx.update(|w, cx| click(w, cx, point.1, point.2)).unwrap();
+                    wait!(300);
+                    state!(|s: &mut Workspace, _, _| {
+                        assert_eq!(s.selected_node, Some(point.0));
+                    });
+                    capture!("picked");
+                }
             }
             if std::env::var("LIONSCOPE_TEST_NETWORK").as_deref() == Ok("sample") {
                 state!(|s: &mut Workspace, _, cx| {

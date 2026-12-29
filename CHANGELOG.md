@@ -8,6 +8,9 @@ All notable changes to Lionscope are documented here. The format is based on
 
 ### Added
 
+- Select a view in the desktop Layout Inspector’s frozen screenshot to reveal its bounds and
+  tree entry. The selection is shared with dashboard and agent clients.
+
 - Desktop Network loads selected HTTP request and response headers and bodies on demand. The
   native client preserves the SDK’s redaction and truncation indicators.
 

@@ -122,6 +122,32 @@ impl Host {
         Ok(outcome)
     }
 
+    pub fn inspector_png(self, id: &str) -> io::Result<Vec<u8>> {
+        if id.len() != 16
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "Invalid Inspector snapshot ID.",
+            ));
+        }
+        let mut response = Self::agent(TIMEOUT)
+            .get(format!("{}/inspector/{id}.png", self.origin()))
+            .call()
+            .map_err(|_| io::Error::other("Cannot reach the local server."))?;
+        if !response.status().is_success() {
+            return Err(io::Error::other("Snapshot expired. Capture again."));
+        }
+        response
+            .body_mut()
+            .with_config()
+            .limit(HTTP_LIMIT)
+            .read_to_vec()
+            .map_err(|_| io::Error::other("Incomplete or oversized screenshot."))
+    }
+
     pub fn visits(self) -> io::Result<Vec<Visit>> {
         #[derive(Deserialize)]
         struct Visits {
@@ -542,6 +568,8 @@ mod tests {
         assert!(host.query("../admin", &json!({})).is_err());
         assert!(host.query("status", &json!([])).is_err());
         assert!(host.report("../status").is_err());
+        assert!(host.inspector_png("../status").is_err());
+        assert!(host.inspector_png("abcdefghijklmnop").is_err());
         assert_eq!(encode("a:b&fps=90"), "a%3Ab%26fps%3D90");
         assert_eq!(host.origin(), "http://127.0.0.1:8701");
     }

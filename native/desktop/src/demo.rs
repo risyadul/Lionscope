@@ -125,6 +125,9 @@ pub fn session() -> Live {
             }
             .into(),
             resource_id: None,
+            visible_bounds: None,
+            alpha: None,
+            composable: None,
             bounds: [0, id as i32 * 126, 1080, 126 + id as i32 * 126],
             text: (id > 1).then(|| name.into()),
             content_description: None,

@@ -2,6 +2,7 @@
 
 mod demo;
 mod device;
+mod inspector;
 mod library;
 mod panels;
 mod shell;

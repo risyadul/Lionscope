@@ -39,7 +39,9 @@ disconnected, synthetic example. It never connects to a device, sends commands o
 5. Use ⌘1–⌘7 for Performance, Screen visits, Logcat, Network, Layout Inspector, Reports and
    Artifacts. Open Stalls from the sidebar. Click a filter or press ⌘F and type to narrow a list.
    Escape clears a filter or dismisses a dialog. **Capture** replaces the Inspector snapshot
-   shared with the dashboard. Selecting a node sends that selection to the server.
+   shared with the dashboard. Pick an element in the frozen screenshot to highlight its bounds
+   and reveal its tree entry. Selecting a node sends that selection to the server. This image
+   never sends device input. Only the separate live mirror operates the device.
 6. In **Network**, choose a request, then **View capture** to load headers and bodies from
    the shared dashboard socket. The request and response views show only captured data, including
    existing omissions and truncation. Closing the detail or switching pages clears the payload.
@@ -224,6 +226,9 @@ LIONSCOPE_BACKGROUND=1 LIONSCOPE_VISUAL_DIR="$PWD/target/visual-device" \
 
 Pass `-- --adb-only` to the live GPUI command to test a separate Direct ADB session against the
 same sample. This test needs adb access and the emulator serial. It does not touch the shared session.
+
+Set `LIONSCOPE_TEST_INSPECT=sample` to replace the current Inspector state and test picking
+a clickable sample view in the captured image. The selection is shared with other clients.
 
 To check Network, use the [sample network demo](features/network.md) on the dedicated emulator,
 make a successful POST to the local sample API’s `/v1/cart` and set `LIONSCOPE_TEST_NETWORK=sample`.

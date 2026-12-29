@@ -144,10 +144,77 @@ pub struct Node {
     pub class_name: String,
     pub resource_id: Option<String>,
     pub bounds: [i32; 4],
+    pub visible_bounds: Option<[i32; 4]>,
+    pub alpha: Option<f64>,
+    pub composable: Option<Composable>,
     pub text: Option<String>,
     pub content_description: Option<String>,
     pub visibility: String,
     pub clickable: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Composable {
+    pub draws: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Selection {
+    pub snapshot_id: String,
+    pub node_id: u32,
+}
+
+impl Inspection {
+    /// Match the dashboard's front-to-back picker. Retain the deepest intersecting
+    /// view of each branch and prefer visible content to empty Compose overlays.
+    pub fn pick(&self, x: i32, y: i32) -> Option<u32> {
+        use std::collections::HashSet;
+        let mut inside = HashSet::new();
+        let mut parents = HashSet::new();
+        let mut covered = HashSet::new();
+        for node in &self.nodes {
+            if let Some(parent) = node.parent {
+                parents.insert(parent);
+            }
+            let Some([l, t, r, b]) = node.visible_bounds else {
+                continue;
+            };
+            if node.visibility != "visible"
+                || node.alpha == Some(0.)
+                || !(l..r).contains(&x)
+                || !(t..b).contains(&y)
+            {
+                continue;
+            }
+            if let Some(parent) = node.parent {
+                if !inside.contains(&parent) {
+                    continue;
+                }
+                covered.insert(parent);
+            }
+            inside.insert(node.id);
+        }
+        let mut fallback = None;
+        for node in self.nodes.iter().rev() {
+            if !inside.contains(&node.id) || covered.contains(&node.id) {
+                continue;
+            }
+            fallback.get_or_insert(node.id);
+            let transparent = node
+                .composable
+                .as_ref()
+                .is_some_and(|c| !c.draws.unwrap_or_else(|| parents.contains(&node.id)))
+                && node.clickable != Some(true)
+                && node.text.is_none()
+                && node.resource_id.is_none()
+                && node.content_description.is_none();
+            if !transparent {
+                return Some(node.id);
+            }
+        }
+        fallback
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -215,6 +282,9 @@ pub enum Update {
     },
     Stall {
         sample: Stall,
+    },
+    InspectorSelection {
+        selection: Option<Selection>,
     },
     Inspection {
         snapshot: Inspection,
@@ -474,6 +544,7 @@ impl Live {
                     items.push_back(exchange);
                 }
             }
+            Update::InspectorSelection { .. } => return,
             Update::Inspection { snapshot } => {
                 if self
                     .session
@@ -578,6 +649,29 @@ mod tests {
         apply(&mut live, json!({"type":"session","session":session}));
         assert!(live.samples.cpu.is_empty() && live.inspection.is_none());
         assert_eq!(live.revision, 2);
+    }
+
+    #[test]
+    fn picking_skips_invisible_clipped_and_transparent_layers() {
+        let mut snapshot: Inspection = serde_json::from_value(
+            json!({"id":"example","serial":"demo","source":"sdk","truncated":false,"nodes":[]}),
+        )
+        .unwrap();
+        for (id, parent) in [
+            (0, None),
+            (1, Some(0)),
+            (2, Some(0)),
+            (3, Some(2)),
+            (4, Some(0)),
+        ] {
+            snapshot.nodes.push(serde_json::from_value(json!({"id":id,"parent":parent,"className":"View","bounds":[0,0,100,100],"visibleBounds":[0,0,80,80],"visibility":"visible"})).unwrap());
+        }
+        snapshot.nodes[2].alpha = Some(0.);
+        snapshot.nodes[4].composable = Some(Composable { draws: Some(false) });
+        assert_eq!(snapshot.pick(10, 11), Some(1));
+        assert_eq!(snapshot.pick(80, 10), None);
+        snapshot.nodes[4].clickable = Some(true);
+        assert_eq!(snapshot.pick(10, 11), Some(4));
     }
 
     #[test]

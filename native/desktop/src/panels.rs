@@ -78,7 +78,7 @@ pub fn wrapped(value: String) -> Div {
 }
 
 impl Workspace {
-    pub fn table_panel(&self, cx: &mut Cx) -> Div {
+    pub fn table_panel(&self, width: f32, window: &Window, cx: &mut Cx) -> Div {
         let mut head = row()
             .gap(px(9.))
             .h(px(68.))
@@ -134,7 +134,7 @@ impl Workspace {
         let table = match self.page {
             Page::Logs => self.logs(false, cx),
             Page::Stalls => self.stalls(false, cx),
-            Page::Inspector => self.inspector(cx),
+            Page::Inspector => self.inspector_panel(width, window, cx),
             _ => self.network(cx),
         };
         col()
@@ -651,7 +651,7 @@ impl Workspace {
         panel
     }
 
-    fn inspector(&self, cx: &mut Cx) -> Div {
+    pub fn inspector(&self, cx: &mut Cx) -> Div {
         let Some(snapshot) = self.live.inspection.as_ref() else {
             return empty(
                 "scan-line",
@@ -721,16 +721,7 @@ impl Workspace {
                                     .unwrap_or_default();
                                 Some(
                                     target(("node", i), title.clone(), cx, move |s, _, _| {
-                                        if s.live.inspection.as_ref().is_some_and(|t| t.id == snap)
-                                        {
-                                            s.selected_node = Some(id);
-                                            if s.connected() {
-                                                s.send(Command::SelectInspectorNode {
-                                                    snapshot_id: snap.clone(),
-                                                    node_id: Some(id),
-                                                });
-                                            }
-                                        }
+                                        s.pick_view(&snap, Some(id));
                                     })
                                     .w_full()
                                     .h(px(28.))
@@ -764,6 +755,7 @@ impl Workspace {
                             .collect()
                     }),
                 )
+                .track_scroll(&self.preview.scroll)
                 .min_h_0()
                 .flex_1(),
             );
@@ -785,7 +777,16 @@ impl Workspace {
                 node.content_description.as_deref().unwrap_or("—")
             );
             panel = panel.child(
-                detail(node.class_name.clone(), |s| s.selected_node = None, cx).child(
+                detail(
+                    node.class_name.clone(),
+                    |s| {
+                        if let Some(tree) = &s.live.inspection {
+                            s.pick_view(&tree.id.clone(), None);
+                        }
+                    },
+                    cx,
+                )
+                .child(
                     col()
                         .id("node-info")
                         .max_h(px(128.))

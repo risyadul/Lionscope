@@ -191,7 +191,7 @@ fn bgra(mut image: RgbaImage) -> RgbaImage {
     image
 }
 
-fn decode_png(data: &[u8]) -> io::Result<RgbaImage> {
+pub(super) fn decode_png(data: &[u8]) -> io::Result<RgbaImage> {
     let mut reader = ImageReader::with_format(Cursor::new(data), ImageFormat::Png);
     let mut limits = Limits::default();
     limits.max_image_width = Some(4096);
