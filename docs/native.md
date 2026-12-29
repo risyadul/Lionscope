@@ -3,6 +3,11 @@
 The Cargo workspace under `native/` builds independently of the npm packages. Use rustup with the
 toolchain in `native/rust-toolchain.toml`. Run Cargo from `native/` so rustup picks up that file.
 
+![Native desktop showing live CPU, PSS, frame rate, screen visits and the mirrored Compose sample](images/native-desktop.png)
+
+See the [macOS verification report](verification/native-desktop-2026-12-30.md) for test coverage,
+performance measurements and known limitations.
+
 ## Desktop on macOS
 
 Use the Xcode build tools and a Metal-capable Mac. GPUI compiles its shaders at runtime.
